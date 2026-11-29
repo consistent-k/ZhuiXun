@@ -99,19 +99,21 @@ export function ModelProviderPanel() {
                 </Button>
             </div>
 
-            <div className="settings-page-active-row">
-                <span className="settings-page-active-label">激活模型</span>
-                <Select
-                    className="settings-page-active-select"
-                    aria-label="激活模型"
-                    value={activeModel}
-                    options={activeOptions}
-                    loading={activeSaving}
-                    disabled={activeOptions.length === 0}
-                    placeholder={activeOptions.length === 0 ? '请先为提供方添加模型' : '选择激活模型'}
-                    onChange={changeActive}
-                />
-            </div>
+            {activeOptions.length > 0 && (
+                <div className="settings-page-active-row">
+                    <span className="settings-page-active-label">激活模型</span>
+                    <Select
+                        className="settings-page-active-select"
+                        aria-label="激活模型"
+                        value={activeModel}
+                        options={activeOptions}
+                        loading={activeSaving}
+                        disabled={activeOptions.length === 0}
+                        placeholder={activeOptions.length === 0 ? '请先为提供方添加模型' : '选择激活模型'}
+                        onChange={changeActive}
+                    />
+                </div>
+            )}
 
             <Spin spinning={loading}>
                 {providers.length === 0 && !loading ? (

@@ -34,7 +34,7 @@ interface AutomationActions {
     setFilter: (filter: AutomationFilter) => Promise<void>;
     create: (input: AutomationCreateRequest) => Promise<boolean>;
     update: (id: string, input: AutomationUpdateRequest) => Promise<boolean>;
-    remove: (id: string) => Promise<void>;
+    remove: (id: string) => Promise<boolean>;
     setEnabled: (id: string, enabled: boolean) => Promise<void>;
     runNow: (id: string) => Promise<string | null>;
     /** 记一次任务完成（全局 SSE 调用），累加未查看角标 */
@@ -90,7 +90,9 @@ export const useAutomationStore = create<AutomationState & AutomationActions>((s
         const res = await deleteAutomationApi(id);
         if (res.code === SUCCESS_CODE) {
             set((state) => ({ automations: state.automations.filter((a) => a.id !== id) }));
+            return true;
         }
+        return false;
     },
 
     setEnabled: async (id, enabled) => {

@@ -3,6 +3,7 @@ import type { WorkspaceFileReference, WorkspaceSummary } from '@zhuixun/shared';
 import { Alert, Button, Tabs } from 'antd';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
+import { useMediaQuery } from '@/hooks/useMediaQuery';
 import { useChatStore } from '@/stores';
 import { useConversationPanel, useWorkspacePanelStore, useWorkspaceSummaries } from '@/stores/workspacePanelStore';
 
@@ -23,6 +24,8 @@ export function ChatWorkspace({ children }: { children: ReactNode }) {
     const instance = useWorkspacePanelStore((s) => s.instance);
     const container = useRef<HTMLDivElement>(null);
     const [available, setAvailable] = useState(0);
+    const compact = useMediaQuery('(max-width: 760px)');
+    const closeButton = useRef<HTMLButtonElement>(null);
     const dragCleanup = useRef<(() => void) | undefined>(undefined);
     // 文件始终内嵌；扣除分隔线后为聊天保留 320px，极窄窗口由容器横向滚动。
     const maxWidth = Math.max(280, Math.min(720, available - 325));
@@ -49,6 +52,14 @@ export function ChatWorkspace({ children }: { children: ReactNode }) {
     // 按用户当前窗口适配：工作区达到 1140px 即展示，并为摘要预留右侧空间。
     const previewOpen = panel.open && panel.tabs.some((tab) => tab.id === panel.active);
     const showSummary = hasSummary && !previewOpen && available >= 1140;
+    useEffect(() => {
+        if (!compact || !previewOpen) return;
+        const opener = document.activeElement;
+        closeButton.current?.focus({ preventScroll: true });
+        return () => {
+            if (opener instanceof HTMLElement && opener.isConnected) opener.focus({ preventScroll: true });
+        };
+    }, [compact, previewOpen]);
     const close = () => {
         beginFileOpen(id);
         useWorkspacePanelStore.getState().change(id, (p) => ({ ...p, open: false }));
@@ -63,7 +74,7 @@ export function ChatWorkspace({ children }: { children: ReactNode }) {
             )}
             ref={container}
         >
-            <div className="chat-workspace-chat">
+            <div className="chat-workspace-chat" inert={compact && previewOpen}>
                 {identityError && (
                     <Alert
                         type="warning"
@@ -112,6 +123,7 @@ export function ChatWorkspace({ children }: { children: ReactNode }) {
                     />
                     <aside className="workspace-panel" style={{ width: actualWidth }} aria-label="文件预览">
                         <Button
+                            ref={closeButton}
                             className="workspace-close"
                             type="text"
                             icon={<CloseOutlined />}

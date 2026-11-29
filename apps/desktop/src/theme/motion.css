@@ -1,0 +1,107 @@
+/* 状态变化只用一套节奏；不为流式 token 或整段长消息逐次添加动画。 */
+@keyframes surface-enter {
+    from {
+        opacity: 0;
+        transform: translateY(4px);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
+.motion-disclosure {
+    overflow: hidden;
+}
+.motion-page,
+.settings-page-main-panel,
+.onboarding-page-body > .onboarding-step,
+.workspace-panel,
+.workspace-summary-float {
+    animation: surface-enter var(--motion-normal) var(--motion-ease);
+}
+
+button,
+a,
+[role='button'] {
+    -webkit-tap-highlight-color: transparent;
+}
+
+button:not(:disabled) {
+    transition:
+        background-color var(--motion-fast) var(--motion-ease),
+        color var(--motion-fast) var(--motion-ease),
+        border-color var(--motion-fast) var(--motion-ease),
+        box-shadow var(--motion-fast) var(--motion-ease);
+}
+
+/* 仅独立操作按钮做轻微按压，行与折叠标题保持位置稳定。 */
+.zhuixun-btn:not(:disabled):not(.zhuixun-btn-loading):active {
+    scale: 0.97;
+}
+.zhuixun-btn {
+    transition:
+        scale var(--motion-fast) var(--motion-ease),
+        background-color var(--motion-fast) var(--motion-ease),
+        color var(--motion-fast) var(--motion-ease),
+        border-color var(--motion-fast) var(--motion-ease),
+        box-shadow var(--motion-fast) var(--motion-ease);
+}
+
+.activity-group-duration,
+.activity-group-label,
+.tool-card-status,
+.sidebar-nav-badge {
+    font-variant-numeric: tabular-nums;
+}
+
+/* 不依赖 hover 才能发现操作；键盘和触摸用户获得相同入口。 */
+@media (hover: none) {
+    .message-item-actions {
+        opacity: 1 !important;
+        pointer-events: auto !important;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+        scroll-behavior: auto !important;
+    }
+    .zhuixun-btn:active {
+        scale: 1 !important;
+    }
+}
+
+.motion-status {
+    animation: surface-enter var(--motion-fast) var(--motion-ease);
+}
+@media (pointer: coarse) {
+    .zhuixun-btn,
+    .term-trigger,
+    .tool-card-header,
+    .activity-group-header {
+        min-height: 44px;
+    }
+    .message-item-actions {
+        height: auto !important;
+        min-height: 44px;
+    }
+    .message-item-action-btn {
+        min-height: 44px;
+    }
+}
+
+.motion-disclosure-content {
+    display: flow-root;
+}
+
+@media (max-width: 760px) {
+    html[data-platform='darwin'] .workspace-panel {
+        padding-top: 32px;
+    }
+}

@@ -8,7 +8,12 @@ const useStyles = createStyles(({ css }) => {
             minWidth: 0,
             display: 'flex',
             flexDirection: 'column',
-            height: '100vh',
+            height: '100dvh',
+            '& .settings-page-mobile-nav': { display: 'none' },
+            '@media (max-width: 760px)': {
+                '& .settings-page-mobile-nav': { display: 'inline-flex', margin: '8px 16px' },
+                '& .settings-page-tab-nav': { display: 'none' }
+            },
             background: colors.canvas,
 
             '& .settings-page-title': {

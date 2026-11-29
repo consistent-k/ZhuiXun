@@ -106,7 +106,7 @@ const useStyles = createStyles(({ css }) => {
                 marginBottom: -spacing.xs,
                 opacity: 0,
                 pointerEvents: 'none',
-                transition: 'opacity 0.15s ease'
+                transition: 'opacity var(--motion-fast) var(--motion-ease)'
             },
 
             // 重试与复制、回滚共用紧凑尺寸，避免使用主题默认的 32px 小按钮撑大消息操作。

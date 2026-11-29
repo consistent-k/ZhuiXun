@@ -40,7 +40,13 @@ export default createStyles(({ css, token, prefixCls }) =>
                 minHeight: 0,
                 background: token.colorBgContainer
             },
+            '@media (max-width: 760px)': {
+                '&.chat-workspace-preview-open': { overflow: 'hidden', '& > .chat-workspace-chat': { minWidth: 0 } },
+                '& .workspace-panel': { position: 'absolute', inset: 0, width: '100% !important', zIndex: 5 },
+                '& .workspace-divider': { display: 'none' }
+            },
             '& .workspace-divider': {
+                touchAction: 'none',
                 width: 5,
                 cursor: 'col-resize',
                 flexShrink: 0,

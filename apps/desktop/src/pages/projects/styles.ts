@@ -8,7 +8,7 @@ const useStyles = createStyles(({ css }) => {
             // 否则会收缩到内容最小宽度、把右侧一大片留白（且高度撑破不出滚动条）。
             flex: 1,
             minWidth: 0,
-            height: '100vh',
+            height: '100dvh',
             display: 'flex',
             flexDirection: 'column',
             background: colors.canvas,

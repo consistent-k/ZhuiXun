@@ -46,7 +46,7 @@ const useStyles = createStyles(({ css }) => {
             '& .term-chevron': {
                 fontSize: 10,
                 color: colors.muted,
-                transition: 'transform 0.15s ease',
+                transition: 'transform var(--motion-fast) var(--motion-ease)',
                 flex: 'none'
             },
 
@@ -94,9 +94,7 @@ const useStyles = createStyles(({ css }) => {
                     margin: 0
                 },
 
-                // CodeHighlighter 把 white-space:pre 与浅色 background/color 都写成了 pre/code 的**行内样式**，
-                // 只能用 !important 覆盖：换行 + 深色终端背景 + 浅色文字。
-                // whiteSpace/wordBreak 是严格枚举类型，用 as 收窄以通过 CSSObject 校验；background/color 接受任意字符串。
+                // 终端使用独立深色表面；纯文本直接渲染，避免高亮器解析长输出。
                 '& pre': {
                     background: '#1e1e22 !important',
                     color: '#d4d4d4 !important'

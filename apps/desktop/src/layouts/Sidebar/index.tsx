@@ -234,7 +234,15 @@ export function Sidebar({
                 key: 'delete',
                 label: '删除会话',
                 icon: <DeleteOutlined style={{ color: colors.error }} />,
-                onClick: () => onDeleteConversation?.(conv.id)
+                onClick: () =>
+                    modal.confirm({
+                        title: '删除这个会话？',
+                        content: '会话记录和附件将永久删除，无法恢复。',
+                        okText: '删除会话',
+                        cancelText: '保留会话',
+                        okButtonProps: { danger: true },
+                        onOk: () => onDeleteConversation?.(conv.id)
+                    })
             }
         );
         const status = streamingIds.has(conv.id) ? 'running' : attentionById.get(conv.id);

@@ -35,7 +35,7 @@ const useStyles = createStyles(({ css }) => {
                 border: `1px solid ${colors.hairline}`,
                 borderRadius: rounded.lg,
                 background: colors['surface-card'],
-                transition: 'border-color 160ms ease',
+                transition: 'border-color var(--motion-fast) var(--motion-ease)',
                 '&:hover': { borderColor: colors.primary },
                 '& h3': { margin: '18px 0 8px', fontSize: 18, color: colors.ink },
                 '& p': { margin: '0 0 24px', color: colors.muted, minHeight: 44, lineHeight: 1.7 }

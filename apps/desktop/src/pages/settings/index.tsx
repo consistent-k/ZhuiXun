@@ -18,7 +18,7 @@ import {
     SafetyCertificateOutlined
 } from '@ant-design/icons';
 import { useRequest } from 'ahooks';
-import { App, Button, Menu, Radio, Space, Upload } from 'antd';
+import { App, Button, Menu, Radio, Select, Space, Upload } from 'antd';
 import { useState } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 
@@ -127,7 +127,7 @@ export function SettingsPage() {
     const handleResetOnboarding = () => {
         modal.confirm({
             title: '恢复初始化配置',
-            content: '将重新进入初始化引导页，可重新配置模型、对话模式与主题。已配置的模型不会被清空。',
+            content: '将重新进入初始化引导页，可重新配置模型与主题。已配置的模型不会被清空。',
             okText: '进入引导',
             cancelText: '取消',
             centered: true,
@@ -196,6 +196,16 @@ export function SettingsPage() {
             <PageHeader paddingBlock={spacing.md}>
                 <span className="settings-page-title">设置</span>
             </PageHeader>
+            <Select
+                className="settings-page-mobile-nav"
+                aria-label="设置分类"
+                value={activeTab}
+                onChange={setActiveTab}
+                options={settingsGroups.map((group) => ({
+                    label: group.label,
+                    options: group.children.map((item) => ({ value: item.key, label: item.label }))
+                }))}
+            />
             <div className="settings-page-content">
                 <Menu
                     className="settings-page-tab-nav"
@@ -256,8 +266,8 @@ export function SettingsPage() {
                                         disabled={agentModeSaving}
                                         onChange={(e) => handleChangeAgentMode(e.target.value as AgentMode)}
                                         options={[
-                                            { value: 'routed', label: 'Routed（默认，加载全部工具）' },
-                                            { value: 'progressive', label: 'Progressive（按需加载工具，省上下文）' }
+                                            { value: 'routed', label: '完整能力（默认）' },
+                                            { value: 'progressive', label: '按需加载（减少上下文占用）' }
                                         ]}
                                     />
                                 </div>

@@ -1,6 +1,8 @@
 import { DownOutlined, ToolOutlined, WarningFilled } from '@ant-design/icons';
 import { memo, useContext, useEffect, useMemo, useRef, useState } from 'react';
 
+import Disclosure from '@/components/Disclosure';
+
 import { ChatScrollContext } from '../chat-scroll-context';
 
 import useStyles from './ActivityGroup/styles';
@@ -46,8 +48,12 @@ export const ActivityGroup = memo(function ActivityGroup({ items }: ActivityGrou
         }
     }, [anyRunning, summary.allSettled]);
 
-    const pendingItems = items.filter((item) => item.status === 'waiting-approval');
+    const pendingItems = useMemo(() => items.filter((item) => item.status === 'waiting-approval'), [items]);
+    const hasPending = pendingItems.length > 0;
     const visibleItems = expanded ? items : pendingItems;
+    const [retainedItems, setRetainedItems] = useState<ToolItem[]>([]);
+    // 收起期间保留刚才可见的行，不能因最后一个审批结束而突然塞入所有历史工具。
+    if (visibleItems.length > 0 && retainedItems !== visibleItems) setRetainedItems(visibleItems);
     const statusLabel = summary.allSettled ? '已执行' : summary.running ? '正在执行' : '等待审批';
     const label = `${statusLabel} ${items.length} 个操作`;
     const counts = countsText(summary);
@@ -83,13 +89,13 @@ export const ActivityGroup = memo(function ActivityGroup({ items }: ActivityGrou
                 )}
                 <DownOutlined className={cx('activity-group-chevron', expanded && 'is-expanded')} />
             </button>
-            {visibleItems.length > 0 && (
+            <Disclosure open={expanded || hasPending}>
                 <div className="activity-group-body">
-                    {visibleItems.map((item) => (
+                    {(visibleItems.length > 0 ? visibleItems : retainedItems).map((item) => (
                         <TimelineToolItem key={item.toolCallId} item={item} />
                     ))}
                 </div>
-            )}
+            </Disclosure>
         </div>
     );
 });

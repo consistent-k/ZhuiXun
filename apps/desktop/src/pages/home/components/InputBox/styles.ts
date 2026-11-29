@@ -11,6 +11,7 @@ const useStyles = createStyles(({ css }) => {
             flexDirection: 'column',
             gap: spacing.xxs,
             width: '100%',
+            '@media (max-width: 560px)': { '& .input-box-shortcuts': { display: 'none' } },
             maxWidth: 'calc(var(--chat-column-width) + 2 * var(--chat-gutter))',
             marginInline: 'auto',
             padding: `${spacing.sm}px var(--chat-gutter) ${spacing.sm}px`,

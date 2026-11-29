@@ -13,7 +13,8 @@ const useStyles = createStyles(({ css }) => {
             background: colors.canvas,
             border: `1px solid ${colors.hairline}`,
             borderRadius: rounded.lg,
-            transition: 'all 0.2s ease',
+            transition:
+                'background-color var(--motion-fast) var(--motion-ease), border-color var(--motion-fast) var(--motion-ease), box-shadow var(--motion-fast) var(--motion-ease)',
 
             '&:hover': {
                 borderColor: colors['surface-cream-strong'],

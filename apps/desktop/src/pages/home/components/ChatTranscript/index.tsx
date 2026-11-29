@@ -3,6 +3,8 @@ import { Button, Spin } from 'antd';
 import { useEffect, useLayoutEffect, useMemo } from 'react';
 import { useStickToBottom } from 'use-stick-to-bottom';
 
+import { useReducedMotion } from '@/hooks/useReducedMotion';
+
 import { useChatMessages, useChatRun } from '../chat-context';
 import { ChatScrollContext, type ChatScrollControl } from '../chat-scroll-context';
 import { MessageList } from '../MessageList';
@@ -32,13 +34,14 @@ interface ChatTranscriptProps {
 export function ChatTranscript({ conversationKey, messagesLoading }: ChatTranscriptProps) {
     const { styles, cx } = useStyles();
     const messages = useChatMessages();
+    const reducedMotion = useReducedMotion();
     const { isCompacting, retrying } = useChatRun();
 
     const { scrollRef, contentRef, scrollToBottom, stopScroll, isAtBottom } = useStickToBottom({
         // 首帧直接落在最新一条，不要从顶部滑下来
         initial: 'instant',
         // 流式增长、高度变化时平滑追底
-        resize: 'smooth'
+        resize: reducedMotion ? 'instant' : 'smooth'
     });
 
     // 切换会话：内容整体替换，直接落到底部（平滑会从旧位置缓缓滚过来）
@@ -89,7 +92,7 @@ export function ChatTranscript({ conversationKey, messagesLoading }: ChatTranscr
                     shape="circle"
                     size="small"
                     icon={<DownOutlined />}
-                    onClick={() => void scrollToBottom()}
+                    onClick={() => void scrollToBottom(reducedMotion ? 'instant' : 'smooth')}
                     aria-label="回到底部"
                     title="回到底部"
                 />

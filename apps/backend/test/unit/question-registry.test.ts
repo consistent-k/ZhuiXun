@@ -23,8 +23,8 @@ interface TestState {
     setQuestionDraft(id: string, key: string, draft: QuestionDraft): void;
     pruneQuestionState(id: string, messages: Message[]): void;
     setCurrentConversation(id: string): void;
-    deleteConversation(id: string): void;
-    clearAll(): void;
+    deleteConversation(id: string): Promise<boolean>;
+    clearAll(): Promise<boolean>;
 }
 interface Store {
     setState(value: Partial<TestState>): void;
@@ -175,7 +175,7 @@ describe('真实 question registry/store 流程', () => {
 
         chat.messages = [...chat.messages, { id: 'new-user', role: 'user', parts: [{ type: 'text', text: '下一轮' }] }];
         await expect(h.registry.answerQuestion('a', 'second-call', output)).rejects.toThrow();
-        h.store.getState().deleteConversation('a');
+        await h.store.getState().deleteConversation('a');
         await expect(h.registry.answerQuestion('a', 'second-call', output)).rejects.toThrow();
 
         expect(addToolOutput).toHaveBeenCalledTimes(1);
@@ -224,11 +224,30 @@ describe('真实 question registry/store 流程', () => {
 
         h.store.getState().pruneQuestionState('a', messages());
         expect(h.store.getState().questionDraftsByConversation.a).toEqual({ [key]: draft });
-        h.store.getState().deleteConversation('a');
+        await h.store.getState().deleteConversation('a');
         expect(h.store.getState().questionDraftsByConversation.a).toBeUndefined();
         expect(h.store.getState().questionDraftsByConversation.b?.[key]).toEqual(draft);
-        h.store.getState().clearAll();
+        await h.store.getState().clearAll();
         expect(h.store.getState().questionDraftsByConversation).toEqual({});
+    });
+
+    it('删除和清空失败时保留原会话、消息与答题草稿', async () => {
+        const h = await harness();
+        const draft: QuestionDraft = {
+            inputFingerprint: 'keep',
+            currentQuestion: 0,
+            values: { answers: [{ selectedOptionIndexes: [0] }] }
+        };
+        h.store.getState().setQuestionDraft('a', key, draft);
+        const before = h.store.getState();
+        h.services.deleteConversationApi.mockResolvedValue({ code: 500 });
+        expect(await h.store.getState().deleteConversation('a')).toBe(false);
+        h.services.clearConversationsApi.mockResolvedValue({ code: 500 });
+        expect(await h.store.getState().clearAll()).toBe(false);
+        expect(h.store.getState().conversations).toEqual(before.conversations);
+        expect(h.store.getState().messagesById).toEqual(before.messagesById);
+        expect(h.store.getState().questionDraftsByConversation.a?.[key]).toEqual(draft);
+        expect(h.store.getState().currentConversationId).toBe('a');
     });
 
     it('SSE replay 收到完整答案只恢复显示，不自动 POST 续跑', async () => {

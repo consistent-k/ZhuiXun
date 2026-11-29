@@ -1,8 +1,8 @@
 import { LeftOutlined, SaveOutlined, FolderOpenOutlined, PlusOutlined, DeleteOutlined } from '@ant-design/icons';
 import { useRequest } from 'ahooks';
 import { App, Button, Card, Empty, Input, Select, Space, Spin, Switch, Tag } from 'antd';
-import { useState } from 'react';
-import { useNavigate, useParams } from 'react-router';
+import { useEffect, useState } from 'react';
+import { useBlocker, useNavigate, useParams } from 'react-router';
 
 import MemoryItems from '@/components/MemoryItems';
 import PageHeader from '@/components/PageHeader';
@@ -33,6 +33,8 @@ const ProjectSettingsPage = () => {
     const [trusted, setTrusted] = useState(false);
     const [pickerOpen, setPickerOpen] = useState(false);
     const [saving, setSaving] = useState(false);
+    const [savedSnapshot, setSavedSnapshot] = useState('');
+    const snapshot = JSON.stringify({ name, instructions, defaultSkillId, skillPreset, roots });
 
     // 项目详情：projectId 变化时重拉，回填表单
     const { data: project, loading: projectLoading } = useRequest(
@@ -52,9 +54,44 @@ const ProjectSettingsPage = () => {
                 setSkillPreset(data.skillPreset ?? []);
                 setRoots(data.roots ?? []);
                 setTrusted(!!data.trusted);
+                setSavedSnapshot(
+                    JSON.stringify({
+                        name: data.name,
+                        instructions: data.instructions ?? '',
+                        defaultSkillId: data.defaultSkillId,
+                        skillPreset: data.skillPreset ?? [],
+                        roots: data.roots ?? []
+                    })
+                );
             }
         }
     );
+
+    const dirty = !!project && !projectLoading && snapshot !== savedSnapshot;
+    const blocker = useBlocker(dirty);
+    // 页面导航给出明确的保留选择；关闭窗口也使用浏览器原生未保存保护。
+    useEffect(() => {
+        if (blocker.state !== 'blocked') return;
+        const dialog = modal.confirm({
+            title: '项目修改尚未保存',
+            content: '离开后，本次未保存的修改会丢失。',
+            okText: '放弃修改并离开',
+            cancelText: '继续编辑',
+            okButtonProps: { danger: true },
+            onOk: () => blocker.proceed(),
+            onCancel: () => blocker.reset()
+        });
+        return () => dialog.destroy();
+    }, [blocker, modal]);
+    useEffect(() => {
+        if (!dirty) return;
+        const protect = (event: BeforeUnloadEvent) => {
+            event.preventDefault();
+            event.returnValue = '';
+        };
+        window.addEventListener('beforeunload', protect);
+        return () => window.removeEventListener('beforeunload', protect);
+    }, [dirty]);
 
     // 技能列表：用于默认技能 / 技能集选择
     const { data: skills = [] } = useRequest(async () => {
@@ -97,7 +134,7 @@ const ProjectSettingsPage = () => {
     const handleTrustChange = (next: boolean) => {
         if (!projectId) return;
         const apply = async () => {
-            await useProjectStore.getState().trustProject(projectId, next);
+            if (!(await useProjectStore.getState().trustProject(projectId, next))) return;
             setTrusted(next);
             message.success(next ? '已信任该项目目录' : '已取消信任');
         };
@@ -125,14 +162,17 @@ const ProjectSettingsPage = () => {
         }
         setSaving(true);
         try {
-            await useProjectStore.getState().updateProject(projectId, {
+            const saved = await useProjectStore.getState().updateProject(projectId, {
                 name: name.trim(),
                 instructions,
                 defaultSkillId,
                 skillPreset,
                 roots
             });
-            message.success('项目已保存');
+            if (saved) {
+                setSavedSnapshot(snapshot);
+                message.success('项目已保存');
+            }
         } finally {
             setSaving(false);
         }
@@ -218,9 +258,7 @@ const ProjectSettingsPage = () => {
                         >
                             {roots.length === 0 ? (
                                 <div className="project-hint">
-                                    未配置工作目录，会话将使用默认临时工作区。点「添加目录」从服务器文件系统选择（浏览器
-                                    / 桌面端一致），可添加多个；其一为主目录（会话 shell
-                                    的当前目录），其余为可访问的附加目录。
+                                    未添加目录时使用独立的临时工作区。添加本地目录后，智能体可在这些目录中工作；第一个目录自动作为主目录。
                                 </div>
                             ) : (
                                 <Space orientation="vertical" size={8} style={{ width: '100%' }}>
@@ -250,6 +288,7 @@ const ProjectSettingsPage = () => {
                                                 size="small"
                                                 danger
                                                 icon={<DeleteOutlined />}
+                                                aria-label={`移除目录 ${r.path}`}
                                                 onClick={() => removeRoot(r.path)}
                                             />
                                         </div>

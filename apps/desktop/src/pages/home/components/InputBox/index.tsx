@@ -8,6 +8,7 @@ import { SUCCESS_CODE } from '@/constant/code';
 import { useDangerMode } from '@/hooks';
 import { fetchCommandsApi, resolveAttachmentUrl, uploadChatFileApi, type UploadedAttachment } from '@/services';
 import { useChatStore } from '@/stores';
+import { EMPTY_DRAFT, useComposerDraftStore, type PendingAttachment } from '@/stores/composerDraftStore';
 import { compressImage } from '@/utils/image';
 
 import { TokenUsageIndicator } from '../TokenUsageIndicator';
@@ -23,16 +24,6 @@ interface InputBoxProps {
     loading?: boolean;
     /** 有待确认的审批/提问：拦住发送但不禁止输入，避免丢掉用户已输入的内容 */
     blocked?: boolean;
-}
-
-/** 输入框内待发送附件（上传中 / 成功 / 失败三态）。 */
-interface PendingAttachment {
-    uid: string;
-    filename: string;
-    mediaType: string;
-    size: number;
-    status: 'uploading' | 'done' | 'error';
-    ref?: UploadedAttachment;
 }
 
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
@@ -104,13 +95,22 @@ export function InputBox({ onSend, onStop, disabled, loading, blocked }: InputBo
     const { styles, cx } = useStyles();
     const { message } = App.useApp();
     // Sender 是非受控组件时，发送后不会自动清空文本框；显式接管 value，发送成功后手动清空
-    const [value, setValue] = useState('');
-    const [attachments, setAttachments] = useState<PendingAttachment[]>([]);
+
     // 拖拽文件悬停高亮
     const [dragOver, setDragOver] = useState(false);
     // 后端以 --dangerously-skip-permissions 启动时，所有命令免确认直接执行——常驻红色 Tag 提示用户
     const dangerMode = useDangerMode();
     const currentConversationId = useChatStore((s) => s.currentConversationId);
+    const draft = useComposerDraftStore((s) => s.drafts[currentConversationId ?? ''] ?? EMPTY_DRAFT);
+    const value = draft.text;
+    const attachments = draft.attachments;
+    const updateDraft = useComposerDraftStore((s) => s.update);
+    const setValue = (text: string) => updateDraft(currentConversationId ?? '', (previous) => ({ ...previous, text }));
+    const setAttachments = (change: PendingAttachment[] | ((previous: PendingAttachment[]) => PendingAttachment[])) =>
+        updateDraft(currentConversationId ?? '', (previous) => ({
+            ...previous,
+            attachments: typeof change === 'function' ? change(previous.attachments) : change
+        }));
 
     // slash 命令联想：内置 + 用户命令，窗口重新聚焦时刷新（设置页新建的命令回来即可用）
     const { data: commands } = useRequest(
@@ -221,6 +221,10 @@ export function InputBox({ onSend, onStop, disabled, loading, blocked }: InputBo
             message.warning('请先处理输入框上方的待确认操作');
             return;
         }
+        if (attachments.some((attachment) => attachment.status === 'error')) {
+            message.warning('请先移除上传失败的附件，再重新添加或发送');
+            return;
+        }
         if (uploading) {
             message.warning('附件上传中，请稍候');
             return;
@@ -283,8 +287,12 @@ export function InputBox({ onSend, onStop, disabled, loading, blocked }: InputBo
                             <span className="input-box-attachment-name" title={a.filename}>
                                 {a.status === 'error' ? `${a.filename}（上传失败）` : a.filename}
                             </span>
-                            <CloseOutlined
+                            <Button
+                                type="text"
+                                size="small"
                                 className="input-box-attachment-remove"
+                                aria-label={`移除附件 ${a.filename}`}
+                                icon={<CloseOutlined />}
                                 onClick={() => removeAttachment(a.uid)}
                             />
                         </div>
@@ -320,7 +328,7 @@ export function InputBox({ onSend, onStop, disabled, loading, blocked }: InputBo
                         loading={loading}
                         submitType="enter"
                         suffix={false}
-                        footer={(actions) => (
+                        footer={(_, { components: { SendButton, LoadingButton } }) => (
                             <div className="input-box-toolbar">
                                 <div className="input-box-toolbar-leading">
                                     {attachButton}
@@ -330,7 +338,14 @@ export function InputBox({ onSend, onStop, disabled, loading, blocked }: InputBo
                                     />
                                     <span className="input-box-shortcuts">Shift + Enter 换行 · / 命令</span>
                                 </div>
-                                <div className="input-box-primary-actions">{actions}</div>
+                                <div className="input-box-primary-actions">
+                                    {/* 默认发送图标没有名称，停止提示默认为英文，真实流式验收时统一补齐。 */}
+                                    {loading ? (
+                                        <LoadingButton aria-label="停止生成" title="停止生成" />
+                                    ) : (
+                                        <SendButton aria-label="发送消息" title="发送消息" />
+                                    )}
+                                </div>
                             </div>
                         )}
                         onSubmit={handleSubmit}

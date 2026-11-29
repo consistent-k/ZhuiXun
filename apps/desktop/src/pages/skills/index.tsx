@@ -41,7 +41,11 @@ export function SkillsPage() {
     const [editingSkillId, setEditingSkillId] = useState<string | null>(null);
 
     // 挂载即拉技能列表；增删改后调用 refresh() 重拉
-    const { data: skills = [], refresh } = useRequest(
+    const {
+        data: skills = [],
+        loading,
+        refresh
+    } = useRequest(
         async () => {
             const res = await fetchSkillsApi();
             return res.code === SUCCESS_CODE ? (res.data ?? []).map(toLoadedSkill) : [];
@@ -138,6 +142,7 @@ export function SkillsPage() {
                         children: (
                             <SkillPanel
                                 skills={skills}
+                                loading={loading}
                                 onShowDetail={handleShowDetail}
                                 onCreate={handleCreate}
                                 onEdit={handleEdit}

@@ -8,7 +8,7 @@ const useStyles = createStyles(({ css }) => {
             alignItems: 'center',
             justifyContent: 'center',
             width: '100%',
-            height: '100vh',
+            height: '100dvh',
             padding: `${spacing.xxl}px ${spacing.lg}px ${spacing.lg}px`,
             background: colors['surface-soft'],
             // 全屏背景作窗口拖拽区（无边框窗口），避开 mac 红绿灯；卡片内标 no-drag 保持可交互
@@ -20,7 +20,7 @@ const useStyles = createStyles(({ css }) => {
                 flexDirection: 'column',
                 width: '100%',
                 maxWidth: 560,
-                maxHeight: 'calc(100vh - 80px)',
+                maxHeight: 'calc(100dvh - 80px)',
                 padding: spacing.xl,
                 background: colors.canvas,
                 border: `1px solid ${colors.hairline}`,

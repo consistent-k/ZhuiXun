@@ -1,3 +1,4 @@
+import { motionVars } from './motion';
 import type { ThemeDefinition } from './themes';
 import type { ColorKey } from './tokens';
 
@@ -8,8 +9,12 @@ import type { ColorKey } from './tokens';
  */
 export const applyThemeVars = (theme: ThemeDefinition): void => {
     const root = document.documentElement;
+    Object.entries(motionVars).forEach(([key, value]) => root.style.setProperty(key, value));
     (Object.keys(theme.palette) as ColorKey[]).forEach((key) => {
         root.style.setProperty(`--color-${key}`, theme.palette[key]);
     });
     root.setAttribute('data-theme', theme.id);
+    root.setAttribute('data-platform', window.zhuixun?.platform ?? 'web');
+    root.style.backgroundColor = theme.palette.canvas;
+    root.style.colorScheme = theme.isDark ? 'dark' : 'light';
 };

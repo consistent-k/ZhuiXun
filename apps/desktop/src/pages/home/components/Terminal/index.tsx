@@ -6,9 +6,10 @@ import {
     DownOutlined,
     LoadingOutlined
 } from '@ant-design/icons';
-import { CodeHighlighter } from '@ant-design/x';
-import { Button, Tooltip } from 'antd';
+import { App, Button, Tooltip } from 'antd';
 import { useCallback, useEffect, useRef, useState } from 'react';
+
+import Disclosure from '@/components/Disclosure';
 
 import useStyles from './styles';
 
@@ -28,7 +29,7 @@ interface TerminalProps {
 /**
  * 终端输出：对标 shadcn/ui 的 Trace + CodeBlock（见 ai-elements/terminal），用本仓 antd 技术栈实现。
  * 一条可折叠的 trace 行（折叠箭头 + 终端图标 + 标题 + 运行态）+ 旁置的复制/清空按钮（按钮不能嵌在 trigger 内），
- * 展开后用官方 CodeHighlighter 渲染输出（换行 + 限高滚动）。
+ * 展开后以纯文本呈现输出（换行 + 限高滚动）。
  */
 export function Terminal({
     title = '终端',
@@ -39,6 +40,8 @@ export function Terminal({
     onClear
 }: TerminalProps) {
     const { styles, cx } = useStyles();
+    const { message } = App.useApp();
+    const [outputSeen, setOutputSeen] = useState(false);
     // null = 用户未手动切换：此时展开态由 running+有输出 派生（运行中一旦有输出就自动展开）
     const [manualOpen, setManualOpen] = useState<boolean | null>(defaultOpen ? true : null);
     const [copied, setCopied] = useState(false);
@@ -47,7 +50,9 @@ export function Terminal({
 
     const output = `${stdout ?? ''}${stdout && stderr ? '\n' : ''}${stderr ?? ''}`;
     const hasOutput = output.length > 0;
-    const open = manualOpen ?? (running && hasOutput);
+    // 运行结束保留结果，避免完成瞬间正文消失；手动收起优先。
+    if (running && hasOutput && !outputSeen) setOutputSeen(true);
+    const open = manualOpen ?? ((running || outputSeen) && hasOutput);
 
     // 流式时自动吸底
     useEffect(() => {
@@ -64,8 +69,8 @@ export function Terminal({
                 window.clearTimeout(timerRef.current);
                 timerRef.current = window.setTimeout(() => setCopied(false), 1500);
             })
-            .catch(() => {});
-    }, [output]);
+            .catch(() => message.error('复制失败，请重试'));
+    }, [output, message]);
 
     // 标题（命令）+ 运行态：trigger 可点/静态两种形态共用
     const headline = (
@@ -86,7 +91,12 @@ export function Terminal({
         <div className={cx('term', open && 'term--open', styles.toString())}>
             <div className="term-row">
                 {hasOutput ? (
-                    <button type="button" className="term-trigger" onClick={() => setManualOpen(!open)}>
+                    <button
+                        type="button"
+                        className="term-trigger"
+                        aria-expanded={open}
+                        onClick={() => setManualOpen(!open)}
+                    >
                         <DownOutlined className="term-chevron" />
                         {headline}
                     </button>
@@ -99,6 +109,7 @@ export function Terminal({
                             <Button
                                 type="text"
                                 size="small"
+                                aria-label={copied ? '已复制' : '复制终端输出'}
                                 icon={copied ? <CheckOutlined /> : <CopyOutlined />}
                                 onClick={onCopy}
                             />
@@ -111,12 +122,15 @@ export function Terminal({
                     )}
                 </div>
             </div>
-            {open && hasOutput && (
-                <div className="term-content" ref={bodyRef}>
-                    <CodeHighlighter lang="text" header={false} className="term-code">
-                        {output}
-                    </CodeHighlighter>
-                </div>
+            {hasOutput && (
+                <Disclosure open={open}>
+                    <div className="term-content" ref={bodyRef}>
+                        {/* 终端是纯文本，不走语法高亮解析，长输出首展开也保持轻量。 */}
+                        <pre className="term-code">
+                            <code>{output}</code>
+                        </pre>
+                    </div>
+                </Disclosure>
             )}
         </div>
     );

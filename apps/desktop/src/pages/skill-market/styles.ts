@@ -8,7 +8,7 @@ const useStyles = createStyles(({ css }) => {
             minWidth: 0,
             display: 'flex',
             flexDirection: 'column',
-            height: '100vh',
+            height: '100dvh',
             background: colors.canvas,
 
             '& .skill-market-topbar-title': {
@@ -107,7 +107,7 @@ const useStyles = createStyles(({ css }) => {
                 padding: `${spacing.md}px ${spacing.xs}px`,
                 borderBottom: `1px solid ${colors['hairline-soft']}`,
                 cursor: 'pointer',
-                transition: 'background 0.15s',
+                transition: 'background-color var(--motion-fast) var(--motion-ease)',
                 '&:hover': { background: colors['surface-soft'] }
             },
             '& .market-row-icon': {

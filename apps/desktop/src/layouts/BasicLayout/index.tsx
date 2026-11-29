@@ -1,8 +1,10 @@
-import { App } from 'antd';
+import { App, Drawer } from 'antd';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Outlet, useLocation, useNavigate } from 'react-router';
 
 import { useAutomationEvents, useChannelEvents, useSessionEvents } from '@/hooks';
+import { useMediaQuery } from '@/hooks/useMediaQuery';
+import { NavigationContext } from '@/layouts/navigation-context';
 import { useAutomationStore, useChatStore, useProjectStore, useSessionRuntimeStore } from '@/stores';
 import { chatRegistry } from '@/stores/chatRegistry';
 
@@ -21,6 +23,13 @@ const BasicLayout = () => {
     const projects = useProjectStore((s) => s.projects);
     const { pathname } = useLocation();
     const [createProjectOpen, setCreateProjectOpen] = useState(false);
+    const compact = useMediaQuery('(max-width: 760px)');
+    const [navigationOpen, setNavigationOpen] = useState(false);
+    const [navigationLocation, setNavigationLocation] = useState(pathname);
+    if (navigationLocation !== pathname) {
+        setNavigationLocation(pathname);
+        setNavigationOpen(false);
+    }
 
     // 启动时从后端加载会话列表 + 项目列表（会话含一次性 localStorage 迁移）；
     // 列表就绪后对后端仍在进行的会话恢复流式（刷新可恢复）
@@ -157,7 +166,14 @@ const BasicLayout = () => {
                 }
                 if (event.type === 'job') {
                     useSessionRuntimeStore.getState().setJob(event.job);
-                    if (event.job.status === 'succeeded') {
+                    if (
+                        event.job.status === 'succeeded' &&
+                        !(
+                            event.job.ownerSessionId === useChatStore.getState().currentConversationId &&
+                            document.visibilityState === 'visible' &&
+                            document.hasFocus()
+                        )
+                    ) {
                         notifyUser('success', '后台任务已完成', event.job.title);
                     } else if (event.job.status === 'failed') {
                         const detail = event.job.error ? `${event.job.title}：${event.job.error}` : event.job.title;
@@ -210,24 +226,24 @@ const BasicLayout = () => {
     );
 
     const handleDeleteConversation = useCallback(
-        (convId: string) => {
+        async (convId: string) => {
             const wasCurrent = useChatStore.getState().currentConversationId === convId;
-            deleteConversation(convId);
+            if (!(await deleteConversation(convId))) return;
             if (wasCurrent) navigate('/');
             message.success('会话已删除');
         },
         [deleteConversation, navigate, message]
     );
 
-    const handleClearAll = useCallback(() => {
-        clearAll();
+    const handleClearAll = useCallback(async () => {
+        if (!(await clearAll())) return;
         navigate('/');
         message.success('所有会话已清空');
     }, [clearAll, navigate, message]);
 
     const handleMoveConversation = useCallback(
-        (convId: string, projectId: string | null) => {
-            moveConversation(convId, projectId);
+        async (convId: string, projectId: string | null) => {
+            if (!(await moveConversation(convId, projectId))) return;
             const name = projectId
                 ? useProjectStore.getState().projects.find((p) => p.id === projectId)?.name
                 : '未分组';
@@ -237,8 +253,8 @@ const BasicLayout = () => {
     );
 
     const handleRenameConversation = useCallback(
-        (convId: string, title: string) => {
-            renameConversation(convId, title);
+        async (convId: string, title: string) => {
+            if (!(await renameConversation(convId, title))) return;
             message.success('会话已重命名');
         },
         [renameConversation, message]
@@ -258,7 +274,7 @@ const BasicLayout = () => {
 
     const handleDeleteProject = useCallback(
         async (projectId: string) => {
-            await useProjectStore.getState().deleteProject(projectId);
+            if (!(await useProjectStore.getState().deleteProject(projectId))) return;
             // 会话归属已在后端复位为未分组，重拉列表让侧栏分桶刷新
             await useChatStore.getState().refreshList();
             message.success('项目已移入回收站，会话已移到未分组');
@@ -266,31 +282,57 @@ const BasicLayout = () => {
         [message]
     );
 
+    const sidebar = (
+        <Sidebar
+            conversations={conversations}
+            projects={projects}
+            currentConversationId={currentConversationId}
+            onSelectConversation={handleSelectConversation}
+            onNewConversation={handleNewConversation}
+            onNewConversationInProject={handleNewConversationInProject}
+            onCreateProject={handleCreateProject}
+            onOpenProjectSettings={handleOpenProjectSettings}
+            onDeleteProject={handleDeleteProject}
+            onMoveConversation={handleMoveConversation}
+            onRenameConversation={handleRenameConversation}
+            onDeleteConversation={handleDeleteConversation}
+            onClearAll={handleClearAll}
+            onConversationsChanged={() => void useChatStore.getState().refreshList()}
+        />
+    );
+
     return (
-        <div className={cx('basic-layout', styles.toString())}>
-            <Sidebar
-                conversations={conversations}
-                projects={projects}
-                currentConversationId={currentConversationId}
-                onSelectConversation={handleSelectConversation}
-                onNewConversation={handleNewConversation}
-                onNewConversationInProject={handleNewConversationInProject}
-                onCreateProject={handleCreateProject}
-                onOpenProjectSettings={handleOpenProjectSettings}
-                onDeleteProject={handleDeleteProject}
-                onMoveConversation={handleMoveConversation}
-                onRenameConversation={handleRenameConversation}
-                onDeleteConversation={handleDeleteConversation}
-                onClearAll={handleClearAll}
-                onConversationsChanged={() => void useChatStore.getState().refreshList()}
-            />
-            <Outlet />
-            <ProjectCreateModal
-                open={createProjectOpen}
-                onClose={() => setCreateProjectOpen(false)}
-                onCreated={(id) => navigate(`/project/${id}`)}
-            />
-        </div>
+        <NavigationContext.Provider
+            value={{ compact, open: navigationOpen, toggle: () => setNavigationOpen((value) => !value) }}
+        >
+            <div className={cx('basic-layout', styles.toString())}>
+                {compact ? (
+                    <Drawer
+                        title="导航"
+                        placement="left"
+                        size={Math.min(320, window.innerWidth - 32)}
+                        open={navigationOpen}
+                        onClose={() => setNavigationOpen(false)}
+                        styles={{
+                            body: { padding: 0 },
+                            header: window.zhuixun?.platform === 'darwin' ? { paddingTop: 36 } : undefined
+                        }}
+                    >
+                        {sidebar}
+                    </Drawer>
+                ) : (
+                    sidebar
+                )}
+                <div className="layout-content motion-page" key={pathname.startsWith('/chat/') ? 'chat' : pathname}>
+                    <Outlet />
+                </div>
+                <ProjectCreateModal
+                    open={createProjectOpen}
+                    onClose={() => setCreateProjectOpen(false)}
+                    onCreated={(id) => navigate(`/project/${id}`)}
+                />
+            </div>
+        </NavigationContext.Provider>
     );
 };
 

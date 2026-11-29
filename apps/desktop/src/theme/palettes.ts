@@ -145,3 +145,32 @@ export const airbnbPalette: Palette = {
     'accent-teal': '#5db8a6',
     'accent-amber': '#e8a55a'
 };
+
+/** 深浅色共用语义色，媒体文件保持真实颜色。 */
+export const darkPalette: Palette = {
+    primary: '#8caeff',
+    'primary-active': '#b3c8ff',
+    'primary-disabled': '#303c58',
+    canvas: '#17191f',
+    'surface-soft': '#20232c',
+    'surface-card': '#292d38',
+    'surface-cream-strong': '#444b5e',
+    'surface-dark': '#11131a',
+    'surface-dark-elevated': '#242833',
+    'surface-dark-soft': '#1b1e27',
+    ink: '#f1f3fa',
+    'body-strong': '#e4e8f3',
+    body: '#cdd3e2',
+    muted: '#a8b1c6',
+    'muted-soft': '#99a3ba',
+    'on-primary': '#14203b',
+    'on-dark': '#f1f3fa',
+    'on-dark-soft': '#a8b1c6',
+    hairline: '#414859',
+    'hairline-soft': '#343a49',
+    success: '#79c69a',
+    warning: '#e9ba6c',
+    error: '#ff929c',
+    'accent-teal': '#7ccabd',
+    'accent-amber': '#e9ba6c'
+};
