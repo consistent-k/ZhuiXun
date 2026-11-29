@@ -20,13 +20,13 @@ export function RecycleBinPanel() {
     const deleted: ProjectMeta[] = data ?? [];
 
     const handleRestore = async (id: string) => {
-        await useProjectStore.getState().restoreProject(id);
+        if (!(await useProjectStore.getState().restoreProject(id))) return;
         message.success('项目已恢复');
         refresh();
     };
 
     const handleHardDelete = async (id: string) => {
-        await useProjectStore.getState().hardDeleteProject(id, false);
+        if (!(await useProjectStore.getState().hardDeleteProject(id, false))) return;
         message.success('项目已彻底删除');
         refresh();
     };

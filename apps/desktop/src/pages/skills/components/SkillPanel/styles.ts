@@ -52,7 +52,8 @@ const useStyles = createStyles(({ css }) => {
                 border: 0,
                 background: 'transparent',
                 whiteSpace: 'nowrap',
-                transition: 'all 0.2s ease',
+                transition:
+                    'background-color var(--motion-fast) var(--motion-ease), border-color var(--motion-fast) var(--motion-ease), box-shadow var(--motion-fast) var(--motion-ease)',
 
                 '&:hover': {
                     color: colors.ink,

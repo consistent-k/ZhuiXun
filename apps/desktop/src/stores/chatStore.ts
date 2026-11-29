@@ -16,6 +16,7 @@ import {
 } from '@/services';
 import type { Message } from '@/types/chat';
 
+import { useComposerDraftStore } from './composerDraftStore';
 import { useWorkspacePanelStore } from './workspacePanelStore';
 
 /** 新建/写入会话时的入参（含消息，用于乐观更新内存 + 写穿后端） */
@@ -75,22 +76,22 @@ interface ChatActions {
     replaceMessages: (convId: string, messages: Message[]) => void;
     /** 用后端下发的 AI 标题更新内存会话标题（仅改内存镜像；后端已落库为权威真源，不再写穿） */
     applyGeneratedTitle: (convId: string, title: string) => void;
-    /** 重命名会话（乐观改内存 + 轻量 PATCH 写穿后端；不传 messages） */
-    renameConversation: (convId: string, title: string) => void;
+    /** 重命名会话（后端成功后同步内存 + 轻量 PATCH；不传 messages） */
+    renameConversation: (convId: string, title: string) => Promise<boolean>;
     setCurrentConversation: (convId: string | null) => void;
     /** 设置某会话的「压缩中」状态（由 chatRegistry 的 onData 收到后端瞬态 data-compaction 时调用） */
     setCompacting: (convId: string, value: boolean) => void;
     /** 设置某会话的「正在重试」状态（由 chatRegistry 的 onData 收到后端瞬态 data-retry 时调用；undefined 清除） */
     setRetrying: (convId: string, notice: RetryNotice | undefined) => void;
-    /** 移动会话到项目（乐观改内存 + 写穿后端；projectId 为 null 表示移出到未分组） */
-    moveConversation: (convId: string, projectId: string | null) => void;
-    /** 设置/清除已落库会话的风格覆盖（乐观改内存 + PATCH 后端） */
-    setConversationPersona: (convId: string, personaId: string | null) => void;
+    /** 移动会话到项目（后端成功后同步内存；projectId 为 null 表示移出到未分组） */
+    moveConversation: (convId: string, projectId: string | null) => Promise<boolean>;
+    /** 设置/清除已落库会话的风格覆盖（后端成功后同步内存） */
+    setConversationPersona: (convId: string, personaId: string | null) => Promise<boolean>;
     /** 设置/清除草稿会话的风格覆盖；首条消息落库后写入会话 */
     setDraftPersona: (convId: string, personaId: string | null) => void;
-    deleteConversation: (convId: string) => void;
+    deleteConversation: (convId: string) => Promise<boolean>;
     /** 清空所有会话 */
-    clearAll: () => void;
+    clearAll: () => Promise<boolean>;
 }
 
 // hydrate 去重：React StrictMode 会重复触发挂载 effect，用共享 promise 保证只加载一次
@@ -261,35 +262,39 @@ export const useChatStore = create<ChatState & ChatActions>((set, get) => ({
         }));
     },
 
-    renameConversation: (convId, title) => {
+    renameConversation: async (convId, title) => {
         const next = title.trim();
-        if (!next) return;
+        if (!next) return false;
+        const response = await renameConversationApi(convId, next);
+        if (response.code !== SUCCESS_CODE) return false;
         set((state) => ({
             conversations: state.conversations.map((c) =>
                 c.id === convId ? { ...c, title: next, updatedAt: Date.now() } : c
             )
         }));
-        // 轻量写穿：只改标题，失败由 request 拦截器统一 toast
-        void renameConversationApi(convId, next);
+        return true;
     },
 
-    moveConversation: (convId, projectId) => {
+    moveConversation: async (convId, projectId) => {
+        const response = await moveConversationApi(convId, projectId);
+        if (response.code !== SUCCESS_CODE) return false;
         set((state) => ({
             conversations: state.conversations.map((c) =>
                 c.id === convId ? { ...c, projectId: projectId ?? undefined, updatedAt: Date.now() } : c
             )
         }));
-        // 轻量写穿：只改归属，不重传 messages。失败由 request 拦截器统一 toast
-        void moveConversationApi(convId, projectId);
+        return true;
     },
 
-    setConversationPersona: (convId, personaId) => {
+    setConversationPersona: async (convId, personaId) => {
+        const response = await setConversationPersonaApi(convId, personaId);
+        if (response.code !== SUCCESS_CODE) return false;
         set((state) => ({
             conversations: state.conversations.map((c) =>
                 c.id === convId ? { ...c, personaId: personaId ?? undefined, updatedAt: Date.now() } : c
             )
         }));
-        void setConversationPersonaApi(convId, personaId);
+        return true;
     },
 
     setDraftPersona: (convId, personaId) => {
@@ -298,7 +303,11 @@ export const useChatStore = create<ChatState & ChatActions>((set, get) => ({
         }));
     },
 
-    deleteConversation: (convId) => {
+    deleteConversation: async (convId) => {
+        const response = await deleteConversationApi(convId);
+        if (response.code !== SUCCESS_CODE) return false;
+        // 后端确认删除后才释放缓存与授权，失败时用户仍保有原会话。
+        useComposerDraftStore.getState().forget(convId);
         useWorkspacePanelStore.getState().forget(convId);
         revokeApprovalGrant(convId, get().approvalById[convId]);
         set((state) => {
@@ -317,10 +326,13 @@ export const useChatStore = create<ChatState & ChatActions>((set, get) => ({
                 currentConversationId: state.currentConversationId === convId ? null : state.currentConversationId
             };
         });
-        void deleteConversationApi(convId);
+        return true;
     },
 
-    clearAll: () => {
+    clearAll: async () => {
+        const response = await clearConversationsApi();
+        if (response.code !== SUCCESS_CODE) return false;
+        useComposerDraftStore.getState().clear();
         for (const conversation of get().conversations) useWorkspacePanelStore.getState().forget(conversation.id);
         for (const [id, selection] of Object.entries(get().approvalById)) revokeApprovalGrant(id, selection);
         set({
@@ -331,6 +343,6 @@ export const useChatStore = create<ChatState & ChatActions>((set, get) => ({
             questionDraftsByConversation: {},
             currentConversationId: null
         });
-        void clearConversationsApi();
+        return true;
     }
 }));

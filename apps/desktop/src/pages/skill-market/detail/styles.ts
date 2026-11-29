@@ -8,7 +8,7 @@ const useStyles = createStyles(({ css }) => {
             minWidth: 0,
             display: 'flex',
             flexDirection: 'column',
-            height: '100vh',
+            height: '100dvh',
             background: colors.canvas,
 
             '& .skill-detail-crumb': {

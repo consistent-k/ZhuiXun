@@ -8,7 +8,7 @@ const useStyles = createStyles(({ css }) => {
             minWidth: 0,
             display: 'flex',
             flexDirection: 'column',
-            height: '100vh',
+            height: '100dvh',
             background: colors.canvas,
 
             // 给仅在技能标签显示的广场按钮预留标题栏高度，避免标签页上下跳动。

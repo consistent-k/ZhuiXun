@@ -130,7 +130,7 @@ export function ChatArea({
                             />
                         </div>
                     )}
-                    {showProjectSelect && (
+                    {showProjectSelect && projectOptions.length > 0 && (
                         <div className="chat-area-project">
                             <FolderOutlined aria-hidden />
                             <Select

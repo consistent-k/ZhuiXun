@@ -5,6 +5,7 @@ const useStyles = createStyles(({ css }) => {
     return css({
         '&.sidebar': {
             width: 'clamp(248px, 21vw, 288px)',
+            '@media (max-width: 760px)': { width: '100%', height: '100%', minHeight: 0 },
             flex: 'none',
             display: 'flex',
             flexDirection: 'column',
@@ -76,7 +77,8 @@ const useStyles = createStyles(({ css }) => {
                 fontWeight: 500,
                 textAlign: 'left',
                 cursor: 'pointer',
-                transition: 'background 0.15s ease, color 0.15s ease',
+                transition:
+                    'background var(--motion-fast) var(--motion-ease), color var(--motion-fast) var(--motion-ease)',
                 '&:hover': {
                     background: colors['surface-card']
                 }
@@ -250,7 +252,7 @@ const useStyles = createStyles(({ css }) => {
                     height: 32,
                     paddingInline: `28px ${spacing.xs}px`,
                     borderRadius: rounded.md,
-                    transition: 'background-color 150ms ease'
+                    transition: 'background-color var(--motion-fast) var(--motion-ease)'
                 },
                 '& [class*="-conversations-item"] > :has(> .sidebar-conv-label)': {
                     alignSelf: 'stretch',
@@ -345,7 +347,7 @@ const useStyles = createStyles(({ css }) => {
                 fontSize: 12,
                 lineHeight: 1,
                 whiteSpace: 'nowrap',
-                transition: 'opacity 0.2s'
+                transition: 'opacity var(--motion-fast) var(--motion-ease)'
             },
 
             '& .sidebar-conv-menu-icon': {

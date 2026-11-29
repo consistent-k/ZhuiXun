@@ -235,18 +235,19 @@ function createWindow(): void {
         title: '追寻 · 个人 AI 助理',
         width: 1165,
         height: 765,
-        minWidth: 960,
+        // 窄窗口由渲染进程切换抽屉导航，不再用原生最小宽度阻止进入该布局。
+        minWidth: 360,
         minHeight: 640,
         resizable: true,
         ...(process.platform === 'win32' ? { icon: windowsIconPath() } : {}),
         // 自定义顶栏：隐藏原生标题栏，窗口控制键仍由 OS 绘制——
         // mac 保留红绿灯(trafficLightPosition 垂直居中到侧栏品牌区)，
-        // win/linux 用 titleBarOverlay 在右上角叠加系统三键(本期固定浅色，symbolColor=colors.muted)。
+        // win/linux 用 titleBarOverlay 在右上角叠加系统三键；中性灰图标兼顾深浅色背景。
         // 渲染侧只负责声明拖拽区(-webkit-app-region)与让位，无需自实现 min/max/close 的 IPC。
         titleBarStyle: 'hidden',
         ...(process.platform === 'darwin'
             ? { trafficLightPosition: { x: 16, y: 12 } }
-            : { titleBarOverlay: { color: '#00000000', symbolColor: '#6c6a64', height: 40 } }),
+            : { titleBarOverlay: { color: '#00000000', symbolColor: '#8b8b8b', height: 40 } }),
         webPreferences: {
             preload: path.join(__dirname, 'preload.cjs'),
             // 把后端实际端口透传给 preload（端口占用会自动顺延，故用运行时值而非写死）；

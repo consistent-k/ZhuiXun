@@ -90,7 +90,7 @@ const useStyles = createStyles(({ css }) => {
                 flexShrink: 0,
                 marginLeft: 'auto',
                 color: colors.muted,
-                transition: 'transform 0.15s ease',
+                transition: 'transform var(--motion-fast) var(--motion-ease)',
                 transform: 'rotate(0deg)',
 
                 '&.is-expanded': {

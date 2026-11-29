@@ -81,9 +81,9 @@ const HomePage = () => {
 
     // 改归属：草稿只改默认落点（运行时态）；已落库会话触发移动并提示落点
     const handleChangeProject = useCallback(
-        (projectId: string | null) => {
+        async (projectId: string | null) => {
             if (currentConv) {
-                moveConversation(currentConv.id, projectId);
+                if (!(await moveConversation(currentConv.id, projectId))) return;
                 const name = projectId ? projects.find((p) => p.id === projectId)?.name : '未分组';
                 message.success(`已移动到「${name ?? '项目'}」`);
             } else {
@@ -94,10 +94,10 @@ const HomePage = () => {
     );
 
     const handleChangePersona = useCallback(
-        (personaId: string | null) => {
+        async (personaId: string | null) => {
             const name = personaId ? personaItems.find((item) => item.id === personaId)?.name : undefined;
             if (currentConv) {
-                setConversationPersona(currentConv.id, personaId);
+                if (!(await setConversationPersona(currentConv.id, personaId))) return;
             } else if (currentConversationId) {
                 setDraftPersona(currentConversationId, personaId);
             }

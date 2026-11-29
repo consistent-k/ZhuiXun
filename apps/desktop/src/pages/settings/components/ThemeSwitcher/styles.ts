@@ -10,6 +10,9 @@ const useStyles = createStyles(({ css }) => {
             gap: spacing.md,
 
             '& .theme-switcher-card': {
+                textAlign: 'start',
+                font: 'inherit',
+                color: 'inherit',
                 position: 'relative',
                 minWidth: 0,
                 padding: spacing.sm,
@@ -17,7 +20,8 @@ const useStyles = createStyles(({ css }) => {
                 borderRadius: rounded.lg,
                 background: colors.canvas,
                 cursor: 'pointer',
-                transition: 'border-color 0.2s, box-shadow 0.2s',
+                transition:
+                    'border-color var(--motion-fast) var(--motion-ease), box-shadow var(--motion-fast) var(--motion-ease)',
 
                 '&:hover': {
                     borderColor: colors['primary-active']

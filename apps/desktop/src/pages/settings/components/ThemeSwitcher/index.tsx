@@ -17,10 +17,10 @@ export function ThemeSwitcher() {
             {themeList.map((item) => {
                 const active = item.id === theme;
                 return (
-                    <div
+                    <button
+                        type="button"
                         key={`theme-card-${item.id}`}
                         className={cx('theme-switcher-card', active && 'is-active')}
-                        role="button"
                         aria-pressed={active}
                         onClick={() => setTheme(item.id)}
                     >
@@ -34,7 +34,7 @@ export function ThemeSwitcher() {
                             {active && <CheckCircleFilled className="theme-switcher-check" />}
                         </div>
                         <div className="theme-switcher-desc">{item.description}</div>
-                    </div>
+                    </button>
                 );
             })}
         </div>

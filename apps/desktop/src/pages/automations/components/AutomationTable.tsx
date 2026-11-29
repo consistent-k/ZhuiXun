@@ -70,7 +70,13 @@ export default function AutomationTable({
             title: '启用',
             dataIndex: 'enabled',
             width: 70,
-            render: (enabled: boolean, row) => <Switch checked={enabled} onChange={(next) => onToggle(row, next)} />
+            render: (enabled: boolean, row) => (
+                <Switch
+                    aria-label={`启用任务 ${row.title}`}
+                    checked={enabled}
+                    onChange={(next) => onToggle(row, next)}
+                />
+            )
         },
         {
             title: '操作',
@@ -78,10 +84,22 @@ export default function AutomationTable({
             render: (_: unknown, row) => (
                 <Space size={4}>
                     <Tooltip title="立即运行一次">
-                        <Button type="text" size="small" icon={<PlayCircleOutlined />} onClick={() => onRun(row)} />
+                        <Button
+                            type="text"
+                            size="small"
+                            aria-label={`立即运行 ${row.title}`}
+                            icon={<PlayCircleOutlined />}
+                            onClick={() => onRun(row)}
+                        />
                     </Tooltip>
                     <Tooltip title="运行历史">
-                        <Button type="text" size="small" icon={<HistoryOutlined />} onClick={() => onHistory(row)} />
+                        <Button
+                            type="text"
+                            size="small"
+                            aria-label={`查看运行历史 ${row.title}`}
+                            icon={<HistoryOutlined />}
+                            onClick={() => onHistory(row)}
+                        />
                     </Tooltip>
                     <Button type="link" size="small" onClick={() => onEdit(row)}>
                         编辑
@@ -109,6 +127,7 @@ export default function AutomationTable({
             loading={loading}
             columns={columns}
             dataSource={data}
+            scroll={{ x: 920 }}
             pagination={false}
             size="middle"
         />

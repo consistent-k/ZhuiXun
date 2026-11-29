@@ -8,5 +8,5 @@ export function BashBody({ item }: { item: ToolItem }) {
     const stdout = readString(output, ['stdout']);
     const stderr = readString(output, ['stderr']);
     const running = item.status === 'preparing' || item.status === 'running';
-    return <Terminal title={command || '终端'} stdout={stdout} stderr={stderr} running={running} />;
+    return <Terminal defaultOpen title={command || '终端'} stdout={stdout} stderr={stderr} running={running} />;
 }

@@ -1,12 +1,18 @@
+import { XProvider } from '@ant-design/x';
+import xZhCN from '@ant-design/x/locale/zh_CN';
 import { App } from 'antd';
+import antdZhCN from 'antd/locale/zh_CN';
 import { ThemeProvider } from 'antd-style';
 import { useEffect, useLayoutEffect, type PropsWithChildren } from 'react';
 
+import { useReducedMotion } from '@/hooks/useReducedMotion';
 import { useSettingsStore } from '@/stores';
 import { staticApi } from '@/utils/antdStatic';
 
 import { applyThemeVars } from './cssVars';
 import { getTheme } from './themes';
+
+const chineseLocale = { ...antdZhCN, ...xZhCN };
 
 /**
  * 挂在 <App/> 上下文内，把 message / modal 实例暴露给模块级 staticApi，
@@ -28,6 +34,7 @@ const AntdStaticBridge = () => {
 const BaseThemeProvider = ({ children }: PropsWithChildren) => {
     const themeId = useSettingsStore((s) => s.theme);
     const theme = getTheme(themeId);
+    const reducedMotion = useReducedMotion();
 
     // 布局副作用：在首帧绘制前写入 CSS 变量，避免主题切换/首屏的闪色
     useLayoutEffect(() => {
@@ -35,18 +42,23 @@ const BaseThemeProvider = ({ children }: PropsWithChildren) => {
     }, [theme]);
 
     return (
-        <ThemeProvider prefixCls="zhuixun" theme={theme.config}>
-            <App
-                component={false}
-                message={{
-                    top: 90,
-                    duration: 3,
-                    maxCount: 1
-                }}
-            >
-                <AntdStaticBridge />
-                {children}
-            </App>
+        <ThemeProvider
+            prefixCls="zhuixun"
+            theme={{ ...theme.config, token: { ...theme.config.token, motion: !reducedMotion } }}
+        >
+            <XProvider locale={chineseLocale}>
+                <App
+                    component={false}
+                    message={{
+                        top: 90,
+                        duration: 3,
+                        maxCount: 1
+                    }}
+                >
+                    <AntdStaticBridge />
+                    {children}
+                </App>
+            </XProvider>
         </ThemeProvider>
     );
 };

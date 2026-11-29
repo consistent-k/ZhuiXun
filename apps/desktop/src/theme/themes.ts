@@ -1,10 +1,11 @@
-import type { ThemeConfig } from 'antd';
+import { theme as antdTheme, type ThemeConfig } from 'antd';
 
-import { airbnbPalette, claudePalette, zhuixunPalette, vercelPalette, type Palette } from './palettes';
+import { motion } from './motion';
+import { airbnbPalette, claudePalette, darkPalette, zhuixunPalette, vercelPalette, type Palette } from './palettes';
 import { rounded, spacing, typography } from './tokens';
 
 /** 主题标识。新增主题在此扩展联合类型并在 {@link themes} 注册即可。 */
-export type ThemeId = 'zhuixun' | 'claude' | 'vercel' | 'airbnb';
+export type ThemeId = 'zhuixun' | 'claude' | 'vercel' | 'airbnb' | 'dark';
 
 /** 主题选择器预览色样 */
 export interface ThemePreview {
@@ -45,7 +46,14 @@ export interface ThemeDefinition {
  */
 export const buildAntdConfig = (palette: Palette, radius: number): ThemeConfig => ({
     token: {
+        // 与自定义组件共用时长与曲线，避免弹层和页面各走一套节奏。
+        motionDurationFast: `${motion.fast / 1000}s`,
+        motionDurationMid: `${motion.normal / 1000}s`,
+        motionDurationSlow: `${motion.slow / 1000}s`,
+        motionEaseInOut: motion.easing,
+        motionEaseOut: motion.easing,
         // Colors
+        colorTextLightSolid: palette['on-primary'],
         colorPrimary: palette.primary,
         colorPrimaryActive: palette['primary-active'],
         colorPrimaryHover: palette['primary-active'],
@@ -212,11 +220,18 @@ const defineTheme = (
         background: palette.canvas,
         accent: palette['surface-card']
     },
-    config: buildAntdConfig(palette, meta.radius)
+    config: {
+        ...buildAntdConfig(palette, meta.radius),
+        algorithm: meta.isDark ? antdTheme.darkAlgorithm : antdTheme.defaultAlgorithm
+    }
 });
 
 /** 主题注册表。新增主题在此追加一项即可，业务组件无需改动。 */
 export const themes: Record<ThemeId, ThemeDefinition> = {
+    dark: defineTheme(
+        { id: 'dark', name: '深色', description: '低亮度底色，适合夜间使用', isDark: true, radius: 8 },
+        darkPalette
+    ),
     zhuixun: defineTheme(
         {
             id: 'zhuixun',

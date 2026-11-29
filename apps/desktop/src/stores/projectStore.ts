@@ -26,15 +26,15 @@ interface ProjectActions {
     /** 创建项目：写穿后端成功后入内存并选中，返回新项目 id（失败返回 null） */
     createProject: (input: ProjectUpsertInput) => Promise<string | null>;
     /** 更新项目（名称/指令/技能集/归档等）：写穿后端后同步内存元信息 */
-    updateProject: (id: string, input: ProjectUpsertInput) => Promise<void>;
+    updateProject: (id: string, input: ProjectUpsertInput) => Promise<boolean>;
     /** 删除项目：默认软删（可从回收站恢复），乐观移出列表 */
-    deleteProject: (id: string) => Promise<void>;
+    deleteProject: (id: string) => Promise<boolean>;
     /** 彻底删除项目（回收站用）：cascade=true 连同会话一起删 */
-    hardDeleteProject: (id: string, cascade?: boolean) => Promise<void>;
+    hardDeleteProject: (id: string, cascade?: boolean) => Promise<boolean>;
     /** 恢复软删项目：成功后加回列表 */
-    restoreProject: (id: string) => Promise<void>;
+    restoreProject: (id: string) => Promise<boolean>;
     /** 切换项目信任态：写穿后端后同步内存元信息 */
-    trustProject: (id: string, trusted: boolean) => Promise<void>;
+    trustProject: (id: string, trusted: boolean) => Promise<boolean>;
     setCurrentProject: (projectId: string | null) => void;
 }
 
@@ -74,40 +74,47 @@ export const useProjectStore = create<ProjectState & ProjectActions>((set) => ({
 
     updateProject: async (id, input) => {
         const res = await updateProjectApi(id, input);
-        if (res.code !== SUCCESS_CODE || !res.data) return;
+        if (res.code !== SUCCESS_CODE || !res.data) return false;
         const meta = res.data;
         set((state) => ({ projects: state.projects.map((p) => (p.id === id ? meta : p)) }));
+        return true;
     },
 
     deleteProject: async (id) => {
-        // 软删：乐观移除内存中的项目（仍可从回收站恢复）；会话归属不变
+        const res = await deleteProjectApi(id);
+        if (res.code !== SUCCESS_CODE) return false;
+        // 服务端确认后移除镜像，失败时保留用户当前项目。
         set((state) => ({
             projects: state.projects.filter((p) => p.id !== id),
             currentProjectId: state.currentProjectId === id ? null : state.currentProjectId
         }));
-        await deleteProjectApi(id);
+        return true;
     },
 
     hardDeleteProject: async (id, cascade = false) => {
+        const res = await deleteProjectApi(id, { hard: true, cascade });
+        if (res.code !== SUCCESS_CODE) return false;
         set((state) => ({
             projects: state.projects.filter((p) => p.id !== id),
             currentProjectId: state.currentProjectId === id ? null : state.currentProjectId
         }));
-        await deleteProjectApi(id, { hard: true, cascade });
+        return true;
     },
 
     restoreProject: async (id) => {
         const res = await restoreProjectApi(id);
-        if (res.code !== SUCCESS_CODE || !res.data) return;
+        if (res.code !== SUCCESS_CODE || !res.data) return false;
         const meta = res.data;
         set((state) => ({ projects: [meta, ...state.projects.filter((p) => p.id !== meta.id)] }));
+        return true;
     },
 
     trustProject: async (id, trusted) => {
         const res = await trustProjectApi(id, trusted);
-        if (res.code !== SUCCESS_CODE || !res.data) return;
+        if (res.code !== SUCCESS_CODE || !res.data) return false;
         const meta = res.data;
         set((state) => ({ projects: state.projects.map((p) => (p.id === id ? meta : p)) }));
+        return true;
     },
 
     setCurrentProject: (projectId) => set({ currentProjectId: projectId })

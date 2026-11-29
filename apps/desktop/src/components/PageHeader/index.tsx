@@ -1,5 +1,8 @@
-import type { CSSProperties, ReactNode } from 'react';
+import { MenuOutlined } from '@ant-design/icons';
+import { Button } from 'antd';
+import { useContext, type CSSProperties, type ReactNode } from 'react';
 
+import { NavigationContext } from '@/layouts/navigation-context';
 import { spacing } from '@/theme/tokens';
 
 import useStyles, { WINDOW_CONTROLS_RESERVE } from './styles';
@@ -37,6 +40,7 @@ export default function PageHeader({
     style
 }: PageHeaderProps) {
     const { styles, cx } = useStyles();
+    const navigation = useContext(NavigationContext);
     // 仅 Electron 下的 win/linux 才需为系统三键让位：mac 三键在左上角，纯 web 根本没有系统三键
     const platform = window.zhuixun?.platform;
     const reserveForWindowControls = !!platform && platform !== 'darwin';
@@ -46,10 +50,20 @@ export default function PageHeader({
                 'zhuixun-page-header',
                 styles.toString(),
                 reserveForWindowControls && 'platform-win',
+                navigation.compact && platform === 'darwin' && 'platform-mac-compact',
                 className
             )}
             style={{ gap, paddingBlock, ...style }}
         >
+            {navigation.compact && (
+                <Button
+                    type="text"
+                    icon={<MenuOutlined />}
+                    aria-label="打开导航"
+                    aria-expanded={navigation.open}
+                    onClick={navigation.toggle}
+                />
+            )}
             {children}
         </div>
     );

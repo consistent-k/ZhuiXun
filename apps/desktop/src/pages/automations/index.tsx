@@ -82,7 +82,7 @@ const AutomationsPage = () => {
     };
 
     const handleDelete = async (row: AutomationView) => {
-        await remove(row.id);
+        if (!(await remove(row.id))) return;
         message.success('已删除');
     };
 
@@ -110,7 +110,7 @@ const AutomationsPage = () => {
                     </div>
 
                     {automations.length === 0 && !loading ? (
-                        <Empty description="还没有自动化任务，点右上角「新建任务」创建一个定时任务" />
+                        <Empty description={filter === 'all' ? '还没有自动化任务' : '没有符合筛选条件的任务'} />
                     ) : (
                         <AutomationTable
                             data={automations}

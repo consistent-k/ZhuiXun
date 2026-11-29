@@ -109,7 +109,7 @@ const useStyles = createStyles(({ css }) => {
             '& .tool-card-chevron': {
                 flexShrink: 0,
                 color: colors.muted,
-                transition: 'transform 0.15s ease',
+                transition: 'transform var(--motion-fast) var(--motion-ease)',
                 transform: 'rotate(0deg)',
 
                 '&.is-expanded': {

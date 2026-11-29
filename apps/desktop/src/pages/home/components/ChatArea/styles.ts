@@ -14,6 +14,11 @@ const useStyles = createStyles(({ css }) => {
             '--chat-column-width': '760px',
             '--chat-gutter': 'clamp(16px, 2vw, 24px)',
 
+            '@media (max-width: 560px)': {
+                '& > .zhuixun-page-header': { flexWrap: 'wrap', gap: 8, paddingInline: 12 },
+                '& .chat-area-title': { flex: 1 },
+                '& .chat-area-actions': { maxWidth: '100%', flexWrap: 'wrap', gap: 4 }
+            },
             '& > .zhuixun-page-header': {
                 minHeight: 56,
                 borderBottomColor: colors.hairline

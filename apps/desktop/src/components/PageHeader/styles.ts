@@ -21,6 +21,8 @@ const useStyles = createStyles(({ css }) =>
             },
             // win/linux：系统三键经 titleBarOverlay 叠在右上角(约 138px 宽)，表头右侧让位，避免压住靠右控件；
             // 覆盖式声明 paddingRight 优先于基础 paddingLeft/Right（更高特异度），且不受 inline paddingBlock 影响。
+            // 侧栏收起后 mac 红绿灯仍在左上角，为导航按钮留出真实空间。
+            '&.platform-mac-compact': { paddingLeft: 80 },
             '&.platform-win': {
                 paddingRight: WINDOW_CONTROLS_RESERVE
             }

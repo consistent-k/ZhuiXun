@@ -1,5 +1,5 @@
 import { PlusOutlined, SearchOutlined, UploadOutlined } from '@ant-design/icons';
-import { Button, Input, Space, Upload } from 'antd';
+import { Button, Input, Space, Spin, Upload } from 'antd';
 import { useMemo, useState } from 'react';
 
 import { spacing } from '@/theme/tokens';
@@ -11,6 +11,7 @@ import useStyles from './styles';
 
 interface SkillPanelProps {
     skills: LoadedSkill[];
+    loading?: boolean;
     onShowDetail?: (skill: LoadedSkill) => void;
     onCreate?: () => void;
     onEdit?: (skill: LoadedSkill) => void;
@@ -30,6 +31,7 @@ const SOURCE_FILTERS: Array<{ id: SourceFilter; label: string }> = [
 
 export function SkillPanel({
     skills,
+    loading,
     onShowDetail,
     onCreate,
     onEdit,
@@ -57,7 +59,7 @@ export function SkillPanel({
         <div className={cx('skill-panel', styles.toString())}>
             <div className="skill-panel-toolbar">
                 <span className="skill-panel-count">共 {skills.length} 个技能</span>
-                <Space size={spacing.xs}>
+                <Space size={spacing.xs} wrap>
                     <Input
                         className="skill-panel-search-input"
                         placeholder="搜索技能..."
@@ -97,7 +99,9 @@ export function SkillPanel({
             </div>
 
             <div className="skill-panel-content">
-                {filteredSkills.length > 0 ? (
+                {loading ? (
+                    <Spin />
+                ) : filteredSkills.length > 0 ? (
                     <div className="skill-panel-grid">
                         {filteredSkills.map((skill) => (
                             <SkillCard

@@ -6,7 +6,7 @@ const useStyles = createStyles(({ css }) => {
         '&.automations-page': {
             flex: 1,
             minWidth: 0,
-            height: '100vh',
+            height: '100dvh',
             display: 'flex',
             flexDirection: 'column',
             background: colors.canvas,
@@ -39,6 +39,7 @@ const useStyles = createStyles(({ css }) => {
             },
 
             '& .automations-toolbar': {
+                flexWrap: 'wrap',
                 display: 'flex',
                 alignItems: 'center',
                 gap: spacing.sm,

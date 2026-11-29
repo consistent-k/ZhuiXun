@@ -10,6 +10,8 @@ import {
 import { Tag } from 'antd';
 import { memo, useEffect, useState } from 'react';
 
+import Disclosure from '@/components/Disclosure';
+
 import { bashExitCode, isSoftFailure, readOutput, type ToolItem, type ToolRunStatus } from './model';
 import type { ToolPresentation } from './presentation';
 import useStyles from './ToolCardShell/styles';
@@ -109,15 +111,20 @@ export const ToolCardShell = memo(function ToolCardShell({ item, presentation }:
                         自动放行
                     </Tag>
                 )}
-                <span className={cx('tool-card-status', `tool-card-status--${item.status}`)}>
+                <span
+                    key={item.status}
+                    className={cx('motion-status', 'tool-card-status', `tool-card-status--${item.status}`)}
+                >
                     {status.icon} {status.text}
                 </span>
                 {canToggle && <DownOutlined className={cx('tool-card-chevron', expanded && 'is-expanded')} />}
             </button>
-            {canToggle && expanded && Body && (
-                <div className="tool-card-body">
-                    <Body item={item} />
-                </div>
+            {canToggle && Body && (
+                <Disclosure open={expanded}>
+                    <div className="tool-card-body">
+                        <Body item={item} />
+                    </div>
+                </Disclosure>
             )}
         </div>
     );
