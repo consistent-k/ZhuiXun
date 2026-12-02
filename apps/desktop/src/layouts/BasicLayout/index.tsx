@@ -2,9 +2,9 @@ import { App, Drawer } from 'antd';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Outlet, useLocation, useNavigate } from 'react-router';
 
+import { NavigationContext } from '@/components/PageHeader/navigation-context';
 import { useAutomationEvents, useChannelEvents, useSessionEvents } from '@/hooks';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
-import { NavigationContext } from '@/layouts/navigation-context';
 import { useAutomationStore, useChatStore, useProjectStore, useSessionRuntimeStore } from '@/stores';
 import { chatRegistry } from '@/stores/chatRegistry';
 

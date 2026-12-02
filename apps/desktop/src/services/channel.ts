@@ -1,38 +1,23 @@
-import request, { API_BASE_URL, authHeaders, type BaseResponse } from '@/utils/request';
+import type {
+    ChannelItem,
+    ChannelMessageEvent,
+    ChannelStatus,
+    ChannelsSettings,
+    QrStartResult,
+    QrStatusResult
+} from '@zhuixun/shared';
 
-/** 渠道运行时状态 */
-export type ChannelStatus = 'idle' | 'starting' | 'running' | 'error';
+import request, { type BaseResponse } from '@/utils/request';
+import { subscribeJsonEvents } from '@/utils/request/events';
 
-/** 渠道列表项（GET /api/channels） */
-export interface ChannelItem {
-    id: string;
-    name: string;
-    status: ChannelStatus;
-    configured: boolean;
-    running: boolean;
-    uptimeMs: number;
-    info: string[];
-    /** 是否支持表单绑定（Telegram/微信） */
-    supportsBind: boolean;
-    /** 是否支持扫码绑定（预留） */
-    supportsQr: boolean;
-}
-
-/** 渠道消息事件（SSE /api/channels/events） */
-export interface ChannelMessageEvent {
-    type: 'inbound' | 'reply' | 'error';
-    channelId: string;
-    channelName: string;
-    userId: string;
-    sessionId: string;
-    text: string;
-    ts: number;
-}
-
-/** 渠道配置段：所有渠道均为插件，plugins 为允许加载的插件 id 列表 */
-export interface ChannelsSettings {
-    plugins?: string[];
-}
+export type {
+    ChannelItem,
+    ChannelMessageEvent,
+    ChannelStatus,
+    ChannelsSettings,
+    QrStartResult,
+    QrStatusResult
+} from '@zhuixun/shared';
 
 /** 渠道列表 + 运行状态 */
 export function fetchChannelsApi(): Promise<BaseResponse<ChannelItem[]>> {
@@ -60,20 +45,6 @@ export function bindChannelApi(
 /** 解绑渠道 */
 export function unbindChannelApi(id: string): Promise<BaseResponse<{ ok: boolean; info: string[] }>> {
     return request.post(`/api/channels/${encodeURIComponent(id)}/unbind`);
-}
-
-/** 扫码发起结果 */
-export interface QrStartResult {
-    sessionKey: string;
-    qrcodeUrl?: string;
-    message: string;
-}
-
-/** 扫码轮询结果 */
-export interface QrStatusResult {
-    connected: boolean;
-    accountId?: string;
-    message: string;
 }
 
 /** 发起扫码绑定（微信），返回二维码内容供前端渲染二维码图 */
@@ -109,61 +80,5 @@ export function subscribeChannelEvents(
     onEvent: (event: ChannelMessageEvent) => void,
     onError?: (err: unknown) => void
 ): () => void {
-    const url = `${API_BASE_URL}/api/channels/events`;
-    const hasAuthToken = Object.keys(authHeaders()).length > 0;
-
-    if (!hasAuthToken && typeof EventSource !== 'undefined') {
-        const es = new EventSource(url);
-        const handler = (e: MessageEvent) => {
-            try {
-                onEvent(JSON.parse(e.data) as ChannelMessageEvent);
-            } catch {
-                /* 忽略解析失败 */
-            }
-        };
-        es.addEventListener('channel', handler as EventListener);
-        // EventSource 自带重连，瞬时错误不冒泡给上层的重连逻辑，避免重复建连
-        es.onerror = () => {};
-        return () => es.close();
-    }
-
-    // token 模式回退：fetch + ReadableStream 手动解析 SSE（可带鉴权头）
-    const controller = new AbortController();
-    void (async () => {
-        try {
-            const resp = await fetch(url, {
-                headers: { Accept: 'text/event-stream', ...authHeaders() },
-                signal: controller.signal
-            });
-            if (!resp.body) return;
-            const reader = resp.body.getReader();
-            const decoder = new TextDecoder();
-            let buffer = '';
-            for (;;) {
-                const { done, value } = await reader.read();
-                if (done) break;
-                buffer += decoder.decode(value, { stream: true });
-                const records = buffer.split('\n\n');
-                buffer = records.pop() ?? '';
-                for (const record of records) {
-                    let eventName = 'message';
-                    let data = '';
-                    for (const line of record.split('\n')) {
-                        if (line.startsWith('event:')) eventName = line.slice(6).trim();
-                        else if (line.startsWith('data:')) data += line.slice(5).trim();
-                    }
-                    if (eventName !== 'channel' || !data) continue;
-                    try {
-                        onEvent(JSON.parse(data) as ChannelMessageEvent);
-                    } catch {
-                        /* 忽略解析失败 */
-                    }
-                }
-            }
-        } catch (err) {
-            if (!controller.signal.aborted) onError?.(err);
-        }
-    })();
-
-    return () => controller.abort();
+    return subscribeJsonEvents('/api/channels/events', 'channel', onEvent, onError);
 }

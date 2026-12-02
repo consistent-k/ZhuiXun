@@ -9,6 +9,37 @@ import type { TempData } from '../helpers/temp-data';
 import { createTempData } from '../helpers/temp-data';
 
 describe('TaskStore', () => {
+    it.each(['create', 'list', 'updateMany'] as const)(
+        'keeps nested task dependencies private when returning %s snapshots',
+        async (operation) => {
+            const temp = await createTempData();
+            try {
+                const store = createTaskStore(temp.tasks);
+                const created = await store.create('snapshot-session', [{ subject: 'owned' }]);
+                let snapshot = created;
+                if (operation === 'list') snapshot = await store.list('snapshot-session');
+                if (operation === 'updateMany') {
+                    const updated = await store.updateMany('snapshot-session', [
+                        { taskId: created[0].id, subject: 'owned' }
+                    ]);
+                    if (!updated.ok) throw new Error(updated.message);
+                    snapshot = updated.tasks;
+                }
+                snapshot[0].blocks.push('external-downstream');
+                snapshot[0].blockedBy.push('external-upstream');
+                expect(await store.list('snapshot-session')).toMatchObject([{ blocks: [], blockedBy: [] }]);
+                // 再次合法写入不能把调用方对快照的修改夹带进真实落盘数据。
+                await store.updateMany('snapshot-session', [{ taskId: created[0].id, subject: 'saved' }]);
+                const reopened = createTaskStore(temp.tasks);
+                expect(await reopened.list('snapshot-session')).toMatchObject([
+                    { subject: 'saved', blocks: [], blockedBy: [] }
+                ]);
+            } finally {
+                await temp.cleanup();
+            }
+        }
+    );
+
     it('rejects an invalid or missing session id instead of using a default file', async () => {
         const temp = await createTempData();
         try {

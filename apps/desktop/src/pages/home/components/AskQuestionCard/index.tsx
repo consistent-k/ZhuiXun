@@ -3,10 +3,6 @@ import type { AskUserQuestion, AskUserQuestionInput, AskUserQuestionOutput } fro
 import { Alert, Button, Checkbox, Form, Input, Radio } from 'antd';
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 
-import { useChatStore } from '@/stores/chatStore';
-
-import { StreamingMarkdown } from '../StreamingMarkdown';
-
 import {
     buildQuestionOutput,
     getAnswerError,
@@ -15,8 +11,12 @@ import {
     parseQuestionOutput,
     restoreQuestionDraft,
     updateQuestionSelection
-} from './model';
-import type { QuestionAnswerValues, QuestionFormValues } from './model';
+} from '@/chat/interactions';
+import type { QuestionAnswerValues, QuestionFormValues } from '@/chat/interactions';
+import { useChatStore } from '@/stores/chatStore';
+
+import { StreamingMarkdown } from '../StreamingMarkdown';
+
 import useStyles from './styles';
 
 export interface AskQuestionCardProps {

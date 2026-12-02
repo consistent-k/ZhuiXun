@@ -2,7 +2,7 @@ import { DeleteOutlined, EditOutlined, PlusOutlined } from '@ant-design/icons';
 import { clearCache, useRequest } from 'ahooks';
 import { App, Button, Empty, Form, Input, Popconfirm, Spin, Table, Tag } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 
 import { Modal } from '@/components/Modal';
 import { SUCCESS_CODE } from '@/constant/code';
@@ -28,6 +28,8 @@ const SUGGESTION_CACHE_KEY = 'slash-commands';
 export function CommandPanel() {
     const { styles, cx } = useStyles();
     const { message } = App.useApp();
+    // 原生回车与底部按钮共用提交入口，React loading 更新前也必须防止重复写入。
+    const submitInFlight = useRef(false);
     const [form] = Form.useForm<CommandFormValues>();
     const [editing, setEditing] = useState<{ mode: 'create' | 'edit'; name?: string } | null>(null);
     const [saving, setSaving] = useState(false);
@@ -54,13 +56,9 @@ export function CommandPanel() {
         refresh();
     };
 
-    const handleSave = async () => {
-        let values: CommandFormValues;
-        try {
-            values = await form.validateFields();
-        } catch {
-            return;
-        }
+    const handleSubmit = async (values: CommandFormValues) => {
+        if (submitInFlight.current) return;
+        submitInFlight.current = true;
         setSaving(true);
         try {
             const res = await saveCommandApi(values.name, {
@@ -73,6 +71,7 @@ export function CommandPanel() {
             setEditing(null);
             afterChange();
         } finally {
+            submitInFlight.current = false;
             setSaving(false);
         }
     };
@@ -163,10 +162,10 @@ export function CommandPanel() {
                 title={editing?.mode === 'edit' ? `编辑 /${editing.name}` : '新建命令'}
                 open={!!editing}
                 confirmLoading={saving}
-                onOk={handleSave}
+                onOk={() => form.submit()}
                 onCancel={() => setEditing(null)}
             >
-                <Form form={form} layout="vertical">
+                <Form<CommandFormValues> onFinish={handleSubmit} form={form} layout="vertical">
                     <Form.Item
                         name="name"
                         label="命令名"

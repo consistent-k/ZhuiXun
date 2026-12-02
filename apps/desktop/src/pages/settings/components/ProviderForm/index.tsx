@@ -1,5 +1,5 @@
 import { Form, Input, InputNumber, Select } from 'antd';
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 
 import Modal from '@/components/Modal';
 import type { ProviderConfig, ProviderKind, ProviderView } from '@/services';
@@ -9,7 +9,7 @@ interface ProviderFormProps {
     /** 编辑时传入现有 provider（脱敏视图）；新增时为 null */
     editingProvider?: ProviderView | null;
     onClose: () => void;
-    onSubmit: (values: ProviderConfig) => void;
+    onSubmit: (values: ProviderConfig) => Promise<void>;
 }
 
 interface FormValues {
@@ -48,6 +48,7 @@ function normalizeModels(value?: string[]): string[] {
 }
 
 export function ProviderForm({ open, editingProvider, onClose, onSubmit }: ProviderFormProps) {
+    const submitInFlight = useRef(false);
     const [form] = Form.useForm<FormValues>();
     const isEdit = !!editingProvider;
     const configured = !!editingProvider?.configured;
@@ -76,8 +77,8 @@ export function ProviderForm({ open, editingProvider, onClose, onSubmit }: Provi
         }
     }, [open, editingProvider, form]);
 
-    const handleOk = async () => {
-        const values = await form.validateFields();
+    const handleSubmit = async (values: FormValues) => {
+        if (submitInFlight.current) return;
         const selectedModels = values.models ?? [];
         // 仅保留仍在 models 列表内、且填了正整数上限的条目；空 InputNumber(null) 归一为不写入
         const rawMeta = values.modelMeta ?? {};
@@ -86,20 +87,36 @@ export function ProviderForm({ open, editingProvider, onClose, onSubmit }: Provi
             const cw = rawMeta[m]?.contextWindow;
             if (typeof cw === 'number' && cw > 0) modelMeta[m] = { contextWindow: cw };
         }
-        onSubmit({
-            name: values.name,
-            kind: values.kind,
-            baseURL: values.baseURL,
-            // 留空表示保留后端已存密钥
-            apiKey: values.apiKey ? values.apiKey : undefined,
-            models: selectedModels,
-            modelMeta: Object.keys(modelMeta).length > 0 ? modelMeta : undefined
-        });
+        submitInFlight.current = true;
+        try {
+            await onSubmit({
+                name: values.name,
+                kind: values.kind,
+                baseURL: values.baseURL,
+                // 留空表示保留后端已存密钥
+                apiKey: values.apiKey ? values.apiKey : undefined,
+                models: selectedModels,
+                modelMeta: Object.keys(modelMeta).length > 0 ? modelMeta : undefined
+            });
+        } finally {
+            submitInFlight.current = false;
+        }
     };
 
     return (
-        <Modal title={isEdit ? '编辑模型提供方' : '添加模型提供方'} open={open} onCancel={onClose} onOk={handleOk}>
-            <Form form={form} layout="vertical" autoComplete="off" initialValues={{ kind: 'openai', models: [] }}>
+        <Modal
+            title={isEdit ? '编辑模型提供方' : '添加模型提供方'}
+            open={open}
+            onCancel={onClose}
+            onOk={() => form.submit()}
+        >
+            <Form<FormValues>
+                onFinish={handleSubmit}
+                form={form}
+                layout="vertical"
+                autoComplete="off"
+                initialValues={{ kind: 'openai', models: [] }}
+            >
                 <div className="modal-form-grid">
                     <Form.Item
                         name="name"

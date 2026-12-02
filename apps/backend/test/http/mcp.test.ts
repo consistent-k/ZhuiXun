@@ -1,3 +1,4 @@
+import type { MCPServerItem, MCPServerStatusType, MCPToolItem } from '@zhuixun/shared';
 import { Hono } from 'hono';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -131,6 +132,41 @@ describe('MCP real HTTP routes', () => {
         expect(JSON.stringify(servers)).not.toContain('private-access-token');
         expect(await req('servers/local/tools')).toEqual([{ name: 'tool', description: 'desc' }]);
         expect(manager.getServerTools).toHaveBeenCalledWith('local');
+    });
+
+    it.each(['connected', 'failed', 'disconnected', 'reconnecting'] satisfies MCPServerStatusType[])(
+        'preserves the public MCP status %s while redacting write-only credentials',
+        async (status) => {
+            configs = [
+                {
+                    ...remote,
+                    headers: { Authorization: 'Bearer synthetic-private' },
+                    oauth: { scope: 'read', clientId: 'client', clientSecret: 'synthetic-oauth-secret' }
+                }
+            ];
+            manager.getAllStatus.mockResolvedValueOnce([{ name: 'remote', status, toolCount: 3 }]);
+            const servers = await req<MCPServerItem[]>('servers');
+            expect(servers).toEqual([
+                {
+                    name: 'remote',
+                    transport: 'sse',
+                    headers: { Authorization: '' },
+                    url: 'https://example.test/mcp',
+                    disabled: false,
+                    authType: 'oauth',
+                    oauth: { scope: 'read', clientId: 'client' },
+                    authenticated: false,
+                    status,
+                    toolCount: 3
+                }
+            ]);
+        }
+    );
+
+    it('passes tool metadata through without inventing an object schema contract', async () => {
+        const tools: MCPToolItem[] = [{ name: 'tool', inputSchema: null }];
+        manager.getServerTools.mockResolvedValueOnce(tools);
+        expect(await req<MCPToolItem[]>('servers/local/tools')).toEqual(tools);
     });
 
     it('validates add/update shapes, transport fields, duplicate/missing names and reports dependency errors', async () => {

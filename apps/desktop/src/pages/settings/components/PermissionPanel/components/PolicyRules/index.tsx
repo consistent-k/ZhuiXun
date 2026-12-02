@@ -2,7 +2,7 @@ import { DeleteOutlined, ExperimentOutlined, PlusOutlined } from '@ant-design/ic
 import { useRequest } from 'ahooks';
 import { Alert, App, Button, Empty, Form, Input, Popconfirm, Select, Spin, Table, Tag } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 
 import { Modal } from '@/components/Modal';
 import { SUCCESS_CODE } from '@/constant/code';
@@ -56,6 +56,7 @@ export function PolicyRules() {
     const [form] = Form.useForm<RuleFormValues>();
     const watchedKind = Form.useWatch('kind', form) ?? 'ask';
     const [adding, setAdding] = useState(false);
+    const saveInFlight = useRef(false);
     const [saving, setSaving] = useState(false);
     const [evaluating, setEvaluating] = useState(false);
 
@@ -75,6 +76,9 @@ export function PolicyRules() {
     }, [data]);
 
     const save = async (next: PermissionRuleSet, successText: string): Promise<boolean> => {
+        // 添加和删除共享落盘入口，避免回车提交与按钮操作并发覆盖规则。
+        if (saveInFlight.current) return false;
+        saveInFlight.current = true;
         setSaving(true);
         try {
             const res = await updatePolicyRulesApi(next);
@@ -83,6 +87,7 @@ export function PolicyRules() {
             message.success(successText);
             return true;
         } finally {
+            saveInFlight.current = false;
             setSaving(false);
         }
     };
@@ -93,14 +98,8 @@ export function PolicyRules() {
         void save(next, '已删除规则，下一次工具调用生效');
     };
 
-    const handleAdd = async () => {
+    const handleSubmit = async (values: RuleFormValues) => {
         if (!data) return;
-        let values: RuleFormValues;
-        try {
-            values = await form.validateFields();
-        } catch {
-            return;
-        }
         const rule = values.rule.trim();
         if (data.user[values.kind].includes(rule)) {
             message.info('该规则已存在');
@@ -212,10 +211,15 @@ export function PolicyRules() {
                 title="新增策略规则"
                 open={adding}
                 confirmLoading={saving}
-                onOk={handleAdd}
+                onOk={() => form.submit()}
                 onCancel={() => setAdding(false)}
             >
-                <Form form={form} layout="vertical" initialValues={{ kind: 'ask' }}>
+                <Form<RuleFormValues>
+                    onFinish={handleSubmit}
+                    form={form}
+                    layout="vertical"
+                    initialValues={{ kind: 'ask' }}
+                >
                     <Form.Item name="kind" label="类型" extra={KIND_META[watchedKind].hint}>
                         <Select options={KINDS.map((k) => ({ value: k, label: KIND_META[k].label }))} />
                     </Form.Item>

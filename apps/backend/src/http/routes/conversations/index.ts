@@ -1,5 +1,6 @@
 import { Hono } from 'hono';
 
+import { fail, ok } from '@/http/respond';
 import { CompactError, compactConversation } from '@/modules/chat';
 import { getCheckpointStore } from '@/modules/conversations';
 import {
@@ -50,7 +51,7 @@ export function createConversationsRouter() {
     const router = new Hono();
     router.onError((error, c) => {
         if (error instanceof QuestionValidationError) {
-            return c.json({ code: error.status, message: error.message }, error.status);
+            return fail(c, error.status, error.message, error.status);
         }
         throw error;
     });
@@ -63,19 +64,19 @@ export function createConversationsRouter() {
         else if (raw === '' || raw === '__ungrouped__') filter = null;
         else filter = raw;
         const data = await getConversationStore().list(filter);
-        return c.json({ code: 0, data });
+        return ok(c, data);
     });
 
     // 变更审计日志（append-only）。必须注册在 /:id 之前，避免被参数路由捕获成 id='history'
     router.get('/api/conversations/history', async (c) => {
         const data = await getConversationStore().readHistory();
-        return c.json({ code: 0, data });
+        return ok(c, data);
     });
 
     // 导出全部会话（JSON 包）。静态子路径，必须在 /:id 之前注册。
     router.get('/api/conversations/export', async (c) => {
         const data = await getConversationStore().exportAll();
-        return c.json({ code: 0, data });
+        return ok(c, data);
     });
 
     // 导入会话（JSON 包或会话数组）。id 冲突自动重映射为新 uuid。
@@ -83,37 +84,37 @@ export function createConversationsRouter() {
         const body = (await c.req.json().catch(() => null)) as { conversations?: unknown } | unknown[] | null;
         const conversations = Array.isArray(body) ? body : (body?.conversations ?? null);
         if (!Array.isArray(conversations)) {
-            return c.json({ code: 400, message: '导入内容格式不正确' }, 400);
+            return fail(c, 400, '导入内容格式不正确');
         }
         const data = await getConversationStore().importMany(conversations);
-        return c.json({ code: 0, data });
+        return ok(c, data);
     });
 
     router.get('/api/conversations/:id', async (c) => {
         const conv = await getConversationStore().get(c.req.param('id'));
-        if (!conv) return c.json({ code: 404, message: '会话不存在' }, 404);
-        return c.json({ code: 0, data: conv });
+        if (!conv) return fail(c, 404, '会话不存在');
+        return ok(c, conv);
     });
 
     // 导出单个会话全量
     router.get('/api/conversations/:id/export', async (c) => {
         const conv = await getConversationStore().exportOne(c.req.param('id'));
-        if (!conv) return c.json({ code: 404, message: '会话不存在' }, 404);
-        return c.json({ code: 0, data: conv });
+        if (!conv) return fail(c, 404, '会话不存在');
+        return ok(c, conv);
     });
 
     router.put('/api/conversations/:id', async (c) => {
         const id = c.req.param('id');
         if (!isValidConversationId(id)) {
-            return c.json({ code: 400, message: '非法会话 id' }, 400);
+            return fail(c, 400, '非法会话 id');
         }
         const body = await c.req.json().catch(() => null);
         const upsert = parseUpsert(body);
         if (!upsert) {
-            return c.json({ code: 400, message: '请求参数不合法' }, 400);
+            return fail(c, 400, '请求参数不合法');
         }
         const data = await getConversationStore().upsert(id, upsert);
-        return c.json({ code: 0, data });
+        return ok(c, data);
     });
 
     // 移动会话到项目（轻量，不传 messages）。projectId 为 null 表示移出到未分组。
@@ -121,33 +122,33 @@ export function createConversationsRouter() {
     router.patch('/api/conversations/:id/project', async (c) => {
         const id = c.req.param('id');
         if (!isValidConversationId(id)) {
-            return c.json({ code: 400, message: '非法会话 id' }, 400);
+            return fail(c, 400, '非法会话 id');
         }
         const body = (await c.req.json().catch(() => null)) as { projectId?: unknown } | null;
         const rawPid = body?.projectId;
         const projectId = typeof rawPid === 'string' && rawPid ? rawPid : null;
         const data = await getConversationStore().updateProjectId(id, projectId);
-        if (!data) return c.json({ code: 404, message: '会话不存在' }, 404);
-        return c.json({ code: 0, data });
+        if (!data) return fail(c, 404, '会话不存在');
+        return ok(c, data);
     });
 
     // 设置/清除会话级表达风格覆盖。personaId=null 表示回到跟随全局默认。
     router.patch('/api/conversations/:id/persona', async (c) => {
         const id = c.req.param('id');
         if (!isValidConversationId(id)) {
-            return c.json({ code: 400, message: '非法会话 id' }, 400);
+            return fail(c, 400, '非法会话 id');
         }
         const body = (await c.req.json().catch(() => null)) as { personaId?: unknown } | null;
         if (!body || (body.personaId !== null && typeof body.personaId !== 'string')) {
-            return c.json({ code: 400, message: '请求参数不合法' }, 400);
+            return fail(c, 400, '请求参数不合法');
         }
         const personaId = typeof body.personaId === 'string' && body.personaId ? body.personaId : null;
         if (personaId && !listPersonas().items.some((item) => item.id === personaId)) {
-            return c.json({ code: 400, message: '风格不存在' }, 400);
+            return fail(c, 400, '风格不存在');
         }
         const data = await getConversationStore().updatePersonaId(id, personaId);
-        if (!data) return c.json({ code: 404, message: '会话不存在' }, 404);
-        return c.json({ code: 0, data });
+        if (!data) return fail(c, 404, '会话不存在');
+        return ok(c, data);
     });
 
     // 重命名会话（轻量，不传 messages）。手动改名置 titleAuto 锁，使其不被整单写穿覆盖、也不再被首轮 AI 标题覆盖。
@@ -155,16 +156,16 @@ export function createConversationsRouter() {
     router.patch('/api/conversations/:id/title', async (c) => {
         const id = c.req.param('id');
         if (!isValidConversationId(id)) {
-            return c.json({ code: 400, message: '非法会话 id' }, 400);
+            return fail(c, 400, '非法会话 id');
         }
         const body = (await c.req.json().catch(() => null)) as { title?: unknown } | null;
         const title = typeof body?.title === 'string' ? body.title.trim() : '';
         if (!title) {
-            return c.json({ code: 400, message: '标题不能为空' }, 400);
+            return fail(c, 400, '标题不能为空');
         }
         const data = await getConversationStore().updateTitle(id, title, { auto: true });
-        if (!data) return c.json({ code: 404, message: '会话不存在' }, 404);
-        return c.json({ code: 0, data });
+        if (!data) return fail(c, 404, '会话不存在');
+        return ok(c, data);
     });
 
     // 回滚到指定用户消息：还原该消息所在用户轮及其后 Write/Edit 触碰的文件，并把对话截断到该消息之前。
@@ -172,17 +173,17 @@ export function createConversationsRouter() {
     router.post('/api/conversations/:id/rewind', async (c) => {
         const id = c.req.param('id');
         if (!isValidConversationId(id)) {
-            return c.json({ code: 400, message: '非法会话 id' }, 400);
+            return fail(c, 400, '非法会话 id');
         }
         const body = (await c.req.json().catch(() => null)) as { toMessageId?: unknown } | null;
         const toMessageId = typeof body?.toMessageId === 'string' ? body.toMessageId : '';
         if (!toMessageId) {
-            return c.json({ code: 400, message: '缺少 toMessageId' }, 400);
+            return fail(c, 400, '缺少 toMessageId');
         }
         const files = await getCheckpointStore().rewind(id, toMessageId);
         const meta = await getConversationStore().truncateFrom(id, toMessageId);
-        if (!meta) return c.json({ code: 404, message: '会话或消息不存在' }, 404);
-        return c.json({ code: 0, data: { meta, files } });
+        if (!meta) return fail(c, 404, '会话或消息不存在');
+        return ok(c, { meta, files });
     });
 
     // 手动压缩上下文（/compact）：写检查点供下一轮使用；生成中 409，无可压缩内容返回 changed=false
@@ -190,13 +191,12 @@ export function createConversationsRouter() {
         const body = (await c.req.json().catch(() => ({}))) as { instructions?: unknown } | null;
         const raw = body?.instructions;
         if (raw !== undefined && (typeof raw !== 'string' || raw.length > 2000)) {
-            return c.json({ code: 400, message: 'instructions 必须是不超过 2000 字的字符串' }, 400);
+            return fail(c, 400, 'instructions 必须是不超过 2000 字的字符串');
         }
         try {
-            return c.json({ code: 0, data: await compactConversation(c.req.param('id'), raw) });
+            return ok(c, await compactConversation(c.req.param('id'), raw));
         } catch (error) {
-            if (error instanceof CompactError)
-                return c.json({ code: error.status, message: error.message }, error.status);
+            if (error instanceof CompactError) return fail(c, error.status, error.message, error.status);
             throw error;
         }
     });
@@ -204,12 +204,12 @@ export function createConversationsRouter() {
     router.delete('/api/conversations/:id', async (c) => {
         const id = c.req.param('id');
         await getConversationStore().delete(id);
-        return c.json({ code: 0, data: { id } });
+        return ok(c, { id });
     });
 
     router.delete('/api/conversations', async (c) => {
         const cleared = await getConversationStore().clear();
-        return c.json({ code: 0, data: { cleared } });
+        return ok(c, { cleared });
     });
 
     return router;

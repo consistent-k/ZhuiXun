@@ -100,6 +100,6 @@ describe('GET /api/tools/labels', () => {
     it('keeps skill labels when an MCP tool name collides', async () => {
         manager.getServerTools.mockResolvedValue([{ name: 'lookup', description: 'MCP lookup' }]);
         const { data } = await getLabels();
-        expect(data.lookup).toEqual({ label: 'Look up a record', source: 'local', skillName: 'Demo' });
+        expect(data).toHaveProperty('lookup', { label: 'Look up a record', source: 'local', skillName: 'Demo' });
     });
 });

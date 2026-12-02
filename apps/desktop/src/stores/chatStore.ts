@@ -1,8 +1,8 @@
 import type { ApprovalMode, RetryNotice } from '@zhuixun/shared';
 import { create } from 'zustand';
 
+import type { QuestionDraft } from '@/chat/interactions';
 import { SUCCESS_CODE } from '@/constant/code';
-import type { QuestionDraft } from '@/pages/home/components/AskQuestionCard/model';
 import {
     clearConversationsApi,
     deleteConversationApi,

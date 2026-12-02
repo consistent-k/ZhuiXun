@@ -24,21 +24,21 @@ import {
     updateMCPServerApi
 } from '@/services';
 import { colors } from '@/theme/tokens';
-import type { MCPServerItem } from '@/types/mcp';
+import type { MCPServerItem, MCPServerStatusType, MCPServerUpsertInput } from '@/types/mcp';
 
 import { McpServerForm } from '../McpServerForm';
 
 import { AppCatalog } from './AppCatalog';
 import useStyles from './styles';
 
-const statusColorMap: Record<string, string> = {
+const statusColorMap: Record<MCPServerStatusType, string> = {
     connected: 'success',
     failed: 'error',
     disconnected: 'default',
     reconnecting: 'processing'
 };
 
-const statusLabelMap: Record<string, string> = {
+const statusLabelMap: Record<MCPServerStatusType, string> = {
     connected: '已连接',
     failed: '连接失败',
     disconnected: '未连接',
@@ -86,7 +86,7 @@ export function ConnectorPanel() {
         setFormOpen(true);
     };
 
-    const handleFormSubmit = async (values: Omit<MCPServerItem, 'status' | 'error' | 'toolCount'>) => {
+    const handleFormSubmit = async (values: MCPServerUpsertInput) => {
         const res = editingServer
             ? await updateMCPServerApi(editingServer.name, values)
             : await addMCPServerApi(values);

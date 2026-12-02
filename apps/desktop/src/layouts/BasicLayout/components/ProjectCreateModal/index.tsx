@@ -1,5 +1,5 @@
 import { App, Form, Input } from 'antd';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import Modal from '@/components/Modal';
 import { useProjectStore } from '@/stores';
@@ -18,6 +18,8 @@ interface ProjectCreateModalProps {
 /** 新建项目弹窗：统一为声明式 <Modal> + <Form> 写法 */
 export function ProjectCreateModal({ open, onClose, onCreated }: ProjectCreateModalProps) {
     const { message } = App.useApp();
+    // 原生回车与底部按钮共用提交入口，React loading 更新前也必须防止重复写入。
+    const submitInFlight = useRef(false);
     const [form] = Form.useForm<FormValues>();
     const [submitting, setSubmitting] = useState(false);
 
@@ -25,8 +27,10 @@ export function ProjectCreateModal({ open, onClose, onCreated }: ProjectCreateMo
         if (open) form.resetFields();
     }, [open, form]);
 
-    const handleOk = async () => {
-        const { name } = await form.validateFields();
+    const handleSubmit = async (values: FormValues) => {
+        if (submitInFlight.current) return;
+        const { name } = values;
+        submitInFlight.current = true;
         setSubmitting(true);
         try {
             const id = await useProjectStore.getState().createProject({ name: name.trim() });
@@ -36,6 +40,7 @@ export function ProjectCreateModal({ open, onClose, onCreated }: ProjectCreateMo
                 onClose();
             }
         } finally {
+            submitInFlight.current = false;
             setSubmitting(false);
         }
     };
@@ -45,11 +50,11 @@ export function ProjectCreateModal({ open, onClose, onCreated }: ProjectCreateMo
             title="新建项目"
             open={open}
             onCancel={onClose}
-            onOk={handleOk}
+            onOk={() => form.submit()}
             okText="创建"
             confirmLoading={submitting}
         >
-            <Form form={form} layout="vertical" autoComplete="off">
+            <Form<FormValues> form={form} layout="vertical" autoComplete="off" onFinish={handleSubmit}>
                 <Form.Item name="name" label="项目名称" rules={[{ required: true, message: '请输入项目名称' }]}>
                     <Input autoFocus placeholder="项目名称，如「产品发布」" />
                 </Form.Item>

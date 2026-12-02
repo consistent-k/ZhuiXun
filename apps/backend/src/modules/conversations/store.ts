@@ -3,16 +3,18 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 
-import type { ApprovalMode, CompactionMarker } from '@zhuixun/shared';
+import type { ApprovalMode, CompactionMarker, ConversationMeta, ConversationOrigin } from '@zhuixun/shared';
 import dayjs from 'dayjs';
 
 import { validateQuestionMessages } from '@/agent/tools/question-validation';
-import { writeFileAtomic as writeFileAtomicImpl } from '@/config/atomic-json';
+import { SerialQueue, writeFileAtomic } from '@/config/atomic-json';
 import { paths } from '@/config/paths';
 import type { ProjectRoot } from '@/modules/projects';
 import { getTaskStore } from '@/modules/tasks';
 import { isValidId } from '@/platform/fs/id';
 import { createLogger } from '@/platform/logging/index';
+
+export type { ConversationMeta, ConversationOrigin } from '@zhuixun/shared';
 
 const log = createLogger('Conversations');
 
@@ -22,7 +24,7 @@ const CURRENT_VERSION = 1;
 /**
  * 单条消息（与前端 `types/chat.d.ts` 的 `Message` 对齐）。
  * `parts` 为 AI SDK 的 `UIMessagePart`，后端仅透明持久化、不解析其结构
- * （前后端通过 HTTP JSON 契约解耦，无共享类型包）。
+ * （前后端通过 HTTP JSON 契约解耦，这里的 opaque payload 不引入 SDK 类型）。
  */
 export interface StoredMessage {
     id: string;
@@ -32,14 +34,6 @@ export interface StoredMessage {
     parts?: unknown[];
     /** UIMessage.metadata（如本轮最后一步 usage）；后端仅透明持久化、不解析其结构，供历史会话还原用量展示。 */
     metadata?: unknown;
-}
-
-/** 会话来源标记：桌面端会话缺省（undefined）；渠道会话带 channelId + IM 用户 id，供侧栏「渠道」分区分桶。 */
-export interface ConversationOrigin {
-    kind: 'channel';
-    channelId: string;
-    channelName?: string;
-    imUserId: string;
 }
 
 /**
@@ -85,20 +79,6 @@ export interface SavedConversation {
      * 保证历史会话仍在各自发起时的目录执行；缺省表示该会话未绑定项目目录（走临时工作区）。
      */
     roots?: ProjectRoot[];
-}
-
-/** 会话列表元信息（不含 messages，供侧栏秒开，落在 `index.json`） */
-export interface ConversationMeta {
-    id: string;
-    title: string;
-    /** 标题是否由 AI 自动生成（与 `SavedConversation.titleAuto` 同步，随索引落盘）。 */
-    titleAuto?: boolean;
-    projectId?: string;
-    /** 会话级表达风格覆盖；缺省表示跟随全局默认。 */
-    personaId?: string;
-    origin?: ConversationOrigin;
-    createdAt: number;
-    updatedAt: number;
 }
 
 /** 导出包：全部会话的全量快照，供下载/导入 */
@@ -237,6 +217,15 @@ function isConversationMeta(value: unknown): value is ConversationMeta {
 }
 
 /**
+ * 按既有落盘 JSON 语义捕获 opaque 消息/工具输出（支持 toJSON，忽略函数属性）。
+ * 不能对这些载荷直接 structuredClone：SDK finalMessages 可保留工具结果的 toJSON 方法。
+ * 压缩 CAS 的 expected 不经过此投影，避免抹平 undefined 等严格比较差异。
+ */
+function snapshotPersistedData<T>(value: T): T {
+    return JSON.parse(JSON.stringify(value)) as T;
+}
+
+/**
  * 消息时间戳以**首次落库**为准：同 id 的消息沿用已存时间戳，新消息才取调用方值（缺省为本次保存时刻）。
  *
  * 前端写穿与后端 persistTurn 每次都整单 upsert、且都给每条消息填 `Date.now()`，若不在这里收口，
@@ -291,7 +280,7 @@ export class ConversationStore {
     private readonly indexPath: string;
     private readonly historyPath: string;
     private indexCache: ConversationMeta[] | null = null;
-    private queue: Promise<unknown> = Promise.resolve();
+    private readonly queue = new SerialQueue();
 
     constructor(dir = resolveSessionsDir()) {
         this.dir = dir;
@@ -351,21 +340,9 @@ export class ConversationStore {
         return sortMetas(metas);
     }
 
-    /** 串行化写操作，保证会话文件与索引不交叉写入 */
-    private enqueue<T>(fn: () => Promise<T>): Promise<T> {
-        const run = this.queue.then(fn);
-        this.queue = run.catch(() => undefined);
-        return run;
-    }
-
-    /** 原子写委托给 platform/fs（唯一实现）；并发串行化仍由本 store 的 enqueue 负责。 */
-    private writeFileAtomic(filePath: string, content: string): Promise<void> {
-        return writeFileAtomicImpl(filePath, content);
-    }
-
     private async persistIndex(metas: ConversationMeta[]): Promise<void> {
         const next = sortMetas(metas);
-        await this.writeFileAtomic(this.indexPath, JSON.stringify(next, null, 2));
+        await writeFileAtomic(this.indexPath, JSON.stringify(next, null, 2));
         this.indexCache = next;
     }
 
@@ -410,10 +387,10 @@ export class ConversationStore {
     /** 会话列表（仅元信息，最近更新倒序）。传 projectId 时只返回该项目的会话（null 表示未分组）。 */
     async list(projectId?: string | null): Promise<ConversationMeta[]> {
         const all = sortMetas(await this.loadIndex());
-        if (projectId === undefined) return all;
+        if (projectId === undefined) return structuredClone(all);
         // 显式过滤：null / '' 表示未分组桶
         const target = projectId || undefined;
-        return all.filter((m) => (m.projectId || undefined) === target);
+        return structuredClone(all.filter((m) => (m.projectId || undefined) === target));
     }
 
     /** 读取单个会话全量；不存在或 id 非法返回 null */
@@ -431,7 +408,9 @@ export class ConversationStore {
     /** 幂等 upsert 整个会话（建/存均走这里），返回最新元信息 */
     async upsert(id: string, input: ConversationUpsert): Promise<ConversationMeta> {
         if (!isValidConversationId(id)) throw new Error('非法会话 id');
-        return this.enqueue(async () => {
+        // 排队前捕获数据，避免后续消息/来源/目录修改改变已提交的保存。
+        input = snapshotPersistedData(input);
+        return this.queue.run(async () => {
             validateQuestionMessages(input.messages);
             const index = await this.loadIndex();
             const existing = index.find((m) => m.id === id);
@@ -457,7 +436,7 @@ export class ConversationStore {
                 // 工作目录快照冻结：已存快照优先，仅首轮（无快照）才写入本次传入值
                 roots: existingConv?.roots ?? input.roots
             };
-            await this.writeFileAtomic(this.conversationPath(id), JSON.stringify(conv, null, 2));
+            await writeFileAtomic(this.conversationPath(id), JSON.stringify(conv, null, 2));
             const meta = toMeta(conv);
             await this.persistIndex([...index.filter((m) => m.id !== id), meta]);
             await this.appendHistory({
@@ -469,7 +448,7 @@ export class ConversationStore {
                 updatedAt: conv.updatedAt,
                 messageCount: conv.messages.length
             });
-            return meta;
+            return structuredClone(meta);
         });
     }
 
@@ -484,7 +463,9 @@ export class ConversationStore {
      */
     async appendMessages(id: string, incoming: StoredMessage[], meta: TurnMeta = {}): Promise<ConversationMeta> {
         if (!isValidConversationId(id)) throw new Error('非法会话 id');
-        return this.enqueue(async () => {
+        incoming = snapshotPersistedData(incoming);
+        meta = snapshotPersistedData(meta);
+        return this.queue.run(async () => {
             const index = await this.loadIndex();
             const existing = await this.get(id);
             const now = Date.now();
@@ -514,7 +495,7 @@ export class ConversationStore {
             };
 
             validateQuestionMessages(conv.messages);
-            await this.writeFileAtomic(this.conversationPath(id), JSON.stringify(conv, null, 2));
+            await writeFileAtomic(this.conversationPath(id), JSON.stringify(conv, null, 2));
             const out = toMeta(conv);
             await this.persistIndex([...index.filter((m) => m.id !== id), out]);
             await this.appendHistory({
@@ -526,7 +507,7 @@ export class ConversationStore {
                 updatedAt: conv.updatedAt,
                 messageCount: conv.messages.length
             });
-            return out;
+            return structuredClone(out);
         });
     }
 
@@ -536,16 +517,16 @@ export class ConversationStore {
      */
     async updateProjectId(id: string, projectId: string | null): Promise<ConversationMeta | null> {
         if (!isValidConversationId(id)) return null;
-        return this.enqueue(async () => {
+        return this.queue.run(async () => {
             const conv = await this.get(id);
             if (!conv) return null;
             conv.projectId = projectId || undefined;
             conv.updatedAt = Date.now();
-            await this.writeFileAtomic(this.conversationPath(id), JSON.stringify(conv, null, 2));
+            await writeFileAtomic(this.conversationPath(id), JSON.stringify(conv, null, 2));
             const meta = toMeta(conv);
             const index = await this.loadIndex();
             await this.persistIndex([...index.filter((m) => m.id !== id), meta]);
-            return meta;
+            return structuredClone(meta);
         });
     }
 
@@ -555,16 +536,16 @@ export class ConversationStore {
      */
     async updatePersonaId(id: string, personaId: string | null): Promise<ConversationMeta | null> {
         if (!isValidConversationId(id)) return null;
-        return this.enqueue(async () => {
+        return this.queue.run(async () => {
             const conv = await this.get(id);
             if (!conv) return null;
             conv.personaId = personaId || undefined;
             conv.updatedAt = Date.now();
-            await this.writeFileAtomic(this.conversationPath(id), JSON.stringify(conv, null, 2));
+            await writeFileAtomic(this.conversationPath(id), JSON.stringify(conv, null, 2));
             const meta = toMeta(conv);
             const index = await this.loadIndex();
             await this.persistIndex([...index.filter((m) => m.id !== id), meta]);
-            return meta;
+            return structuredClone(meta);
         });
     }
 
@@ -577,17 +558,18 @@ export class ConversationStore {
         if (!isValidConversationId(id)) return null;
         const next = title.trim();
         if (!next) return null;
-        return this.enqueue(async () => {
+        const auto = opts?.auto;
+        return this.queue.run(async () => {
             const conv = await this.get(id);
             if (!conv) return null;
             conv.title = next;
-            if (opts?.auto) conv.titleAuto = true;
+            if (auto) conv.titleAuto = true;
             conv.updatedAt = Date.now();
-            await this.writeFileAtomic(this.conversationPath(id), JSON.stringify(conv, null, 2));
+            await writeFileAtomic(this.conversationPath(id), JSON.stringify(conv, null, 2));
             const meta = toMeta(conv);
             const index = await this.loadIndex();
             await this.persistIndex([...index.filter((m) => m.id !== id), meta]);
-            return meta;
+            return structuredClone(meta);
         });
     }
 
@@ -597,14 +579,14 @@ export class ConversationStore {
      */
     async truncateFrom(id: string, messageId: string): Promise<ConversationMeta | null> {
         if (!isValidConversationId(id)) return null;
-        return this.enqueue(async () => {
+        return this.queue.run(async () => {
             const conv = await this.get(id);
             if (!conv) return null;
             const idx = conv.messages.findIndex((m) => m.id === messageId);
             if (idx < 0) return null;
             conv.messages = conv.messages.slice(0, idx);
             conv.updatedAt = Date.now();
-            await this.writeFileAtomic(this.conversationPath(id), JSON.stringify(conv, null, 2));
+            await writeFileAtomic(this.conversationPath(id), JSON.stringify(conv, null, 2));
             const meta = toMeta(conv);
             const index = await this.loadIndex();
             await this.persistIndex([...index.filter((m) => m.id !== id), meta]);
@@ -617,7 +599,7 @@ export class ConversationStore {
                 updatedAt: conv.updatedAt,
                 messageCount: conv.messages.length
             });
-            return meta;
+            return structuredClone(meta);
         });
     }
 
@@ -631,7 +613,10 @@ export class ConversationStore {
         commit?: Parameters<IConversationService['updateCompaction']>[2]
     ): Promise<boolean> {
         if (!isValidConversationId(id)) return false;
-        return this.enqueue(async () => {
+        // 检查点和乐观并发预期必须来自同一次提交快照，不能在等待期间变化。
+        checkpoint = structuredClone(checkpoint);
+        commit = structuredClone(commit);
+        return this.queue.run(async () => {
             const conv = await this.get(id);
             if (!conv) return false;
             if (commit) {
@@ -654,7 +639,7 @@ export class ConversationStore {
                 }
             }
             conv.compaction = checkpoint;
-            await this.writeFileAtomic(this.conversationPath(id), JSON.stringify(conv, null, 2));
+            await writeFileAtomic(this.conversationPath(id), JSON.stringify(conv, null, 2));
             return true;
         });
     }
@@ -665,7 +650,7 @@ export class ConversationStore {
      */
     async handleProjectRemoval(projectId: string, cascade: boolean): Promise<string[]> {
         if (!projectId) return [];
-        return this.enqueue(async () => {
+        return this.queue.run(async () => {
             const index = await this.loadIndex();
             const affected = index.filter((m) => m.projectId === projectId).map((m) => m.id);
             if (affected.length === 0) return [];
@@ -683,7 +668,7 @@ export class ConversationStore {
                     const conv = await this.get(id);
                     if (!conv) continue;
                     conv.projectId = undefined;
-                    await this.writeFileAtomic(this.conversationPath(id), JSON.stringify(conv, null, 2));
+                    await writeFileAtomic(this.conversationPath(id), JSON.stringify(conv, null, 2));
                 }
                 const next = index.map((m) => (m.projectId === projectId ? { ...m, projectId: undefined } : m));
                 await this.persistIndex(next);
@@ -695,7 +680,7 @@ export class ConversationStore {
     /** 删除单个会话（幂等：不存在也不报错） */
     async delete(id: string): Promise<void> {
         if (!isValidConversationId(id)) return;
-        await this.enqueue(async () => {
+        await this.queue.run(async () => {
             const index = await this.loadIndex();
             await fs.rm(this.conversationPath(id), { force: true });
             await fs.rm(this.uploadsPath(id), { recursive: true, force: true });
@@ -707,7 +692,7 @@ export class ConversationStore {
 
     /** 清空全部会话，返回清除数量 */
     async clear(): Promise<number> {
-        return this.enqueue(async () => {
+        return this.queue.run(async () => {
             const index = await this.loadIndex();
             const count = index.length;
             await Promise.all(
@@ -746,7 +731,10 @@ export class ConversationStore {
     async importMany(conversations: unknown): Promise<{ imported: number; remapped: Record<string, string> }> {
         const list = Array.isArray(conversations) ? conversations : [];
         // 先检查整批新版问题，再走既有 upsert；避免坏配对导致部分导入，不增加专用保存通道。
-        const validated = list.map(normalizeImported).filter((conv) => conv !== null);
+        const validated = list
+            .map(normalizeImported)
+            .filter((conv) => conv !== null)
+            .map((conv) => snapshotPersistedData(conv));
         for (const conv of validated) validateQuestionMessages(conv.messages);
         const remapped: Record<string, string> = {};
         let imported = 0;

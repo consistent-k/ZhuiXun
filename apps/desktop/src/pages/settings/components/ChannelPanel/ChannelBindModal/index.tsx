@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import Modal from '@/components/Modal';
 import { SUCCESS_CODE } from '@/constant/code';
 import { startChannelQrApi, pollChannelQrApi, type ChannelItem } from '@/services';
+import { colors } from '@/theme/tokens';
 
 interface ChannelBindModalProps {
     channel: ChannelItem | null;
@@ -22,7 +23,9 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
  * - 微信（supportsQr）：扫码绑定——拉二维码内容 → antd QRCode 渲染 → 轮询扫码状态直到 connected。
  */
 export function ChannelBindModal({ channel, onCancel, onTokenSubmit, onSuccess }: ChannelBindModalProps) {
-    const [form] = Form.useForm();
+    // 原生回车与底部按钮共用提交入口，React loading 更新前也必须防止重复写入。
+    const submitInFlight = useRef(false);
+    const [form] = Form.useForm<Record<string, string>>();
     const [submitting, setSubmitting] = useState(false);
     const [qrUrl, setQrUrl] = useState('');
     const [qrMsg, setQrMsg] = useState('');
@@ -83,12 +86,14 @@ export function ChannelBindModal({ channel, onCancel, onTokenSubmit, onSuccess }
         };
     }, [channel, isQr]);
 
-    const handleOk = async () => {
-        const values = await form.validateFields();
+    const handleSubmit = async (values: Record<string, string>) => {
+        if (submitInFlight.current) return;
+        submitInFlight.current = true;
         setSubmitting(true);
         try {
-            await onTokenSubmit(values as Record<string, string>);
+            await onTokenSubmit(values);
         } finally {
+            submitInFlight.current = false;
             setSubmitting(false);
         }
     };
@@ -100,7 +105,7 @@ export function ChannelBindModal({ channel, onCancel, onTokenSubmit, onSuccess }
             onCancel={onCancel}
             {...(isQr
                 ? { footer: null }
-                : { onOk: handleOk, confirmLoading: submitting, okText: '绑定', cancelText: '取消' })}
+                : { onOk: () => form.submit(), confirmLoading: submitting, okText: '绑定', cancelText: '取消' })}
         >
             {isQr ? (
                 <div style={{ textAlign: 'center' }}>
@@ -116,14 +121,16 @@ export function ChannelBindModal({ channel, onCancel, onTokenSubmit, onSuccess }
                             {qrUrl ? (
                                 <QRCode value={qrUrl} size={200} />
                             ) : (
-                                <div style={{ height: 200, lineHeight: '200px', color: '#999' }}>二维码加载中…</div>
+                                <div style={{ height: 200, lineHeight: '200px', color: colors['muted-soft'] }}>
+                                    二维码加载中…
+                                </div>
                             )}
                         </Flex>
                     </Spin>
-                    <div style={{ marginTop: 12, color: '#666' }}>{qrMsg || '用手机微信扫描二维码以连接'}</div>
+                    <div style={{ marginTop: 12, color: colors.muted }}>{qrMsg || '用手机微信扫描二维码以连接'}</div>
                 </div>
             ) : (
-                <Form form={form} layout="vertical">
+                <Form<Record<string, string>> onFinish={handleSubmit} form={form} layout="vertical">
                     <Alert
                         style={{ marginBottom: 16 }}
                         type="info"

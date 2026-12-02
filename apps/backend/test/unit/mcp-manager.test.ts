@@ -108,6 +108,90 @@ afterEach(async () => {
     await fs.rm(root, { recursive: true, force: true });
 });
 
+describe('MCP manager data ownership', () => {
+    const config = () =>
+        remote('one', {
+            args: ['original'],
+            env: { SAFE: 'original' },
+            headers: { Authorization: 'synthetic-original' },
+            oauth: { scope: 'read', clientId: 'client', clientSecret: 'synthetic-secret' }
+        });
+    function mutate(value: MCPServerConfig) {
+        value.name = 'polluted';
+        value.args!.push('injected');
+        value.env!.SAFE = 'polluted';
+        value.headers!.Authorization = 'synthetic-polluted';
+        value.oauth!.clientSecret = 'synthetic-polluted';
+    }
+
+    it('captures constructor configuration including nested values', () => {
+        const input = [config()];
+        const m = manager(input);
+        mutate(input[0]);
+        input.push(remote('injected'));
+        expect(m.getConfigs()).toEqual([config()]);
+    });
+
+    it('returns configuration snapshots that cannot alter future connections', async () => {
+        const m = manager([config()]);
+        const snapshot = m.getConfigs();
+        mutate(snapshot[0]);
+        snapshot.push(remote('injected'));
+        expect(m.getConfigs()).toEqual([config()]);
+        await m.connectAll();
+        expect(m.getConnectedServers()).toEqual(['one']);
+        expect(sdk.sse).toHaveBeenCalledWith(new URL('https://fixture.invalid/mcp'), {
+            authProvider: undefined,
+            requestInit: { headers: { Authorization: 'synthetic-original' } }
+        });
+    });
+
+    it('captures added configuration before awaiting connection', async () => {
+        const m = manager();
+        const input = config();
+        const pending = m.addServer(input);
+        mutate(input);
+        await expect(pending).resolves.toEqual({ name: 'one', ok: true });
+        expect(m.getConfigs()).toEqual([config()]);
+        expect(m.getConnectedServers()).toEqual(['one']);
+    });
+
+    it('captures replacement configuration before awaiting old client shutdown', async () => {
+        const m = manager([remote('one')]);
+        await m.connectAll();
+        let release!: () => void;
+        clients[0].close.mockImplementationOnce(
+            () =>
+                new Promise<void>((resolve) => {
+                    release = resolve;
+                })
+        );
+        const input = config();
+        const pending = m.updateServer('one', input);
+        mutate(input);
+        release();
+        await expect(pending).resolves.toEqual({ name: 'one', ok: true });
+        expect(m.getConfigs()).toEqual([config()]);
+        expect(sdk.sse).toHaveBeenLastCalledWith(new URL('https://fixture.invalid/mcp'), {
+            authProvider: undefined,
+            requestInit: { headers: { Authorization: 'synthetic-original' } }
+        });
+    });
+
+    it.each(['connectAll', 'getResults'] as const)('isolates %s snapshots from health decisions', async (operation) => {
+        sdk.createClient.mockRejectedValueOnce(new Error('synthetic failure'));
+        const m = manager([remote('one')]);
+        const connected = await m.connectAll();
+        const snapshot = operation === 'connectAll' ? connected : m.getResults();
+        snapshot[0].ok = true;
+        delete snapshot[0].error;
+        expect(m.getStatus()).toBe('failed');
+        snapshot.length = 0;
+        expect(m.getStatus()).toBe('failed');
+        expect(m.getResults()).toEqual([{ name: 'one', ok: false, error: 'synthetic failure' }]);
+    });
+});
+
 describe('MCP manager connections and process isolation', () => {
     it('connects all three transports, skips disabled and isolates failure per server', async () => {
         const m = manager([

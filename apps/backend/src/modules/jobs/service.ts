@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 
 import type { JobCreateRequest, JobView } from '@zhuixun/shared';
 
-import type { AutomationRunFn } from '@/modules/chat/agents/runner';
+import type { AutomationRunFn } from '@/modules/chat';
 import type { IConversationService, StoredMessage } from '@/modules/conversations';
 import { createLogger } from '@/platform/logging/index';
 

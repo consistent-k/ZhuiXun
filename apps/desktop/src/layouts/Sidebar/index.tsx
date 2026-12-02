@@ -28,14 +28,15 @@ import type { ReactNode } from 'react';
 import { useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 
+import { collectPendingInteractions } from '@/chat/interactions';
 import Modal from '@/components/Modal';
 import { SUCCESS_CODE } from '@/constant/code';
 import { useStreamingConversations } from '@/hooks';
-import { collectPendingInteractions } from '@/pages/home/components/approval/pending';
 import {
     exportConversationsApi,
     fetchConversationApi,
     importConversationsApi,
+    type ConversationMeta,
     type SavedConversation
 } from '@/services';
 import { useAutomationStore, useChatStore } from '@/stores';
@@ -44,20 +45,7 @@ import dayjs from '@/utils/dayjs';
 
 import useStyles from './styles';
 
-interface ConversationOriginLite {
-    kind: 'channel';
-    channelId: string;
-    channelName?: string;
-    imUserId: string;
-}
-
-interface ConversationLite {
-    id: string;
-    title: string;
-    updatedAt: number;
-    projectId?: string;
-    origin?: ConversationOriginLite;
-}
+type ConversationLite = Pick<ConversationMeta, 'id' | 'title' | 'updatedAt' | 'projectId' | 'origin'>;
 
 interface ProjectLite {
     id: string;

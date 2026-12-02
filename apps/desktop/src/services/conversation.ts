@@ -1,27 +1,9 @@
+import type { ConversationMeta } from '@zhuixun/shared';
+
 import type { Message } from '@/types/chat';
 import request, { type BaseResponse } from '@/utils/request';
 
-/** 会话来源：桌面端会话缺省；渠道会话带 channelId + IM 用户 id，供侧栏「渠道」分区分桶 */
-export interface ConversationOrigin {
-    kind: 'channel';
-    channelId: string;
-    channelName?: string;
-    imUserId: string;
-}
-
-/** 会话列表元信息（不含 messages，供侧栏渲染） */
-export interface ConversationMeta {
-    id: string;
-    title: string;
-    /** 归属项目 id；缺省表示「未分组」 */
-    projectId?: string;
-    /** 会话级表达风格覆盖；缺省表示跟随全局默认 */
-    personaId?: string;
-    /** 会话来源；缺省=桌面端会话，渠道会话带 origin */
-    origin?: ConversationOrigin;
-    createdAt: number;
-    updatedAt: number;
-}
+export type { ConversationMeta, ConversationOrigin } from '@zhuixun/shared';
 
 /** 会话全量（含消息与序列化版本） */
 export interface SavedConversation extends ConversationMeta {

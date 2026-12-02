@@ -1,4 +1,5 @@
-import type { Channel, ChannelMessageEvent } from '@zhuixun/channels-core';
+import type { Channel } from '@zhuixun/channels-core';
+import type { ChannelItem, ChannelMessageEvent } from '@zhuixun/shared';
 import { Hono } from 'hono';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -59,7 +60,7 @@ beforeEach(() => {
     state.get.mockReturnValue(channel);
     state.list.mockReturnValue([channel]);
     state.running.mockReturnValue(false);
-    state.uptime.mockReturnValue(null);
+    state.uptime.mockReturnValue(0);
     vi.mocked(channel.isConfigured).mockReturnValue(true);
     vi.mocked(channel.bind!).mockResolvedValue(['bound']);
     vi.mocked(channel.startQrLogin!).mockResolvedValue({ sessionKey: 'key', qrcodeUrl: 'qr', message: 'scan' });
@@ -81,11 +82,11 @@ describe('channels real control-plane HTTP and SSE', () => {
                 status: 'idle',
                 configured: true,
                 running: false,
-                uptimeMs: null,
+                uptimeMs: 0,
                 info: ['info'],
                 supportsBind: true,
                 supportsQr: true
-            }
+            } satisfies ChannelItem
         ]);
         state.get.mockReturnValue(undefined);
         for (const [url, method] of [
@@ -191,14 +192,14 @@ describe('channels real control-plane HTTP and SSE', () => {
         const reader = response.body!.getReader();
         try {
             const event = {
-                type: 'inbound' as const,
+                type: 'inbound',
                 channelId: 'demo',
                 channelName: 'Demo',
                 userId: 'u',
                 sessionId: 'conv',
                 text: 'hello',
                 ts: 1
-            };
+            } satisfies ChannelMessageEvent;
             listener!(event);
             const first = new TextDecoder().decode((await reader.read()).value);
             expect(first).toContain('event: channel');

@@ -287,7 +287,10 @@ pnpm package:win                   # Windows x64 安装版 + 免安装版（可�
 pnpm package:all                   # macOS + Windows 一次出齐（仅 macOS 上可执行）
 
 # 校验
-pnpm typecheck                     # 前后端类型检查
+pnpm verify                        # 与 PR/发布相同：lint、全 workspace 类型、测试类型、默认测试及全后端覆盖率门禁
+pnpm build                         # 构建全部应用：backend（由 CLI bundle）、CLI 与 desktop
+pnpm --filter @zhuixun/cli smoke    # 构建后验证 CLI --help / --version，不启动后端
+pnpm typecheck                     # 全 workspace 类型检查
 pnpm lint                          # eslint
 ```
 

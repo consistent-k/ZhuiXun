@@ -1,9 +1,9 @@
 import { MinusCircleOutlined, PlusOutlined } from '@ant-design/icons';
 import { Button, Form, Input, Select, Space, Switch } from 'antd';
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 
 import Modal from '@/components/Modal';
-import type { MCPServerItem, MCPTransport } from '@/types/mcp';
+import type { MCPAuthType, MCPServerItem, MCPServerUpsertInput, MCPTransport } from '@/types/mcp';
 
 import useStyles from './styles';
 
@@ -11,7 +11,7 @@ interface McpServerFormProps {
     open: boolean;
     editingServer?: MCPServerItem | null;
     onClose: () => void;
-    onSubmit: (values: Omit<MCPServerItem, 'status' | 'error' | 'toolCount' | 'authenticated'>) => void;
+    onSubmit: (values: MCPServerUpsertInput) => Promise<void>;
 }
 
 interface FormValues {
@@ -22,7 +22,7 @@ interface FormValues {
     url?: string;
     env?: Array<{ key: string; value: string }>;
     disabled?: boolean;
-    authType?: 'none' | 'oauth';
+    authType?: MCPAuthType;
     headers?: Array<{ key: string; value: string }>;
     oauthScope?: string;
     oauthClientId?: string;
@@ -31,6 +31,7 @@ interface FormValues {
 
 export function McpServerForm({ open, editingServer, onClose, onSubmit }: McpServerFormProps) {
     const { styles, cx } = useStyles();
+    const submitInFlight = useRef(false);
     const [form] = Form.useForm<FormValues>();
     const transport = Form.useWatch('transport', form);
     const authType = Form.useWatch('authType', form);
@@ -54,7 +55,8 @@ export function McpServerForm({ open, editingServer, onClose, onSubmit }: McpSer
                         : undefined,
                     oauthScope: editingServer.oauth?.scope,
                     oauthClientId: editingServer.oauth?.clientId,
-                    oauthClientSecret: editingServer.oauth?.clientSecret,
+                    // 列表不返回密钥，清空旧表单值；留空提交由后端保留原密钥。
+                    oauthClientSecret: undefined,
                     env: envEntries.length > 0 ? envEntries : undefined
                 });
             } else {
@@ -64,8 +66,8 @@ export function McpServerForm({ open, editingServer, onClose, onSubmit }: McpSer
         }
     }, [open, editingServer, form]);
 
-    const handleOk = async () => {
-        const values = await form.validateFields();
+    const handleSubmit = async (values: FormValues) => {
+        if (submitInFlight.current) return;
         const envObject: Record<string, string> | undefined = values.env?.length
             ? Object.fromEntries(values.env.filter((e) => e.key).map((e) => [e.key, e.value]))
             : undefined;
@@ -79,20 +81,25 @@ export function McpServerForm({ open, editingServer, onClose, onSubmit }: McpSer
                   }
                 : undefined;
 
-        onSubmit({
-            name: values.name,
-            transport: values.transport,
-            command: values.command,
-            args: values.args?.filter(Boolean),
-            url: values.url,
-            disabled: values.disabled,
-            authType: values.authType || 'none',
-            oauth,
-            headers: Object.fromEntries(
-                (values.headers ?? []).filter((entry) => entry.key).map((entry) => [entry.key, entry.value ?? ''])
-            ),
-            env: envObject
-        });
+        submitInFlight.current = true;
+        try {
+            await onSubmit({
+                name: values.name,
+                transport: values.transport,
+                command: values.command,
+                args: values.args?.filter(Boolean),
+                url: values.url,
+                disabled: values.disabled,
+                authType: values.authType || 'none',
+                oauth,
+                headers: Object.fromEntries(
+                    (values.headers ?? []).filter((entry) => entry.key).map((entry) => [entry.key, entry.value ?? ''])
+                ),
+                env: envObject
+            });
+        } finally {
+            submitInFlight.current = false;
+        }
     };
 
     return (
@@ -100,9 +107,10 @@ export function McpServerForm({ open, editingServer, onClose, onSubmit }: McpSer
             title={editingServer ? '编辑 MCP Server' : '添加 MCP Server'}
             open={open}
             onCancel={onClose}
-            onOk={handleOk}
+            onOk={() => form.submit()}
         >
-            <Form
+            <Form<FormValues>
+                onFinish={handleSubmit}
                 className={cx('mcp-server-form', styles.toString())}
                 form={form}
                 layout="vertical"

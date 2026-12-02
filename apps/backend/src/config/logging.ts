@@ -36,3 +36,8 @@ export function logFormat(): 'pretty' | 'json' {
     if (raw === 'pretty' || raw === 'json') return raw;
     return isProd() ? 'json' : 'pretty';
 }
+
+/** 控制台日志开关：仅精确字符串 0 关闭，保留既有协议。 */
+export function logToConsole(): boolean {
+    return optional('ZHUIXUN_LOG_CONSOLE') !== '0';
+}

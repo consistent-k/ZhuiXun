@@ -3,6 +3,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { backendResourcesDir } from '@/config/runtime';
+
 /**
  * 解析给 stdio MCP 子进程用的 PATH，缓存一次。
  *
@@ -71,8 +73,9 @@ function bundledNpxCli(): string | undefined {
     if (npxCliResolved) return npxCliPath;
     npxCliResolved = true;
     const candidates: string[] = [];
-    if (process.env.ZHUIXUN_BACKEND_RESOURCES) {
-        candidates.push(path.join(process.env.ZHUIXUN_BACKEND_RESOURCES, 'npm', 'bin', 'npx-cli.js'));
+    const resources = backendResourcesDir();
+    if (resources) {
+        candidates.push(path.join(resources, 'npm', 'bin', 'npx-cli.js'));
     }
     try {
         candidates.push(path.join(path.dirname(fileURLToPath(import.meta.url)), 'npm', 'bin', 'npx-cli.js'));

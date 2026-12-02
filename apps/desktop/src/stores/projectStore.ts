@@ -16,8 +16,6 @@ interface ProjectState {
     projects: ProjectMeta[];
     /** 当前选中的项目 id：用于「新建会话」的默认归属目标。运行时态，不持久化 */
     currentProjectId: string | null;
-    /** 列表是否已从后端加载完成 */
-    listLoaded: boolean;
 }
 
 interface ProjectActions {
@@ -27,7 +25,7 @@ interface ProjectActions {
     createProject: (input: ProjectUpsertInput) => Promise<string | null>;
     /** 更新项目（名称/指令/技能集/归档等）：写穿后端后同步内存元信息 */
     updateProject: (id: string, input: ProjectUpsertInput) => Promise<boolean>;
-    /** 删除项目：默认软删（可从回收站恢复），乐观移出列表 */
+    /** 删除项目：默认软删（可从回收站恢复），确认后重读列表 */
     deleteProject: (id: string) => Promise<boolean>;
     /** 彻底删除项目（回收站用）：cascade=true 连同会话一起删 */
     hardDeleteProject: (id: string, cascade?: boolean) => Promise<boolean>;
@@ -38,87 +36,70 @@ interface ProjectActions {
     setCurrentProject: (projectId: string | null) => void;
 }
 
-// hydrate 去重：React StrictMode 会重复触发挂载 effect，用共享 promise 保证只加载一次
-let hydratePromise: Promise<void> | null = null;
-
-export const useProjectStore = create<ProjectState & ProjectActions>((set) => ({
-    projects: [],
-    currentProjectId: null,
-    listLoaded: false,
-
-    hydrate: () => {
-        if (hydratePromise) return hydratePromise;
-        hydratePromise = (async () => {
-            try {
-                const res = await fetchProjectsApi();
-                if (res.code === SUCCESS_CODE && res.data) set({ projects: res.data });
-            } catch (err) {
-                console.error('[projectStore] 加载项目列表失败:', err);
-            } finally {
-                set({ listLoaded: true });
-            }
-        })();
-        return hydratePromise;
-    },
-
-    createProject: async (input) => {
-        const res = await createProjectApi(input);
-        if (res.code !== SUCCESS_CODE || !res.data) return null;
-        const meta = res.data;
-        set((state) => ({
-            projects: [meta, ...state.projects.filter((p) => p.id !== meta.id)],
-            currentProjectId: meta.id
-        }));
-        return meta.id;
-    },
-
-    updateProject: async (id, input) => {
-        const res = await updateProjectApi(id, input);
-        if (res.code !== SUCCESS_CODE || !res.data) return false;
-        const meta = res.data;
-        set((state) => ({ projects: state.projects.map((p) => (p.id === id ? meta : p)) }));
-        return true;
-    },
-
-    deleteProject: async (id) => {
-        const res = await deleteProjectApi(id);
+export const useProjectStore = create<ProjectState & ProjectActions>((set) => {
+    // 已复现启动 GET 晚于创建时抹掉新项目。列表只由权威重读发布，
+    // 写响应只承担成功结果与选择态；旧读/旧写响应不再拼装项目列表。
+    let refreshVersion = 0;
+    let hydratePromise: Promise<void> | undefined;
+    const refresh = async () => {
+        const version = ++refreshVersion;
+        try {
+            const res = await fetchProjectsApi();
+            if (version === refreshVersion && res.code === SUCCESS_CODE && res.data) set({ projects: res.data });
+        } catch (err) {
+            console.error('[projectStore] 加载项目列表失败:', err);
+        }
+    };
+    const remove = async (id: string, options?: { hard: true; cascade: boolean }) => {
+        const res = await deleteProjectApi(id, options);
         if (res.code !== SUCCESS_CODE) return false;
-        // 服务端确认后移除镜像，失败时保留用户当前项目。
-        set((state) => ({
-            projects: state.projects.filter((p) => p.id !== id),
-            currentProjectId: state.currentProjectId === id ? null : state.currentProjectId
-        }));
+        // 删除确认后只清除被删项目的选择；失败保留当前选择，其他项目不受影响。
+        set((state) => ({ currentProjectId: state.currentProjectId === id ? null : state.currentProjectId }));
+        await refresh();
         return true;
-    },
+    };
+    return {
+        projects: [],
+        currentProjectId: null,
+        // React StrictMode 与重复挂载共享首次 promise；写后读取不占用首次 hydrate。
+        hydrate: () => (hydratePromise ??= refresh()),
 
-    hardDeleteProject: async (id, cascade = false) => {
-        const res = await deleteProjectApi(id, { hard: true, cascade });
-        if (res.code !== SUCCESS_CODE) return false;
-        set((state) => ({
-            projects: state.projects.filter((p) => p.id !== id),
-            currentProjectId: state.currentProjectId === id ? null : state.currentProjectId
-        }));
-        return true;
-    },
+        createProject: async (input) => {
+            const res = await createProjectApi(input);
+            if (res.code !== SUCCESS_CODE || !res.data) return null;
+            const id = res.data.id;
+            set({ currentProjectId: id });
+            await refresh();
+            return id;
+        },
 
-    restoreProject: async (id) => {
-        const res = await restoreProjectApi(id);
-        if (res.code !== SUCCESS_CODE || !res.data) return false;
-        const meta = res.data;
-        set((state) => ({ projects: [meta, ...state.projects.filter((p) => p.id !== meta.id)] }));
-        return true;
-    },
+        updateProject: async (id, input) => {
+            const res = await updateProjectApi(id, input);
+            if (res.code !== SUCCESS_CODE || !res.data) return false;
+            await refresh();
+            return true;
+        },
 
-    trustProject: async (id, trusted) => {
-        const res = await trustProjectApi(id, trusted);
-        if (res.code !== SUCCESS_CODE || !res.data) return false;
-        const meta = res.data;
-        set((state) => ({ projects: state.projects.map((p) => (p.id === id ? meta : p)) }));
-        return true;
-    },
+        deleteProject: (id) => remove(id),
+        hardDeleteProject: (id, cascade = false) => remove(id, { hard: true, cascade }),
 
-    setCurrentProject: (projectId) => set({ currentProjectId: projectId })
-}));
+        restoreProject: async (id) => {
+            const res = await restoreProjectApi(id);
+            if (res.code !== SUCCESS_CODE || !res.data) return false;
+            await refresh();
+            return true;
+        },
+
+        trustProject: async (id, trusted) => {
+            const res = await trustProjectApi(id, trusted);
+            if (res.code !== SUCCESS_CODE || !res.data) return false;
+            await refresh();
+            return true;
+        },
+
+        setCurrentProject: (projectId) => set({ currentProjectId: projectId })
+    };
+});
 
 /** 便捷 selector：按 id 取项目名（找不到返回 undefined） */
 export function selectProjectName(id: string | null | undefined): string | undefined {

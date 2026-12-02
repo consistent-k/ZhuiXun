@@ -1,9 +1,22 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import defaultApp, { createApp } from '@/bootstrap/app';
+import { GoalService } from '@/modules/goal';
 import * as mcpModule from '@/modules/mcp';
 import { MCPClientManager } from '@/modules/mcp';
 import { SkillRegistry } from '@/modules/skills';
+
+// 组合根 fixture 也提供完整的目标服务契约；不 start，不订阅或投递真实轮次。
+function createGoalService(): GoalService {
+    return new GoalService({
+        onIdle: () => () => {},
+        onTurnEnd: () => () => {},
+        isBusy: () => false,
+        deliver: () => 'queued',
+        emit: () => {},
+        readLastAssistantText: async () => undefined
+    });
+}
 
 describe('HTTP composition root', () => {
     it('can serve health without initializing real services', async () => {
@@ -34,6 +47,7 @@ describe('HTTP composition root', () => {
             mcp,
             registry,
             mcpConfigPath: '/fake/mcp.json',
+            goalService: createGoalService(),
             runtime: { ready: true, mcp: 'ok', skills: 0, dangerSkipPermissions: false, startedAt: 'test' },
             automationScheduler: { start: async () => {}, dispose: async () => {}, requestReschedule: () => {} }
         }));
@@ -69,6 +83,7 @@ describe('HTTP composition root', () => {
                         mcp: manager,
                         registry,
                         mcpConfigPath: '/fake/mcp.json',
+                        goalService: createGoalService(),
                         runtime: { ready: true, mcp: 'ok', skills: 0, dangerSkipPermissions: false, startedAt: 'test' },
                         automationScheduler: {
                             start: async () => {},

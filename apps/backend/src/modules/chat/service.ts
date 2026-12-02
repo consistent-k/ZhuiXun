@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 
-import type { ApprovalMode, SessionEventSource, SessionTurnOutcome } from '@zhuixun/shared';
+import type { AgentMode, ApprovalMode, SessionEventSource, SessionTurnOutcome } from '@zhuixun/shared';
 import {
     convertToModelMessages,
     createAgentUIStream,
@@ -76,7 +76,7 @@ export interface ChatTurnInput {
     messages: UIMessage[];
     /** 单次覆盖：`providerName/modelName`；缺省用激活模型。 */
     model?: string;
-    agentMode?: 'routed' | 'progressive';
+    agentMode?: AgentMode;
     /** 单次风格覆盖；缺省时会话已存 id，再缺省跟随全局默认。 */
     personaId?: string;
     approvalMode?: ApprovalMode;

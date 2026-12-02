@@ -264,7 +264,11 @@ export const themeList: ThemeDefinition[] = Object.values(themes);
 
 /**
  * 按标识取主题定义，未知标识回退默认主题。
- * @param themeId 主题标识
+ * @param themeId 主题标识或待校验的持久化值
  * @returns 对应主题定义，缺失时为默认主题
  */
-export const getTheme = (themeId: ThemeId): ThemeDefinition => themes[themeId] ?? themes[DEFAULT_THEME_ID];
+export const getTheme = (themeId: unknown): ThemeDefinition =>
+    // 持久化值可能是 constructor/toString 等原型属性；只有注册表自有项才是主题。
+    typeof themeId === 'string' && Object.hasOwn(themes, themeId)
+        ? themes[themeId as ThemeId]
+        : themes[DEFAULT_THEME_ID];

@@ -2,6 +2,7 @@ import type { Context } from 'hono';
 
 import { isProd } from '@/config/runtime';
 import type { ApiResponse } from '@/config/types';
+import { fail } from '@/http/respond';
 import { createLogger, getLogger, getRequestId } from '@/platform/logging/index';
 
 /**
@@ -34,10 +35,5 @@ export async function errorHandler(err: Error, c: Context) {
 }
 
 export async function notFoundHandler(c: Context) {
-    const response: ApiResponse = {
-        code: 404,
-        message: 'Not found'
-    };
-
-    return c.json(response, 404);
+    return fail(c, 404, 'Not found');
 }

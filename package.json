@@ -15,22 +15,24 @@
         "package:mac:universal": "pnpm --filter @zhuixun/backend bundle && pnpm --filter @zhuixun/desktop package:mac:universal",
         "package:win": "pnpm --filter @zhuixun/backend bundle && pnpm --filter @zhuixun/desktop package:win",
         "package:all": "pnpm --filter @zhuixun/backend bundle && pnpm --filter @zhuixun/desktop package:all",
-        "lint": "eslint .",
+        "lint": "eslint . --max-warnings 0",
         "lint:fix": "eslint . --fix",
         "typecheck": "pnpm -r typecheck",
-        "test": "pnpm --filter @zhuixun/backend test",
+        "test": "pnpm --filter @zhuixun/backend test && pnpm test:desktop",
         "test:unit": "pnpm --filter @zhuixun/backend test:unit",
         "test:integration": "pnpm --filter @zhuixun/backend test:integration",
         "test:http": "pnpm --filter @zhuixun/backend test:http",
         "test:contract": "pnpm --filter @zhuixun/backend test:contract",
         "test:coverage": "pnpm --filter @zhuixun/backend test:coverage",
-        "test:typecheck": "pnpm --filter @zhuixun/backend typecheck:test",
+        "test:typecheck": "pnpm -r --if-present typecheck:test",
         "channels:install-plugins": "node apps/backend/scripts/install-channel-plugins.mjs",
         "format": "prettier --write .",
         "format:check": "prettier --check .",
         "commit": "git-cz",
         "prepare": "husky",
-        "dev:cli": "pnpm --filter @zhuixun/cli build && pnpm --filter @zhuixun/cli start"
+        "dev:cli": "pnpm --filter @zhuixun/cli build && pnpm --filter @zhuixun/cli start",
+        "verify": "pnpm lint && pnpm typecheck && pnpm test:typecheck && pnpm test:desktop && pnpm test:coverage",
+        "test:desktop": "pnpm --filter @zhuixun/desktop test"
     },
     "config": {
         "commitizen": {

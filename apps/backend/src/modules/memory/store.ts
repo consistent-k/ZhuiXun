@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
-import { writeFileAtomic } from '@/config/atomic-json';
+import { SerialQueue, writeFileAtomic } from '@/config/atomic-json';
 import { createLogger } from '@/platform/logging/index';
 
 import { parseMemoryRecord, serializeMemoryRecord } from './frontmatter';
@@ -31,15 +31,9 @@ export interface WriteMemoryResult {
  * 索引在每次写/删后由清单确定性重建，杜绝漂移。
  */
 export class MemoryStore {
-    private queue: Promise<unknown> = Promise.resolve();
+    private readonly queue = new SerialQueue();
 
     constructor(private readonly root: string) {}
-
-    private enqueue<T>(fn: () => Promise<T>): Promise<T> {
-        const run = this.queue.then(fn);
-        this.queue = run.catch(() => undefined);
-        return run;
-    }
 
     private filePath(name: string): string {
         return path.join(this.root, `${name}.md`);
@@ -82,14 +76,14 @@ export class MemoryStore {
             updatedAt: new Date().toISOString(),
             originSessionId: input.originSessionId
         };
-        return this.enqueue(async () => {
+        return this.queue.run(async () => {
             // 存在性探测放在串行队列内，与本次写入同队列，避免并发下 created 判定错位。
             const created = await fs
                 .access(this.filePath(slug))
                 .then(() => false)
                 .catch(() => true);
             await fs.mkdir(this.root, { recursive: true });
-            await this.atomicWrite(this.filePath(slug), serializeMemoryRecord(record));
+            await writeFileAtomic(this.filePath(slug), serializeMemoryRecord(record));
             await this.rebuildIndex();
             invalidateManifest(this.root);
             return { record, created };
@@ -100,7 +94,7 @@ export class MemoryStore {
     async delete(name: string): Promise<boolean> {
         const slug = sanitizeMemoryName(name);
         if (!slug) return false;
-        return this.enqueue(async () => {
+        return this.queue.run(async () => {
             try {
                 await fs.unlink(this.filePath(slug));
             } catch (err) {
@@ -117,21 +111,16 @@ export class MemoryStore {
 
     /** 直接整体改索引（设置页手动编辑）。 */
     async writeIndex(content: string): Promise<void> {
-        return this.enqueue(async () => {
+        return this.queue.run(async () => {
             await fs.mkdir(this.root, { recursive: true });
-            await this.atomicWrite(indexPath(this.root), `${content.trim()}\n`);
+            await writeFileAtomic(indexPath(this.root), `${content.trim()}\n`);
         });
     }
 
     private async rebuildIndex(): Promise<void> {
         invalidateManifest(this.root);
         const items = await scanManifest(this.root);
-        await this.atomicWrite(indexPath(this.root), buildIndexContent(items));
-    }
-
-    /** 原子写委托给 platform/fs（唯一实现）；并发串行化仍由本 store 的 enqueue 负责。 */
-    private atomicWrite(file: string, data: string): Promise<void> {
-        return writeFileAtomic(file, data);
+        await writeFileAtomic(indexPath(this.root), buildIndexContent(items));
     }
 }
 

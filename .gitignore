@@ -39,4 +39,5 @@ pnpm-debug.log*
 .claude/scheduled_tasks.lock
 
 # Local design and debugging notes
-/docs/
+/docs/*
+!/docs/architecture/

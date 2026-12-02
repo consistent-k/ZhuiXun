@@ -34,6 +34,8 @@ vi.mock('@/config/paths', () => ({
     }
 }));
 vi.mock('@/modules/chat', () => ({
+    createChannelRunAgent: vi.fn(),
+    createAutomationRunAgent: vi.fn(() => vi.fn()),
     cleanupStaleStreamFiles: deps.cleanupStreams,
     desktopApprovalGrants: { grant: vi.fn(), revoke: vi.fn(), clear: vi.fn() },
     configureBackgroundTurns: vi.fn(),
@@ -58,10 +60,7 @@ vi.mock('@/modules/goal', () => ({
     },
     setGoalService: vi.fn()
 }));
-vi.mock('@/modules/chat/agents/runner', () => ({
-    createChannelRunAgent: vi.fn(),
-    createAutomationRunAgent: vi.fn(() => vi.fn())
-}));
+
 vi.mock('@/modules/conversations', () => ({ getConversationStore: vi.fn(() => ({})) }));
 vi.mock('@/modules/automation', () => ({
     createScheduler: () => ({

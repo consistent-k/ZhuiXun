@@ -2,28 +2,17 @@
  * Channel 抽象层契约 — 供渠道 provider 包与宿主（后端）共用。
  * 零后端依赖：会话落盘 / 可恢复流 / 日志 / 事件总线等后端能力全部经 ChannelRuntime 注入。
  */
+import type {
+    ChannelMessageEvent,
+    ChannelStatus,
+    ConversationOrigin,
+    QrStartResult,
+    QrStatusResult
+} from '@zhuixun/shared';
 import type { ModelMessage, UIMessageChunk } from 'ai';
 
-export type ChannelStatus = 'idle' | 'starting' | 'running' | 'error';
-
-/** 会话来源标记：渠道会话带 channelId + IM 用户 id，供侧栏「渠道」分区分桶。 */
-export interface ChannelOrigin {
-    kind: 'channel';
-    channelId: string;
-    channelName?: string;
-    imUserId: string;
-}
-
-/** 消息事件：既回传宿主做审计/落盘，也经事件总线推 SSE 给前端。 */
-export type ChannelMessageEvent = {
-    type: 'inbound' | 'reply' | 'error';
-    channelId: string;
-    channelName: string;
-    userId: string;
-    sessionId: string;
-    text: string;
-    ts: number;
-};
+export type { ChannelMessageEvent, ChannelStatus, QrStartResult, QrStatusResult } from '@zhuixun/shared';
+export type ChannelOrigin = ConversationOrigin;
 
 export type ChannelStartOpts = {
     abortSignal: AbortSignal;
@@ -42,9 +31,9 @@ export interface Channel {
     /** 表单绑定（Telegram: {token}）。 */
     bind?(payload: Record<string, string>): Promise<string[]>;
     /** 扫码绑定（微信）：发起扫码，返回二维码信息。 */
-    startQrLogin?(): Promise<{ sessionKey: string; qrcodeUrl?: string; message: string }>;
+    startQrLogin?(): Promise<QrStartResult>;
     /** 扫码绑定（微信）：轮询扫码结果。 */
-    pollQrLogin?(sessionKey: string): Promise<{ connected: boolean; accountId?: string; message: string }>;
+    pollQrLogin?(sessionKey: string): Promise<QrStatusResult>;
 }
 
 /** 由宿主注入的 AI 调用函数（渠道受限工具集，见后端 createChannelRunAgent）。 */

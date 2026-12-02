@@ -4,13 +4,7 @@ import { App, Button, Empty, Select, Space, Spin, Tag, Typography } from 'antd';
 import { useState } from 'react';
 
 import { SUCCESS_CODE } from '@/constant/code';
-import {
-    deletePersonaApi,
-    fetchPersonasApi,
-    setDefaultPersonaApi,
-    type PersonaConfigView,
-    type PersonaView
-} from '@/services';
+import { deletePersonaApi, setDefaultPersonaApi, type PersonaConfigView, type PersonaView } from '@/services';
 import { usePersonaStore } from '@/stores';
 
 import { PersonaEditorModal } from './PersonaEditorModal';
@@ -26,17 +20,8 @@ export function PersonaPanel() {
     const [editing, setEditing] = useState<PersonaView | null>(null);
     const [editorMode, setEditorMode] = useState<'create' | 'edit' | 'copy'>('create');
 
-    const { loading } = useRequest(
-        async () => {
-            const res = await fetchPersonasApi();
-            return res.code === SUCCESS_CODE ? res.data : undefined;
-        },
-        {
-            onSuccess: (config) => {
-                if (config) applyConfig(config);
-            }
-        }
-    );
+    const refresh = usePersonaStore((s) => s.refresh);
+    const { loading } = useRequest(refresh);
 
     const { loading: savingDefault, run: saveDefault } = useRequest(
         async (nextId: string) => {

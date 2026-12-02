@@ -1,7 +1,9 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
-import { writeFileAtomic as writeFileAtomicImpl } from '@/config/atomic-json';
+import type { ProjectMeta, ProjectRoot, ProjectUpsertInput } from '@zhuixun/shared';
+
+import { SerialQueue, writeFileAtomic } from '@/config/atomic-json';
 import { paths } from '@/config/paths';
 import { isValidId } from '@/platform/fs/id';
 import { createLogger } from '@/platform/logging/index';
@@ -14,13 +16,7 @@ const CURRENT_VERSION = 1;
 /** 项目指令注入系统提示词的字符预算，超出截断，保护上下文（与记忆一致的策略） */
 export const PROJECT_INSTRUCTIONS_BUDGET = 4000;
 
-/** 项目根目录：一个项目可挂多个本地目录，其一为 primary（即会话 shell 的 cwd）。 */
-export interface ProjectRoot {
-    /** 绝对路径 */
-    path: string;
-    /** 是否主根（有且仅一个）；缺省视为非主根 */
-    primary?: boolean;
-}
+export type { ProjectMeta, ProjectRoot } from '@zhuixun/shared';
 
 /**
  * 项目全量（落盘为 `projects/<id>/project.json`）。
@@ -54,37 +50,8 @@ export interface SavedProject {
     updatedAt: number;
 }
 
-/** 项目列表元信息（不含 instructions 等重字段，供侧栏秒开，落在 `index.json`） */
-export interface ProjectMeta {
-    id: string;
-    name: string;
-    icon?: string;
-    color?: string;
-    archived?: boolean;
-    /** 工作目录集合（含 primary 标记，供侧栏展示文件夹标记与数量） */
-    roots?: ProjectRoot[];
-    /** 是否信任（供侧栏/设置展示信任态） */
-    trusted?: boolean;
-    /** 软删除标记（默认列表已过滤；回收站用 includeDeleted 拉取） */
-    deleted?: boolean;
-    deletedAt?: number;
-    createdAt: number;
-    updatedAt: number;
-}
-
-/** 创建/更新项目入参（updatedAt 由服务端赋值） */
-export interface ProjectUpsert {
-    name: string;
-    icon?: string;
-    color?: string;
-    archived?: boolean;
-    instructions?: string;
-    defaultSkillId?: string;
-    skillPreset?: string[];
-    /** 工作目录集合；传入即整体覆盖（含 primary）。缺省沿用旧值 */
-    roots?: ProjectRoot[];
-    /** 是否信任本项目目录；缺省沿用旧值 */
-    trusted?: boolean;
+/** 项目写入命令，保留历史 HTTP 客户端提供的创建时间。 */
+export interface ProjectUpsert extends ProjectUpsertInput {
     /** 仅创建时使用；缺省时沿用已存在值或取当前时间 */
     createdAt?: number;
 }
@@ -131,6 +98,21 @@ export function allRootPaths(project: Pick<SavedProject, 'roots'>): string[] {
     return [primary, ...rest].filter((p): p is string => !!p);
 }
 
+/** 索引与单项目共用关键元信息校验；可选字段仍按既有读取规则归一，保留旧数据。 */
+function isProjectMeta(value: unknown): value is ProjectMeta {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+    const meta = value as Partial<ProjectMeta>;
+    return (
+        typeof meta.id === 'string' &&
+        isValidProjectId(meta.id) &&
+        typeof meta.name === 'string' &&
+        typeof meta.createdAt === 'number' &&
+        Number.isFinite(meta.createdAt) &&
+        typeof meta.updatedAt === 'number' &&
+        Number.isFinite(meta.updatedAt)
+    );
+}
+
 function toMeta(project: SavedProject): ProjectMeta {
     return {
         id: project.id,
@@ -155,13 +137,13 @@ function sortMetas(metas: ProjectMeta[]): ProjectMeta[] {
 /**
  * 项目仓储：每项目一个目录 `projects/<id>/`（含 `project.json`）
  * + 一份根 `index.json` 元信息索引。写操作走串行队列 + 原子写（临时文件 rename），
- * 范式与 `features/conversations/store.ts` 一致。
+ * 范式与 `modules/conversations/store.ts` 一致。
  */
 export class ProjectStore {
     private readonly dir: string;
     private readonly indexPath: string;
     private indexCache: ProjectMeta[] | null = null;
-    private queue: Promise<unknown> = Promise.resolve();
+    private readonly queue = new SerialQueue();
 
     constructor(dir = resolveProjectsDir()) {
         this.dir = dir;
@@ -180,7 +162,10 @@ export class ProjectStore {
         if (this.indexCache) return this.indexCache;
         try {
             const raw = await fs.readFile(this.indexPath, 'utf8');
-            this.indexCache = JSON.parse(raw) as ProjectMeta[];
+            const parsed: unknown = JSON.parse(raw);
+            // JSON 可解析不代表是有效索引；关键字段损坏也必须走已有重建流程。
+            if (!Array.isArray(parsed) || !parsed.every(isProjectMeta)) throw new Error('项目索引形状无效');
+            this.indexCache = parsed;
         } catch (err) {
             if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
                 log.error('索引读取/解析失败，扫描项目目录重建', { err });
@@ -202,10 +187,10 @@ export class ProjectStore {
         }
         const metas: ProjectMeta[] = [];
         for (const entry of entries) {
-            if (!entry.isDirectory()) continue;
+            if (!entry.isDirectory() || !isValidProjectId(entry.name)) continue;
             try {
-                const raw = await fs.readFile(this.projectPath(entry.name), 'utf8');
-                metas.push(toMeta(JSON.parse(raw) as SavedProject));
+                const project = await this.get(entry.name);
+                if (project) metas.push(toMeta(project));
             } catch (err) {
                 if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
                     log.error('跳过损坏的项目文件', { dir: entry.name, err });
@@ -215,28 +200,17 @@ export class ProjectStore {
         return sortMetas(metas);
     }
 
-    /** 串行化写操作，保证项目文件与索引不交叉写入 */
-    private enqueue<T>(fn: () => Promise<T>): Promise<T> {
-        const run = this.queue.then(fn);
-        this.queue = run.catch(() => undefined);
-        return run;
-    }
-
-    /** 原子写委托给 platform/fs（唯一实现）；并发串行化仍由本 store 的 enqueue 负责。 */
-    private writeFileAtomic(filePath: string, content: string): Promise<void> {
-        return writeFileAtomicImpl(filePath, content);
-    }
-
     private async persistIndex(metas: ProjectMeta[]): Promise<void> {
         const next = sortMetas(metas);
-        await this.writeFileAtomic(this.indexPath, JSON.stringify(next, null, 2));
+        await writeFileAtomic(this.indexPath, JSON.stringify(next, null, 2));
         this.indexCache = next;
     }
 
     /** 项目列表（仅元信息，最近更新倒序）。默认过滤软删项目；includeDeleted 时返回全部（回收站用）。 */
     async list(opts?: { includeDeleted?: boolean }): Promise<ProjectMeta[]> {
         const all = sortMetas(await this.loadIndex());
-        return opts?.includeDeleted ? all : all.filter((m) => !m.deleted);
+        // 列表排序仅复制数组；条目及 roots 也需隔离，避免外部修改进入后续索引写入。
+        return structuredClone(opts?.includeDeleted ? all : all.filter((m) => !m.deleted));
     }
 
     /** 读取单个项目全量（roots 已归一）；不存在或 id 非法返回 null */
@@ -245,6 +219,8 @@ export class ProjectStore {
         try {
             const raw = await fs.readFile(this.projectPath(id), 'utf8');
             const project = JSON.parse(raw) as SavedProject;
+            // 目录才是实际存储身份；损坏/错位记录不能重新污染缓存或生成错误操作目标。
+            if (!isProjectMeta(project) || project.id !== id) throw new Error('项目文件元信息无效');
             return { ...project, roots: normalizeRoots(project) };
         } catch (err) {
             if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null;
@@ -255,7 +231,9 @@ export class ProjectStore {
     /** 幂等 upsert 整个项目（建/存均走这里），返回最新元信息 */
     async upsert(id: string, input: ProjectUpsert): Promise<ProjectMeta> {
         if (!isValidProjectId(id)) throw new Error('非法项目 id');
-        return this.enqueue(async () => {
+        // 入队前捕获调用时的值，排队期间的入参修改不能改变已提交的写操作。
+        input = structuredClone(input);
+        return this.queue.run(async () => {
             const index = await this.loadIndex();
             const existing = await this.get(id);
             const roots = normalizeRoots({ roots: input.roots ?? existing?.roots });
@@ -278,21 +256,21 @@ export class ProjectStore {
                 createdAt: existing?.createdAt || input.createdAt || Date.now(),
                 updatedAt: Date.now()
             };
-            await this.writeFileAtomic(this.projectPath(id), JSON.stringify(project, null, 2));
+            await writeFileAtomic(this.projectPath(id), JSON.stringify(project, null, 2));
             const meta = toMeta(project);
             await this.persistIndex([...index.filter((m) => m.id !== id), meta]);
-            return meta;
+            return structuredClone(meta);
         });
     }
 
     /** 软删除：置 deleted 标记，保留项目目录与项目层记忆 memory/，可恢复。幂等。 */
     async softDelete(id: string): Promise<void> {
         if (!isValidProjectId(id)) return;
-        await this.enqueue(async () => {
+        await this.queue.run(async () => {
             const project = await this.get(id);
             if (!project) return;
             const next: SavedProject = { ...project, deleted: true, deletedAt: Date.now(), updatedAt: Date.now() };
-            await this.writeFileAtomic(this.projectPath(id), JSON.stringify(next, null, 2));
+            await writeFileAtomic(this.projectPath(id), JSON.stringify(next, null, 2));
             const index = await this.loadIndex();
             await this.persistIndex([...index.filter((m) => m.id !== id), toMeta(next)]);
         });
@@ -301,22 +279,22 @@ export class ProjectStore {
     /** 恢复软删项目：清 deleted 标记。不存在返回 null。 */
     async restore(id: string): Promise<ProjectMeta | null> {
         if (!isValidProjectId(id)) return null;
-        return this.enqueue(async () => {
+        return this.queue.run(async () => {
             const project = await this.get(id);
             if (!project) return null;
             const next: SavedProject = { ...project, deleted: undefined, deletedAt: undefined, updatedAt: Date.now() };
-            await this.writeFileAtomic(this.projectPath(id), JSON.stringify(next, null, 2));
+            await writeFileAtomic(this.projectPath(id), JSON.stringify(next, null, 2));
             const index = await this.loadIndex();
             const meta = toMeta(next);
             await this.persistIndex([...index.filter((m) => m.id !== id), meta]);
-            return meta;
+            return structuredClone(meta);
         });
     }
 
     /** 彻底删除单个项目（含其目录与项目层记忆 memory/ 子目录）。幂等：不存在也不报错。 */
     async hardDelete(id: string): Promise<void> {
         if (!isValidProjectId(id)) return;
-        await this.enqueue(async () => {
+        await this.queue.run(async () => {
             const index = await this.loadIndex();
             // 项目层记忆存在 <projectDir>/memory 内，随整目录一并删除，无需单独清理
             await fs.rm(this.projectDir(id), { recursive: true, force: true });

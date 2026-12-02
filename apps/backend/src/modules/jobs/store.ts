@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 
 import type { JobCreateRequest, JobStatus, JobView } from '@zhuixun/shared';
 
-import { writeJsonAtomic } from '@/config/atomic-json';
+import { SerialQueue, writeJsonAtomic } from '@/config/atomic-json';
 import { paths } from '@/config/paths';
 import { createLogger } from '@/platform/logging/index';
 
@@ -63,7 +63,7 @@ function isTerminal(status: JobStatus): boolean {
 export class JobStore {
     private readonly file: string;
     private cache: JobFileData | null = null;
-    private queue: Promise<unknown> = Promise.resolve();
+    private readonly queue = new SerialQueue();
 
     constructor(file = paths.jobsFile()) {
         this.file = file;
@@ -90,7 +90,7 @@ export class JobStore {
     }
 
     private enqueue<T>(fn: (data: JobFileData) => T): Promise<T> {
-        const run = this.queue.then(async () => {
+        return this.queue.run(async () => {
             const current = await this.load();
             const draft: JobFileData = JSON.parse(JSON.stringify(current)) as JobFileData;
             const result = fn(draft);
@@ -98,8 +98,6 @@ export class JobStore {
             this.cache = draft;
             return result;
         });
-        this.queue = run.catch(() => undefined);
-        return run;
     }
 
     async list(): Promise<JobRecord[]> {

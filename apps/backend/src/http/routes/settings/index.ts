@@ -1,3 +1,4 @@
+import type { AppSettingsPatch, AppSettingsView, ModelConfigView } from '@zhuixun/shared';
 import { generateText } from 'ai';
 import { Hono, type Context } from 'hono';
 import { z } from 'zod';
@@ -5,6 +6,7 @@ import { z } from 'zod';
 import { createModel } from '@/agent/model/provider';
 import {
     addProvider,
+    APP_PREFS_DEFAULTS,
     deleteProvider,
     exportSettings,
     getAppSettings,
@@ -25,7 +27,7 @@ import {
     updateWebSettings,
     type AppSettings
 } from '@/config/settings-store';
-import type { ApiResponse } from '@/config/types';
+import { fail, ok } from '@/http/respond';
 import { getLogger } from '@/platform/logging/index';
 import { fetchReadablePage, WebAccessError } from '@/platform/web';
 
@@ -33,12 +35,12 @@ const settings = new Hono();
 
 function badRequest(c: Context, error: z.ZodError) {
     const message = `请求参数不合法: ${error.issues.map((i) => `${i.path.join('.')} ${i.message}`).join('; ')}`;
-    return c.json({ code: 400, message } satisfies ApiResponse, 400);
+    return fail(c, 400, message);
 }
 
 function serverError(c: Context, message: string, error: unknown) {
     getLogger('Settings').error(message, { err: error });
-    return c.json({ code: 500, message: `${message}，请查看后端日志` } satisfies ApiResponse, 500);
+    return fail(c, 500, `${message}，请查看后端日志`);
 }
 
 // ---------- 模型配置（多 provider + 激活选择）----------
@@ -81,23 +83,20 @@ function providerErrorResponse(c: Context, error: unknown): Response | null {
         INVALID_ACTIVE_MODEL: { code: 400, message: '激活模型无效：provider 不存在或该模型不在其模型列表内' }
     };
     const m = map[error.code];
-    return c.json({ code: m.code, message: m.message } satisfies ApiResponse, m.code as 400 | 404 | 409);
+    return fail(c, m.code, m.message, m.code as 400 | 404 | 409);
 }
 
 // 全部 provider（脱敏，无 apiKey）+ 当前激活模型
 settings.get('/api/settings/model', (c) => {
     const { activeModel } = getModelSettings();
-    return c.json({ code: 0, data: { providers: listProviders(), activeModel } } satisfies ApiResponse);
+    return ok<ModelConfigView>(c, { providers: listProviders(), activeModel });
 });
 
 settings.post('/api/settings/providers', async (c) => {
     const parsed = providerCreateSchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return badRequest(c, parsed.error);
     try {
-        return c.json({
-            code: 0,
-            data: addProvider({ ...parsed.data, apiKey: parsed.data.apiKey ?? '' })
-        } satisfies ApiResponse);
+        return ok(c, addProvider({ ...parsed.data, apiKey: parsed.data.apiKey ?? '' }));
     } catch (error) {
         return providerErrorResponse(c, error) ?? serverError(c, '新增 provider 失败', error);
     }
@@ -107,7 +106,7 @@ settings.put('/api/settings/providers/:name', async (c) => {
     const parsed = providerUpdateSchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return badRequest(c, parsed.error);
     try {
-        return c.json({ code: 0, data: updateProvider(c.req.param('name'), parsed.data) } satisfies ApiResponse);
+        return ok(c, updateProvider(c.req.param('name'), parsed.data));
     } catch (error) {
         return providerErrorResponse(c, error) ?? serverError(c, '更新 provider 失败', error);
     }
@@ -115,7 +114,7 @@ settings.put('/api/settings/providers/:name', async (c) => {
 
 settings.delete('/api/settings/providers/:name', (c) => {
     try {
-        return c.json({ code: 0, data: { deleted: deleteProvider(c.req.param('name')) } } satisfies ApiResponse);
+        return ok(c, { deleted: deleteProvider(c.req.param('name')) });
     } catch (error) {
         return serverError(c, '删除 provider 失败', error);
     }
@@ -125,10 +124,7 @@ settings.put('/api/settings/model/active', async (c) => {
     const parsed = activeModelSchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return badRequest(c, parsed.error);
     try {
-        return c.json({
-            code: 0,
-            data: { activeModel: setActiveModel(parsed.data.activeModel) }
-        } satisfies ApiResponse);
+        return ok(c, { activeModel: setActiveModel(parsed.data.activeModel) });
     } catch (error) {
         return providerErrorResponse(c, error) ?? serverError(c, '设置激活模型失败', error);
     }
@@ -140,55 +136,75 @@ settings.post('/api/settings/providers/:name/test', async (c) => {
     const parsed = providerTestSchema.safeParse(await c.req.json().catch(() => ({})));
     if (!parsed.success) return badRequest(c, parsed.error);
     const provider = getProvider(c.req.param('name'));
-    if (!provider) return c.json({ code: 404, message: 'provider 不存在' } satisfies ApiResponse, 404);
+    if (!provider) return fail(c, 404, 'provider 不存在');
 
     const apiKey = parsed.data.apiKey || provider.apiKey;
     const modelName = parsed.data.model || provider.models[0];
-    if (!apiKey) return c.json({ code: 0, data: { ok: false, error: '未配置 API Key' } } satisfies ApiResponse);
-    if (!modelName) return c.json({ code: 0, data: { ok: false, error: '未配置模型名' } } satisfies ApiResponse);
+    if (!apiKey) return ok(c, { ok: false, error: '未配置 API Key' });
+    if (!modelName) return ok(c, { ok: false, error: '未配置模型名' });
 
     try {
         const model = createModel({ kind: provider.kind, baseURL: provider.baseURL, apiKey, modelName });
         await generateText({ model, prompt: 'ping', maxOutputTokens: 1 });
-        return c.json({ code: 0, data: { ok: true } } satisfies ApiResponse);
+        return ok(c, { ok: true });
     } catch (error) {
         const detail = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
         getLogger('Settings').warn('模型连通性测试失败', { detail });
-        return c.json({ code: 0, data: { ok: false, error: detail } } satisfies ApiResponse);
+        return ok(c, { ok: false, error: detail });
     }
 });
 
 // ---------- 应用级偏好 ----------
 
 settings.get('/api/settings/app', (c) => {
-    return c.json({ code: 0, data: getAppSettings() } satisfies ApiResponse);
+    return ok<AppSettingsView>(c, getAppSettings());
 });
 
 const appWriteSchema = z.object({
     defaultAgentMode: z.enum(['routed', 'progressive']).optional(),
     autoCompactEnabled: z.boolean().optional(),
-    autoCompactThreshold: z.number().int().min(50).max(95).optional(),
-    maxAgentSteps: z.number().int().min(10).max(200).optional(),
-    repeatErrorLimit: z.number().int().min(2).max(10).optional(),
-    modelMaxRetries: z.number().int().min(0).max(5).optional(),
+    autoCompactThreshold: z
+        .number()
+        .int()
+        .min(APP_PREFS_DEFAULTS.autoCompactThresholdMin)
+        .max(APP_PREFS_DEFAULTS.autoCompactThresholdMax)
+        .optional(),
+    maxAgentSteps: z
+        .number()
+        .int()
+        .min(APP_PREFS_DEFAULTS.maxAgentStepsMin)
+        .max(APP_PREFS_DEFAULTS.maxAgentStepsMax)
+        .optional(),
+    repeatErrorLimit: z
+        .number()
+        .int()
+        .min(APP_PREFS_DEFAULTS.repeatErrorLimitMin)
+        .max(APP_PREFS_DEFAULTS.repeatErrorLimitMax)
+        .optional(),
+    modelMaxRetries: z
+        .number()
+        .int()
+        .min(APP_PREFS_DEFAULTS.modelMaxRetriesMin)
+        .max(APP_PREFS_DEFAULTS.modelMaxRetriesMax)
+        .optional(),
     promptCaching: z.boolean().optional()
-});
+}) satisfies z.ZodType<AppSettingsPatch>;
 
 settings.put('/api/settings/app', async (c) => {
     const parsed = appWriteSchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return badRequest(c, parsed.error);
     try {
-        return c.json({ code: 0, data: updateAppSettings(parsed.data) } satisfies ApiResponse);
+        return ok<AppSettingsView>(c, updateAppSettings(parsed.data));
     } catch (error) {
         getLogger('Settings').error('保存应用设置失败', { err: error });
-        return c.json({ code: 500, message: '保存应用设置失败，请查看后端日志' } satisfies ApiResponse, 500);
+        return fail(c, 500, '保存应用设置失败，请查看后端日志');
     }
 });
 
 // ---------- 导入 / 导出（apiKey 与 env 值不随导出泄漏；导入过滤敏感 env 键）----------
 
 settings.get('/api/settings/export', (c) => {
-    return c.json({ code: 0, data: exportSettings() } satisfies ApiResponse);
+    return ok(c, exportSettings());
 });
 
 /** host 规则：域名或 `*.example.com`；拒绝协议 / 路径 / 端口，避免把 URL 当规则存进去。 */
@@ -235,17 +251,8 @@ const importSchema = z.object({
         })
         .optional(),
     env: z.record(z.string(), z.string()).optional(),
-    app: z
-        .object({
-            defaultAgentMode: z.enum(['routed', 'progressive']).optional(),
-            autoCompactEnabled: z.boolean().optional(),
-            autoCompactThreshold: z.number().int().min(50).max(95).optional(),
-            maxAgentSteps: z.number().int().min(10).max(200).optional(),
-            repeatErrorLimit: z.number().int().min(2).max(10).optional(),
-            modelMaxRetries: z.number().int().min(0).max(5).optional(),
-            promptCaching: z.boolean().optional()
-        })
-        .optional(),
+    // 更新与导入是同一可写契约；不要让范围/字段在两个入口独立漂移。
+    app: appWriteSchema.optional(),
     persona: z
         .object({
             defaultId: z.string().max(80).optional(),
@@ -280,10 +287,10 @@ settings.post('/api/settings/import', async (c) => {
     try {
         importSettings(parsed.data as unknown as AppSettings);
         // env 注入只在启动时生效：导入的 env 段需重启后端才应用（model / app 立即生效）
-        return c.json({ code: 0, data: { imported: true, envNeedsRestart: !!parsed.data.env } } satisfies ApiResponse);
+        return ok(c, { imported: true, envNeedsRestart: !!parsed.data.env });
     } catch (error) {
         getLogger('Settings').error('导入配置失败', { err: error });
-        return c.json({ code: 500, message: '导入配置失败，请查看后端日志' } satisfies ApiResponse, 500);
+        return fail(c, 500, '导入配置失败，请查看后端日志');
     }
 });
 
@@ -298,7 +305,7 @@ const envSetSchema = z.object({ key: envKeyRule, value: z.string() });
 
 // 只回键名，不下发值（对齐 provider apiKey 的 configured 约定；env 段可能含 token 等敏感值）。
 settings.get('/api/settings/env', (c) => {
-    return c.json({ code: 0, data: { keys: listEnvKeys() } } satisfies ApiResponse);
+    return ok(c, { keys: listEnvKeys() });
 });
 
 settings.post('/api/settings/env', async (c) => {
@@ -306,14 +313,11 @@ settings.post('/api/settings/env', async (c) => {
     if (!parsed.success) return badRequest(c, parsed.error);
     // 二次把关安全敏感键（danger-mode / 鉴权 / CORS），避免经前端打开高危能力。
     if (!isValidUserEnvKey(parsed.data.key)) {
-        return c.json(
-            { code: 400, message: `环境变量 ${parsed.data.key} 受保护，不可经此设置` } satisfies ApiResponse,
-            400
-        );
+        return fail(c, 400, `环境变量 ${parsed.data.key} 受保护，不可经此设置`);
     }
     try {
         setEnvVar(parsed.data.key, parsed.data.value);
-        return c.json({ code: 0, data: { configured: true } } satisfies ApiResponse);
+        return ok(c, { configured: true });
     } catch (error) {
         return serverError(c, '设置环境变量失败', error);
     }
@@ -321,21 +325,21 @@ settings.post('/api/settings/env', async (c) => {
 
 settings.delete('/api/settings/env/:key', (c) => {
     removeEnvVar(c.req.param('key'));
-    return c.json({ code: 0, data: { removed: true } } satisfies ApiResponse);
+    return ok(c, { removed: true });
 });
 
 // ---------- Web 访问（settings.json web 段；本期仅 WebFetch；schema 定义在导入导出段之前，供导入复用）----------
 
 // 读取 Web 配置（不含任何密钥；本期没有搜索 key）
 settings.get('/api/settings/web', (c) => {
-    return c.json({ code: 0, data: getWebSettings() } satisfies ApiResponse);
+    return ok(c, getWebSettings());
 });
 
 settings.put('/api/settings/web', async (c) => {
     const parsed = webWriteSchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return badRequest(c, parsed.error);
     try {
-        return c.json({ code: 0, data: updateWebSettings(parsed.data) } satisfies ApiResponse);
+        return ok(c, updateWebSettings(parsed.data));
     } catch (error) {
         return serverError(c, '保存 Web 访问设置失败', error);
     }
@@ -361,14 +365,11 @@ settings.post('/api/settings/web/test', async (c) => {
             maxChars: Math.min(settings.maxChars, 2000)
         });
         const title = page.title ? `${page.title} · ` : '';
-        return c.json({
-            code: 0,
-            data: {
-                ok: true,
-                detail: `${title}${page.content.length} 字符${page.truncated ? '（已截断）' : ''}`,
-                ms: Date.now() - startedAt
-            }
-        } satisfies ApiResponse);
+        return ok(c, {
+            ok: true,
+            detail: `${title}${page.content.length} 字符${page.truncated ? '（已截断）' : ''}`,
+            ms: Date.now() - startedAt
+        });
     } catch (error) {
         const detail =
             error instanceof WebAccessError
@@ -377,7 +378,7 @@ settings.post('/api/settings/web/test', async (c) => {
                   ? error.message
                   : String(error);
         getLogger('Settings').warn('Web 连通性测试失败', { url: parsed.data.url, detail });
-        return c.json({ code: 0, data: { ok: false, detail, ms: Date.now() - startedAt } } satisfies ApiResponse);
+        return ok(c, { ok: false, detail, ms: Date.now() - startedAt });
     }
 });
 

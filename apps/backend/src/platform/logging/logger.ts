@@ -5,6 +5,8 @@
  * - 每条日志：级别过滤 → 附加字段脱敏 → 组装记录 → 分发到 console / file 两个 sink。
  * - 级别阈值在模块加载时解析一次（bootstrap-settings 已在 index.ts 首行执行，此时 env 就绪）。
  */
+import { logToConsole } from '@/config/logging';
+
 import { isEnabled, resolveLevel, type LogLevel } from './levels';
 import { redact } from './redact';
 import { writeConsole } from './sinks/console';
@@ -36,7 +38,7 @@ export interface Logger {
 const currentLevel = resolveLevel();
 
 function dispatch(record: LogRecord): void {
-    if (process.env.ZHUIXUN_LOG_CONSOLE !== '0') writeConsole(record);
+    if (logToConsole()) writeConsole(record);
     if (fileLoggingEnabled()) writeToFile(record);
 }
 

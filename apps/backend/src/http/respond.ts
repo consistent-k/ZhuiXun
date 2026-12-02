@@ -6,7 +6,7 @@ import type { ApiResponse } from '@/config/types';
  * 统一响应信封。
  *
  * 改造前 `c.json({ code, message, data })` 在各路由手写约 209 处，状态码与 code 是否对齐、
- * 字段拼写全靠自觉。这里收成三个 helper；保留三个刻意例外（见文件末尾注释）。
+ * 字段拼写全靠自觉。这里收成三个 helper，所有标准 JSON 信封路由均复用；原始协议例外见文件末尾。
  */
 
 /** 成功：`{ code: 0, data }`。 */
@@ -30,9 +30,10 @@ export function notReady(c: Context, message = '服务尚未就绪'): Response {
 }
 
 /**
- * 刻意保留的例外（不要迁移到本文件）：
+ * 响应语义边界：
  * - `GET /health` 返回裸状态体 `{ status, ... }`，是给探活/监控消费的，不套信封。
  * - SSE 流与附件/导出等端点返回原始 body，不是 JSON。
+ * - errorPayload 是日志脱敏/错误投影的权威构造器，流式与普通错误共用，不重复投影。
  * - `POST /api/settings/providers/:name/test` 与 `POST /api/projects/validate-path`
- *   把「校验未通过」表达为 `code: 0, data: { ok: false }`，前端按 data 分支处理。
+ *   通过 ok(c, { ok: false }) 表达「校验未通过」，保持 code: 0，前端按 data 分支处理。
  */

@@ -13,3 +13,13 @@ export function isProd(): boolean {
 export function isDev(): boolean {
     return !isProd();
 }
+
+/** 打包器注入的后端资源根；保留空值与空白，不在配置层探测文件。 */
+export function backendResourcesDir(): string | undefined {
+    return optional('ZHUIXUN_BACKEND_RESOURCES');
+}
+
+/** 打包器注入的 ripgrep 路径；存在性检查与缓存由执行适配层负责。 */
+export function ripgrepBinaryPath(): string | undefined {
+    return optional('ZHUIXUN_RG_PATH');
+}

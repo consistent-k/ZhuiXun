@@ -17,7 +17,9 @@ import type {
     ChannelManager,
     ChannelStartOpts,
     ChannelStatus,
-    MessageTransport
+    MessageTransport,
+    QrStartResult,
+    QrStatusResult
 } from '@zhuixun/channels-core';
 
 const QR_BASE_URL = 'https://ilinkai.weixin.qq.com';
@@ -308,7 +310,7 @@ export class WeixinChannel implements Channel {
     }
 
     /** 发起扫码：取二维码内容（前端渲染成二维码图供手机微信扫描）。 */
-    async startQrLogin(): Promise<{ sessionKey: string; qrcodeUrl?: string; message: string }> {
+    async startQrLogin(): Promise<QrStartResult> {
         purgeExpiredLogins();
         const sessionKey = crypto.randomUUID();
         try {
@@ -333,7 +335,7 @@ export class WeixinChannel implements Channel {
     }
 
     /** 轮询扫码结果（单次）。前端反复调用直到 connected 或过期。 */
-    async pollQrLogin(sessionKey: string): Promise<{ connected: boolean; accountId?: string; message: string }> {
+    async pollQrLogin(sessionKey: string): Promise<QrStatusResult> {
         const login = activeLogins.get(sessionKey);
         if (!login) return { connected: false, message: '登录会话不存在或已过期，请重新发起' };
         if (Date.now() - login.startedAt >= ACTIVE_LOGIN_TTL_MS) {

@@ -29,8 +29,6 @@ jobs:
                   node-version: '24'
                   cache: pnpm
             - run: pnpm install --frozen-lockfile
-            - run: pnpm lint
-            - run: pnpm typecheck
-            - run: pnpm test
-            - run: pnpm --filter @zhuixun/backend bundle
-            - run: pnpm --filter @zhuixun/desktop build
+            - run: pnpm verify
+            - run: pnpm build
+            - run: pnpm --filter @zhuixun/cli smoke

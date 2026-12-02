@@ -1,10 +1,30 @@
-import type { ModelMeta, ProviderKind, ProviderView, WebSettingsPatch, WebSettingsView } from '@zhuixun/shared';
+import type {
+    AgentMode,
+    AppSettingsView,
+    AppSettingsPatch,
+    ModelConfigView,
+    ModelMeta,
+    ProviderKind,
+    ProviderView,
+    WebSettingsPatch,
+    WebSettingsView
+} from '@zhuixun/shared';
 
 import type { PersonaSettingsPayload } from '@/services/persona';
 import request, { type BaseResponse } from '@/utils/request';
 
 /** 契约 DTO（provider 接入类型、脱敏视图、模型元信息、Web 设置）复用 @zhuixun/shared，这里转发并补充前端写入用的本地类型。 */
-export type { ModelMeta, ProviderKind, ProviderView, WebSettingsPatch, WebSettingsView };
+export type {
+    AgentMode,
+    AppSettingsView,
+    AppSettingsPatch,
+    ModelConfigView,
+    ModelMeta,
+    ProviderKind,
+    ProviderView,
+    WebSettingsPatch,
+    WebSettingsView
+};
 
 /** 单个模型 provider 配置（写入用；apiKey 留空表示保留后端已存密钥） */
 export interface ProviderConfig {
@@ -17,39 +37,12 @@ export interface ProviderConfig {
     modelMeta?: Record<string, ModelMeta>;
 }
 
-/** GET /api/settings/model 返回体：全部 provider + 当前激活模型。每模型 contextWindow 经 ProviderView.modelMeta[modelName] 承载 */
-export interface ModelConfigView {
-    providers: ProviderView[];
-    /** 当前激活模型，格式 `providerName/modelName` */
-    activeModel?: string;
-}
-
-/** 对话加载模式：routed（全量工具）| progressive（按需加载，省上下文） */
-export type AgentMode = 'routed' | 'progressive';
-
-/** 应用级偏好（后端 settings.json `app` 段） */
-export interface AppSettingsView {
-    defaultAgentMode: AgentMode;
-    /** 是否开启问答过程中的上下文自动压缩（类 Claude Code /compact） */
-    autoCompactEnabled: boolean;
-    /** 触发自动压缩的阈值（占模型上下文窗口的百分比，整数 50~95） */
-    autoCompactThreshold: number;
-    /** 主 agent 单轮最大步数（10~200），触顶即停并提示「继续」 */
-    maxAgentSteps: number;
-    /** 同一工具连续同错 / 同调用的熔断阈值（2~10） */
-    repeatErrorLimit: number;
-    /** 模型请求失败的自动重试次数（0~5） */
-    modelMaxRetries: number;
-    /** 是否为 Anthropic 模型开启 prompt 缓存 */
-    promptCaching: boolean;
-}
-
 /** 导入/导出的整份配置（apiKey 导出时被抹除；导入时空 apiKey 保留后端已存密钥） */
 export interface SettingsPayload {
     model?: { providers?: ProviderConfig[]; activeModel?: string };
     /** 导出时值被抹成空串，只保留键名 */
     env?: Record<string, string>;
-    app?: Partial<AppSettingsView>;
+    app?: AppSettingsPatch;
     persona?: PersonaSettingsPayload;
     memory?: { enabled?: boolean; autoExtract?: boolean; autoDream?: boolean };
     web?: Record<string, unknown>;
@@ -94,7 +87,7 @@ export function fetchAppSettingsApi(): Promise<BaseResponse<AppSettingsView>> {
 }
 
 /** 保存应用级偏好 */
-export function updateAppSettingsApi(patch: Partial<AppSettingsView>): Promise<BaseResponse<AppSettingsView>> {
+export function updateAppSettingsApi(patch: AppSettingsPatch): Promise<BaseResponse<AppSettingsView>> {
     return request.put('/api/settings/app', { data: patch });
 }
 

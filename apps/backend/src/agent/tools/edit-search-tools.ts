@@ -7,11 +7,12 @@ import path from 'node:path';
 import { tool, type ToolSet } from 'ai';
 import { z } from 'zod';
 
+import { ripgrepBinaryPath } from '@/config/runtime';
 import { MAX_OUTPUT_LENGTH } from '@/config/shell';
 import type { CheckpointRecorder } from '@/modules/conversations';
 import { createLogger } from '@/platform/logging/index';
 
-import { isProtectedWrite } from './shell-tools';
+import { isProtectedWrite } from './write-protection';
 
 const log = createLogger('EditSearch');
 
@@ -34,7 +35,7 @@ function resolveRgPath(): string {
     if (cachedRgPath) return cachedRgPath;
     // 打包形态优先：由 Electron 主进程指向随包 rg（见 electron/main.ts + scripts/after-pack.cjs）；
     // 路径不存在（跨平台出包缺该架构二进制等）则忽略、继续往下兜底，不让 Grep 指向死路径。
-    const envPath = process.env.ZHUIXUN_RG_PATH;
+    const envPath = ripgrepBinaryPath();
     if (envPath && existsSync(envPath)) return (cachedRgPath = envPath);
     try {
         const req = createRequire(import.meta.url);

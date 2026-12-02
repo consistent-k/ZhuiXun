@@ -2,20 +2,20 @@ import { DeleteOutlined, DownloadOutlined, EditOutlined } from '@ant-design/icon
 import { Button, Popconfirm, Switch, Tag, Typography } from 'antd';
 
 import Modal from '@/components/Modal';
-import type { LoadedSkill } from '@/types/skill';
+import type { SkillListItem } from '@/types/skill';
 
 import useStyles from './styles';
 
 const { Paragraph } = Typography;
 
 interface SkillDetailModalProps {
-    skill: LoadedSkill | null;
+    skill: SkillListItem | null;
     open: boolean;
     onClose: () => void;
-    onEdit?: (skill: LoadedSkill) => void;
-    onDelete?: (skill: LoadedSkill) => void;
-    onToggle?: (skill: LoadedSkill) => void;
-    onExport?: (skill: LoadedSkill) => void;
+    onEdit?: (skill: SkillListItem) => void;
+    onDelete?: (skill: SkillListItem) => void;
+    onToggle?: (skill: SkillListItem) => void;
+    onExport?: (skill: SkillListItem) => void;
 }
 
 export function SkillDetailModal({

@@ -5,7 +5,7 @@ import path from 'node:path';
 import type { JobView } from '@zhuixun/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { AutomationRunFn } from '@/modules/chat/agents/runner';
+import type { AutomationRunFn } from '@/modules/chat';
 import { createJobService, createJobStore, type JobStore } from '@/modules/jobs';
 
 let dir: string;

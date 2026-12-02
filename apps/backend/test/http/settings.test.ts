@@ -131,6 +131,49 @@ describe('settings real HTTP router', () => {
         expect((await request('providers/demo/test', 'POST', {})).data).toMatchObject({ error: 'unavailable' });
     });
 
+    it.each([
+        { autoCompactThreshold: 49 },
+        { autoCompactThreshold: 96 },
+        { maxAgentSteps: 9 },
+        { maxAgentSteps: 201 },
+        { repeatErrorLimit: 1 },
+        { repeatErrorLimit: 11 },
+        { modelMaxRetries: -1 },
+        { modelMaxRetries: 6 },
+        { maxAgentSteps: 20.5 },
+        { defaultAgentMode: 'unknown' },
+        { promptCaching: 'yes' }
+    ])('rejects the same invalid preferences in update and import: %j', async (patch) => {
+        const before = settingsStore.getAppSettings();
+        await request('app', 'PUT', patch, 400);
+        await request('import', 'POST', { app: patch }, 400);
+        expect(settingsStore.getAppSettings()).toEqual(before);
+    });
+
+    it.each([
+        { autoCompactThreshold: 50, maxAgentSteps: 10, repeatErrorLimit: 2, modelMaxRetries: 0 },
+        { autoCompactThreshold: 95, maxAgentSteps: 200, repeatErrorLimit: 10, modelMaxRetries: 5 }
+    ])('accepts the same preference boundaries in update and import: %j', async (patch) => {
+        expect((await request('app', 'PUT', patch)).data).toMatchObject(patch);
+        await request('import', 'POST', { app: patch });
+        expect((await request('app')).data).toMatchObject(patch);
+    });
+
+    it('exposes resolved preferences without allowing HTTP to change server-only fields', async () => {
+        const before = settingsStore.getAppSettings();
+        const result = await request('app', 'PUT', {
+            maxConsecutiveWakes: before.maxConsecutiveWakes === 1 ? 2 : 1,
+            goalMaxRounds: before.goalMaxRounds === 1 ? 2 : 1,
+            promptCaching: !before.promptCaching
+        });
+        expect(result.data).toMatchObject({
+            maxConsecutiveWakes: before.maxConsecutiveWakes,
+            goalMaxRounds: before.goalMaxRounds,
+            promptCaching: !before.promptCaching
+        });
+        expect((await request('app')).data).toEqual(settingsStore.getAppSettings());
+    });
+
     it('app, environment and import/export preserve validation and key-only views', async () => {
         expect(
             (

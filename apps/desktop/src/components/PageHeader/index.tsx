@@ -2,9 +2,9 @@ import { MenuOutlined } from '@ant-design/icons';
 import { Button } from 'antd';
 import { useContext, type CSSProperties, type ReactNode } from 'react';
 
-import { NavigationContext } from '@/layouts/navigation-context';
 import { spacing } from '@/theme/tokens';
 
+import { NavigationContext } from './navigation-context';
 import useStyles, { WINDOW_CONTROLS_RESERVE } from './styles';
 
 export { WINDOW_CONTROLS_RESERVE };

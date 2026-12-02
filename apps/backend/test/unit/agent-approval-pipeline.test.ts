@@ -160,6 +160,37 @@ describe('approval pipeline', () => {
         expect(await pipeline({ mode, hasUi: false }).call('Bash')).toMatchObject({ type: 'denied' });
     });
 
+    it.each(['ask', 'auto-review', 'full-access'] as const)(
+        'keeps explicit denies final in %s across UI and danger settings',
+        async (mode) => {
+            for (const hasUi of [true, false]) {
+                for (const danger of [true, false]) {
+                    expect(
+                        await pipeline({ mode, hasUi, danger, policy: async () => ({ decision: 'deny' }) }).call('Read')
+                    ).toMatchObject({ type: 'denied' });
+                    expect(
+                        await pipeline({ mode, hasUi, danger, hooks: hooks(async () => ({ decision: 'deny' })) }).call(
+                            'Read'
+                        )
+                    ).toMatchObject({ type: 'denied' });
+                }
+            }
+        }
+    );
+
+    it.each(['ask', 'auto-review', 'full-access'] as const)(
+        'converts confirmation to denial without a UI in %s',
+        async (mode) => {
+            const review = vi.fn(async () => true);
+            const reviewAction = vi.fn(async () => 'approved' as const);
+            const gate = pipeline({ mode, hasUi: false, review, reviewAction });
+            expect(await gate.call('Bash')).toMatchObject({ type: 'denied' });
+            expect(await gate.call('Read')).toBe('not-applicable');
+            expect(review).not.toHaveBeenCalled();
+            expect(reviewAction).not.toHaveBeenCalled();
+        }
+    );
+
     it('never fails open when a port throws', async () => {
         const boom = async () => {
             throw new Error('boom');

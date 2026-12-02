@@ -1,7 +1,7 @@
 import { MinusCircleOutlined, PlusOutlined } from '@ant-design/icons';
 import { useRequest } from 'ahooks';
 import { App, Button, Form, Input, Select } from 'antd';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import Modal from '@/components/Modal';
 import { SUCCESS_CODE } from '@/constant/code';
@@ -37,6 +37,8 @@ interface SkillFormProps {
 export function SkillForm({ open, editingSkillId, onClose, onSubmitted }: SkillFormProps) {
     const { styles, cx } = useStyles();
     const { message } = App.useApp();
+    // 原生回车与底部按钮共用提交入口，React loading 更新前也必须防止重复写入。
+    const submitInFlight = useRef(false);
     const [form] = Form.useForm<FormValues>();
     const [submitting, setSubmitting] = useState(false);
     const isEdit = !!editingSkillId;
@@ -97,8 +99,8 @@ export function SkillForm({ open, editingSkillId, onClose, onSubmitted }: SkillF
         }
     );
 
-    const handleOk = async () => {
-        const values = await form.validateFields();
+    const handleSubmit = async (values: FormValues) => {
+        if (submitInFlight.current) return;
         const body: SkillUpsertBody = {
             name: values.name,
             displayName: values.displayName?.trim() || undefined,
@@ -108,6 +110,7 @@ export function SkillForm({ open, editingSkillId, onClose, onSubmitted }: SkillF
             systemPrompt: values.systemPrompt
         };
 
+        submitInFlight.current = true;
         setSubmitting(true);
         try {
             const res = editingSkillId ? await updateSkillApi(editingSkillId, body) : await createSkillApi(body);
@@ -117,6 +120,7 @@ export function SkillForm({ open, editingSkillId, onClose, onSubmitted }: SkillF
                 onClose();
             }
         } finally {
+            submitInFlight.current = false;
             setSubmitting(false);
         }
     };
@@ -126,10 +130,11 @@ export function SkillForm({ open, editingSkillId, onClose, onSubmitted }: SkillF
             title={isEdit ? '编辑技能' : '新增技能'}
             open={open}
             onCancel={onClose}
-            onOk={handleOk}
+            onOk={() => form.submit()}
             confirmLoading={submitting}
         >
-            <Form
+            <Form<FormValues>
+                onFinish={handleSubmit}
                 className={cx('skill-form', styles.toString())}
                 form={form}
                 layout="vertical"

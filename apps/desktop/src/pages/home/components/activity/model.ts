@@ -1,5 +1,7 @@
 import { getToolName, isToolUIPart, type FileUIPart, type ReasoningUIPart, type TextUIPart, type UIMessage } from 'ai';
 
+import { ASK_USER_QUESTION_TOOL, type AnyToolPart } from '@/chat/interactions';
+
 /**
  * Agent 活动流视图模型：把 AI SDK 的 `UIMessage.parts` 转成可渲染的 `TimelineNode[]`。
  *
@@ -27,9 +29,6 @@ export type ToolCategory =
     | 'mcp'
     | 'other';
 
-/** 工具相关 part（静态 tool-* 与 dynamic-tool 的公共形态） */
-export type AnyToolPart = Extract<UIMessage['parts'][number], { toolCallId: string }>;
-
 export interface ToolItem {
     /** tool part 原引用，presenter 从 input/output/state 取数 */
     part: AnyToolPart;
@@ -48,9 +47,6 @@ export type TimelineNode =
     | { kind: 'work'; key: string; items: ToolItem[] }
     | { kind: 'task'; key: string; part: AnyToolPart }
     | { kind: 'question'; key: string; part: AnyToolPart };
-
-/** 交互提问工具（后端 agent/tools/interaction-tools.ts），需要用户作答，不能折进工具组 */
-export const ASK_USER_QUESTION_TOOL = 'askUserQuestion';
 
 /** 任务清单工具（后端 agent/tools/task-tools.ts） */
 export const TASK_TOOLS: ReadonlySet<string> = new Set(['TaskCreate', 'TaskUpdate', 'TaskList']);
