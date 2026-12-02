@@ -83,11 +83,6 @@ export class CheckpointStore {
         return path.join(this.rootDir(sid), safeName(turnId));
     }
 
-    /** 原子写委托给 platform/fs（唯一实现，含失败清理）。 */
-    private writeAtomic(file: string, data: string | Buffer): Promise<void> {
-        return writeFileAtomic(file, data);
-    }
-
     private async readJson<T>(file: string, fallback: T): Promise<T> {
         try {
             return JSON.parse(await fs.readFile(file, 'utf8')) as T;
@@ -140,7 +135,7 @@ export class CheckpointStore {
                 const order = await this.readOrder(sid);
                 if (!order.includes(turnId)) {
                     order.push(turnId);
-                    await this.writeAtomic(this.orderPath(sid), JSON.stringify(order));
+                    await writeFileAtomic(this.orderPath(sid), JSON.stringify(order));
                 }
                 const manifestPath = path.join(this.turnDir(sid, turnId), 'manifest.json');
                 const manifest = await this.readManifest(sid, turnId);
@@ -153,7 +148,7 @@ export class CheckpointStore {
                         entry = { absPath: target, existedBefore: true, skipped: true };
                     } else {
                         const content = await fs.readFile(target);
-                        await this.writeAtomic(path.join(this.turnDir(sid, turnId), hash), content);
+                        await writeFileAtomic(path.join(this.turnDir(sid, turnId), hash), content);
                         entry = { absPath: target, existedBefore: true };
                     }
                 } catch (err) {
@@ -164,7 +159,7 @@ export class CheckpointStore {
                     }
                 }
                 manifest[hash] = entry;
-                await this.writeAtomic(manifestPath, JSON.stringify(manifest, null, 2));
+                await writeFileAtomic(manifestPath, JSON.stringify(manifest, null, 2));
             });
         } catch (err) {
             log.warn('记录文件检查点失败，本文件回滚将不可用', { sid, turnId, path: target, err });
@@ -200,7 +195,7 @@ export class CheckpointStore {
                     if (entry.existedBefore) {
                         const snapshot = await fs.readFile(path.join(this.turnDir(sid, turnId), hash));
                         await fs.mkdir(path.dirname(absPath), { recursive: true });
-                        await this.writeAtomic(absPath, snapshot);
+                        await writeFileAtomic(absPath, snapshot);
                         result.restored.push(absPath);
                     } else {
                         await fs.rm(absPath, { force: true });
@@ -213,7 +208,7 @@ export class CheckpointStore {
             }
             // 丢弃已回滚的 turn 快照 + 截断 order
             await Promise.all(turns.map((t) => fs.rm(this.turnDir(sid, t), { recursive: true, force: true })));
-            await this.writeAtomic(this.orderPath(sid), JSON.stringify(order.slice(0, idx)));
+            await writeFileAtomic(this.orderPath(sid), JSON.stringify(order.slice(0, idx)));
             log.info('文件回滚完成', { sid, toTurnId, ...result });
             return result;
         });

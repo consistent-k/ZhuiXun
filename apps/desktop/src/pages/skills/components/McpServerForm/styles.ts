@@ -1,4 +1,4 @@
-import { spacing } from '@/theme/tokens';
+import { colors, spacing } from '@/theme/tokens';
 import createStyles from '@/utils/createStyles';
 
 const useStyles = createStyles(({ css }) => {
@@ -33,9 +33,9 @@ const useStyles = createStyles(({ css }) => {
 
             '& .mcp-server-form-oauth-section': {
                 padding: spacing.sm,
-                border: '1px solid #e8e8e8',
+                border: `1px solid ${colors.hairline}`,
                 borderRadius: 6,
-                background: '#fafafa'
+                background: colors['surface-soft']
             }
         }
     });

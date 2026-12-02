@@ -1,6 +1,7 @@
 import type { ToolLabelItem } from '@zhuixun/shared';
 import { Hono } from 'hono';
 
+import { fail, ok } from '@/http/respond';
 import type { MCPClientManager } from '@/modules/mcp';
 import type { SkillRegistry } from '@/modules/skills';
 import { createLogger } from '@/platform/logging/index';
@@ -37,7 +38,7 @@ export function createToolsRouter(
     tools.get('/api/tools/labels', async (c) => {
         const registry = getRegistry();
         if (!registry) {
-            return c.json({ code: 503, message: '服务尚未就绪（技能注册表未初始化）' }, 503);
+            return fail(c, 503, '服务尚未就绪（技能注册表未初始化）');
         }
 
         const labels: Record<string, ToolLabelItem> = {};
@@ -84,7 +85,7 @@ export function createToolsRouter(
             }
         }
 
-        return c.json({ code: 0, data: labels });
+        return ok(c, labels);
     });
 
     return tools;

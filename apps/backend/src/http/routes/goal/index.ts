@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 
 import { fail, ok } from '@/http/respond';
-import { getGoalService } from '@/modules/goal/registry';
+import { getGoalService } from '@/modules/goal';
 
 /**
  * 自驱循环路由（薄路由）：查询状态 / 手动解除。

@@ -5,6 +5,7 @@ import type { CommandDetail, CommandSummary, CommandUpsertInput } from '@zhuixun
 import matter from 'gray-matter';
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
 
+import { writeFileAtomic } from '@/config/atomic-json';
 import { paths } from '@/config/paths';
 import { createLogger } from '@/platform/logging/index';
 
@@ -128,16 +129,8 @@ export class CommandStore {
         if (input.body.length > MAX_COMMAND_BODY_CHARS) {
             throw new CommandError(400, `模板正文过长（上限 ${MAX_COMMAND_BODY_CHARS} 字符）`);
         }
-        await fsp.mkdir(this.dir, { recursive: true });
-        const target = this.file(name);
-        const tmp = `${target}.${process.pid}.${Date.now()}.tmp`;
-        try {
-            await fsp.writeFile(tmp, serializeCommandMarkdown(input), 'utf8');
-            await fsp.rename(tmp, target);
-        } catch (error) {
-            await fsp.rm(tmp, { force: true });
-            throw error;
-        }
+        // 临时文件与失败清理统一由原子写原语负责，避免清理异常覆盖实际写入错误。
+        await writeFileAtomic(this.file(name), serializeCommandMarkdown(input));
         return (await this.get(name))!;
     }
 

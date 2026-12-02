@@ -14,8 +14,7 @@ export function buildChannelRuntime(): ChannelRuntime {
     return {
         channelSessionId,
         loadHistory,
-        // ChannelOrigin 与后端 ConversationOrigin 结构一致，直接透传
-        appendUserMessage: (sessionId, origin, text) => appendUserMessage(sessionId, origin, text),
+        appendUserMessage,
         appendAssistantMessage,
         recordStream: (sessionId, sse) => getResumableStreamStore().record(sessionId, sse),
         emitEvent: (event) => channelEvents.emit(event),

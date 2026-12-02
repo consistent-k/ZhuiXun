@@ -24,7 +24,7 @@ import { useLocation, useNavigate } from 'react-router';
 
 import PageHeader from '@/components/PageHeader';
 import { SUCCESS_CODE } from '@/constant/code';
-import { exportSettingsApi, fetchAppSettingsApi, importSettingsApi, updateAppSettingsApi } from '@/services';
+import { exportSettingsApi, importSettingsApi, updateAppSettingsApi } from '@/services';
 import type { AgentMode, SettingsPayload } from '@/services';
 import { useAppConfigStore, usePersonaStore, useSettingsStore } from '@/stores';
 import { spacing } from '@/theme/tokens';
@@ -170,8 +170,7 @@ export function SettingsPage() {
             const res = await importSettingsApi(payload);
             if (res.code !== SUCCESS_CODE) return;
             message.success(res.data?.envNeedsRestart ? '配置已导入（env 段需重启后端才生效）' : '配置已导入');
-            const appRes = await fetchAppSettingsApi();
-            if (appRes.code === SUCCESS_CODE && appRes.data) setDefaultAgentMode(appRes.data.defaultAgentMode);
+            await useAppConfigStore.getState().refresh();
             void usePersonaStore.getState().refresh();
         },
         { manual: true }

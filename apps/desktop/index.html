@@ -5,18 +5,6 @@
         <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
         <meta name="viewport" content="width=device-width, initial-scale=1.0" />
         <title>追寻</title>
-        <script>
-            // 首屏在 React 和主题模块加载前承接已保存的深色偏好，避免冷启动闪白。
-            try {
-                if (JSON.parse(localStorage.getItem('zhuixun-settings'))?.state?.theme === 'dark') {
-                    document.documentElement.style.backgroundColor = '#17191f';
-                    document.documentElement.style.colorScheme = 'dark';
-                    document.documentElement.style.setProperty('--color-canvas', '#17191f');
-                }
-            } catch {
-                /* 偏好损坏时由设置 store 使用默认主题。 */
-            }
-        </script>
     </head>
     <body>
         <div id="root"></div>

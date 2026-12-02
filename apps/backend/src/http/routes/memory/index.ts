@@ -3,6 +3,7 @@ import fs from 'node:fs/promises';
 import { Hono } from 'hono';
 
 import { getMemorySettings, updateMemorySettings } from '@/config/settings-store';
+import { fail, ok } from '@/http/respond';
 import { readIndex } from '@/modules/memory';
 import { runMemoryDream } from '@/modules/memory';
 import { projectsMemoryParent, resolveMemoryRoot } from '@/modules/memory';
@@ -34,7 +35,7 @@ export function createMemoryRouter() {
             readIndex(resolveMemoryRoot(scope, projectId)),
             storeOf(scope, projectId).list()
         ]);
-        return c.json({ code: 0, data: { ...mem, scope, projectId, index, items } });
+        return ok(c, { ...mem, scope, projectId, index, items });
     });
 
     // 部分更新：开关 / 自动沉淀 / 自动整理（全局）+ 整体改某层索引
@@ -48,7 +49,7 @@ export function createMemoryRouter() {
             index?: unknown;
         } | null;
         if (!body || typeof body !== 'object') {
-            return c.json({ code: 400, message: '请求参数不合法' }, 400);
+            return fail(c, 400, '请求参数不合法');
         }
         const patch: { enabled?: boolean; autoExtract?: boolean; autoDream?: boolean } = {};
         if (typeof body.enabled === 'boolean') patch.enabled = body.enabled;
@@ -64,7 +65,7 @@ export function createMemoryRouter() {
             readIndex(resolveMemoryRoot(scope, projectId)),
             storeOf(scope, projectId).list()
         ]);
-        return c.json({ code: 0, data: { ...getMemorySettings(), scope, projectId, index, items } });
+        return ok(c, { ...getMemorySettings(), scope, projectId, index, items });
     });
 
     // 读单条
@@ -72,15 +73,15 @@ export function createMemoryRouter() {
         const { scope, projectId } = parseScope(c.req.query('scope'), c.req.query('projectId'));
         const name = c.req.query('name') ?? '';
         const record = await storeOf(scope, projectId).read(name);
-        if (!record) return c.json({ code: 404, message: '记忆不存在' }, 404);
-        return c.json({ code: 0, data: record });
+        if (!record) return fail(c, 404, '记忆不存在');
+        return ok(c, record);
     });
 
     // 新建/覆盖单条
     router.put('/api/memory/item', async (c) => {
         const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
         if (!body || typeof body.name !== 'string' || !isMemoryType(body.type)) {
-            return c.json({ code: 400, message: '缺少 name 或 type 非法' }, 400);
+            return fail(c, 400, '缺少 name 或 type 非法');
         }
         const { scope, projectId } = parseScope(body.scope, body.projectId);
         try {
@@ -90,17 +91,17 @@ export function createMemoryRouter() {
                 description: typeof body.description === 'string' ? body.description : '',
                 content: typeof body.content === 'string' ? body.content : ''
             });
-            return c.json({ code: 0, data: record });
+            return ok(c, record);
         } catch (err) {
-            return c.json({ code: 400, message: err instanceof Error ? err.message : '写入失败' }, 400);
+            return fail(c, 400, err instanceof Error ? err.message : '写入失败');
         }
     });
 
     // 删单条
     router.delete('/api/memory/item', async (c) => {
         const { scope, projectId } = parseScope(c.req.query('scope'), c.req.query('projectId'));
-        const ok = await storeOf(scope, projectId).delete(c.req.query('name') ?? '');
-        return c.json({ code: 0, data: { ok } });
+        const deleted = await storeOf(scope, projectId).delete(c.req.query('name') ?? '');
+        return ok(c, { ok: deleted });
     });
 
     // 列出有项目层记忆的项目（设置页切层下拉）
@@ -109,7 +110,7 @@ export function createMemoryRouter() {
         try {
             dirs = await fs.readdir(projectsMemoryParent());
         } catch {
-            return c.json({ code: 0, data: [] });
+            return ok(c, []);
         }
         const projectStore = getProjectStore();
         const list = await Promise.all(
@@ -125,7 +126,7 @@ export function createMemoryRouter() {
                 };
             })
         );
-        return c.json({ code: 0, data: list.filter(Boolean) });
+        return ok(c, list.filter(Boolean));
     });
 
     // 手动触发整理（设置页「立即整理」）：force 跳过时间闸，仍走进程锁；后台执行、立即返回
@@ -133,7 +134,7 @@ export function createMemoryRouter() {
         const body = (await c.req.json().catch(() => null)) as { projectId?: unknown } | null;
         const projectId = body && typeof body.projectId === 'string' ? body.projectId : undefined;
         void runMemoryDream({ projectId, force: true });
-        return c.json({ code: 0, data: { started: true } });
+        return ok(c, { started: true });
     });
 
     return router;

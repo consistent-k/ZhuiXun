@@ -56,12 +56,11 @@ vi.mock('@/modules/channels', () => ({
     buildChannelRuntime: deps.buildRuntime,
     registerChannels: deps.registerChannels
 }));
-vi.mock('@/modules/chat/agents/runner', () => ({
-    createChannelRunAgent: deps.createRunAgent,
-    createAutomationRunAgent: vi.fn(() => vi.fn())
-}));
+
 vi.mock('@/modules/conversations', () => ({ getConversationStore: vi.fn(() => ({})) }));
 vi.mock('@/modules/chat', () => ({
+    createChannelRunAgent: deps.createRunAgent,
+    createAutomationRunAgent: vi.fn(() => vi.fn()),
     configureBackgroundTurns: vi.fn(),
     sessionEvents: { emit: vi.fn() },
     sessionRuntime: {

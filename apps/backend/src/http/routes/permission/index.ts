@@ -33,7 +33,7 @@ export function createPermissionRouter() {
     // 读取永久规则 + 总开关
     router.get('/api/permissions', async (c) => {
         const data = await getPermissionStore().get();
-        return c.json({ code: 0, data });
+        return ok(c, data);
     });
 
     // 记住一条命令（Bash）或写入目录（Write）：永久或本次会话
@@ -46,14 +46,14 @@ export function createPermissionRouter() {
             sessionId?: unknown;
         } | null;
         if (!body || (body.scope !== 'permanent' && body.scope !== 'session')) {
-            return c.json({ code: 400, message: '请求参数不合法' }, 400);
+            return fail(c, 400, '请求参数不合法');
         }
         const tool = body.tool === 'Write' ? 'Write' : 'Bash';
         if (tool === 'Bash' && typeof body.command !== 'string') {
-            return c.json({ code: 400, message: '请求参数不合法' }, 400);
+            return fail(c, 400, '请求参数不合法');
         }
         if (tool === 'Write' && typeof body.filePath !== 'string') {
-            return c.json({ code: 400, message: '请求参数不合法' }, 400);
+            return fail(c, 400, '请求参数不合法');
         }
         const input: RememberInput = {
             tool,
@@ -63,14 +63,14 @@ export function createPermissionRouter() {
             sessionId: typeof body.sessionId === 'string' ? body.sessionId : undefined
         };
         const data = await getPermissionStore().remember(input);
-        return c.json({ code: 0, data });
+        return ok(c, data);
     });
 
     // 删除一条永久规则
     router.delete('/api/permissions/:id', async (c) => {
         const id = c.req.param('id');
         await getPermissionStore().deleteRule(id);
-        return c.json({ code: 0, data: { id } });
+        return ok(c, { id });
     });
 
     // 切换自动放行总开关：开关是「设置」而非 permissions 集合本身，
@@ -78,10 +78,10 @@ export function createPermissionRouter() {
     router.put('/api/permissions/auto-approval', async (c) => {
         const body = (await c.req.json().catch(() => null)) as { enabled?: unknown } | null;
         if (!body || typeof body.enabled !== 'boolean') {
-            return c.json({ code: 400, message: '请求参数不合法' }, 400);
+            return fail(c, 400, '请求参数不合法');
         }
         const data = await getPermissionStore().setAutoApproval(body.enabled);
-        return c.json({ code: 0, data });
+        return ok(c, data);
     });
 
     // 声明式策略：团队基线（只读）+ 用户规则 + 被跳过的非法规则

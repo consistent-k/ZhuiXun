@@ -3,7 +3,14 @@ import { open, realpath } from 'node:fs/promises';
 import path from 'node:path';
 
 import { Chat, useChat } from '@ai-sdk/react';
-import type { CommandExpandResult, CommandSummary, PermissionData } from '@zhuixun/shared';
+import type {
+    AgentMode,
+    AppSettingsView,
+    CommandExpandResult,
+    CommandSummary,
+    ModelConfigView,
+    PermissionData
+} from '@zhuixun/shared';
 import {
     DefaultChatTransport,
     getToolName,
@@ -72,7 +79,7 @@ export class TerminalSession {
     constructor(
         readonly api: Api,
         readonly projectId?: string,
-        readonly agentMode?: string,
+        readonly agentMode?: AgentMode,
         history?: Conversation,
         readonly workdir = process.cwd()
     ) {
@@ -122,7 +129,7 @@ export class TerminalSession {
 }
 
 export async function createSession(api: Api, projectId?: string, history?: Conversation): Promise<TerminalSession> {
-    const settings = await api.request<{ defaultAgentMode?: string }>('/api/settings/app');
+    const settings = await api.request<AppSettingsView>('/api/settings/app');
     const projects = history ? [] : await api.request<Project[]>('/api/projects');
     const cwd = path.resolve(process.cwd());
     const matches = projects.filter((project) =>
@@ -420,10 +427,7 @@ function SessionView({
                 return;
             }
             case '/model': {
-                const settings = await api.request<{
-                    providers: { name: string; models: string[] }[];
-                    activeModel?: string;
-                }>('/api/settings/model');
+                const settings = await api.request<ModelConfigView>('/api/settings/model');
                 const models = settings.providers.flatMap((p) => p.models.map((model) => `${p.name}/${model}`));
                 if (arg && !models.includes(arg)) throw new Error('找不到该模型');
                 if (arg) session.model = arg;

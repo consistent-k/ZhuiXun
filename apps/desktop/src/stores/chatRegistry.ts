@@ -8,9 +8,8 @@ import {
     type UIMessage
 } from 'ai';
 
+import { collectPendingInteractions, parseQuestionInput, parseQuestionOutput } from '@/chat/interactions';
 import { SUCCESS_CODE } from '@/constant/code';
-import { collectPendingInteractions } from '@/pages/home/components/approval/pending';
-import { parseQuestionInput, parseQuestionOutput } from '@/pages/home/components/AskQuestionCard/model';
 import { fetchActiveStreamsApi } from '@/services';
 import type { Message } from '@/types/chat';
 import { API_BASE_URL, authHeaders, desktopApprovalBridge } from '@/utils/request';

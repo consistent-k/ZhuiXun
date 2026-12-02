@@ -4,7 +4,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { createPermissionStore } from '@/modules/permission';
-import type { SavedProject } from '@/modules/projects';
+import type { ProjectUpsert, SavedProject } from '@/modules/projects';
 import { createProjectStore, isValidProjectId } from '@/modules/projects';
 
 import type { TempData } from '../helpers/temp-data';
@@ -70,6 +70,102 @@ describe('ProjectStore', () => {
         await fs.writeFile(path.join(dir, 'project.json'), JSON.stringify(project));
         return project;
     }
+
+    for (const source of ['disk', 'rebuild'] as const) {
+        it.each([false, true])(
+            `isolates list snapshots from ${source} cache (includeDeleted=%s)`,
+            async (includeDeleted) => {
+                const writer = createProjectStore(temp.projects);
+                await writer.upsert('demo', { name: 'Original', trusted: false, roots: [{ path: '/original' }] });
+                if (source === 'rebuild') await fs.rm(path.join(temp.projects, 'index.json'));
+                const store = createProjectStore(temp.projects);
+                const listed = await store.list({ includeDeleted });
+                listed[0]!.name = 'Polluted';
+                listed[0]!.trusted = true;
+                listed[0]!.roots![0]!.path = '/polluted';
+                listed[0]!.roots!.push({ path: '/injected' });
+                listed.push({ ...listed[0]!, id: 'injected' });
+                await expect(store.list({ includeDeleted })).resolves.toEqual([
+                    expect.objectContaining({
+                        id: 'demo',
+                        name: 'Original',
+                        trusted: false,
+                        roots: [{ path: '/original', primary: true }]
+                    })
+                ]);
+                await store.upsert('other', { name: 'Other' });
+                const persisted = await createProjectStore(temp.projects).list({ includeDeleted });
+                expect(persisted.find((p) => p.id === 'demo')).toMatchObject({
+                    name: 'Original',
+                    trusted: false,
+                    roots: [{ path: '/original', primary: true }]
+                });
+                expect(persisted).toHaveLength(2);
+            }
+        );
+    }
+
+    it.each(['upsert', 'restore'] as const)(
+        'isolates the %s result from subsequent index writes',
+        async (operation) => {
+            const store = createProjectStore(temp.projects);
+            let result = await store.upsert('demo', {
+                name: 'Original',
+                trusted: false,
+                roots: [{ path: '/original' }]
+            });
+            if (operation === 'restore') {
+                await store.softDelete('demo');
+                result = (await store.restore('demo'))!;
+            }
+            result.name = 'Polluted';
+            result.trusted = true;
+            result.roots![0]!.path = '/polluted';
+            await expect(store.list()).resolves.toEqual([
+                expect.objectContaining({
+                    id: 'demo',
+                    name: 'Original',
+                    trusted: false,
+                    roots: [{ path: '/original', primary: true }]
+                })
+            ]);
+            await store.upsert('other', { name: 'Other' });
+            const reopened = createProjectStore(temp.projects);
+            expect((await reopened.list()).find((p) => p.id === 'demo')).toMatchObject({
+                name: 'Original',
+                trusted: false,
+                roots: [{ path: '/original', primary: true }]
+            });
+        }
+    );
+
+    it('captures upsert input before asynchronous queue execution', async () => {
+        const store = createProjectStore(temp.projects);
+        const input: ProjectUpsert = {
+            name: 'Original',
+            trusted: false,
+            roots: [{ path: '/original' }],
+            skillPreset: ['research']
+        };
+        const pending = store.upsert('demo', input);
+        input.name = 'Polluted';
+        input.trusted = true;
+        input.roots![0]!.path = '/polluted';
+        input.skillPreset!.push('injected');
+        await pending;
+        await expect(store.get('demo')).resolves.toMatchObject({
+            name: 'Original',
+            trusted: false,
+            roots: [{ path: '/original', primary: true }],
+            skillPreset: ['research']
+        });
+        await expect(createProjectStore(temp.projects).get('demo')).resolves.toMatchObject({
+            name: 'Original',
+            trusted: false,
+            roots: [{ path: '/original', primary: true }],
+            skillPreset: ['research']
+        });
+    });
 
     it('keeps empty reads non-writing and rejects unsafe ids across every operation', async () => {
         const store = createProjectStore(temp.projects);
@@ -163,6 +259,63 @@ describe('ProjectStore', () => {
             await expect(store.get('corrupt')).rejects.toBeInstanceOf(SyntaxError);
         }
     );
+
+    it.each([
+        null,
+        {},
+        [null],
+        [{}],
+        [{ id: '../outside', name: 'bad', createdAt: 1, updatedAt: 1 }],
+        [{ id: 'bad', name: 1, createdAt: 1, updatedAt: 1 }],
+        [{ id: 'bad', name: 'bad', createdAt: null, updatedAt: 1 }],
+        [{ id: 'bad', name: 'bad', createdAt: 1, updatedAt: 'yesterday' }]
+    ])('rebuilds structurally invalid JSON indexes without writing on read: %j', async (invalid) => {
+        await seedProject('valid', { name: 'Valid' });
+        const file = path.join(temp.projects, 'index.json');
+        const original = JSON.stringify(invalid);
+        await fs.writeFile(file, original);
+        const store = createProjectStore(temp.projects);
+        expect((await store.list()).map((project) => project.id)).toEqual(['valid']);
+        expect(await fs.readFile(file, 'utf8')).toBe(original);
+        await store.upsert('new', { name: 'New' });
+        expect((await createProjectStore(temp.projects).list()).map((project) => project.id)).toEqual(['new', 'valid']);
+    });
+
+    it('preserves legacy metadata and root normalization without rewriting on read', async () => {
+        await seedProject('legacy', {
+            version: undefined,
+            name: '',
+            createdAt: 0,
+            updatedAt: -1,
+            roots: [{ path: temp.root }]
+        });
+        const file = path.join(temp.projects, 'legacy', 'project.json');
+        const original = await fs.readFile(file, 'utf8');
+        const store = createProjectStore(temp.projects);
+        const expected = {
+            id: 'legacy',
+            name: '',
+            createdAt: 0,
+            updatedAt: -1,
+            roots: [{ path: temp.root, primary: true }]
+        };
+        expect(await store.get('legacy')).toMatchObject(expected);
+        expect(await store.list()).toMatchObject([expected]);
+        expect(await fs.readFile(file, 'utf8')).toBe(original);
+        await expect(fs.stat(path.join(temp.projects, 'index.json'))).rejects.toMatchObject({ code: 'ENOENT' });
+    });
+
+    it('does not reintroduce malformed or mismatched project metadata while rebuilding', async () => {
+        await seedProject('valid');
+        await seedProject('mismatch', { id: 'other' });
+        await seedProject('missing-name', { name: undefined });
+        await seedProject('bad-time', { updatedAt: Number.NaN });
+        const store = createProjectStore(temp.projects);
+        expect((await store.list()).map((project) => project.id)).toEqual(['valid']);
+        for (const id of ['mismatch', 'missing-name', 'bad-time']) {
+            await expect(store.get(id)).rejects.toThrow('项目文件元信息无效');
+        }
+    });
 
     it('propagates an unreadable storage root rather than treating it as an empty directory', async () => {
         await fs.writeFile(temp.projects, 'this is a file');

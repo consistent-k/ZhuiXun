@@ -1,13 +1,9 @@
 import { create } from 'zustand';
 
 import { SUCCESS_CODE } from '@/constant/code';
-import { fetchPersonasApi, type PersonaConfigView, type PersonaView } from '@/services';
+import { fetchPersonasApi, type PersonaConfigView } from '@/services';
 
-interface PersonaState {
-    defaultId: string;
-    items: PersonaView[];
-    hydrated: boolean;
-}
+import { createConfigMirror } from './config-mirror';
 
 interface PersonaActions {
     /** 从后端拉取一次；并发/重复调用共享同一 promise。 */
@@ -18,36 +14,23 @@ interface PersonaActions {
     refresh: () => Promise<void>;
 }
 
-let hydratePromise: Promise<void> | null = null;
-
 /**
  * 风格配置的运行时镜像。真源在 backend settings.json；
  * 与 appConfigStore 一致不落 localStorage，避免与后端分叉。
  */
-export const usePersonaStore = create<PersonaState & PersonaActions>((set) => ({
-    defaultId: 'default',
-    items: [],
-    hydrated: false,
-
-    hydrate: () => {
-        if (hydratePromise) return hydratePromise;
-        hydratePromise = (async () => {
+export const usePersonaStore = create<PersonaConfigView & PersonaActions>((set) => {
+    const mirror = createConfigMirror<PersonaConfigView>(
+        async () => {
             const res = await fetchPersonasApi();
-            if (res.code === SUCCESS_CODE && res.data) {
-                set({ defaultId: res.data.defaultId, items: res.data.items, hydrated: true });
-            } else {
-                set({ hydrated: true });
-            }
-        })();
-        return hydratePromise;
-    },
-
-    applyConfig: (config) => set({ defaultId: config.defaultId, items: config.items, hydrated: true }),
-
-    refresh: async () => {
-        const res = await fetchPersonasApi();
-        if (res.code === SUCCESS_CODE && res.data) {
-            set({ defaultId: res.data.defaultId, items: res.data.items, hydrated: true });
-        }
-    }
-}));
+            return res.code === SUCCESS_CODE ? res.data : undefined;
+        },
+        (config) => set({ defaultId: config.defaultId, items: config.items })
+    );
+    return {
+        defaultId: 'default',
+        items: [],
+        hydrate: mirror.hydrate,
+        refresh: mirror.refresh,
+        applyConfig: mirror.apply
+    };
+});

@@ -3,7 +3,7 @@ import path from 'node:path';
 
 import type { Task, TaskStatus } from '@zhuixun/shared';
 
-import { writeJsonAtomic } from '@/config/atomic-json';
+import { SerialQueue, writeJsonAtomic } from '@/config/atomic-json';
 import { paths } from '@/config/paths';
 import { isValidId } from '@/platform/fs/id';
 import { createLogger } from '@/platform/logging/index';
@@ -135,7 +135,7 @@ function countByStatus(tasks: Task[]): Record<TaskStatus, number> {
 export class TaskStore {
     private readonly dir: string;
     private cache = new Map<string, TaskFileData>();
-    private queue: Promise<unknown> = Promise.resolve();
+    private readonly queue = new SerialQueue();
 
     constructor(dir = paths.tasksDir()) {
         this.dir = dir;
@@ -173,7 +173,7 @@ export class TaskStore {
     }
 
     private enqueue<T>(key: string, fn: (data: TaskFileData) => T): Promise<T> {
-        const run = this.queue.then(async () => {
+        return this.queue.run(async () => {
             const current = await this.load(key);
             // 深拷贝为草稿，持久化成功后才提交缓存，避免写盘失败留下脏缓存
             const draft: TaskFileData = {
@@ -185,12 +185,10 @@ export class TaskStore {
             await this.persist(key, draft);
             return result;
         });
-        this.queue = run.catch(() => undefined);
-        return run;
     }
 
     private async persist(key: string, data: TaskFileData): Promise<void> {
-        // 原子写与失败清理委托给 platform/fs；写入成功后才提交内存缓存。
+        // 原子写与失败清理委托给 config/atomic-json；写入成功后才提交内存缓存。
         await writeJsonAtomic(this.filePath(key), data);
         this.cache.set(key, data);
     }
@@ -198,7 +196,8 @@ export class TaskStore {
     /** 读取会话任务快照 */
     async list(sessionId?: string): Promise<Task[]> {
         const data = await this.load(this.key(sessionId));
-        return data.tasks.map((t) => ({ ...t }));
+        // 返回独立快照，依赖数组不能让调用方绕过队列修改仓储缓存。
+        return data.tasks.map((t) => structuredClone(t));
     }
 
     /** 批量创建任务，服务端分配自增 id，返回全量 */
@@ -218,7 +217,7 @@ export class TaskStore {
                 });
             }
             log.info('TaskCreate', { key, added: items.length, ...countByStatus(data.tasks) });
-            return data.tasks.map((t) => ({ ...t }));
+            return data.tasks.map((t) => structuredClone(t));
         });
     }
 
@@ -305,7 +304,7 @@ export class TaskStore {
                 failed: failed.length,
                 ...countByStatus(data.tasks)
             });
-            return { ok: true, tasks: data.tasks.map((t) => ({ ...t })), failed };
+            return { ok: true, tasks: data.tasks.map((t) => structuredClone(t)), failed };
         });
     }
 

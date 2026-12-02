@@ -2,6 +2,8 @@
 
 开发运行：在仓库根执行 `pnpm dev:cli`。构建后的入口位于 `apps/cli/dist/cli.js`。
 
+完整构建运行 `pnpm build`，仅构建 CLI 可运行 `pnpm --filter @zhuixun/cli build`（包含随包后端 bundle）。构建后执行 `pnpm --filter @zhuixun/cli smoke`，验证入口可加载并正常输出帮助与版本；该命令不连接或启动后端。PR CI 执行同一构建和冒烟命令，源码质量检查统一为根 `pnpm verify`。
+
 发布后可通过 `npm install -g @zhuixun/cli` 安装，执行 `zhuixun` 启动。CLI 自动连接当前追寻后端，找不到运行实例时启动随包后端。使用 `zhuixun --url http://127.0.0.1:31001` 可显式连接本机后端。后端启用 API 鉴权时，通过本机环境传入 `API_AUTH_TOKEN`。
 
 - 输入 `/` 浏览内置与自定义命令。↑/↓ 选择，Tab 补全，Enter 提交。输入 `@` 选择当前工作目录中的文件，发送时上传为会话附件。`/reload` 刷新索引，Ctrl+U 清空输入和待发附件。

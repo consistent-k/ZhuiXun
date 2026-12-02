@@ -22,3 +22,10 @@ export interface ProviderView {
     /** 后端是否已配置该 provider 的密钥（密钥本身不下发）。 */
     configured: boolean;
 }
+
+/** GET /api/settings/model：provider 脱敏视图与激活引用，不包含密钥。 */
+export interface ModelConfigView {
+    providers: ProviderView[];
+    /** 当前激活模型，格式 providerName/modelName。 */
+    activeModel?: string;
+}

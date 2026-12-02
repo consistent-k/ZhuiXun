@@ -13,6 +13,8 @@ export type {
     ChannelLogger,
     ChannelRuntime,
     ChannelContext,
+    QrStartResult,
+    QrStatusResult,
     ProcessMessageParams
 } from './types';
 export { ChannelManager } from './manager';

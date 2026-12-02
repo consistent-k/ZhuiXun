@@ -3,21 +3,21 @@ import { Button, Input, Space, Spin, Upload } from 'antd';
 import { useMemo, useState } from 'react';
 
 import { spacing } from '@/theme/tokens';
-import type { LoadedSkill, SkillSource } from '@/types/skill';
+import type { SkillListItem, SkillSource } from '@/types/skill';
 
 import { SkillCard } from '../SkillCard';
 
 import useStyles from './styles';
 
 interface SkillPanelProps {
-    skills: LoadedSkill[];
+    skills: SkillListItem[];
     loading?: boolean;
-    onShowDetail?: (skill: LoadedSkill) => void;
+    onShowDetail?: (skill: SkillListItem) => void;
     onCreate?: () => void;
-    onEdit?: (skill: LoadedSkill) => void;
-    onDelete?: (skill: LoadedSkill) => void;
-    onToggle?: (skill: LoadedSkill) => void;
-    onExport?: (skill: LoadedSkill) => void;
+    onEdit?: (skill: SkillListItem) => void;
+    onDelete?: (skill: SkillListItem) => void;
+    onToggle?: (skill: SkillListItem) => void;
+    onExport?: (skill: SkillListItem) => void;
     onUpload?: (file: File) => void;
 }
 
@@ -51,7 +51,7 @@ export function SkillPanel({
             return matchesSearch && matchesSource;
         });
         // 用户技能优先展示，其次共享技能；同来源保持原顺序（稳定排序）
-        const sourceWeight = (s: LoadedSkill) => (s.source === 'user' ? 0 : 1);
+        const sourceWeight = (s: SkillListItem) => (s.source === 'user' ? 0 : 1);
         return list.sort((a, b) => sourceWeight(a) - sourceWeight(b));
     }, [skills, searchText, activeSource]);
 

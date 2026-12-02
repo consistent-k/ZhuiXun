@@ -50,9 +50,7 @@ jobs:
                   if-no-files-found: error
             - uses: pnpm/action-setup@v6
             - run: pnpm install --frozen-lockfile
-            - run: pnpm typecheck
-            - run: pnpm lint
-            - run: pnpm test
+            - run: pnpm verify
 
     package:
         needs: verify

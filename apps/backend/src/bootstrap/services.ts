@@ -15,12 +15,13 @@ import { channelManager } from '@/modules/channels';
 import { buildChannelRuntime, registerChannels } from '@/modules/channels';
 import {
     configureBackgroundTurns,
+    createAutomationRunAgent,
+    createChannelRunAgent,
     sessionEvents,
     sessionRuntime,
     startBackgroundTurn,
     subscribeSessionEvents
 } from '@/modules/chat';
-import { createAutomationRunAgent, createChannelRunAgent } from '@/modules/chat/agents/runner';
 import { disposeCliConnectors } from '@/modules/connectors';
 import { getConversationStore } from '@/modules/conversations';
 import { GoalService, setGoalService } from '@/modules/goal';

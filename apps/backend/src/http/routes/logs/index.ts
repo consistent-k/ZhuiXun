@@ -2,6 +2,7 @@ import fsp from 'node:fs/promises';
 
 import { Hono } from 'hono';
 
+import { fail, ok } from '@/http/respond';
 import type { LogLevel } from '@/platform/logging/levels';
 import { currentLogFilePath, fileLoggingEnabled, readRecentLogs } from '@/platform/logging/sinks/file';
 
@@ -25,7 +26,7 @@ export function createLogsRouter() {
         const since = Number.isFinite(sinceRaw) && sinceRaw > 0 ? sinceRaw : undefined;
 
         const records = await readRecentLogs({ level, limit, since });
-        return c.json({ code: 0, data: { enabled: fileLoggingEnabled(), records } });
+        return ok(c, { enabled: fileLoggingEnabled(), records });
     });
 
     // 导出当天日志文件（原始 NDJSON）
@@ -35,7 +36,7 @@ export function createLogsRouter() {
         try {
             content = await fsp.readFile(file, 'utf8');
         } catch {
-            return c.json({ code: 404, message: '暂无日志文件' }, 404);
+            return fail(c, 404, '暂无日志文件');
         }
         c.header('Content-Type', 'application/x-ndjson');
         c.header('Content-Disposition', `attachment; filename="${file.split('/').pop()}"`);

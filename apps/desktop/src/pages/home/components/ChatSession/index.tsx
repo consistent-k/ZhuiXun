@@ -2,13 +2,13 @@ import type { AskUserQuestionOutput } from '@zhuixun/shared';
 import { App } from 'antd';
 import { useCallback, useMemo, type ReactNode } from 'react';
 
+import { collectPendingInteractions } from '@/chat/interactions';
 import { SUCCESS_CODE } from '@/constant/code';
 import { useChat } from '@/hooks';
 import { addPermissionApi } from '@/services';
 import { useChatStore } from '@/stores';
 import { chatRegistry } from '@/stores/chatRegistry';
 
-import { collectPendingInteractions } from '../approval/pending';
 import {
     ChatActionsContext,
     ChatMessagesContext,

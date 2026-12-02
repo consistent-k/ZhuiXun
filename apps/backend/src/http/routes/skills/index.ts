@@ -1,6 +1,7 @@
+import type { SkillDetail, SkillListItem, SkillUpsertBody } from '@zhuixun/shared';
 import { type Handler, Hono } from 'hono';
 
-import type { SkillUpsertInput } from '@/modules/skills';
+import { fail, ok } from '@/http/respond';
 import type { SkillRegistry } from '@/modules/skills';
 import { isValidSkillId } from '@/modules/skills';
 import { createLogger } from '@/platform/logging/index';
@@ -8,7 +9,11 @@ import { createLogger } from '@/platform/logging/index';
 const log = createLogger('Skills');
 
 /** 从请求体解析并校验用户技能字段；校验失败返回错误串（供调用方转 400），成功返回 input。 */
-function parseUpsertBody(body: unknown, opts: { requireName: boolean }): { error?: string; input?: SkillUpsertInput } {
+// 解析只会成功或失败，不存在 input/error 同时缺失的第三态；联合类型保留这一不变量。
+function parseUpsertBody(
+    body: unknown,
+    opts: { requireName: boolean }
+): { error: string; input?: never } | { input: SkillUpsertBody; error?: never } {
     // 请求体是任意 JSON，先窄化成可索引对象再逐个读字段
     const b = body && typeof body === 'object' ? (body as Record<string, unknown>) : {};
     const description = typeof b.description === 'string' ? b.description.trim() : '';
@@ -89,7 +94,7 @@ export function createSkillsRouter(getRegistry: () => SkillsRouteRegistry | unde
     skillsRouter.get('/api/skills', async (c) => {
         const registry = getRegistry();
         if (!registry) {
-            return c.json({ code: 503, message: '服务尚未就绪（技能注册表未初始化）' }, 503);
+            return fail(c, 503, '服务尚未就绪（技能注册表未初始化）');
         }
 
         const metadata = registry.listMetadata();
@@ -102,7 +107,7 @@ export function createSkillsRouter(getRegistry: () => SkillsRouteRegistry | unde
         }
         const toolInfoBySkill = new Map(registry.listLoaded().map((s) => [s.id, s.toolInfo]));
 
-        const skillList = metadata.map((s) => ({
+        const skillList: SkillListItem[] = metadata.map((s) => ({
             id: s.id,
             name: s.name,
             description: s.description,
@@ -114,105 +119,102 @@ export function createSkillsRouter(getRegistry: () => SkillsRouteRegistry | unde
                 description: t.description
             }))
         }));
-        return c.json({ code: 0, data: skillList });
+        return ok(c, skillList);
     });
 
     skillsRouter.get('/api/skills/:id', async (c) => {
         const registry = getRegistry();
         if (!registry) {
-            return c.json({ code: 503, message: '服务尚未就绪' }, 503);
+            return fail(c, 503, '服务尚未就绪');
         }
 
         const id = c.req.param('id');
         const meta = registry.getMetadataById(id);
         if (!meta) {
-            return c.json({ code: 404, message: `技能 "${id}" 不存在` }, 404);
+            return fail(c, 404, `技能 "${id}" 不存在`);
         }
 
         try {
             const source = await registry.getSkillSource(id);
             const skill = await registry.get(id);
-            return c.json({
-                code: 0,
-                data: {
-                    id: meta.id,
-                    source: meta.source,
-                    editable: meta.editable,
-                    displayName: source?.displayName,
-                    description: source?.description ?? meta.description,
-                    triggers: source?.triggers ?? meta.triggers,
-                    allowedTools: source?.allowedTools,
-                    disallowedTools: source?.disallowedTools,
-                    systemPrompt: source?.systemPrompt ?? '',
-                    tools: (skill?.toolInfo ?? []).map((t) => ({ name: t.name, description: t.description }))
-                }
+            return ok<SkillDetail>(c, {
+                id: meta.id,
+                source: meta.source,
+                editable: meta.editable,
+                displayName: source?.displayName,
+                description: source?.description ?? meta.description,
+                triggers: source?.triggers ?? meta.triggers,
+                allowedTools: source?.allowedTools,
+                disallowedTools: source?.disallowedTools,
+                systemPrompt: source?.systemPrompt ?? '',
+                tools: (skill?.toolInfo ?? []).map((t) => ({ name: t.name, description: t.description }))
             });
         } catch (error) {
             log.error('读取技能详情失败', { skillId: id, err: error });
-            return c.json({ code: 500, message: '读取技能详情失败' }, 500);
+            return fail(c, 500, '读取技能详情失败');
         }
     });
 
     skillsRouter.post('/api/skills', async (c) => {
         const registry = getRegistry();
         if (!registry) {
-            return c.json({ code: 503, message: '服务尚未就绪' }, 503);
+            return fail(c, 503, '服务尚未就绪');
         }
         if (!registry.hasUserDir()) {
-            return c.json({ code: 403, message: '未配置用户技能目录，无法新增' }, 403);
+            return fail(c, 403, '未配置用户技能目录，无法新增');
         }
 
         const body = await c.req.json().catch(() => ({}));
         const { error, input } = parseUpsertBody(body, { requireName: true });
-        if (error || !input) {
-            return c.json({ code: 400, message: error }, 400);
+        if (!input) {
+            return fail(c, 400, error);
         }
 
         try {
             const meta = await registry.createUserSkill(input);
-            return c.json({ code: 0, data: { id: meta.id } });
+            return ok(c, { id: meta.id });
         } catch (err) {
             const { status, message } = statusForError(err);
-            return c.json({ code: status, message }, status);
+            return fail(c, status, message, status);
         }
     });
 
     skillsRouter.put('/api/skills/:id', async (c) => {
         const registry = getRegistry();
         if (!registry) {
-            return c.json({ code: 503, message: '服务尚未就绪' }, 503);
+            return fail(c, 503, '服务尚未就绪');
         }
 
         const id = c.req.param('id');
         const body = await c.req.json().catch(() => ({}));
         // 编辑不改 id，name 由 registry 强制对齐为 id，这里不要求 body.name
         const { error, input } = parseUpsertBody(body, { requireName: false });
-        if (error || !input) {
-            return c.json({ code: 400, message: error }, 400);
+        if (!input) {
+            return fail(c, 400, error);
         }
 
         try {
             const meta = await registry.updateUserSkill(id, input);
-            return c.json({ code: 0, data: { id: meta.id } });
+            return ok(c, { id: meta.id });
         } catch (err) {
             const { status, message } = statusForError(err);
-            return c.json({ code: status, message }, status);
+            return fail(c, status, message, status);
         }
     });
 
     skillsRouter.delete('/api/skills/:id', async (c) => {
         const registry = getRegistry();
         if (!registry) {
-            return c.json({ code: 503, message: '服务尚未就绪' }, 503);
+            return fail(c, 503, '服务尚未就绪');
         }
 
         const id = c.req.param('id');
         try {
             await registry.removeUserSkill(id);
-            return c.json({ code: 0, data: { id, deleted: true } });
+            return ok(c, { id, deleted: true });
         } catch (err) {
             const { status, message } = statusForError(err);
-            return c.json({ code: status, message }, status);
+            return fail(c, status, message, status);
         }
     });
 
@@ -220,15 +222,15 @@ export function createSkillsRouter(getRegistry: () => SkillsRouteRegistry | unde
     skillsRouter.patch('/api/skills/:id/toggle', async (c) => {
         const registry = getRegistry();
         if (!registry) {
-            return c.json({ code: 503, message: '服务尚未就绪' }, 503);
+            return fail(c, 503, '服务尚未就绪');
         }
         const id = c.req.param('id');
         try {
             const disabled = await registry.toggleSkill(id);
-            return c.json({ code: 0, data: { id, disabled } });
+            return ok(c, { id, disabled });
         } catch (err) {
             const { status, message } = statusForError(err);
-            return c.json({ code: status, message }, status);
+            return fail(c, status, message, status);
         }
     });
 
@@ -236,10 +238,10 @@ export function createSkillsRouter(getRegistry: () => SkillsRouteRegistry | unde
     const handleUpload: Handler = async (c) => {
         const registry = getRegistry();
         if (!registry) {
-            return c.json({ code: 503, message: '服务尚未就绪' }, 503);
+            return fail(c, 503, '服务尚未就绪');
         }
         if (!registry.hasUserDir()) {
-            return c.json({ code: 403, message: '未配置用户技能目录，无法上传' }, 403);
+            return fail(c, 403, '未配置用户技能目录，无法上传');
         }
 
         let file: unknown;
@@ -247,10 +249,10 @@ export function createSkillsRouter(getRegistry: () => SkillsRouteRegistry | unde
             const body = await c.req.parseBody();
             file = body['file'];
         } catch {
-            return c.json({ code: 400, message: '请求体解析失败（需 multipart/form-data，字段名 file）' }, 400);
+            return fail(c, 400, '请求体解析失败（需 multipart/form-data，字段名 file）');
         }
         if (!file || typeof (file as File).arrayBuffer !== 'function') {
-            return c.json({ code: 400, message: '缺少上传文件（字段名 file）' }, 400);
+            return fail(c, 400, '缺少上传文件（字段名 file）');
         }
 
         const f = file as File;
@@ -264,13 +266,13 @@ export function createSkillsRouter(getRegistry: () => SkillsRouteRegistry | unde
                 const text = await f.text();
                 id = await registry.importSkill('md', text);
             } else {
-                return c.json({ code: 400, message: '仅支持 .md 或 .zip 文件' }, 400);
+                return fail(c, 400, '仅支持 .md 或 .zip 文件');
             }
-            return c.json({ code: 0, data: { id } });
+            return ok(c, { id });
         } catch (err) {
             const { status, message } = statusForError(err);
             // 导入类错误多为内容问题，未被 code 标记的归 400
-            return c.json({ code: status === 500 ? 400 : status, message }, status === 500 ? 400 : status);
+            return fail(c, status === 500 ? 400 : status, message, status === 500 ? 400 : status);
         }
     };
     skillsRouter.post('/api/skills/upload', handleUpload);
@@ -281,7 +283,7 @@ export function createSkillsRouter(getRegistry: () => SkillsRouteRegistry | unde
     skillsRouter.get('/api/skills/:id/export', async (c) => {
         const registry = getRegistry();
         if (!registry) {
-            return c.json({ code: 503, message: '服务尚未就绪' }, 503);
+            return fail(c, 503, '服务尚未就绪');
         }
         const id = c.req.param('id');
         try {
@@ -291,7 +293,7 @@ export function createSkillsRouter(getRegistry: () => SkillsRouteRegistry | unde
             return c.body(zip as unknown as ArrayBuffer);
         } catch (err) {
             const { status, message } = statusForError(err);
-            return c.json({ code: status, message }, status);
+            return fail(c, status, message, status);
         }
     });
 

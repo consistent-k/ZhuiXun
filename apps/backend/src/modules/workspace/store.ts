@@ -1,9 +1,9 @@
-import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
 import type { WorkspaceSummary } from '@zhuixun/shared';
 
+import { writeFileAtomic } from '@/config/atomic-json';
 import { paths } from '@/config/paths';
 import { isValidConversationId } from '@/modules/conversations';
 
@@ -47,15 +47,8 @@ export function mutateWorkspace(id: string, mutate: (state: WorkspaceState) => v
         .then(async () => {
             const state = await readWorkspace(id);
             mutate(state);
-            const file = statePath(id);
-            await fs.mkdir(path.dirname(file), { recursive: true });
-            const temp = `${file}.${randomUUID()}.tmp`;
-            try {
-                await fs.writeFile(temp, JSON.stringify(state), { mode: 0o600 });
-                await fs.rename(temp, file);
-            } finally {
-                await fs.rm(temp, { force: true });
-            }
+            // 保留紧凑 JSON 与私有权限；原子替换和失败清理由同一实现保证。
+            await writeFileAtomic(statePath(id), JSON.stringify(state), { mode: 0o600 });
         });
     queues.set(id, next);
     void next

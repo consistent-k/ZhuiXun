@@ -1,5 +1,5 @@
 import { App, Alert, Form, Input } from 'antd';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import Modal from '@/components/Modal';
 import { SUCCESS_CODE } from '@/constant/code';
@@ -23,6 +23,8 @@ interface PersonaFormValues {
 
 export function PersonaEditorModal({ open, mode, editing, onCancel, onSaved }: PersonaEditorModalProps) {
     const { message } = App.useApp();
+    // 原生回车与底部按钮共用提交入口，React loading 更新前也必须防止重复写入。
+    const submitInFlight = useRef(false);
     const [form] = Form.useForm<PersonaFormValues>();
     const [saving, setSaving] = useState(false);
 
@@ -42,13 +44,9 @@ export function PersonaEditorModal({ open, mode, editing, onCancel, onSaved }: P
         });
     }, [open, editing, form, isCopy]);
 
-    const handleOk = async () => {
-        let values: PersonaFormValues;
-        try {
-            values = await form.validateFields();
-        } catch {
-            return;
-        }
+    const handleSubmit = async (values: PersonaFormValues) => {
+        if (submitInFlight.current) return;
+        submitInFlight.current = true;
         setSaving(true);
         try {
             const payload = {
@@ -65,6 +63,7 @@ export function PersonaEditorModal({ open, mode, editing, onCancel, onSaved }: P
                 onCancel();
             }
         } finally {
+            submitInFlight.current = false;
             setSaving(false);
         }
     };
@@ -78,7 +77,7 @@ export function PersonaEditorModal({ open, mode, editing, onCancel, onSaved }: P
             confirmLoading={saving}
             width={640}
             destroyOnHidden
-            onOk={handleOk}
+            onOk={() => form.submit()}
             onCancel={onCancel}
         >
             <Alert
@@ -88,7 +87,7 @@ export function PersonaEditorModal({ open, mode, editing, onCancel, onSaved }: P
                 title="风格只影响表达方式"
                 description="不会改变事实判断、工具权限或记忆事实。它会随系统提示词发送给模型服务，请勿填写敏感个人信息、密钥或内部地址。"
             />
-            <Form form={form} layout="vertical" requiredMark="optional">
+            <Form<PersonaFormValues> onFinish={handleSubmit} form={form} layout="vertical" requiredMark="optional">
                 <Form.Item
                     label="名称"
                     name="name"

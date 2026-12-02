@@ -1,5 +1,5 @@
 import { Alert, Button, Checkbox, Form, Input, Select, Tag } from 'antd';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 
 import { Modal } from '@/components/Modal';
 import { SUCCESS_CODE } from '@/constant/code';
@@ -50,15 +50,16 @@ interface EvaluateFormValues {
 /** 规则试算：选工具 + 填参数，按当前策略给出判定与命中规则，只判定不执行。 */
 export function RuleEvaluateModal({ open, onClose }: RuleEvaluateModalProps) {
     const { styles, cx } = useStyles();
+    const submitInFlight = useRef(false);
     const [form] = Form.useForm<EvaluateFormValues>();
     const toolName = Form.useWatch('toolName', form) ?? 'Bash';
     const [result, setResult] = useState<PolicyDecision | null>(null);
     const [running, setRunning] = useState(false);
     const field = TOOL_FIELD[toolName];
 
-    const handleRun = async () => {
-        const values = await form.validateFields().catch(() => null);
-        if (!values) return;
+    const handleSubmit = async (values: EvaluateFormValues) => {
+        if (submitInFlight.current) return;
+        submitInFlight.current = true;
         const name = values.toolName.trim();
         const fieldKey = TOOL_FIELD[name]?.key;
         setRunning(true);
@@ -71,6 +72,7 @@ export function RuleEvaluateModal({ open, onClose }: RuleEvaluateModalProps) {
             });
             if (res.code === SUCCESS_CODE && res.data?.decision) setResult(res.data.decision);
         } finally {
+            submitInFlight.current = false;
             setRunning(false);
         }
     };
@@ -91,12 +93,17 @@ export function RuleEvaluateModal({ open, onClose }: RuleEvaluateModalProps) {
                 <Button key="close" onClick={onClose}>
                     关闭
                 </Button>,
-                <Button key="run" type="primary" loading={running} onClick={handleRun}>
+                <Button key="run" type="primary" loading={running} onClick={() => form.submit()}>
                     试算
                 </Button>
             ]}
         >
-            <Form form={form} layout="vertical" initialValues={{ toolName: 'Bash' }}>
+            <Form<EvaluateFormValues>
+                onFinish={handleSubmit}
+                form={form}
+                layout="vertical"
+                initialValues={{ toolName: 'Bash' }}
+            >
                 <Form.Item
                     name="toolName"
                     label="工具"

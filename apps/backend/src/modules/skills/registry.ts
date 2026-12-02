@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
+import { SerialQueue } from '@/config/atomic-json';
 import { MCPToolAdapter } from '@/modules/mcp';
 import { MCPToolDiscovery } from '@/modules/mcp';
 import type { MCPClientManager } from '@/modules/mcp';
@@ -23,7 +24,7 @@ export class SkillRegistry {
     private loadingPromises = new Map<string, Promise<LoadedSkill | undefined>>();
     // 启用/停用是 read-modify-write（读 skills-state.json → 改集合 → 写回 + reload），
     // 并发切换会互相覆盖丢更新。用一条 promise 链串行化，保证每次切换基于最新落盘状态。
-    private toggleQueue: Promise<unknown> = Promise.resolve();
+    private readonly toggleQueue = new SerialQueue();
 
     constructor(mcpManager: MCPClientManager, userDir: string, externalDirs: string[] = []) {
         this.mcpAdapter = new MCPToolAdapter(mcpManager);
@@ -167,11 +168,11 @@ export class SkillRegistry {
     }
 
     listMetadata(): SkillMetadata[] {
-        return Array.from(this.metadata.values());
+        return structuredClone(Array.from(this.metadata.values()));
     }
 
     getMetadataById(id: string): SkillMetadata | undefined {
-        return this.metadata.get(id);
+        return structuredClone(this.metadata.get(id));
     }
 
     /** 按需列出技能资源，不读取正文或跟随资源软链；路径相对于实际技能目录（含共享根与用户覆盖）。 */
@@ -213,6 +214,8 @@ export class SkillRegistry {
     /** 新增用户技能。id 已存在同源用户技能时冲突（覆盖内置是允许的）。 */
     async createUserSkill(input: SkillUpsertInput): Promise<SkillMetadata> {
         if (!this.userDir) throw new Error('未配置用户技能目录，无法新增');
+        // 文件检查/写入会等待；先捕获纯源字段，防止调用方修改本次提交内容。
+        input = structuredClone(input);
         if (await store.userSkillExists(this.userDir, input.name)) {
             const err = new Error(`技能 "${input.name}" 已存在`);
             (err as Error & { code?: string }).code = 'CONFLICT';
@@ -220,12 +223,13 @@ export class SkillRegistry {
         }
         await store.writeUserSkill(this.userDir, input);
         await this.reload();
-        return this.metadata.get(input.name)!;
+        return this.getMetadataById(input.name)!;
     }
 
     /** 编辑用户技能。仅 source==='user' 可改；不支持改 id（表单已禁用 name 编辑）。 */
     async updateUserSkill(id: string, input: SkillUpsertInput): Promise<SkillMetadata> {
         if (!this.userDir) throw new Error('未配置用户技能目录，无法编辑');
+        input = structuredClone(input);
         const meta = this.metadata.get(id);
         if (!meta) {
             const err = new Error(`技能 "${id}" 不存在`);
@@ -240,7 +244,7 @@ export class SkillRegistry {
         // 强制 id 一致，避免通过 body.name 改名导致目录漂移
         await store.writeUserSkill(this.userDir, { ...input, name: id });
         await this.reload();
-        return this.metadata.get(id)!;
+        return this.getMetadataById(id)!;
     }
 
     /** 删除用户技能。仅 source==='user' 可删（删除后若内置有同 id 会自动回退）。 */
@@ -272,7 +276,7 @@ export class SkillRegistry {
         }
         // 读-改-写-重扫整段串行化，避免并发切换丢更新
         const userDir = this.userDir;
-        const run = this.toggleQueue.then(async () => {
+        return this.toggleQueue.run(async () => {
             const state = await store.readSkillsState(userDir);
             const set = new Set(state.disabled);
             const nextDisabled = !set.has(id);
@@ -282,8 +286,6 @@ export class SkillRegistry {
             await this.reload();
             return nextDisabled;
         });
-        this.toggleQueue = run.catch(() => undefined);
-        return run;
     }
 
     /**
@@ -334,7 +336,7 @@ export class SkillRegistry {
     }
 
     getEnabledMetadata(): SkillMetadata[] {
-        return Array.from(this.metadata.values()).filter((s) => !s.disabled);
+        return this.listMetadata().filter((s) => !s.disabled);
     }
 
     /**

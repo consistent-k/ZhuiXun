@@ -1,6 +1,6 @@
 import type { ConnectorApp } from '@zhuixun/shared';
 
-import type { MCPServerItem, MCPToolItem } from '@/types/mcp';
+import type { MCPServerItem, MCPServerUpsertInput, MCPToolItem } from '@/types/mcp';
 import request, { type BaseResponse } from '@/utils/request';
 
 export function fetchMCPServersApi(): Promise<BaseResponse<MCPServerItem[]>> {
@@ -8,14 +8,14 @@ export function fetchMCPServersApi(): Promise<BaseResponse<MCPServerItem[]>> {
 }
 
 export function addMCPServerApi(
-    server: Omit<MCPServerItem, 'status' | 'error' | 'toolCount' | 'authenticated'>
+    server: MCPServerUpsertInput
 ): Promise<BaseResponse<{ name: string; status: string; error?: string }>> {
     return request.post('/api/mcp/servers', { data: server });
 }
 
 export function updateMCPServerApi(
     name: string,
-    server: Omit<MCPServerItem, 'status' | 'error' | 'toolCount' | 'authenticated'>
+    server: MCPServerUpsertInput
 ): Promise<BaseResponse<{ name: string; status: string; error?: string }>> {
     return request.put(`/api/mcp/servers/${encodeURIComponent(name)}`, { data: server });
 }

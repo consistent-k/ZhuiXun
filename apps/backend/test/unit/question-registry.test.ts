@@ -5,7 +5,7 @@ import type { AbstractChat, UIMessage } from 'ai';
 import { build } from 'esbuild';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import type { QuestionDraft } from '../../../desktop/src/pages/home/components/AskQuestionCard/model';
+import type { QuestionDraft } from '../../../desktop/src/chat/interactions';
 import type { Message } from '../../../desktop/src/types/chat';
 
 // 只声明动态导入边界，避免后端 tsconfig 解析 desktop store 内部的 @ 别名。
@@ -236,7 +236,7 @@ describe('真实 question registry/store 流程', () => {
         const draft: QuestionDraft = {
             inputFingerprint: 'keep',
             currentQuestion: 0,
-            values: { answers: [{ selectedOptionIndexes: [0] }] }
+            values: { answers: [{ selectedOptionIndexes: [0], otherSelected: false, customText: '' }] }
         };
         h.store.getState().setQuestionDraft('a', key, draft);
         const before = h.store.getState();

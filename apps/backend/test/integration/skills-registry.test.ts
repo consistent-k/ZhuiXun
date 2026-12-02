@@ -42,6 +42,82 @@ afterEach(async () => {
     await temp.cleanup();
 });
 
+describe('skills registry metadata ownership', () => {
+    it.each(['list', 'get', 'enabled'] as const)(
+        'isolates the %s metadata view from access and loading rules',
+        async (operation) => {
+            await addSkill(external, 'sample');
+            await registry.scan();
+            const meta =
+                operation === 'list'
+                    ? registry.listMetadata()[0]!
+                    : operation === 'get'
+                      ? registry.getMetadataById('sample')!
+                      : registry.getEnabledMetadata()[0]!;
+            meta.source = 'user';
+            meta.editable = true;
+            meta.disabled = true;
+            meta.dirPath = path.join(temp.root, 'not-a-skill');
+            meta.triggers!.push('polluted');
+            expect(registry.getMetadataById('sample')).toMatchObject({
+                source: 'builtin',
+                editable: false,
+                disabled: false,
+                dirPath: path.join(external, 'sample'),
+                triggers: ['示例']
+            });
+            expect(registry.getEnabledMetadata()).toHaveLength(1);
+            await expect(registry.updateUserSkill('sample', input())).rejects.toMatchObject({ code: 'FORBIDDEN' });
+            await expect(registry.load('sample')).resolves.toMatchObject({ id: 'sample', systemPrompt: '正文' });
+        }
+    );
+
+    it.each(['create', 'update'] as const)(
+        'isolates %s metadata results from subsequent registry operations',
+        async (operation) => {
+            const created = await registry.createUserSkill(input());
+            const meta = operation === 'create' ? created : await registry.updateUserSkill('sample', input());
+            meta.source = 'builtin';
+            meta.editable = false;
+            meta.disabled = true;
+            meta.triggers!.push('polluted');
+            expect(registry.getMetadataById('sample')).toMatchObject({
+                source: 'user',
+                editable: true,
+                disabled: false,
+                triggers: ['示例']
+            });
+            await expect(registry.updateUserSkill('sample', input())).resolves.toMatchObject({ source: 'user' });
+        }
+    );
+
+    it.each(['create', 'update'] as const)(
+        'captures %s source fields before asynchronous writes',
+        async (operation) => {
+            if (operation === 'update') await registry.createUserSkill(input());
+            const value = input();
+            value.allowedTools = ['Read'];
+            value.disallowedTools = ['Write'];
+            const pending =
+                operation === 'create' ? registry.createUserSkill(value) : registry.updateUserSkill('sample', value);
+            value.name = 'polluted';
+            value.triggers!.push('polluted');
+            value.allowedTools.push('Bash');
+            value.disallowedTools.push('Edit');
+            value.extraMetadata!.source_canonical = '@polluted/source';
+            await pending;
+            await expect(registry.getSkillSource('sample')).resolves.toMatchObject({
+                name: 'sample',
+                triggers: ['示例'],
+                allowedTools: ['Read'],
+                disallowedTools: ['Write'],
+                extraMetadata: { source_canonical: '@test/sample' }
+            });
+            expect(registry.getMetadataById('polluted')).toBeUndefined();
+        }
+    );
+});
+
 describe('skills registry discovery', () => {
     it('scans missing roots, ignores non-skills and malformed YAML, supports directory symlinks', async () => {
         await registry.scan();

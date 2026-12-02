@@ -4,12 +4,7 @@ import path from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import {
-    createDenyPermissionBroker,
-    createPermissionBroker,
-    createPermissionStore,
-    rememberPermission
-} from '@/modules/permission';
+import { createPermissionBroker, createPermissionStore, rememberPermission } from '@/modules/permission';
 
 import type { TempData } from '../helpers/temp-data';
 import { createTempData } from '../helpers/temp-data';
@@ -227,14 +222,10 @@ describe('permission brokers', () => {
         await expect(broker.resolveWrite(safeFile(), { trust: { roots: [temp.root] } })).resolves.toBe('approved');
     });
 
-    it('danger mode deliberately approves unsafe commands while deny mode never approves', async () => {
-        const danger = createPermissionBroker({ dangerMode: true });
-        const deny = createDenyPermissionBroker();
-        for (const broker of [danger, deny]) {
-            const expected = broker === danger ? 'approved' : 'user-approval';
-            await expect(broker.resolveBash('rm -rf file; echo done', {})).resolves.toBe(expected);
-            await expect(broker.resolveWrite('/etc/config', {})).resolves.toBe(expected);
-        }
+    it('danger mode deliberately approves unsafe commands at the broker layer', async () => {
+        const broker = createPermissionBroker({ dangerMode: true });
+        await expect(broker.resolveBash('rm -rf file; echo done', {})).resolves.toBe('approved');
+        await expect(broker.resolveWrite('/etc/config', {})).resolves.toBe('approved');
     });
 
     it('default broker and remember entry point share the safely sandboxed singleton', async () => {

@@ -17,7 +17,8 @@
 | `memory.ts` | `MemoryScope` / `MemoryType` / `MemoryRecord` / `MemoryManifestItem` / `MemoryOverview` / `MemoryProjectSummary` |
 | `permission.ts` | `BashRule` / `WriteRule` / `PermissionData` / `RememberScope` / `RememberResult` |
 | `skillhub.ts` | SkillHub 技能广场全套 DTO |
-| `model.ts` | `ProviderKind` / `ModelMeta` / `ProviderView`（脱敏，无 apiKey） |
+| `app.ts` | `AgentMode` / `AppSettingsView`（完整读取）/ `AppSettingsPatch`（HTTP 可写子集） |
+| `model.ts` | `ModelConfigView` / `ProviderKind` / `ModelMeta` / `ProviderView`（脱敏，无 apiKey） |
 
 ## 用法
 

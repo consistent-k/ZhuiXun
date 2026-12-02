@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as env from '@/config/env';
 import * as logging from '@/config/logging';
 import { ZHUIXUN_HOME, ensureDirSafe, paths, resolveUserPath } from '@/config/paths';
-import { isDev, isProd } from '@/config/runtime';
+import { backendResourcesDir, isDev, isProd, ripgrepBinaryPath } from '@/config/runtime';
 import * as server from '@/config/server';
 import * as shell from '@/config/shell';
 
@@ -50,6 +50,23 @@ describe('configuration primitives', () => {
             const falsy = ['0', 'FALSE', 'no', 'off'].includes(value ?? 'missing');
             expect(env.bool('FIXTURE_CONFIG', false)).toBe(truthy);
             expect(env.bool('FIXTURE_CONFIG', true)).toBe(!falsy);
+        }
+    );
+
+    it('reads packaging paths lazily without normalizing host-provided values', () => {
+        for (const value of [undefined, '', '  ', '/bundle/resources']) {
+            vi.stubEnv('ZHUIXUN_BACKEND_RESOURCES', value);
+            vi.stubEnv('ZHUIXUN_RG_PATH', value);
+            expect(backendResourcesDir()).toBe(value);
+            expect(ripgrepBinaryPath()).toBe(value);
+        }
+    });
+
+    it.each([undefined, '', '0', 'false', 'off', ' 0 ', '1'])(
+        'preserves the exact console switch protocol: %s',
+        (value) => {
+            vi.stubEnv('ZHUIXUN_LOG_CONSOLE', value);
+            expect(logging.logToConsole()).toBe(value !== '0');
         }
     );
 

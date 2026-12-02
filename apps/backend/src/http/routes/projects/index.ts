@@ -5,6 +5,7 @@ import path from 'node:path';
 
 import { Hono } from 'hono';
 
+import { fail, ok } from '@/http/respond';
 import { getConversationStore } from '@/modules/conversations';
 import { validateDir } from '@/modules/projects';
 import { getProjectStore, isValidProjectId, type ProjectRoot, type ProjectUpsert } from '@/modules/projects';
@@ -70,7 +71,7 @@ export function createProjectsRouter() {
     router.get('/api/projects', async (c) => {
         const includeDeleted = c.req.query('includeDeleted') === '1';
         const data = await getProjectStore().list({ includeDeleted });
-        return c.json({ code: 0, data });
+        return ok(c, data);
     });
 
     // 静态子路径（validate-path / browse-dir）必须注册在 /:id 之前，
@@ -80,10 +81,10 @@ export function createProjectsRouter() {
     router.post('/api/projects/validate-path', async (c) => {
         const body = (await c.req.json().catch(() => null)) as { path?: unknown } | null;
         if (typeof body?.path !== 'string' || !body.path.trim()) {
-            return c.json({ code: 0, data: { ok: false, reason: '请填写路径' } });
+            return ok(c, { ok: false, reason: '请填写路径' });
         }
         const result = await validateDir(body.path.trim());
-        return c.json({ code: 0, data: result });
+        return ok(c, result);
     });
 
     // 后端目录浏览器：列出某个目录下的子目录，供前端目录导航弹窗选择工作目录。
@@ -93,7 +94,7 @@ export function createProjectsRouter() {
         const raw = c.req.query('path');
         const target = raw && raw.trim() ? raw.trim() : os.homedir();
         if (!path.isAbsolute(target)) {
-            return c.json({ code: 400, message: '路径必须是绝对路径' }, 400);
+            return fail(c, 400, '路径必须是绝对路径');
         }
         try {
             const dirents = await fs.readdir(target, { withFileTypes: true });
@@ -112,90 +113,87 @@ export function createProjectsRouter() {
             }
             entries.sort((a, b) => a.name.localeCompare(b.name));
             const parent = path.dirname(target);
-            return c.json({
-                code: 0,
-                data: {
-                    path: target,
-                    parent: parent === target ? null : parent, // 到根时无上级
-                    home: os.homedir(),
-                    entries
-                }
+            return ok(c, {
+                path: target,
+                parent: parent === target ? null : parent, // 到根时无上级
+                home: os.homedir(),
+                entries
             });
         } catch {
-            return c.json({ code: 400, message: '目录不存在或无访问权限' }, 400);
+            return fail(c, 400, '目录不存在或无访问权限');
         }
     });
 
     // 详情：参数路由放在所有静态子路径之后，避免捕获 browse-dir / validate-path
     router.get('/api/projects/:id', async (c) => {
         const project = await getProjectStore().get(c.req.param('id'));
-        if (!project) return c.json({ code: 404, message: '项目不存在' }, 404);
-        return c.json({ code: 0, data: project });
+        if (!project) return fail(c, 404, '项目不存在');
+        return ok(c, project);
     });
 
     // 创建：id 由服务端生成（与会话一致用 uuid 风格），返回元信息
     router.post('/api/projects', async (c) => {
         const body = await c.req.json().catch(() => null);
         const upsert = parseUpsert(body);
-        if (!upsert) return c.json({ code: 400, message: '请求参数不合法' }, 400);
+        if (!upsert) return fail(c, 400, '请求参数不合法');
         const rootsError = await validateRoots(upsert.roots);
-        if (rootsError) return c.json({ code: 400, message: rootsError }, 400);
+        if (rootsError) return fail(c, 400, rootsError);
         const id = crypto.randomUUID();
         const data = await getProjectStore().upsert(id, upsert);
-        return c.json({ code: 0, data });
+        return ok(c, data);
     });
 
     // 更新：名称/指令/技能集/归档/工作目录集合/信任等
     router.put('/api/projects/:id', async (c) => {
         const id = c.req.param('id');
-        if (!isValidProjectId(id)) return c.json({ code: 400, message: '非法项目 id' }, 400);
+        if (!isValidProjectId(id)) return fail(c, 400, '非法项目 id');
         const body = await c.req.json().catch(() => null);
         const upsert = parseUpsert(body);
-        if (!upsert) return c.json({ code: 400, message: '请求参数不合法' }, 400);
+        if (!upsert) return fail(c, 400, '请求参数不合法');
         const rootsError = await validateRoots(upsert.roots);
-        if (rootsError) return c.json({ code: 400, message: rootsError }, 400);
+        if (rootsError) return fail(c, 400, rootsError);
         const existing = await getProjectStore().get(id);
-        if (!existing) return c.json({ code: 404, message: '项目不存在' }, 404);
+        if (!existing) return fail(c, 404, '项目不存在');
         const data = await getProjectStore().upsert(id, upsert);
-        return c.json({ code: 0, data });
+        return ok(c, data);
     });
 
     // 信任开关：单独切换 trusted（带确认语义由前端弹窗承载）
     router.put('/api/projects/:id/trust', async (c) => {
         const id = c.req.param('id');
-        if (!isValidProjectId(id)) return c.json({ code: 400, message: '非法项目 id' }, 400);
+        if (!isValidProjectId(id)) return fail(c, 400, '非法项目 id');
         const body = (await c.req.json().catch(() => null)) as { trusted?: unknown } | null;
-        if (typeof body?.trusted !== 'boolean') return c.json({ code: 400, message: '缺少 trusted 布尔值' }, 400);
+        if (typeof body?.trusted !== 'boolean') return fail(c, 400, '缺少 trusted 布尔值');
         const existing = await getProjectStore().get(id);
-        if (!existing) return c.json({ code: 404, message: '项目不存在' }, 404);
+        if (!existing) return fail(c, 404, '项目不存在');
         const data = await getProjectStore().upsert(id, { name: existing.name, trusted: body.trusted });
-        return c.json({ code: 0, data });
+        return ok(c, data);
     });
 
     // 删除：默认软删（可恢复、保留项目记忆）；?hard=1 彻底删，?cascade=1 时连同会话一起删
     router.delete('/api/projects/:id', async (c) => {
         const id = c.req.param('id');
-        if (!isValidProjectId(id)) return c.json({ code: 400, message: '非法项目 id' }, 400);
+        if (!isValidProjectId(id)) return fail(c, 400, '非法项目 id');
         const hard = c.req.query('hard') === '1';
         if (!hard) {
             // 软删：会话复位未分组（保持侧栏可见），项目目录与记忆保留、可恢复
             const movedSessions = await getConversationStore().handleProjectRemoval(id, false);
             await getProjectStore().softDelete(id);
-            return c.json({ code: 0, data: { id, mode: 'soft', movedSessions } });
+            return ok(c, { id, mode: 'soft', movedSessions });
         }
         const cascade = c.req.query('cascade') === '1';
         const movedSessions = await getConversationStore().handleProjectRemoval(id, cascade);
         await getProjectStore().hardDelete(id);
-        return c.json({ code: 0, data: { id, mode: 'hard', cascade, movedSessions } });
+        return ok(c, { id, mode: 'hard', cascade, movedSessions });
     });
 
     // 恢复软删项目
     router.post('/api/projects/:id/restore', async (c) => {
         const id = c.req.param('id');
-        if (!isValidProjectId(id)) return c.json({ code: 400, message: '非法项目 id' }, 400);
+        if (!isValidProjectId(id)) return fail(c, 400, '非法项目 id');
         const data = await getProjectStore().restore(id);
-        if (!data) return c.json({ code: 404, message: '项目不存在' }, 404);
-        return c.json({ code: 0, data });
+        if (!data) return fail(c, 404, '项目不存在');
+        return ok(c, data);
     });
 
     return router;

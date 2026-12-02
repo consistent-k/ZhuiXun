@@ -4,6 +4,7 @@ import { createMCPClient, type MCPClient } from '@ai-sdk/mcp';
 import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import type { MCPServerStatusType, MCPServerUpsertInput, MCPTransport } from '@zhuixun/shared';
 
 import { oauthCallbackUrl } from '@/config/server';
 import { buildStdioEnv, resolveStdioLaunch } from '@/platform/child-runtime';
@@ -16,22 +17,9 @@ const log = createLogger('MCP');
 /** 透出 AI SDK 的 MCP 客户端类型，供 adapter 等消费方按需引用 */
 export type { MCPClient };
 
-export interface MCPServerConfig {
+/** 服务端配置在公开写入字段上增加内部连接器归属，不作为列表视图返回。 */
+export interface MCPServerConfig extends MCPServerUpsertInput {
     connectorId?: string;
-    headers?: Record<string, string>;
-    name: string;
-    transport: 'stdio' | 'sse' | 'streamableHttp';
-    command?: string;
-    args?: string[];
-    env?: Record<string, string>;
-    url?: string;
-    disabled?: boolean;
-    authType?: 'none' | 'oauth';
-    oauth?: {
-        scope?: string;
-        clientId?: string;
-        clientSecret?: string;
-    };
 }
 
 export interface MCPConnectResult {
@@ -42,8 +30,8 @@ export interface MCPConnectResult {
 
 export interface MCPServerStatus {
     name: string;
-    transport: 'stdio' | 'sse' | 'streamableHttp';
-    status: 'connected' | 'failed' | 'disconnected' | 'reconnecting';
+    transport: MCPTransport;
+    status: MCPServerStatusType;
     error?: string;
     toolCount: number;
     disabled: boolean;
@@ -71,7 +59,8 @@ export class MCPClientManager {
     private static readonly RECONNECT_MAX_ATTEMPTS = 8;
 
     constructor(configs: MCPServerConfig[]) {
-        this.configs = [...configs];
+        // 配置是 manager 独占的数据，外部修改嵌套凭证/参数不能改变后续连接。
+        this.configs = structuredClone(configs);
     }
 
     /** 连接全部 MCP 服务，返回逐台结果（失败不抛，由调用方决定是否降级） */
@@ -87,11 +76,12 @@ export class MCPClientManager {
             await this.connectOne(config);
         }
 
-        return this.results;
+        return this.getResults();
     }
 
     getResults(): MCPConnectResult[] {
-        return this.results;
+        // 健康判定只读取内部结果；调用方拿到快照，不能改写成功/失败状态。
+        return structuredClone(this.results);
     }
 
     /**
@@ -300,13 +290,14 @@ export class MCPClientManager {
         }
     }
 
-    /** 获取当前所有配置（含内存中的） */
+    /** 获取当前所有配置的独立快照（含内存中的，不暴露内部可变引用） */
     getConfigs(): MCPServerConfig[] {
-        return [...this.configs];
+        return structuredClone(this.configs);
     }
 
     /** 运行时添加一个 server 并连接（disabled 的 server 只注册不连接） */
     async addServer(config: MCPServerConfig): Promise<MCPConnectResult> {
+        config = structuredClone(config);
         this.configs.push(config);
         if (config.disabled) {
             this.results.push({ name: config.name, ok: false, error: 'Disabled' });
@@ -332,6 +323,8 @@ export class MCPClientManager {
 
     /** 运行时更新一个 server 配置（断开旧的 → 更新 → 重连）；原位置替换，保持列表顺序稳定 */
     async updateServer(name: string, config: MCPServerConfig): Promise<MCPConnectResult> {
+        // 旧客户端关闭会异步等待，必须先捕获本次更新值。
+        config = structuredClone(config);
         this.cancelReconnect(name);
         const oldClient = this.clients.get(name);
         if (oldClient) {

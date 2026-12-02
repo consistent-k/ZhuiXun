@@ -5,18 +5,70 @@ import { defineConfig } from 'vite';
 import electron from 'vite-plugin-electron/simple';
 
 import { resolveMacDevLauncher } from './electron/dev-mac-app.ts';
+import { DEFAULT_THEME_ID, getTheme, themes } from './src/theme/themes';
+import { rounded, spacing, typography } from './src/theme/tokens';
 
 // vite 统一管理三端：renderer(React) + Electron main + preload。
 // dev 下 vite-plugin-electron 自动构建 main/preload 并拉起 Electron、改动即重启；
 // build 下产出 dist/(renderer) 与 dist-electron/(main.mjs + preload.cjs)。
 //
 // WEB_ONLY=1 时不挂 electron 插件：仅跑纯 web(浏览器)渲染进程，不拉起 Electron 窗口。
-// 配合独立后端(pnpm dev:backend 的 127.0.0.1:3001)，用浏览器打开 http://localhost:8080 调试。
+// 配合独立后端(pnpm dev:backend 的 127.0.0.1:31001)，用浏览器打开 http://localhost:8080 调试。
 const webOnly = !!process.env.WEB_ONLY;
 
 export default defineConfig({
     plugins: [
         react(),
+        {
+            name: 'initial-theme',
+            transformIndexHtml() {
+                // 首屏和运行时从同一注册表生成，避免 CSS/HTML 手写调色板随主题演进漂移。
+                const fallback = getTheme(DEFAULT_THEME_ID);
+                const variables = {
+                    ...Object.fromEntries(
+                        Object.entries(fallback.palette).map(([key, value]) => [`--color-${key}`, value])
+                    ),
+                    ...Object.fromEntries(
+                        Object.entries(spacing).map(([key, value]) => [`--spacing-${key}`, `${value}px`])
+                    ),
+                    ...Object.fromEntries(
+                        Object.entries(rounded).map(([key, value]) => [`--radius-${key}`, `${value}px`])
+                    ),
+                    '--font-display': typography['display-xl'].fontFamily,
+                    '--font-body': typography['body-md'].fontFamily,
+                    '--font-code': typography.code.fontFamily
+                };
+                const palettes = Object.fromEntries(
+                    Object.values(themes).map(({ id, palette, isDark }) => [id, { palette, isDark }])
+                );
+                const declarations = Object.entries(variables)
+                    .map(([key, value]) => `${key}:${value};`)
+                    .join('');
+                return [
+                    {
+                        tag: 'style',
+                        attrs: { id: 'initial-theme' },
+                        children: `:root{${declarations}background-color:${fallback.palette.canvas};color-scheme:${fallback.isDark ? 'dark' : 'light'};}`,
+                        injectTo: 'head'
+                    },
+                    {
+                        tag: 'script',
+                        children: `
+                            try {
+                                const themes = ${JSON.stringify(palettes)};
+                                const saved = JSON.parse(localStorage.getItem('zhuixun-settings'))?.state?.theme;
+                                const theme = themes[Object.hasOwn(themes, saved) ? saved : ${JSON.stringify(DEFAULT_THEME_ID)}];
+                                const root = document.documentElement;
+                                for (const [key, value] of Object.entries(theme.palette)) root.style.setProperty('--color-' + key, value);
+                                root.style.backgroundColor = theme.palette.canvas;
+                                root.style.colorScheme = theme.isDark ? 'dark' : 'light';
+                            } catch { /* 损坏偏好沿用生成的默认 CSS。 */ }
+                        `,
+                        injectTo: 'head'
+                    }
+                ];
+            }
+        },
         ...(webOnly
             ? []
             : [

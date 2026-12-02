@@ -2,6 +2,8 @@ import { QuestionCircleOutlined, SafetyOutlined } from '@ant-design/icons';
 import { Button } from 'antd';
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 
+import type { PendingInteraction } from '@/chat/interactions';
+
 import { toolDisplayLabel } from '../activity/registry';
 import { useChatActions, useChatMessages } from '../chat-context';
 import { ToolLabelContext } from '../tool-label-context';
@@ -9,7 +11,6 @@ import { ToolLabelContext } from '../tool-label-context';
 import { ApprovalCardBody, type ApproveRemember } from './ApprovalCardBody';
 import useStyles from './ApprovalDock/styles';
 import { LOCATE_APPROVAL_EVENT, LOCATE_QUESTION_EVENT, locateQuestion } from './locate';
-import type { PendingInteraction } from './pending';
 import { usePendingInteractions } from './usePendingInteractions';
 
 /**

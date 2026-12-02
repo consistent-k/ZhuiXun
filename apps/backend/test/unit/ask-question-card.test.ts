@@ -10,7 +10,7 @@ import {
     parseQuestionOutput,
     restoreQuestionDraft,
     updateQuestionSelection
-} from '../../../desktop/src/pages/home/components/AskQuestionCard/model';
+} from '../../../desktop/src/chat/interactions';
 
 function fixture(): AskUserQuestionInput {
     return {

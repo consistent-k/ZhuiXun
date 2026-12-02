@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
+import type { SkillSource, SkillUpsertBody } from '@zhuixun/shared';
 import type { Tool } from 'ai';
 import matter from 'gray-matter';
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
@@ -33,7 +34,7 @@ export interface SkillMetadata {
     loaded: boolean;
     triggers?: string[];
     /** 技能来源：builtin=随包分发只读，user=用户在可写目录自建/上传 */
-    source: 'builtin' | 'user';
+    source: SkillSource;
     /** 是否允许前端编辑/删除（仅 user 技能为 true） */
     editable: boolean;
     /** 是否被用户停用（停用后不进 catalog、不挂载给 agent；builtin/user 都可停用） */
@@ -44,19 +45,7 @@ export interface SkillMetadata {
 }
 
 /** 用户技能的可编辑源字段（新增/编辑表单与详情回填共用） */
-export interface SkillUpsertInput {
-    /** 技能 id，kebab-case，同时作为目录名与 frontmatter.name */
-    name: string;
-    /** 展示名（中文），落到 metadata.display_name */
-    displayName?: string;
-    description: string;
-    triggers?: string[];
-    /** SKILL.md 正文，作为 Agent 的 systemPrompt */
-    systemPrompt: string;
-    /** 声明式工具白名单规则（P2，Claude Code 风格 allowed-tools） */
-    allowedTools?: string[];
-    /** 声明式工具黑名单规则（disallowed-tools） */
-    disallowedTools?: string[];
+export interface SkillUpsertInput extends SkillUpsertBody {
     /** 透传写入 frontmatter.metadata 的附加键值（如 SkillHub 安装的 source_canonical）。
      *  与 display_name 并列输出；readSkillSource 回读时原样保留，避免编辑/导出丢失 provenance。 */
     extraMetadata?: Record<string, string>;

@@ -7,7 +7,7 @@ import { useNavigate } from 'react-router';
 import PageHeader from '@/components/PageHeader';
 import { SUCCESS_CODE } from '@/constant/code';
 import { deleteSkillApi, fetchSkillsApi, getSkillExportUrl, toggleSkillApi, uploadSkillApi } from '@/services';
-import type { LoadedSkill, SkillListItem } from '@/types/skill';
+import type { SkillListItem } from '@/types/skill';
 
 import { ConnectorPanel } from './components/ConnectorPanel';
 import { SkillDetailModal } from './components/SkillDetailModal';
@@ -17,25 +17,12 @@ import useStyles from './styles';
 
 type TabKey = 'skills' | 'connectors';
 
-/** 后端技能列表项 → 前端 LoadedSkill */
-function toLoadedSkill(s: SkillListItem): LoadedSkill {
-    return {
-        id: s.id,
-        name: s.name,
-        description: s.description,
-        tools: (s.tools ?? []) as LoadedSkill['tools'],
-        source: s.source,
-        editable: s.editable,
-        disabled: s.disabled
-    };
-}
-
 export function SkillsPage() {
     const { styles, cx } = useStyles();
     const navigate = useNavigate();
     const { message } = App.useApp();
     const [activeTab, setActiveTab] = useState<TabKey>('skills');
-    const [selectedSkill, setSelectedSkill] = useState<LoadedSkill | null>(null);
+    const [selectedSkill, setSelectedSkill] = useState<SkillListItem | null>(null);
     const [detailOpen, setDetailOpen] = useState(false);
     const [formOpen, setFormOpen] = useState(false);
     const [editingSkillId, setEditingSkillId] = useState<string | null>(null);
@@ -48,7 +35,7 @@ export function SkillsPage() {
     } = useRequest(
         async () => {
             const res = await fetchSkillsApi();
-            return res.code === SUCCESS_CODE ? (res.data ?? []).map(toLoadedSkill) : [];
+            return res.code === SUCCESS_CODE ? (res.data ?? []) : [];
         },
         {
             // 详情面板同步：选中项若已被删除则清空，否则刷新引用
@@ -56,7 +43,7 @@ export function SkillsPage() {
         }
     );
 
-    const handleShowDetail = useCallback((skill: LoadedSkill) => {
+    const handleShowDetail = useCallback((skill: SkillListItem) => {
         setSelectedSkill(skill);
         setDetailOpen(true);
     }, []);
@@ -66,13 +53,13 @@ export function SkillsPage() {
         setFormOpen(true);
     }, []);
 
-    const handleEdit = useCallback((skill: LoadedSkill) => {
+    const handleEdit = useCallback((skill: SkillListItem) => {
         setEditingSkillId(skill.id);
         setFormOpen(true);
     }, []);
 
     const handleDelete = useCallback(
-        async (skill: LoadedSkill) => {
+        async (skill: SkillListItem) => {
             const res = await deleteSkillApi(skill.id);
             if (res.code === SUCCESS_CODE) {
                 message.success('技能已删除');
@@ -83,7 +70,7 @@ export function SkillsPage() {
     );
 
     const handleToggle = useCallback(
-        async (skill: LoadedSkill) => {
+        async (skill: SkillListItem) => {
             const res = await toggleSkillApi(skill.id);
             if (res.code === SUCCESS_CODE) {
                 message.success(res.data?.disabled ? '已停用' : '已启用');
@@ -93,7 +80,7 @@ export function SkillsPage() {
         [refresh, message]
     );
 
-    const handleExport = useCallback((skill: LoadedSkill) => {
+    const handleExport = useCallback((skill: SkillListItem) => {
         // 后端返回 Content-Disposition: attachment，浏览器据此下载
         const a = document.createElement('a');
         a.href = getSkillExportUrl(skill.id);

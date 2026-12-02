@@ -5,7 +5,7 @@ import path from 'node:path';
 
 import type { BashRule, PermissionData, PermissionRuleSet, RememberResult, WriteRule } from '@zhuixun/shared';
 
-import { writeJsonAtomic } from '@/config/atomic-json';
+import { SerialQueue, writeJsonAtomic } from '@/config/atomic-json';
 import { paths } from '@/config/paths';
 import { deriveCommandHead } from '@/platform/command';
 import { createLogger } from '@/platform/logging/index';
@@ -159,7 +159,7 @@ function resolvePermissionFile(): string {
 export class PermissionStore {
     private readonly filePath: string;
     private cache: PermissionData | null = null;
-    private queue: Promise<unknown> = Promise.resolve();
+    private readonly queue = new SerialQueue();
 
     constructor(filePath = resolvePermissionFile()) {
         this.filePath = filePath;
@@ -212,19 +212,17 @@ export class PermissionStore {
     }
 
     private enqueue<T>(fn: (data: PermissionData) => T): Promise<T> {
-        const run = this.queue.then(async () => {
+        return this.queue.run(async () => {
             const current = await this.load();
             const draft: PermissionData = { ...cloneData(current), version: DATA_VERSION };
             const result = fn(draft);
             await this.persist(draft);
             return result;
         });
-        this.queue = run.catch(() => undefined);
-        return run;
     }
 
     private async persist(data: PermissionData): Promise<void> {
-        // 原子写与失败清理委托给 platform/fs；写入成功后才提交内存缓存。
+        // 原子写与失败清理委托给 config/atomic-json；写入成功后才提交内存缓存。
         await writeJsonAtomic(this.filePath, data);
         this.cache = data;
         this.loadFailure = undefined;

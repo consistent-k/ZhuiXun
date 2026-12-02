@@ -1,6 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import fsp from 'node:fs/promises';
-import os from 'node:os';
 import path from 'node:path';
 
 import type { ToolSet } from 'ai';
@@ -29,6 +28,7 @@ import {
     resolveWindowsShell,
     type ShellInvocation
 } from './windows-shell';
+import { isProtectedWrite } from './write-protection';
 
 const log = createLogger('Shell');
 
@@ -544,20 +544,6 @@ export interface CreateShellToolsOptions {
     checkpoint?: CheckpointRecorder;
     /** 追加给 Grep（rg）的排除 glob，由装配点按权限策略的 Read-deny 规则给出。 */
     grepExcludeGlobs?: string[];
-}
-
-/**
- * 受保护写入路径判定：即使在自动放行/危险模式下，也拒绝写入升权敏感位置——
- * 任何 `.git` / `.ssh` 目录内部（含 git hooks/config）、用户 `~/.ssh`、应用自身数据目录 `~/.zhuixun`。
- * 防「拿到可写权限 → 改 git hook / 写 SSH / 篡改应用配置」的越权。
- */
-export function isProtectedWrite(target: string): boolean {
-    const resolved = path.resolve(target);
-    const segs = resolved.split(path.sep);
-    if (segs.includes('.git') || segs.includes('.ssh')) return true;
-    const home = os.homedir();
-    const deny = [path.join(home, '.zhuixun'), path.join(home, '.ssh')];
-    return deny.some((d) => resolved === d || resolved.startsWith(d + path.sep));
 }
 
 /** 目录名是否安全用于拼接进 workspace 路径（防越权删除到 workspace 之外）。 */

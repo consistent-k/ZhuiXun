@@ -11,7 +11,7 @@ export type {
 export type { RememberInput } from './store';
 export { createPermissionStore, getPermissionStore, isWriteDenylisted } from './store';
 export type { ApprovalContext, ApprovalDecision, IPermissionBroker } from './broker';
-export { createDenyPermissionBroker, createPermissionBroker, rememberPermission } from './broker';
+export { createPermissionBroker, rememberPermission } from './broker';
 export { BUILTIN_BASELINE } from './baseline';
 export type { PolicyContext } from './rules';
 export { normalizeRuleSet, parsePermissionRule, toolPath } from './rules';

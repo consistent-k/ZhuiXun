@@ -1,12 +1,13 @@
 import type { Context, Next } from 'hono';
 
 import { allowedOrigins, apiAuthToken } from '@/config/server';
+import { fail } from '@/http/respond';
 
 /**
  * 本地 HTTP 服务的访问控制。
  *
- * 背景：后端同时暴露「读模型密钥」「起 MCP 子进程」两类高危能力，且监听在本机端口。
- * 若不设防，用户在浏览器里打开的任意网页都能 `fetch('http://localhost:3001/...')`
+ * 背景：后端持有模型密钥，并可启动 MCP 子进程等本机操作，且监听在本机端口。
+ * 若不设防，用户在浏览器里打开的任意网页都能 `fetch('http://127.0.0.1:31001/...')`
  * 跨源命中这些端点（密钥窃取 / RCE）。这里用两道闸拦截：
  *
  * 1) Origin 白名单：只放行 Electron 渲染进程与本地 dev 前端的固定来源。浏览器对跨源请求
@@ -37,7 +38,7 @@ const TOKEN_EXEMPT_PREFIXES = ['/api/chat/files/'];
 export async function apiGuard(c: Context, next: Next): Promise<Response | void> {
     const origin = c.req.header('origin');
     if (origin && !allowedOrigins().includes(origin)) {
-        return c.json({ code: 403, message: '来源不被允许' }, 403);
+        return fail(c, 403, '来源不被允许');
     }
 
     const requiredToken = apiAuthToken();
@@ -46,7 +47,7 @@ export async function apiGuard(c: Context, next: Next): Promise<Response | void>
     if (requiredToken && !exempt) {
         const provided = c.req.header('x-zhuixun-token');
         if (provided !== requiredToken) {
-            return c.json({ code: 401, message: '未授权' }, 401);
+            return fail(c, 401, '未授权');
         }
     }
 

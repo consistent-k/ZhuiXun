@@ -10,6 +10,7 @@ import type { ToolSet } from 'ai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type * as ShellTools from '@/agent/tools/shell-tools';
+import type * as WriteProtection from '@/agent/tools/write-protection';
 import type * as ShellConfig from '@/config/shell';
 
 const log = vi.hoisted(() => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn() }));
@@ -35,7 +36,7 @@ let project: string;
 let skills: string;
 let tools: ToolSet;
 let createShellTools: typeof ShellTools.createShellTools;
-let isProtectedWrite: typeof ShellTools.isProtectedWrite;
+let isProtectedWrite: typeof WriteProtection.isProtectedWrite;
 let workspace: string;
 
 async function execute(name: string, input: unknown) {
@@ -56,7 +57,8 @@ beforeEach(async () => {
     project = path.join(root, 'project');
     skills = path.join(root, 'skills');
     await Promise.all([fsp.mkdir(project), fsp.mkdir(skills)]);
-    ({ createShellTools, isProtectedWrite } = await import('@/agent/tools/shell-tools'));
+    ({ createShellTools } = await import('@/agent/tools/shell-tools'));
+    ({ isProtectedWrite } = await import('@/agent/tools/write-protection'));
     workspace = (await import('@/config/shell')).WORKSPACE_DIR;
     await fsp.rm(workspace, { recursive: true, force: true });
     tools = await createShellTools(skills, { primaryDir: project });

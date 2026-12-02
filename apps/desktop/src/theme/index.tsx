@@ -5,12 +5,10 @@ import antdZhCN from 'antd/locale/zh_CN';
 import { ThemeProvider } from 'antd-style';
 import { useEffect, useLayoutEffect, type PropsWithChildren } from 'react';
 
-import { useReducedMotion } from '@/hooks/useReducedMotion';
-import { useSettingsStore } from '@/stores';
 import { staticApi } from '@/utils/antdStatic';
 
 import { applyThemeVars } from './cssVars';
-import { getTheme } from './themes';
+import { getTheme, type ThemeId } from './themes';
 
 const chineseLocale = { ...antdZhCN, ...xZhCN };
 
@@ -28,13 +26,15 @@ const AntdStaticBridge = () => {
 };
 
 /**
- * 全局主题 Provider：订阅前端主题偏好，按注册表取当前主题，驱动两条换肤链路——
+ * 全局主题 Provider：消费组合根注入的主题/动效偏好，驱动两条换肤链路——
  * antd token（ThemeProvider）与 CSS 变量层（applyThemeVars，经布局副作用在绘制前写入）。
  */
-const BaseThemeProvider = ({ children }: PropsWithChildren) => {
-    const themeId = useSettingsStore((s) => s.theme);
+const BaseThemeProvider = ({
+    children,
+    themeId,
+    reducedMotion
+}: PropsWithChildren<{ themeId: ThemeId; reducedMotion: boolean }>) => {
     const theme = getTheme(themeId);
-    const reducedMotion = useReducedMotion();
 
     // 布局副作用：在首帧绘制前写入 CSS 变量，避免主题切换/首屏的闪色
     useLayoutEffect(() => {

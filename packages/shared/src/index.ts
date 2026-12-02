@@ -70,7 +70,8 @@ export type {
     SkillHubSecurityReport,
     SkillHubSecurityStatus
 } from './skillhub';
-export type { ModelMeta, ProviderKind, ProviderView } from './model';
+export type { ModelMeta, ModelConfigView, ProviderKind, ProviderView } from './model';
+export type { AgentMode, AppSettingsView, AppSettingsPatch } from './app';
 export type { PersonaConfigView, PersonaCreateInput, PersonaKind, PersonaUpdateInput, PersonaView } from './persona';
 export type { WebApprovalPolicy, WebSettingsPatch, WebSettingsView } from './web';
 export type { WorkspaceFileReference, WorkspaceSummary, WorkspaceFileView } from './workspace';
@@ -82,3 +83,27 @@ export type {
     ConnectorStatus,
     ConnectorConnectInput
 } from './connector';
+
+export type { SkillSource, SkillListItem, SkillDetail, SkillUpsertBody } from './skill';
+
+export type {
+    MCPTransport,
+    MCPAuthType,
+    MCPServerStatusType,
+    MCPServerOAuthView,
+    MCPServerOAuthInput,
+    MCPServerUpsertInput,
+    MCPServerItem,
+    MCPToolItem
+} from './mcp';
+
+export type { ProjectMeta, ProjectRoot, ProjectUpsertInput } from './project';
+export type { ConversationMeta, ConversationOrigin } from './conversation';
+export type {
+    ChannelItem,
+    ChannelMessageEvent,
+    ChannelStatus,
+    ChannelsSettings,
+    QrStartResult,
+    QrStatusResult
+} from './channel';

@@ -23,6 +23,7 @@ export interface ApprovalContext {
     trust?: { roots: string[] };
 }
 
+/** broker 只判定是否需确认；无 UI 时的拒绝由统一 approval-pipeline 处理。 */
 export interface IPermissionBroker {
     /** 复合命令、危险命令头、异常一律返回 user-approval；信任态同样不放行危险头。 */
     resolveBash(command: string, ctx: ApprovalContext): Promise<ApprovalDecision>;
@@ -69,28 +70,12 @@ class DangerModeBroker implements IPermissionBroker {
     }
 }
 
-/** 渠道/无审批 UI 场景：恒需确认（调用方据此拒绝执行）。 */
-class DenyPermissionBroker implements IPermissionBroker {
-    async resolveBash(): Promise<ApprovalDecision> {
-        return 'user-approval';
-    }
-
-    async resolveWrite(): Promise<ApprovalDecision> {
-        return 'user-approval';
-    }
-}
-
 /** 按服务端启动态选择 broker；危险模式优先级最高。 */
 export function createPermissionBroker(
     opts: { dangerMode?: boolean; store?: ApprovalResolver } = {}
 ): IPermissionBroker {
     if (opts.dangerMode ?? isDangerouslySkipPermissions()) return new DangerModeBroker();
     return new StorePermissionBroker(opts.store ?? getPermissionStore());
-}
-
-/** 无审批 UI 的场景（IM 渠道）使用。 */
-export function createDenyPermissionBroker(): IPermissionBroker {
-    return new DenyPermissionBroker();
 }
 
 /** 与本 broker 配套的「记住本次操作」入口，HTTP 路由直接复用。 */

@@ -45,78 +45,79 @@ interface AutomationActions {
     subscribe: () => () => void;
 }
 
-/** 就地替换列表中的一条（后端返回最新视图后同步镜像） */
-function replaceOne(list: AutomationView[], next: AutomationView): AutomationView[] {
-    return list.map((a) => (a.id === next.id ? next : a));
-}
+export const useAutomationStore = create<AutomationState & AutomationActions>((set, get) => {
+    // 已复现旧筛选 GET 覆盖当前列表；同一读取发布权也拥有 loading 的结束权。
+    // 每次请求仍独立完成/拒绝，不把列表筛选与配置保存的失效语义混为一层。
+    // 写入只判定成功，不用单条响应拼装列表：旧 GET 和旧写响应都可能晚到，
+    // 且编辑 enabled 会改变筛选成员。成功后重读当前筛选，复用唯一列表发布入口。
+    let refreshVersion = 0;
+    return {
+        automations: [],
+        filter: 'all',
+        loading: false,
+        unseenSettles: 0,
 
-export const useAutomationStore = create<AutomationState & AutomationActions>((set, get) => ({
-    automations: [],
-    filter: 'all',
-    loading: false,
-    unseenSettles: 0,
+        refresh: async () => {
+            const version = ++refreshVersion;
+            set({ loading: true });
+            try {
+                const res = await fetchAutomationsApi(get().filter);
+                if (version === refreshVersion && res.code === SUCCESS_CODE && res.data) set({ automations: res.data });
+            } finally {
+                if (version === refreshVersion) set({ loading: false });
+            }
+        },
 
-    refresh: async () => {
-        set({ loading: true });
-        try {
-            const res = await fetchAutomationsApi(get().filter);
-            if (res.code === SUCCESS_CODE && res.data) set({ automations: res.data });
-        } finally {
-            set({ loading: false });
-        }
-    },
+        setFilter: async (filter) => {
+            set({ filter });
+            await get().refresh();
+        },
 
-    setFilter: async (filter) => {
-        set({ filter });
-        await get().refresh();
-    },
-
-    create: async (input) => {
-        const res = await createAutomationApi(input);
-        if (res.code !== SUCCESS_CODE || !res.data) return false;
-        // 新建后重拉：当前筛选态可能不含新任务，交给后端按 filter 决定可见性
-        await get().refresh();
-        return true;
-    },
-
-    update: async (id, input) => {
-        const res = await updateAutomationApi(id, input);
-        if (res.code !== SUCCESS_CODE || !res.data) return false;
-        set((state) => ({ automations: replaceOne(state.automations, res.data!) }));
-        return true;
-    },
-
-    remove: async (id) => {
-        const res = await deleteAutomationApi(id);
-        if (res.code === SUCCESS_CODE) {
-            set((state) => ({ automations: state.automations.filter((a) => a.id !== id) }));
+        create: async (input) => {
+            const res = await createAutomationApi(input);
+            if (res.code !== SUCCESS_CODE || !res.data) return false;
+            // 新建后重拉：当前筛选态可能不含新任务，交给后端按 filter 决定可见性
+            await get().refresh();
             return true;
+        },
+
+        update: async (id, input) => {
+            const res = await updateAutomationApi(id, input);
+            if (res.code !== SUCCESS_CODE || !res.data) return false;
+            await get().refresh();
+            return true;
+        },
+
+        remove: async (id) => {
+            const res = await deleteAutomationApi(id);
+            if (res.code === SUCCESS_CODE) {
+                await get().refresh();
+                return true;
+            }
+            return false;
+        },
+
+        setEnabled: async (id, enabled) => {
+            const res = await setAutomationEnabledApi(id, enabled);
+            if (res.code === SUCCESS_CODE && res.data) {
+                await get().refresh();
+            }
+        },
+
+        runNow: async (id) => {
+            const res = await runAutomationApi(id);
+            return res.code === SUCCESS_CODE && res.data ? res.data.runId : null;
+        },
+
+        noteSettle: () => set((state) => ({ unseenSettles: state.unseenSettles + 1 })),
+
+        clearUnseen: () => set({ unseenSettles: 0 }),
+
+        subscribe: () => {
+            return subscribeAutomationEvents(() => {
+                // dispatch / settle / changed 都可能改变行状态或列表构成，统一重拉保证与后端一致
+                void get().refresh();
+            });
         }
-        return false;
-    },
-
-    setEnabled: async (id, enabled) => {
-        const res = await setAutomationEnabledApi(id, enabled);
-        if (res.code === SUCCESS_CODE && res.data) {
-            // 筛选态为 enabled/inactive 时，启停会改变可见性，重拉以反映过滤结果
-            if (get().filter === 'all') set((state) => ({ automations: replaceOne(state.automations, res.data!) }));
-            else await get().refresh();
-        }
-    },
-
-    runNow: async (id) => {
-        const res = await runAutomationApi(id);
-        return res.code === SUCCESS_CODE && res.data ? res.data.runId : null;
-    },
-
-    noteSettle: () => set((state) => ({ unseenSettles: state.unseenSettles + 1 })),
-
-    clearUnseen: () => set({ unseenSettles: 0 }),
-
-    subscribe: () => {
-        return subscribeAutomationEvents(() => {
-            // dispatch / settle / changed 都可能改变行状态或列表构成，统一重拉保证与后端一致
-            void get().refresh();
-        });
-    }
-}));
+    };
+});

@@ -17,6 +17,7 @@ export type { ModalProps };
  * 以上默认值均可被显式传入的同名 props 覆盖（如 width、okText、centered）。
  *
  * 表单类弹窗统一采用「<Modal> + <Form>」声明式写法，不再使用命令式 modal.confirm()。
+ * 确认按钮调用 form.submit()，业务提交放在 Form.onFinish；校验拒绝由 Form 处理。
  */
 export function Modal({ okText = '保存', cancelText = '取消', styles, className, children, ...rest }: ModalProps) {
     const { styles: dialogStyles, cx } = useStyles();

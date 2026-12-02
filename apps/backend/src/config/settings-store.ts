@@ -10,6 +10,8 @@
  */
 import fs from 'node:fs';
 
+import type { AgentMode, AppSettingsView, ChannelsSettings } from '@zhuixun/shared';
+
 import { writeJsonAtomicSync } from '@/config/atomic-json';
 import type {
     ModelMeta,
@@ -22,30 +24,9 @@ import type {
 
 import { paths } from './paths';
 
-/** 对话加载模式：routed（全量工具）| progressive（按需加载，省上下文）。 */
-export type AgentMode = 'routed' | 'progressive';
-
-/** 应用级偏好（非模型、非 env 的结构化 app 设置）。 */
-export interface AppPrefs {
-    /** 默认对话加载模式；缺省 routed。 */
-    defaultAgentMode?: AgentMode;
-    /** 是否开启问答过程中的上下文自动压缩（类 Claude Code /compact）；缺省开启。 */
-    autoCompactEnabled?: boolean;
-    /** 触发自动压缩的阈值（占「上下文窗口扣除输出预留后」的有效窗口百分比，整数 50~95）；缺省 80。 */
-    autoCompactThreshold?: number;
-    /** 主 agent 单轮最大步数（10~200）；缺省 40。触顶即停并提示用户「继续」。 */
-    maxAgentSteps?: number;
-    /** 同一工具连续同错 / 同调用的熔断阈值（2~10）；缺省 3。 */
-    repeatErrorLimit?: number;
-    /** 模型请求建立阶段的自动重试次数（0~5，交给 AI SDK maxRetries）；缺省 3。 */
-    modelMaxRetries?: number;
-    /** 是否为支持的 provider（Anthropic）显式打 prompt cache 断点；缺省开启。 */
-    promptCaching?: boolean;
-    /** 连续自动唤醒（后台任务完成 / 自驱循环）上限，达上限改为排队等真人输入；缺省 3。 */
-    maxConsecutiveWakes?: number;
-    /** 自驱循环默认轮数上限（GoalArm 未指定时）；缺省 5。 */
-    goalMaxRounds?: number;
-}
+/** HTTP 响应与落盘偏好共享字段定义；落盘允许省略，由读取层填充默认值。 */
+export type { AgentMode };
+export type AppPrefs = Partial<AppSettingsView>;
 
 /** 应用级偏好默认值与阈值区间。 */
 export const APP_PREFS_DEFAULTS = {
@@ -73,11 +54,7 @@ export const APP_PREFS_DEFAULTS = {
     goalMaxRoundsMax: 50
 } as const;
 
-/** 渠道配置段（settings.json 的 channels）。所有渠道均为插件，enable 与否由 plugins 允许列表决定。 */
-export interface ChannelsSettings {
-    /** 渠道插件允许列表——`~/.zhuixun/channels/plugins/<id>/` 下的目录 id（导出 register(manager, ctx)）。 */
-    plugins?: string[];
-}
+export type { ChannelsSettings };
 
 /** SkillHub 技能广场配置段（settings.json 的 skillhub）。真源在后端，前端经 /api/skillhub/config 读写。 */
 export interface SkillhubSettings {
@@ -470,7 +447,7 @@ export function removeEnvVar(key: string): void {
 }
 
 /** 应用级偏好读取（含默认值兜底 + 阈值 clamp）。 */
-export function getAppSettings(): Required<AppPrefs> {
+export function getAppSettings(): AppSettingsView {
     const app = getSettings().app ?? {};
     const rawThreshold = app.autoCompactThreshold;
     const threshold =
@@ -556,7 +533,7 @@ export function updateHooksSettings(patch: HooksSettings): { enabled: boolean; t
  * @param patch 待合并的 app 字段
  * @returns 合并后的完整 app 偏好
  */
-export function updateAppSettings(patch: AppPrefs): Required<AppPrefs> {
+export function updateAppSettings(patch: AppPrefs): AppSettingsView {
     const settings = getSettings();
     cache = { ...settings, app: { ...(settings.app ?? {}), ...patch } };
     persist(cache);

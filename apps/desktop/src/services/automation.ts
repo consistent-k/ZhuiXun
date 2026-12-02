@@ -6,7 +6,8 @@ import type {
     AutomationUpdateRequest,
     AutomationView
 } from '@/types/automation';
-import request, { API_BASE_URL, authHeaders, type BaseResponse } from '@/utils/request';
+import request, { type BaseResponse } from '@/utils/request';
+import { subscribeJsonEvents } from '@/utils/request/events';
 
 /** 任务列表（可按启用/停用/全部筛选） */
 export function fetchAutomationsApi(status: AutomationFilter = 'all'): Promise<BaseResponse<AutomationView[]>> {
@@ -59,59 +60,5 @@ export function subscribeAutomationEvents(
     onEvent: (event: AutomationEvent) => void,
     onError?: (err: unknown) => void
 ): () => void {
-    const url = `${API_BASE_URL}/api/automation/events`;
-    const hasAuthToken = Object.keys(authHeaders()).length > 0;
-
-    if (!hasAuthToken && typeof EventSource !== 'undefined') {
-        const es = new EventSource(url);
-        const handler = (e: MessageEvent) => {
-            try {
-                onEvent(JSON.parse(e.data) as AutomationEvent);
-            } catch {
-                /* 忽略解析失败 */
-            }
-        };
-        es.addEventListener('automation', handler as EventListener);
-        es.onerror = () => {};
-        return () => es.close();
-    }
-
-    const controller = new AbortController();
-    void (async () => {
-        try {
-            const resp = await fetch(url, {
-                headers: { Accept: 'text/event-stream', ...authHeaders() },
-                signal: controller.signal
-            });
-            if (!resp.body) return;
-            const reader = resp.body.getReader();
-            const decoder = new TextDecoder();
-            let buffer = '';
-            for (;;) {
-                const { done, value } = await reader.read();
-                if (done) break;
-                buffer += decoder.decode(value, { stream: true });
-                const records = buffer.split('\n\n');
-                buffer = records.pop() ?? '';
-                for (const record of records) {
-                    let eventName = 'message';
-                    let data = '';
-                    for (const line of record.split('\n')) {
-                        if (line.startsWith('event:')) eventName = line.slice(6).trim();
-                        else if (line.startsWith('data:')) data += line.slice(5).trim();
-                    }
-                    if (eventName !== 'automation' || !data) continue;
-                    try {
-                        onEvent(JSON.parse(data) as AutomationEvent);
-                    } catch {
-                        /* 忽略解析失败 */
-                    }
-                }
-            }
-        } catch (err) {
-            if (!controller.signal.aborted) onError?.(err);
-        }
-    })();
-
-    return () => controller.abort();
+    return subscribeJsonEvents('/api/automation/events', 'automation', onEvent, onError);
 }

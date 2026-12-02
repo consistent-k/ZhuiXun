@@ -183,6 +183,40 @@ describe('skills and debug real Hono routers', () => {
         expect((await req('skills/demo', 'GET', undefined, 500)).message).toBe('读取技能详情失败');
     });
 
+    it('keeps internal skill metadata and executable tool data outside public views and writes', async () => {
+        registry.getSkillSource.mockResolvedValueOnce({
+            name: 'demo',
+            description: 'Description',
+            systemPrompt: 'Prompt',
+            extraMetadata: { source_canonical: '@internal/demo' }
+        });
+        expect((await req('skills/demo')).data).toEqual({
+            id: 'demo',
+            source: 'user',
+            editable: true,
+            description: 'Description',
+            triggers: ['trigger'],
+            systemPrompt: 'Prompt',
+            tools: [{ name: 'lookup', description: 'Look up' }]
+        });
+        await req('skills', 'POST', {
+            name: 'demo',
+            description: 'Description',
+            systemPrompt: 'Prompt',
+            extraMetadata: { source_canonical: '@spoofed/demo' },
+            tools: { arbitrary: { execute: 'not-a-public-field' } }
+        });
+        expect(registry.createUserSkill).toHaveBeenLastCalledWith({
+            name: 'demo',
+            description: 'Description',
+            systemPrompt: 'Prompt',
+            displayName: undefined,
+            triggers: undefined,
+            allowedTools: undefined,
+            disallowedTools: undefined
+        });
+    });
+
     it('validates/normalizes create and edit bodies; delete/toggle preserve IDs', async () => {
         expect((await req('skills', 'POST', input)).data).toEqual({ id: 'demo' });
         expect(registry.createUserSkill).toHaveBeenLastCalledWith({

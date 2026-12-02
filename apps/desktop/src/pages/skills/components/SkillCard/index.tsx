@@ -2,17 +2,17 @@ import { DeleteOutlined, DownloadOutlined, EditOutlined } from '@ant-design/icon
 import { Button, Popconfirm, Switch, Tag } from 'antd';
 import type { MouseEvent } from 'react';
 
-import type { LoadedSkill } from '@/types/skill';
+import type { SkillListItem } from '@/types/skill';
 
 import useStyles from './styles';
 
 interface SkillCardProps {
-    skill: LoadedSkill;
-    onShowDetail?: (skill: LoadedSkill) => void;
-    onEdit?: (skill: LoadedSkill) => void;
-    onDelete?: (skill: LoadedSkill) => void;
-    onToggle?: (skill: LoadedSkill) => void;
-    onExport?: (skill: LoadedSkill) => void;
+    skill: SkillListItem;
+    onShowDetail?: (skill: SkillListItem) => void;
+    onEdit?: (skill: SkillListItem) => void;
+    onDelete?: (skill: SkillListItem) => void;
+    onToggle?: (skill: SkillListItem) => void;
+    onExport?: (skill: SkillListItem) => void;
 }
 
 export function SkillCard({ skill, onShowDetail, onEdit, onDelete, onToggle, onExport }: SkillCardProps) {

@@ -1,0 +1,8 @@
+{
+    "extends": "./tsconfig.app.json",
+    "compilerOptions": {
+        "types": ["node", "vite/client", "vitest"],
+        "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.test.tsbuildinfo"
+    },
+    "include": ["test/**/*.ts", "vitest.config.ts", "src/**/*.d.ts"]
+}

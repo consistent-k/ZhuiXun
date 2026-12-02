@@ -8,7 +8,7 @@ import type {
     AutomationView
 } from '@zhuixun/shared';
 
-import { writeJsonAtomic } from '@/config/atomic-json';
+import { SerialQueue, writeJsonAtomic } from '@/config/atomic-json';
 import { paths } from '@/config/paths';
 import { createLogger } from '@/platform/logging/index';
 
@@ -85,7 +85,7 @@ export function toView(r: AutomationRecord): AutomationView {
         id: r.id,
         title: r.title,
         prompt: r.prompt,
-        schedule: r.schedule,
+        schedule: structuredClone(r.schedule),
         enabled: r.enabled,
         lifecycleStatus: r.lifecycleStatus,
         dispatchStatus: r.dispatchStatus,
@@ -113,8 +113,6 @@ export function toRunView(automationId: string, run: AutomationRunRecord): Autom
     };
 }
 
-// PLACEHOLDER_STORE
-
 /**
  * 自动化任务仓储：全部定义 + 近期台账落单文件 `~/.zhuixun/automations/index.json`（跨会话）。
  * 写操作走串行队列 + 原子写（临时文件 rename），范式对齐 modules/tasks 的 TaskStore。
@@ -122,7 +120,7 @@ export function toRunView(automationId: string, run: AutomationRunRecord): Autom
 export class AutomationStore {
     private readonly file: string;
     private cache: AutomationFileData | null = null;
-    private queue: Promise<unknown> = Promise.resolve();
+    private readonly queue = new SerialQueue();
 
     constructor(file = paths.automationsFile()) {
         this.file = file;
@@ -150,32 +148,33 @@ export class AutomationStore {
 
     /** 串行化「读-改-写」：深拷贝草稿，持久化成功后才提交缓存，避免写盘失败留脏缓存。 */
     private enqueue<T>(fn: (data: AutomationFileData) => T): Promise<T> {
-        const run = this.queue.then(async () => {
+        return this.queue.run(async () => {
             const current = await this.load();
             const draft: AutomationFileData = JSON.parse(JSON.stringify(current)) as AutomationFileData;
-            const result = fn(draft);
+            // 事务结果与即将发布的缓存分离，避免嵌套规则/台账绕过仓储被修改。
+            const result = structuredClone(fn(draft));
             await writeJsonAtomic(this.file, draft);
             this.cache = draft;
             return result;
         });
-        this.queue = run.catch(() => undefined);
-        return run;
     }
 
     /** 读取全部任务快照。 */
     async list(): Promise<AutomationRecord[]> {
         const data = await this.load();
-        return data.automations.map((a) => ({ ...a }));
+        return structuredClone(data.automations);
     }
 
     async get(id: string): Promise<AutomationRecord | null> {
         const data = await this.load();
         const found = data.automations.find((a) => a.id === id);
-        return found ? { ...found } : null;
+        return found ? structuredClone(found) : null;
     }
 
     /** 创建任务：校验规则、校验上限、算 nextRunAt。 */
     async create(input: AutomationCreateRequest): Promise<AutomationRecord> {
+        // 入队前捕获输入，调用方后续修改不能改变已校验的调度规则。
+        input = structuredClone(input);
         validateSchedule(input.schedule);
         const title = input.title?.trim();
         const prompt = input.prompt?.trim();
@@ -205,12 +204,13 @@ export class AutomationStore {
             };
             data.automations.push(record);
             log.info('AutomationCreate', { id: record.id, kind: input.schedule.kind, nextRunAt: record.nextRunAt });
-            return { ...record };
+            return record;
         });
     }
 
     /** 编辑任务：schedule 变更或重新启用时重算 nextRunAt。 */
     async update(id: string, patch: AutomationUpdateRequest): Promise<AutomationRecord> {
+        patch = structuredClone(patch);
         if (patch.schedule) validateSchedule(patch.schedule);
         return this.enqueue((data) => {
             const r = data.automations.find((a) => a.id === id);
@@ -227,7 +227,7 @@ export class AutomationStore {
             r.nextRunAt = r.enabled ? computeNextRunAt(r.schedule, now) : undefined;
             r.updatedAt = now;
             log.info('AutomationUpdate', { id, enabled: r.enabled, nextRunAt: r.nextRunAt });
-            return { ...r };
+            return r;
         });
     }
 
@@ -243,7 +243,7 @@ export class AutomationStore {
             r.retryAt = undefined;
             r.nextRunAt = enabled ? computeNextRunAt(r.schedule, now) : undefined;
             r.updatedAt = now;
-            return { ...r };
+            return r;
         });
     }
 
@@ -252,8 +252,6 @@ export class AutomationStore {
             data.automations = data.automations.filter((a) => a.id !== id);
         });
     }
-
-    // PLACEHOLDER_SCHED
 
     /** 可被调度的任务：启用、active、空闲，且到了 nextRunAt 或退避 retryAt。 */
     async findDue(now: number): Promise<AutomationRecord[]> {
@@ -267,7 +265,7 @@ export class AutomationStore {
                     ((a.retryAt !== undefined && a.retryAt <= now) ||
                         (a.retryAt === undefined && a.nextRunAt !== undefined && a.nextRunAt <= now))
             )
-            .map((a) => ({ ...a }));
+            .map((a) => structuredClone(a));
     }
 
     /** 最近一次应唤醒的时间（取所有可调度任务的 min(retryAt ?? nextRunAt)）；无则 undefined。 */
@@ -293,7 +291,7 @@ export class AutomationStore {
             r.updatedAt = now;
             r.recentRuns.unshift({ runId, scheduledAt, startedAt: now, outcome: 'running' });
             if (r.recentRuns.length > MAX_RECENT_RUNS) r.recentRuns.length = MAX_RECENT_RUNS;
-            return { ...r };
+            return r;
         });
     }
 
@@ -310,6 +308,7 @@ export class AutomationStore {
 
     /** 结算一次运行：更新台账 + 推进生命周期/下次时间/退避。 */
     async settle(id: string, runId: string, result: AutomationSettleInput): Promise<AutomationRecord | null> {
+        result = structuredClone(result);
         return this.enqueue((data) => {
             const r = data.automations.find((a) => a.id === id);
             if (!r) return null;
@@ -356,7 +355,7 @@ export class AutomationStore {
                 }
             }
             r.updatedAt = now;
-            return { ...r };
+            return r;
         });
     }
 
@@ -387,7 +386,7 @@ export class AutomationStore {
             }
             r.dispatchStatus = 'idle';
             r.updatedAt = now;
-            return { ...r };
+            return r;
         });
     }
 
@@ -401,7 +400,7 @@ export class AutomationStore {
             r.retryAt = undefined;
             r.lifecycleStatus = 'active';
             r.updatedAt = Date.now();
-            return { ...r };
+            return r;
         });
     }
 
@@ -426,7 +425,7 @@ export class AutomationStore {
     /** 近期运行台账（最新在前）。 */
     async listRuns(id: string): Promise<AutomationRunRecord[]> {
         const r = await this.get(id);
-        return r ? r.recentRuns.map((x) => ({ ...x })) : [];
+        return r?.recentRuns ?? [];
     }
 }
 
