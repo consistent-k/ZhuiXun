@@ -97,7 +97,7 @@ export interface ConversationUpsert {
     /** 会话级表达风格覆盖；缺省时沿用已存值。 */
     personaId?: string;
     origin?: ConversationOrigin;
-    createdAt: number;
+    createdAt?: number;
     messages: StoredMessage[];
     /** 压缩检查点；缺省时 upsert 沿用会话已存检查点（避免每轮落库把检查点清掉）。 */
     compaction?: CompactionCheckpoint;
@@ -299,20 +299,22 @@ export class ConversationStore {
 
     private async loadIndex(): Promise<ConversationMeta[]> {
         if (this.indexCache) return this.indexCache;
+        let index: ConversationMeta[];
         try {
             const raw = await fs.readFile(this.indexPath, 'utf8');
             const parsed: unknown = JSON.parse(raw);
             // 回归：合法 JSON 也可能是 null/对象或含坏条目；不能发布到缓存，否则 list 崩溃且删除路径不可信。
             if (!Array.isArray(parsed) || !parsed.every(isConversationMeta)) throw new Error('会话索引形状无效');
-            this.indexCache = parsed;
+            index = parsed;
         } catch (err) {
             if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
                 log.error('索引读取/解析失败，扫描会话文件重建', { err });
             }
             // 首次运行、索引缺失或损坏：扫描 `<id>.json` 重建（不落盘，等下次写操作再持久化，避免读路径与写队列竞争）
-            this.indexCache = await this.rebuildIndex();
+            index = await this.rebuildIndex();
         }
-        return this.indexCache;
+        // 并发冷读或重建仅能初始化缓存，不能覆盖期间成功写入的索引。
+        return (this.indexCache ??= index);
     }
 
     /** 扫描目录重建索引；跳过 `index.json` 与解析失败的单个文件 */
@@ -414,7 +416,7 @@ export class ConversationStore {
             validateQuestionMessages(input.messages);
             const index = await this.loadIndex();
             const existing = index.find((m) => m.id === id);
-            // 读已存全量会话：仅为沿用压缩检查点（compaction 不在索引元信息里），避免整单 upsert 把检查点清掉。
+            // 读已存全量会话，沿用创建时间、压缩检查点等不应被整单写入清掉的状态。
             const existingConv = await this.get(id);
             // 标题锁：会话一旦被 AI 自动命名（titleAuto），后续整单 upsert（含前端乐观写穿）不再覆盖标题，
             // 保证自动标题稳定；仅服务端 updateTitle 可改。titleAuto 标记缺省沿用已存值，避免被清掉。
@@ -428,7 +430,7 @@ export class ConversationStore {
                 projectId: input.projectId,
                 personaId: input.personaId ?? existingConv?.personaId,
                 origin: input.origin ?? existing?.origin,
-                createdAt: input.createdAt || existing?.createdAt || now,
+                createdAt: input.createdAt || existingConv?.createdAt || existing?.createdAt || now,
                 updatedAt: now,
                 messages: preserveMessageTimestamps(input.messages, existingConv?.messages, now),
                 compaction: input.compaction ?? existingConv?.compaction,
@@ -511,66 +513,39 @@ export class ConversationStore {
         });
     }
 
-    /**
-     * 移动会话到项目（轻量：只改 projectId + 单文件 + 索引，不动 messages）。
-     * projectId 传 null/undefined 表示移出到「未分组」。会话不存在返回 null。
-     */
+    /** 元信息编辑在同一队列内读最新记录，并在文件写入成功后发布索引。 */
+    private async updateMetadata(
+        id: string,
+        patch: Partial<Pick<SavedConversation, 'projectId' | 'personaId' | 'title' | 'titleAuto'>>
+    ): Promise<ConversationMeta | null> {
+        if (!isValidConversationId(id)) return null;
+        return this.queue.run(async () => {
+            const conv = await this.get(id);
+            if (!conv) return null;
+            Object.assign(conv, patch, { updatedAt: Date.now() });
+            await writeFileAtomic(this.conversationPath(id), JSON.stringify(conv, null, 2));
+            const meta = toMeta(conv);
+            const index = await this.loadIndex();
+            await this.persistIndex([...index.filter((m) => m.id !== id), meta]);
+            return structuredClone(meta);
+        });
+    }
+
+    /** 移动会话到项目，传 null 表示移出到「未分组」。 */
     async updateProjectId(id: string, projectId: string | null): Promise<ConversationMeta | null> {
-        if (!isValidConversationId(id)) return null;
-        return this.queue.run(async () => {
-            const conv = await this.get(id);
-            if (!conv) return null;
-            conv.projectId = projectId || undefined;
-            conv.updatedAt = Date.now();
-            await writeFileAtomic(this.conversationPath(id), JSON.stringify(conv, null, 2));
-            const meta = toMeta(conv);
-            const index = await this.loadIndex();
-            await this.persistIndex([...index.filter((m) => m.id !== id), meta]);
-            return structuredClone(meta);
-        });
+        return this.updateMetadata(id, { projectId: projectId || undefined });
     }
 
-    /**
-     * 设置/清除会话级风格覆盖（轻量：只改 personaId + 单文件 + 索引，不动 messages）。
-     * null 表示回到「跟随全局默认」。会话不存在返回 null。
-     */
+    /** 设置会话级风格覆盖，传 null 表示跟随全局默认。 */
     async updatePersonaId(id: string, personaId: string | null): Promise<ConversationMeta | null> {
-        if (!isValidConversationId(id)) return null;
-        return this.queue.run(async () => {
-            const conv = await this.get(id);
-            if (!conv) return null;
-            conv.personaId = personaId || undefined;
-            conv.updatedAt = Date.now();
-            await writeFileAtomic(this.conversationPath(id), JSON.stringify(conv, null, 2));
-            const meta = toMeta(conv);
-            const index = await this.loadIndex();
-            await this.persistIndex([...index.filter((m) => m.id !== id), meta]);
-            return structuredClone(meta);
-        });
+        return this.updateMetadata(id, { personaId: personaId || undefined });
     }
 
-    /**
-     * 设置会话标题（轻量：只改 title + 单文件 + 索引，不动 messages）。
-     * `auto` 置位表示 AI 自动生成，此后整单 upsert 不再覆盖标题（见 upsert 的标题锁）。
-     * 会话不存在或标题为空返回 null。
-     */
+    /** 改名并可启用标题锁。会话不存在或标题为空时返回 null。 */
     async updateTitle(id: string, title: string, opts?: { auto?: boolean }): Promise<ConversationMeta | null> {
-        if (!isValidConversationId(id)) return null;
         const next = title.trim();
         if (!next) return null;
-        const auto = opts?.auto;
-        return this.queue.run(async () => {
-            const conv = await this.get(id);
-            if (!conv) return null;
-            conv.title = next;
-            if (auto) conv.titleAuto = true;
-            conv.updatedAt = Date.now();
-            await writeFileAtomic(this.conversationPath(id), JSON.stringify(conv, null, 2));
-            const meta = toMeta(conv);
-            const index = await this.loadIndex();
-            await this.persistIndex([...index.filter((m) => m.id !== id), meta]);
-            return structuredClone(meta);
-        });
+        return this.updateMetadata(id, opts?.auto ? { title: next, titleAuto: true } : { title: next });
     }
 
     /**

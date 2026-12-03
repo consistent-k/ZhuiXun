@@ -7,8 +7,14 @@ import { Hono } from 'hono';
 
 import { fail, ok } from '@/http/respond';
 import { getConversationStore } from '@/modules/conversations';
-import { validateDir } from '@/modules/projects';
-import { getProjectStore, isValidProjectId, type ProjectRoot, type ProjectUpsert } from '@/modules/projects';
+import {
+    getProjectStore,
+    isValidProjectId,
+    toProjectDetail,
+    validateDir,
+    type ProjectRoot,
+    type ProjectUpsert
+} from '@/modules/projects';
 
 /**
  * 项目管理 REST：供前端项目仓储读写。
@@ -128,7 +134,7 @@ export function createProjectsRouter() {
     router.get('/api/projects/:id', async (c) => {
         const project = await getProjectStore().get(c.req.param('id'));
         if (!project) return fail(c, 404, '项目不存在');
-        return ok(c, project);
+        return ok(c, toProjectDetail(project));
     });
 
     // 创建：id 由服务端生成（与会话一致用 uuid 风格），返回元信息

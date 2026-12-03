@@ -22,6 +22,7 @@ const labels: Record<ConnectorStatus, string> = {
     disabled: '已停用',
     failed: '连接失败'
 };
+const cleanupLabel = '本地连接待清理';
 
 /** MCP 与 CLI 共用配置驱动的连接弹窗；自定义 MCP 仍由父面板独立管理。 */
 export function AppCatalog({ refresh }: { refresh: () => void }) {
@@ -47,7 +48,8 @@ export function AppCatalog({ refresh }: { refresh: () => void }) {
         loading,
         error,
         refresh: reloadConnections,
-        refreshAsync
+        refreshAsync,
+        mutate: mutateConnections
     } = useRequest(async () => {
         const res = await fetchConnectorConnectionsApi();
         if (res.code !== SUCCESS_CODE) throw new Error('连接状态加载失败');
@@ -63,6 +65,8 @@ export function AppCatalog({ refresh }: { refresh: () => void }) {
     const needsInstall = selected?.kind === 'cli' && !connection?.installed;
     const connected = connection?.status === 'connected';
     const working = connection?.status === 'installing' || connection?.status === 'authorizing';
+    const cleanupPending = connection?.cleanupPending === true;
+    const canConnect = !cleanupPending && !connected && !working && connection?.status !== 'disabled';
     const url = connection?.authorizationUrl;
     useEffect(() => {
         if (url && url !== openedUrl.current) {
@@ -78,7 +82,7 @@ export function AppCatalog({ refresh }: { refresh: () => void }) {
         setSelected(app);
     };
     const act = async (action: ConnectorAction) => {
-        if (!selected || busy) return;
+        if (!selected || busy || (cleanupPending && action !== 'disconnect')) return;
         const values =
             action === 'connect' && selected.fields.length ? await form.validateFields().catch(() => null) : undefined;
         if (values === null) return;
@@ -89,6 +93,8 @@ export function AppCatalog({ refresh }: { refresh: () => void }) {
             let res = await connectorActionApi(selected.id, action, values ? { values } : undefined);
             if (res.code !== SUCCESS_CODE) {
                 setFeedback(res.message ?? '操作失败，请重试');
+                // CLI 可能已注销，先读取后端状态，再决定是否显示本地清理入口。
+                if (action === 'disconnect') await refreshAsync().catch(() => undefined);
                 return;
             }
             if (action === 'connect' && selected.auth === 'oauth' && res.data?.status !== 'connected') {
@@ -103,10 +109,15 @@ export function AppCatalog({ refresh }: { refresh: () => void }) {
                 openedUrl.current = res.data.authorizationUrl;
                 window.open(res.data.authorizationUrl, '_blank', 'noopener,noreferrer');
             }
+            const updated = res.data;
+            if (action === 'disconnect' && updated) {
+                mutateConnections((previous) => previous?.map((item) => (item.id === updated.id ? updated : item)));
+            }
             if (res.data?.status === 'failed') setFeedback(res.data.error ?? '连接失败，请重试');
             else if (action === 'disconnect') setFeedback('已清除本地连接。服务方授权由对应应用管理。');
             else if (res.data?.status === 'connected') setFeedback('已连接，新对话可使用该应用。');
-            await refreshAsync();
+            if (action === 'disconnect') await refreshAsync().catch(() => undefined);
+            else await refreshAsync();
             refresh();
         } finally {
             setBusy(false);
@@ -176,21 +187,24 @@ export function AppCatalog({ refresh }: { refresh: () => void }) {
                                                     : 'connector-panel-hint'
                                             }
                                         >
-                                            {state?.configured ||
-                                            state?.status === 'installing' ||
-                                            state?.status === 'authorizing' ||
-                                            state?.status === 'failed'
-                                                ? labels[state.status]
-                                                : app.kind === 'cli'
-                                                  ? '安装后授权'
-                                                  : app.auth === 'oauth'
-                                                    ? '浏览器授权'
-                                                    : app.auth === 'none'
-                                                      ? '直接连接'
-                                                      : '填写凭证'}
+                                            {state?.cleanupPending
+                                                ? cleanupLabel
+                                                : state?.configured ||
+                                                    state?.status === 'installing' ||
+                                                    state?.status === 'authorizing' ||
+                                                    state?.status === 'failed'
+                                                  ? labels[state.status]
+                                                  : app.kind === 'cli'
+                                                    ? '安装后授权'
+                                                    : app.auth === 'oauth'
+                                                      ? '浏览器授权'
+                                                      : app.auth === 'none'
+                                                        ? '直接连接'
+                                                        : '填写凭证'}
                                         </span>
                                         <Button icon={<LinkOutlined />} onClick={() => open(app)}>
-                                            {state?.configured ||
+                                            {state?.cleanupPending ||
+                                            state?.configured ||
                                             state?.status === 'installing' ||
                                             state?.status === 'authorizing'
                                                 ? '管理'
@@ -204,7 +218,11 @@ export function AppCatalog({ refresh }: { refresh: () => void }) {
                 )}
             </Spin>
             <Modal
-                title={selected ? `${selected.name}${connection?.configured ? '连接管理' : '连接'}` : '连接应用'}
+                title={
+                    selected
+                        ? `${selected.name}${connection?.configured || cleanupPending ? '连接管理' : '连接'}`
+                        : '连接应用'
+                }
                 open={!!selected}
                 width={480}
                 onCancel={() => {
@@ -218,12 +236,17 @@ export function AppCatalog({ refresh }: { refresh: () => void }) {
                 footer={
                     selected && (
                         <Space wrap>
+                            {cleanupPending && (
+                                <Button type="primary" loading={busy} onClick={() => act('disconnect')}>
+                                    重试清理
+                                </Button>
+                            )}
                             {working && (
                                 <Button disabled={busy} onClick={() => act('disable')}>
                                     取消连接
                                 </Button>
                             )}
-                            {connection?.configured && !working && (
+                            {!cleanupPending && connection?.configured && !working && (
                                 <>
                                     <Button
                                         disabled={busy}
@@ -243,7 +266,7 @@ export function AppCatalog({ refresh }: { refresh: () => void }) {
                                     </Popconfirm>
                                 </>
                             )}
-                            {!connected && !working && connection?.status !== 'disabled' && (
+                            {canConnect && (
                                 <Button
                                     type="primary"
                                     loading={busy}
@@ -261,17 +284,20 @@ export function AppCatalog({ refresh }: { refresh: () => void }) {
                 }
             >
                 {selected && (
-                    <Form form={form} layout="vertical" preserve={false} onFinish={() => void act('connect')}>
-                        {connection?.configured || working || connection?.status === 'failed' ? (
+                    <Form
+                        form={form}
+                        layout="vertical"
+                        preserve={false}
+                        onFinish={() => canConnect && void act('connect')}
+                    >
+                        {cleanupPending || connection?.configured || working || connection?.status === 'failed' ? (
                             <p role="status">
-                                {labels[connection!.status]}
+                                {cleanupPending ? cleanupLabel : labels[connection!.status]}
                                 {connected && connection?.toolCount ? ` · ${connection.toolCount} 个工具` : ''}
                             </p>
                         ) : null}
                         {connection?.error && <p role="alert">{connection.error}</p>}
-                        {!connected &&
-                            !working &&
-                            connection?.status !== 'disabled' &&
+                        {canConnect &&
                             selected.fields.map((field) => (
                                 <Form.Item
                                     key={field.key}
@@ -292,14 +318,14 @@ export function AppCatalog({ refresh }: { refresh: () => void }) {
                                     )}
                                 </Form.Item>
                             ))}
-                        {!connected && !working && selected.credentialUrl && (
+                        {!cleanupPending && !connected && !working && selected.credentialUrl && (
                             <p>
                                 <a href={selected.credentialUrl} target="_blank" rel="noreferrer">
                                     获取授权凭证 ↗
                                 </a>
                             </p>
                         )}
-                        {!connected && needsInstall && <p>将安装官方应用组件到追寻专用目录。</p>}
+                        {!cleanupPending && !connected && needsInstall && <p>将安装官方应用组件到追寻专用目录。</p>}
                         {url && (
                             <p>
                                 <a href={url} target="_blank" rel="noreferrer">
@@ -307,7 +333,7 @@ export function AppCatalog({ refresh }: { refresh: () => void }) {
                                 </a>
                             </p>
                         )}
-                        {selected.kind === 'cli' && !needsInstall && !working && (
+                        {selected.kind === 'cli' && !cleanupPending && !needsInstall && !working && (
                             <Button size="small" type="text" disabled={busy} onClick={() => act('refresh')}>
                                 检查连接状态
                             </Button>

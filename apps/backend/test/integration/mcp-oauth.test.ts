@@ -5,12 +5,11 @@ import type { OAuthServerInfo } from '@modelcontextprotocol/sdk/client/auth.js';
 import type { OAuthClientMetadata, OAuthTokens } from '@modelcontextprotocol/sdk/shared/auth.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { loadMCPConfig, mcpConfigToServerConfigs } from '@/modules/mcp/config';
 import {
     clearPendingAuth,
     completePendingAuth,
-    consumeOAuthState,
     createOAuthFlow,
-    createOAuthState,
     getPendingAuth,
     MCPOAuthProvider,
     OAuthTokenStore,
@@ -146,6 +145,23 @@ describe('OAuth real persistence and orchestration with fake SDK boundary', () =
         expect(JSON.parse(await fs.readFile(file, 'utf8'))['fixture-server'].tokens).toEqual(tokens);
     });
 
+    it('keeps writes from a cleared provider out of the replacement connection', async () => {
+        const previous = new MCPOAuthProvider('fixture-server', metadata.redirect_uris[0], metadata, store);
+        previous.saveTokens(tokens);
+        store.clear('fixture-server');
+        const replacement = new MCPOAuthProvider('fixture-server', metadata.redirect_uris[0], metadata, store);
+        replacement.saveClientInformation({ client_id: 'replacement' });
+        previous.saveTokens(tokens);
+        previous.saveCodeVerifier('old-proof');
+
+        expect(replacement.tokens()).toBeUndefined();
+        expect(previous.clientInformation()).toBeUndefined();
+        await store.flush();
+        expect(JSON.parse(await fs.readFile(file, 'utf8'))['fixture-server']).toEqual({
+            clientInformation: { client_id: 'replacement' }
+        });
+    });
+
     it('keeps default provider/store entrypoints lazy and compatible with singleton persistence', async () => {
         // 公共 setup 已在导入前把 home 和所有路径 env 指到临时目录；此用例只测默认单例接线。
         const provider = new MCPOAuthProvider('singleton-fixture', 'http://localhost/callback', metadata);
@@ -170,6 +186,50 @@ describe('OAuth real persistence and orchestration with fake SDK boundary', () =
         expect(tokenStore.getTokens('singleton-fixture')).toBeUndefined();
     });
 
+    it.each([undefined, 'fixture-managed-id'])(
+        'reconciles persisted credentials against the loaded OAuth identity (%j)',
+        async (oauthCredentialId) => {
+            const configFile = path.join(temp.root, 'mcp.json');
+            const name = 'fixture-server';
+            const config = {
+                transport: 'sse',
+                authType: 'oauth',
+                url: 'https://${OAUTH_IDENTITY_FIXTURE}/mcp',
+                oauthCredentialId,
+                oauth: { clientId: 'fixture-client' }
+            };
+            await fs.mkdir(path.dirname(file), { recursive: true });
+            await fs.writeFile(file, JSON.stringify({ [name]: { tokens, oauthCredentialId } }));
+            const restart = async (settings: typeof config) => {
+                await fs.writeFile(configFile, JSON.stringify({ mcpServers: { [name]: settings } }));
+                const current = mcpConfigToServerConfigs(await loadMCPConfig(configFile))[0];
+                const restarted = new OAuthTokenStore(file, (serverName) =>
+                    serverName === name ? current : undefined
+                );
+                stores.push(restarted);
+                return restarted;
+            };
+
+            vi.stubEnv('OAUTH_IDENTITY_FIXTURE', 'before.invalid');
+            const migrated = await restart(config);
+            const binding = migrated.prepareCredentials(name);
+            expect(migrated.getTokens(name)).toBeUndefined();
+            await binding;
+            expect(migrated.getTokens(name)).toEqual(tokens);
+
+            const ordinaryEdit = { ...config, disabled: true, headers: { 'X-Fixture': 'changed' } };
+            expect((await restart(ordinaryEdit)).getTokens(name)).toEqual(tokens);
+
+            vi.stubEnv('OAUTH_IDENTITY_FIXTURE', 'after.invalid');
+            expect((await restart(ordinaryEdit)).getTokens(name)).toBeUndefined();
+
+            vi.stubEnv('OAUTH_IDENTITY_FIXTURE', 'before.invalid');
+            expect(
+                (await restart({ ...config, oauth: { clientId: 'edited-client' } })).getTokens(name)
+            ).toBeUndefined();
+        }
+    );
+
     it('tracks pending replacement, completion, clearing and missing names independently', () => {
         completePendingAuth('absent');
         expect(getPendingAuth('absent')).toBeUndefined();
@@ -189,19 +249,51 @@ describe('OAuth real persistence and orchestration with fake SDK boundary', () =
         expect(getPendingAuth('fixture-server')).toBeUndefined();
     });
 
-    it('accepts random state exactly once, rejects replaced/consumed/missing state', () => {
+    it('withholds a legacy credential when its first identity binding cannot be saved', async () => {
+        const name = 'fixture-server';
+        await fs.mkdir(path.dirname(file), { recursive: true });
+        await fs.writeFile(file, JSON.stringify({ [name]: { tokens } }));
+        const restarted = new OAuthTokenStore(file, () => ({
+            name,
+            transport: 'sse',
+            authType: 'oauth',
+            url: 'https://fixture.invalid'
+        }));
+        const rename = vi.spyOn(fs, 'rename').mockRejectedValueOnce(new Error('fixture binding write error'));
+        try {
+            const binding = restarted.prepareCredentials(name);
+            expect(restarted.getTokens(name)).toBeUndefined();
+            await expect(binding).rejects.toThrow('fixture binding write error');
+            expect(restarted.getTokens(name)).toBeUndefined();
+            expect(JSON.parse(await fs.readFile(file, 'utf8'))[name]).toEqual({ tokens });
+        } finally {
+            rename.mockRestore();
+        }
+    });
+
+    it('accepts the issued state once and discards replaced or cleared states', async () => {
         expect(resolveOAuthState(undefined)).toBeUndefined();
         expect(resolveOAuthState('forged')).toBeUndefined();
-        const replaced = createOAuthState('fixture-server');
-        const current = createOAuthState('fixture-server');
+        const flow = createOAuthFlow({ store, sdk: fakeSDK() });
+        const start = async () => {
+            const result = await flow.startOAuthFlow(
+                'fixture-server',
+                'https://resource.invalid',
+                metadata.redirect_uris[0],
+                metadata
+            );
+            return new URL(result.authorizationUrl!).searchParams.get('state')!;
+        };
+        const replaced = await start();
+        const current = await start();
         expect(current).not.toBe(replaced);
         expect(resolveOAuthState(replaced)).toBeUndefined();
         expect(resolveOAuthState(current)).toBe('fixture-server');
         expect(resolveOAuthState(current)).toBeUndefined();
-        consumeOAuthState(current);
-        const consumed = createOAuthState('fixture-server');
-        consumeOAuthState(consumed);
-        expect(resolveOAuthState(consumed)).toBeUndefined();
+        const cleared = await start();
+        flow.clearOAuthAuthorization('fixture-server');
+        expect(resolveOAuthState(cleared)).toBeUndefined();
+        expect(getPendingAuth('fixture-server')).toBeUndefined();
     });
 
     it('runs discovery, PKCE, state, pre-registered client and exchange through fake SDK; restart keeps token', async () => {
@@ -231,7 +323,12 @@ describe('OAuth real persistence and orchestration with fake SDK boundary', () =
         const state = new URL(started.authorizationUrl!).searchParams.get('state')!;
         expect(resolveOAuthState(state)).toBe('fixture-server');
         setPendingAuth('fixture-server', started.authorizationUrl!);
-        const resolver = vi.fn(() => ({ oauth: { scope: 'read write' } }));
+        const resolver = vi.fn(() => ({
+            name: 'fixture-server',
+            transport: 'sse' as const,
+            authType: 'oauth' as const,
+            oauth: { scope: 'read write' }
+        }));
         setConfigResolver(resolver);
         expect(await flow.completeOAuthFlow('fixture-server', 'fixture-code')).toEqual(tokens);
         expect(resolver).toHaveBeenCalledWith('fixture-server');
@@ -263,7 +360,7 @@ describe('OAuth real persistence and orchestration with fake SDK boundary', () =
         await flow.startOAuthFlow('fixture-server', 'https://resource.invalid', metadata.redirect_uris[0], metadata);
         expect(store.getClientInformation('fixture-server')).toEqual({ client_id: 'alias' });
         const state = sdk.startAuthorization.mock.calls[0][1].state!;
-        consumeOAuthState(state);
+        expect(resolveOAuthState(state)).toBe('fixture-server');
         sdk.discoverOAuthServerInfo.mockResolvedValueOnce({
             authorizationServerUrl: 'https://auth.invalid',
             authorizationServerMetadata: {
@@ -279,7 +376,7 @@ describe('OAuth real persistence and orchestration with fake SDK boundary', () =
         expect(store.getClientInformation('registration')?.client_id).toBe('dynamic-id');
         const registrationState = sdk.startAuthorization.mock.calls[1][1].state!;
         expect(resolveOAuthState(registrationState)).toBe('registration');
-        consumeOAuthState(registrationState);
+
         expect(sdk.startAuthorization).toHaveBeenCalledTimes(2);
         sdk.discoverOAuthServerInfo.mockRejectedValueOnce(new Error('discovery failure'));
         await expect(
@@ -290,6 +387,180 @@ describe('OAuth real persistence and orchestration with fake SDK boundary', () =
             flow.startOAuthFlow('failure', 'https://resource.invalid', metadata.redirect_uris[0], metadata)
         ).rejects.toThrow('start failure');
         expect(store.getCodeVerifier('failure')).toBeUndefined();
+    });
+
+    it('discards an authorization result if its connection was cleared during exchange', async () => {
+        const sdk = fakeSDK();
+        let finishExchange!: (result: OAuthTokens) => void;
+        sdk.exchangeAuthorization.mockImplementationOnce(
+            () =>
+                new Promise<OAuthTokens>((resolve) => {
+                    finishExchange = resolve;
+                })
+        );
+        const flow = createOAuthFlow({ store, sdk });
+        await flow.startOAuthFlow('fixture-server', 'https://resource.invalid', metadata.redirect_uris[0], metadata);
+        const exchange = flow.completeOAuthFlow('fixture-server', 'fixture-code');
+        flow.clearOAuthAuthorization('fixture-server');
+        store.setTokens('fixture-server', { ...tokens, access_token: 'replacement-token' });
+        finishExchange(tokens);
+
+        await expect(exchange).rejects.toThrow('授权已失效');
+        await store.flush();
+        expect(JSON.parse(await fs.readFile(file, 'utf8'))['fixture-server'].tokens.access_token).toBe(
+            'replacement-token'
+        );
+    });
+
+    it('publishes no pending state or session when authorization setup finishes after clearing', async () => {
+        const sdk = fakeSDK();
+        const flow = createOAuthFlow({ store, sdk });
+        let release!: () => void;
+        sdk.startAuthorization.mockImplementationOnce(
+            (_url, options) =>
+                new Promise((resolve) => {
+                    release = () =>
+                        resolve({
+                            authorizationUrl: new URL(`https://auth.invalid/authorize?state=${options.state}`),
+                            codeVerifier: 'fixture-pkce'
+                        });
+                })
+        );
+        const starting = flow.startOAuthFlow(
+            'fixture-server',
+            'https://resource.invalid',
+            metadata.redirect_uris[0],
+            metadata
+        );
+        await vi.waitFor(() => expect(sdk.startAuthorization).toHaveBeenCalledOnce());
+        const state = sdk.startAuthorization.mock.calls[0][1].state;
+        flow.clearOAuthAuthorization('fixture-server');
+        release();
+        await expect(starting).rejects.toThrow('授权已失效');
+        expect(resolveOAuthState(state)).toBeUndefined();
+        expect(getPendingAuth('fixture-server')).toBeUndefined();
+        await store.flush();
+        expect(JSON.parse(await fs.readFile(file, 'utf8'))).toEqual({});
+    });
+
+    it('keeps a new pending authorization active when an earlier exchange finishes', async () => {
+        const sdk = fakeSDK();
+        let finishExchange!: (result: OAuthTokens) => void;
+        sdk.exchangeAuthorization.mockImplementationOnce(
+            () =>
+                new Promise<OAuthTokens>((resolve) => {
+                    finishExchange = resolve;
+                })
+        );
+        const flow = createOAuthFlow({ store, sdk });
+        const start = () =>
+            flow.startOAuthFlow('fixture-server', 'https://resource.invalid', metadata.redirect_uris[0], metadata);
+        const first = await start();
+        expect(resolveOAuthState(new URL(first.authorizationUrl!).searchParams.get('state')!)).toBe('fixture-server');
+        const exchange = flow.completeOAuthFlow('fixture-server', 'fixture-code');
+        const replacement = await start();
+        finishExchange(tokens);
+
+        await expect(exchange).rejects.toThrow('授权已失效');
+        expect(store.getTokens('fixture-server')).toBeUndefined();
+        expect(getPendingAuth('fixture-server')).toEqual({
+            authorizationUrl: replacement.authorizationUrl,
+            completed: false
+        });
+        flow.clearOAuthAuthorization('fixture-server');
+    });
+
+    it('uses the issued manual authorization proof when the SDK updates its own fields', async () => {
+        const sdk = fakeSDK();
+        const flow = createOAuthFlow({ store, sdk });
+        await flow.startOAuthFlow('fixture-server', 'https://resource.invalid', metadata.redirect_uris[0], metadata);
+        const provider = new MCPOAuthProvider('fixture-server', metadata.redirect_uris[0], metadata, store);
+        provider.saveCodeVerifier('sdk-verifier');
+        provider.saveClientInformation({ client_id: 'sdk-client' });
+        expect(provider.codeVerifier()).toBe('sdk-verifier');
+
+        await expect(flow.completeOAuthFlow('fixture-server', 'fixture-code')).resolves.toEqual(tokens);
+        expect(sdk.exchangeAuthorization).toHaveBeenCalledWith(
+            'https://auth.invalid',
+            expect.objectContaining({ clientInformation: { client_id: 'alias' }, codeVerifier: 'fixture-pkce' })
+        );
+        provider.saveTokens({ ...tokens, access_token: 'obsolete-sdk-result' });
+        expect(store.getTokens('fixture-server')).toEqual(tokens);
+        flow.clearOAuthAuthorization('fixture-server');
+    });
+
+    it('waits for durable clearing before forced authorization and supports retry after failure', async () => {
+        const sdk = fakeSDK();
+        const flow = createOAuthFlow({ store, sdk });
+        const force = () =>
+            flow.startOAuthFlow(
+                'fixture-server',
+                'https://resource.invalid',
+                metadata.redirect_uris[0],
+                metadata,
+                undefined,
+                undefined,
+                true
+            );
+        store.setTokens('fixture-server', tokens);
+        await store.flush();
+        const rename = vi.spyOn(fs, 'rename').mockRejectedValueOnce(new Error('fixture credential write error'));
+        try {
+            await expect(force()).rejects.toThrow('撤销现有授权失败');
+            expect(sdk.discoverOAuthServerInfo).not.toHaveBeenCalled();
+            expect(getPendingAuth('fixture-server')).toBeUndefined();
+            expect(store.getTokens('fixture-server')).toBeUndefined();
+            expect(new OAuthTokenStore(file).getTokens('fixture-server')).toEqual(tokens);
+        } finally {
+            rename.mockRestore();
+        }
+        await expect(force()).resolves.toHaveProperty('authorizationUrl');
+        expect(sdk.discoverOAuthServerInfo).toHaveBeenCalledOnce();
+        await store.flush();
+        expect(new OAuthTokenStore(file).getTokens('fixture-server')).toBeUndefined();
+    });
+
+    it('keeps a later revoke authoritative while forced authorization waits for its write', async () => {
+        const sdk = fakeSDK();
+        const flow = createOAuthFlow({ store, sdk });
+        store.setTokens('fixture-server', tokens);
+        await store.flush();
+
+        const realRename = fs.rename.bind(fs);
+        let entered!: () => void;
+        let release!: () => void;
+        const writing = new Promise<void>((resolve) => {
+            entered = resolve;
+        });
+        const gate = new Promise<void>((resolve) => {
+            release = resolve;
+        });
+        const rename = vi.spyOn(fs, 'rename').mockImplementationOnce(async (source, target) => {
+            entered();
+            await gate;
+            await realRename(source, target);
+        });
+        try {
+            const starting = flow.startOAuthFlow(
+                'fixture-server',
+                'https://resource.invalid',
+                metadata.redirect_uris[0],
+                metadata,
+                undefined,
+                undefined,
+                true
+            );
+            await writing;
+            const revoked = flow.clearOAuthAuthorization('fixture-server');
+            release();
+            await expect(starting).rejects.toThrow('授权已失效');
+            await revoked;
+            expect(sdk.discoverOAuthServerInfo).not.toHaveBeenCalled();
+            expect(new OAuthTokenStore(file).getTokens('fixture-server')).toBeUndefined();
+        } finally {
+            release();
+            rename.mockRestore();
+        }
     });
 
     it('rejects missing exchange prerequisites and does not mark failed exchange authenticated or completed', async () => {

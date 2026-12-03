@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 
-import { writeFileAtomic } from '@/config/atomic-json';
+import { readJson, writeFileAtomic } from '@/config/atomic-json';
 import { createLogger } from '@/platform/logging/index';
 
 import type { MCPServerConfig } from './manager';
@@ -11,9 +11,15 @@ export interface MCPConfigFile {
     servers: Record<string, Omit<MCPServerConfig, 'name'>>;
 }
 
+export interface MCPConfigSaveContext {
+    previous: MCPConfigFile;
+    rename?: { from: string; to: string };
+}
+
 /** .mcp.json 落盘形态里单个 server 的宽松结构（JSON 反序列化而来，字段均可选） */
 interface RawServerConfig {
     connectorId?: string;
+    oauthCredentialId?: string;
     headers?: Record<string, string>;
     transport?: MCPServerConfig['transport'];
     command?: string;
@@ -68,6 +74,7 @@ export async function loadMCPConfig(configPath: string): Promise<MCPConfigFile> 
         for (const [name, config] of Object.entries(raw.mcpServers ?? {})) {
             servers[name] = {
                 connectorId: config.connectorId,
+                ...(config.oauthCredentialId ? { oauthCredentialId: config.oauthCredentialId } : {}),
                 headers: resolveEnvRecord(config.headers, name),
                 transport: config.transport || 'stdio',
                 command: config.command,
@@ -102,49 +109,44 @@ export function mcpConfigToServerConfigs(config: MCPConfigFile): MCPServerConfig
 }
 
 /**
- * 仅当值仍等于原表达式的解析结果才恢复占位符；变量名不一定等于 env 键，
- * 且 args/url 也支持占位符。逐项还原能防止「读后保存」把运行时密钥写回磁盘，
- * 同时保留用户明确编辑的新值。
- */
-function restorePlaceholder(value: string, original: unknown, serverName: string, key: string): string {
-    if (
-        typeof original === 'string' &&
-        ENV_PLACEHOLDER_PRESENT.test(original) &&
-        value === resolvePlaceholders(original, serverName, key)
-    ) {
-        return original;
-    }
-    return value;
-}
-
-/**
  * 将内存中的配置持久化到 .mcp.json。
- * 写入前会读取现有文件，对 env/args/url 中未修改的解析值还原 ${VAR} 占位符。
+ * 已加载的值与编辑前快照比较，改名时使用旧名称的占位符来源。
  */
-export async function saveMCPConfig(configPath: string, config: MCPConfigFile): Promise<void> {
-    // 读取现有文件用于占位符还原
-    let existingRaw: { mcpServers?: Record<string, unknown> } = {};
-    try {
-        const content = await fs.readFile(configPath, 'utf-8');
-        existingRaw = JSON.parse(content);
-    } catch {
-        // 文件不存在或解析失败，忽略
-    }
+export async function saveMCPConfig(
+    configPath: string,
+    config: MCPConfigFile,
+    context?: MCPConfigSaveContext
+): Promise<void> {
+    // 读取权限等 I/O 错误必须终止提交，否则运行态解析后的凭据会失去原占位符。
+    const existingRaw = await readJson<{ mcpServers?: Record<string, RawServerConfig> } | null>(configPath, {});
 
     const servers: Record<string, unknown> = {};
     for (const [name, cfg] of Object.entries(config.servers)) {
-        const existing = (existingRaw.mcpServers?.[name] as Record<string, unknown> | undefined) || {};
+        const originalName = context?.rename?.to === name ? context.rename.from : name;
+        const existing = existingRaw?.mcpServers?.[originalName];
+        const previous = context?.previous.servers[originalName];
+        if (existingRaw === null || (previous && !existing)) {
+            throw new Error('MCP 配置文件已变更，请检查文件后重新加载配置');
+        }
+        const restore = (value: string, original: unknown, previousValue: string | undefined, key: string) => {
+            if (typeof original !== 'string' || !ENV_PLACEHOLDER_PRESENT.test(original)) return value;
+            // 保存时环境变量可能已变化；已加载字段使用提交前的运行态值确定是否被修改。
+            const unchanged = previous
+                ? value === previousValue
+                : value === resolvePlaceholders(original, originalName, key);
+            return unchanged ? original : value;
+        };
         const serverEntry: Record<string, unknown> = {
             transport: cfg.transport,
-            connectorId: cfg.connectorId
+            connectorId: cfg.connectorId,
+            oauthCredentialId: cfg.oauthCredentialId
         };
 
         if (cfg.headers) {
-            const previous = (existing.headers as Record<string, unknown> | undefined) ?? {};
             serverEntry.headers = Object.fromEntries(
                 Object.entries(cfg.headers).map(([key, value]) => [
                     key,
-                    restorePlaceholder(value, previous[key], name, key)
+                    restore(value, existing?.headers?.[key], previous?.headers?.[key], key)
                 ])
             );
         }
@@ -168,19 +170,17 @@ export async function saveMCPConfig(configPath: string, config: MCPConfigFile): 
         if (cfg.transport === 'stdio') {
             serverEntry.command = cfg.command;
             serverEntry.args = cfg.args?.map((value, index) =>
-                restorePlaceholder(value, (existing.args as unknown[] | undefined)?.[index], name, 'args')
+                restore(value, existing?.args?.[index], previous?.args?.[index], 'args')
             );
             if (cfg.env) {
-                const existingEnv = (existing.env as Record<string, unknown> | undefined) || {};
                 const resolvedEnv: Record<string, string> = {};
                 for (const [key, value] of Object.entries(cfg.env)) {
-                    resolvedEnv[key] = restorePlaceholder(value, existingEnv[key], name, key);
+                    resolvedEnv[key] = restore(value, existing?.env?.[key], previous?.env?.[key], key);
                 }
                 serverEntry.env = resolvedEnv;
             }
         } else if (cfg.transport === 'sse' || cfg.transport === 'streamableHttp') {
-            serverEntry.url =
-                cfg.url === undefined ? undefined : restorePlaceholder(cfg.url, existing.url, name, 'url');
+            serverEntry.url = cfg.url === undefined ? undefined : restore(cfg.url, existing?.url, previous?.url, 'url');
         }
 
         servers[name] = serverEntry;
@@ -188,6 +188,5 @@ export async function saveMCPConfig(configPath: string, config: MCPConfigFile): 
 
     const output = { mcpServers: servers };
     await writeFileAtomic(configPath, JSON.stringify(output, null, 2) + '\n', { mode: 0o600 });
-    await fs.chmod(configPath, 0o600);
     log.info('已保存配置', { count: Object.keys(servers).length, configPath });
 }

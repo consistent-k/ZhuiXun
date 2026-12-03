@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createTaskStore } from '@/modules/tasks';
 
@@ -35,6 +35,59 @@ describe('TaskStore', () => {
                     { subject: 'saved', blocks: [], blockedBy: [] }
                 ]);
             } finally {
+                await temp.cleanup();
+            }
+        }
+    );
+
+    it.each(['read', 'create'] as const)(
+        'keeps disk and cache consistent when %s overlaps deletion',
+        async (operation) => {
+            const temp = await createTempData();
+            const store = createTaskStore(temp.tasks);
+            const session = 'overlap';
+            const remove = fs.rm.bind(fs);
+            let finishRemoval!: () => void;
+            const pendingRemoval = new Promise<void>((resolve) => {
+                finishRemoval = resolve;
+            });
+            let removalStarted!: () => void;
+            const started = new Promise<void>((resolve) => {
+                removalStarted = resolve;
+            });
+            const rm = vi.spyOn(fs, 'rm').mockImplementationOnce(async (file, options) => {
+                removalStarted();
+                await pendingRemoval;
+                await remove(file, options);
+            });
+            try {
+                await store.create(session, [{ subject: 'old' }]);
+                const deleting = store.delete(session);
+                await started;
+                if (operation === 'read') {
+                    await store.list(session);
+                    finishRemoval();
+                    await deleting;
+                    expect(await store.list(session)).toEqual([]);
+                } else {
+                    const creating = store.create(session, [{ subject: 'new' }]);
+                    // 删除必须拥有队列，异步 rm 未完成时不能开始读取或写入新任务。
+                    const read = vi.spyOn(fs, 'readFile');
+                    try {
+                        await new Promise<void>((resolve) => setImmediate(resolve));
+                        expect(read).not.toHaveBeenCalled();
+                    } finally {
+                        finishRemoval();
+                        await Promise.all([deleting, creating]);
+                        read.mockRestore();
+                    }
+                    expect(await createTaskStore(temp.tasks).list(session)).toMatchObject([
+                        { id: '1', subject: 'new' }
+                    ]);
+                }
+            } finally {
+                finishRemoval();
+                rm.mockRestore();
                 await temp.cleanup();
             }
         }

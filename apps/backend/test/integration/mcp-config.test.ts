@@ -191,6 +191,38 @@ describe('MCP config real-file round trips', () => {
         expect(JSON.parse(await fs.readFile(file, 'utf8'))).toEqual({ mcpServers: {} });
         await expect(saveMCPConfig(temp.root, cfg)).rejects.toMatchObject({ code: 'EISDIR' });
     });
+
+    it('refuses to overwrite the source when its file cannot be read', async () => {
+        const original = JSON.stringify({ mcpServers: { local: { env: { TOKEN: '${MCP_TEST_SECRET}' } } } });
+        await fs.writeFile(file, original);
+        const loaded = await loadMCPConfig(file);
+        const read = vi
+            .spyOn(fs, 'readFile')
+            .mockRejectedValueOnce(Object.assign(new Error('read denied'), { code: 'EACCES' }));
+        try {
+            await expect(saveMCPConfig(file, loaded)).rejects.toMatchObject({ code: 'EACCES' });
+            expect(await fs.readFile(file, 'utf8')).toBe(original);
+        } finally {
+            read.mockRestore();
+        }
+    });
+
+    it.each([null, 'null', '{malformed', '{}'])(
+        'protects loaded values when their raw source is gone (%j)',
+        async (replacement) => {
+            await fs.writeFile(
+                file,
+                JSON.stringify({ mcpServers: { local: { env: { TOKEN: '${MCP_TEST_SECRET}' } } } })
+            );
+            const previous = await loadMCPConfig(file);
+            if (replacement === null) await fs.rm(file);
+            else await fs.writeFile(file, replacement);
+            const edited = { servers: { local: { ...previous.servers.local, disabled: true } } };
+            await expect(saveMCPConfig(file, edited, { previous })).rejects.toThrow('MCP 配置文件已变更');
+            if (replacement === null) await expect(fs.stat(file)).rejects.toMatchObject({ code: 'ENOENT' });
+            else expect(await fs.readFile(file, 'utf8')).toBe(replacement);
+        }
+    );
 });
 
 describe('内置应用配置持久化', () => {

@@ -11,7 +11,8 @@ export {
     getProjectStore,
     isValidProjectId,
     normalizeRoots,
-    primaryRootPath
+    primaryRootPath,
+    toProjectDetail
 } from './store';
 export type { ResolvedRoots } from './roots';
 export { resolveEffectiveRoots, validateDir } from './roots';

@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createPermissionBroker, createPermissionStore, rememberPermission } from '@/modules/permission';
 
@@ -24,6 +24,71 @@ afterEach(async () => {
 const safeFile = () => path.join(temp.root, 'workspace', 'note.md');
 
 describe('permission module store', () => {
+    it.each(['{}', '{bad'])('ignores a delayed cold read after committing newer settings: %s', async (raw) => {
+        let release!: (value: string) => void;
+        const delayed = new Promise<string>((resolve) => {
+            release = resolve;
+        });
+        const read = vi.spyOn(fs, 'readFile').mockImplementationOnce(() => delayed);
+        const loading = store.get();
+        try {
+            await store.setAutoApproval(false);
+            release(raw);
+            expect(await loading).toMatchObject({ autoApprovalEnabled: false });
+            await expect(store.resolveBashApproval('git status', undefined, undefined, true)).resolves.toBe(
+                'user-approval'
+            );
+            await expect(createPermissionStore(file).get()).resolves.toMatchObject({ autoApprovalEnabled: false });
+        } finally {
+            release(raw);
+            await loading;
+            read.mockRestore();
+        }
+    });
+
+    it('does not carry an uncached strict read failure into a later successful load', async () => {
+        await fs.mkdir(temp.permissions, { recursive: true });
+        await fs.writeFile(file, '{bad');
+        await expect(store.resolveBashApproval('git status', undefined, undefined, true)).rejects.toThrow();
+        await fs.writeFile(file, JSON.stringify({ autoApprovalEnabled: false }));
+        await expect(store.get()).resolves.toMatchObject({ autoApprovalEnabled: false });
+        await expect(store.resolveBashApproval('git status', undefined, undefined, true)).resolves.toBe(
+            'user-approval'
+        );
+    });
+
+    it('returns independent records for remembered rules', async () => {
+        await store.remember({ command: 'git status', scope: 'permanent' });
+        const snapshot = await store.get();
+        snapshot.bash.allow[0]!.head = 'changed';
+        expect((await store.get()).bash.allow[0]!.head).toBe('git status');
+    });
+
+    it.each([
+        { tool: 'Bash', existing: false },
+        { tool: 'Bash', existing: true },
+        { tool: 'Write', existing: false },
+        { tool: 'Write', existing: true }
+    ] as const)('isolates $tool result from the stored rule (existing=$existing)', async ({ tool, existing }) => {
+        const input = { tool, command: 'git status', filePath: safeFile(), scope: 'permanent' as const };
+        if (existing) await store.remember(input);
+        const { rule } = await store.remember(input);
+        expect(rule).toBeTruthy();
+        Object.assign(rule!, { id: 'changed' });
+        const state = await store.get();
+        const original = tool === 'Bash' ? state.bash.allow[0] : state.write.allow[0];
+        expect(original?.id).not.toBe('changed');
+        expect(original?.id).toBeTruthy();
+    });
+
+    it('captures declarative rules at enqueue time', async () => {
+        const rules = { allow: [], ask: [], deny: ['Bash(git status)'] };
+        const saving = store.setRules(rules);
+        rules.deny.length = 0;
+        await expect(saving).resolves.toEqual({ allow: [], ask: [], deny: ['Bash(git status)'] });
+        await expect(createPermissionStore(file).getRules()).resolves.toMatchObject({ deny: ['Bash(git status)'] });
+    });
+
     it('loads empty defaults and filters invalid rule shapes', async () => {
         await expect(store.get()).resolves.toEqual({
             version: 3,

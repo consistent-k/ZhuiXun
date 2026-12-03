@@ -5,6 +5,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
+    KeyedSerialQueue,
     SerialQueue,
     readJson,
     readText,
@@ -137,5 +138,78 @@ describe('atomic JSON primitives', () => {
         await expect(failed).rejects.toThrow('expected');
         await expect(after).resolves.toBe(3);
         expect(order).toEqual(['first', 'done', 'failed', 'after']);
+    });
+
+    it('drains work submitted by the time of the call without consuming individual errors', async () => {
+        const queue = new SerialQueue();
+        let releaseFirst!: () => void;
+        let releaseLater!: () => void;
+        const firstGate = new Promise<void>((resolve) => {
+            releaseFirst = resolve;
+        });
+        const laterGate = new Promise<void>((resolve) => {
+            releaseLater = resolve;
+        });
+        const failure = new Error('fixture write failure');
+        const first = queue.run(async () => {
+            await firstGate;
+            throw failure;
+        });
+        const settled = vi.fn();
+        const draining = queue.drain().then(settled);
+        const later = queue.run(async () => laterGate);
+        try {
+            await Promise.resolve();
+            expect(settled).not.toHaveBeenCalled();
+            releaseFirst();
+            await expect(first).rejects.toBe(failure);
+            await draining;
+            expect(settled).toHaveBeenCalledOnce();
+        } finally {
+            releaseFirst();
+            releaseLater();
+            await later;
+        }
+    });
+
+    it('keeps later work serialized on the same key after an earlier failure', async () => {
+        const queue = new KeyedSerialQueue();
+        expect(queue.hasPending('session-a')).toBe(false);
+        let releaseFirst!: () => void;
+        let releaseSecond!: () => void;
+        const firstGate = new Promise<void>((resolve) => {
+            releaseFirst = resolve;
+        });
+        const secondGate = new Promise<void>((resolve) => {
+            releaseSecond = resolve;
+        });
+        const order: string[] = [];
+        const failure = new Error('first write failed');
+        const first = queue.run('session-a', async () => {
+            order.push('first');
+            await firstGate;
+            throw failure;
+        });
+        const second = queue.run('session-a', async () => {
+            order.push('second');
+            await secondGate;
+        });
+        expect(queue.hasPending('session-a')).toBe(true);
+        expect(queue.hasPending('session-b')).toBe(false);
+        const other = () => queue.run('session-b', async () => 'independent');
+
+        await expect(other()).resolves.toBe('independent');
+        expect(order).toEqual(['first']);
+        releaseFirst();
+        await expect(first).rejects.toBe(failure);
+
+        const third = queue.run('session-a', async () => order.push('third'));
+        await expect(other()).resolves.toBe('independent');
+        expect(order).toEqual(['first', 'second']);
+        releaseSecond();
+        await second;
+        await expect(third).resolves.toBe(3);
+        expect(order).toEqual(['first', 'second', 'third']);
+        expect(queue.hasPending('session-a')).toBe(false);
     });
 });

@@ -1,5 +1,5 @@
 import type { ConversationMeta } from '@/services/conversation';
-import type { ProjectMeta, ProjectUpsertInput, SavedProject } from '@/types/project';
+import type { ProjectDetail, ProjectMeta, ProjectUpsertInput } from '@/types/project';
 import request, { type BaseResponse } from '@/utils/request';
 
 /** 拉取项目列表（仅元信息）。includeDeleted=true 时包含软删项目（回收站用）。 */
@@ -8,7 +8,7 @@ export function fetchProjectsApi(includeDeleted = false): Promise<BaseResponse<P
 }
 
 /** 拉取单个项目全量（含指令/技能集） */
-export function fetchProjectApi(id: string): Promise<BaseResponse<SavedProject>> {
+export function fetchProjectApi(id: string): Promise<BaseResponse<ProjectDetail>> {
     return request.get(`/api/projects/${encodeURIComponent(id)}`);
 }
 

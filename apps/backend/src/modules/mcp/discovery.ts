@@ -1,7 +1,6 @@
 import { createLogger } from '@/platform/logging/index';
 
-import type { MCPToolAdapter } from './adapter';
-import { type MCPToolInfo } from './adapter';
+import type { MCPToolAdapter, MCPToolInfo } from './adapter';
 
 const log = createLogger('MCPDiscovery');
 
@@ -36,13 +35,13 @@ export class MCPToolDiscovery {
 
     /** 刷新工具缓存 */
     async refreshCache(): Promise<void> {
-        this.toolsCache = await this.adapter.getAllToolsInfo();
+        this.toolsCache = structuredClone(await this.adapter.getAllToolsInfo());
         this.lastCacheTime = Date.now();
         log.info('刷新工具缓存', { count: this.toolsCache.length });
     }
 
-    /** 获取所有工具信息（带缓存，并发 miss 时只触发一次刷新） */
-    async getAllTools(): Promise<MCPToolInfo[]> {
+    /** 缓存只供内部排序和筛选，公开查询返回独立元信息。 */
+    private async readCache(): Promise<MCPToolInfo[]> {
         if (!this.toolsCache || Date.now() - this.lastCacheTime > this.cacheTTL) {
             if (!this.refreshPromise) {
                 this.refreshPromise = this.refreshCache().finally(() => {
@@ -52,6 +51,11 @@ export class MCPToolDiscovery {
             await this.refreshPromise;
         }
         return this.toolsCache || [];
+    }
+
+    /** 获取所有工具的元信息快照。 */
+    async getAllTools(): Promise<MCPToolInfo[]> {
+        return structuredClone(await this.readCache());
     }
 
     /**
@@ -66,15 +70,17 @@ export class MCPToolDiscovery {
      * @param limit 返回条数上限（默认 10）
      */
     async searchTools(query: string, server?: string, limit = 10): Promise<MCPToolInfo[]> {
-        const allTools = await this.getAllTools();
+        const allTools = await this.readCache();
         const filtered = server ? allTools.filter((t) => t.server === server) : allTools;
 
         const q = query.trim().toLowerCase();
         // 空 query：返回全部，稳定排序（server 再 name），便于「列出全部」语义
         if (!q) {
-            return [...filtered]
-                .sort((a, b) => a.server.localeCompare(b.server) || a.name.localeCompare(b.name))
-                .slice(0, limit);
+            return structuredClone(
+                [...filtered]
+                    .sort((a, b) => a.server.localeCompare(b.server) || a.name.localeCompare(b.name))
+                    .slice(0, limit)
+            );
         }
 
         const queryTokens = tokenize(q);
@@ -110,7 +116,7 @@ export class MCPToolDiscovery {
             .filter((item) => item.score > 0)
             .sort((a, b) => b.score - a.score || a.tool.name.localeCompare(b.tool.name))
             .slice(0, limit)
-            .map((item) => item.tool);
+            .map((item) => structuredClone(item.tool));
     }
 
     /**
@@ -120,13 +126,14 @@ export class MCPToolDiscovery {
      * @returns 工具信息或 undefined
      */
     async getToolByName(toolName: string, server?: string): Promise<MCPToolInfo | undefined> {
-        const allTools = await this.getAllTools();
+        const allTools = await this.readCache();
 
-        return allTools.find((t) => {
+        const found = allTools.find((t) => {
             const nameMatch = t.name === toolName;
             const serverMatch = server ? t.server === server : true;
             return nameMatch && serverMatch;
         });
+        return found && structuredClone(found);
     }
 
     /**
@@ -135,8 +142,8 @@ export class MCPToolDiscovery {
      * @returns 工具列表
      */
     async getToolsByServer(server: string): Promise<MCPToolInfo[]> {
-        const allTools = await this.getAllTools();
-        return allTools.filter((t) => t.server === server);
+        const allTools = await this.readCache();
+        return structuredClone(allTools.filter((t) => t.server === server));
     }
 
     /**
@@ -144,7 +151,7 @@ export class MCPToolDiscovery {
      * @returns 服务器名称数组
      */
     async getAvailableServers(): Promise<string[]> {
-        const allTools = await this.getAllTools();
+        const allTools = await this.readCache();
         const servers = new Set(allTools.map((t) => t.server));
         return Array.from(servers);
     }

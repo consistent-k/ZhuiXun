@@ -10,7 +10,7 @@ import { oauthCallbackUrl } from '@/config/server';
 import { buildStdioEnv, resolveStdioLaunch } from '@/platform/child-runtime';
 import { createLogger } from '@/platform/logging/index';
 
-import { MCPOAuthProvider } from './oauth';
+import { MCPOAuthProvider, tokenStore } from './oauth';
 
 const log = createLogger('MCP');
 
@@ -20,6 +20,7 @@ export type { MCPClient };
 /** 服务端配置在公开写入字段上增加内部连接器归属，不作为列表视图返回。 */
 export interface MCPServerConfig extends MCPServerUpsertInput {
     connectorId?: string;
+    oauthCredentialId?: string;
 }
 
 export interface MCPConnectResult {
@@ -39,6 +40,8 @@ export interface MCPServerStatus {
 
 export class MCPClientManager {
     private clients = new Map<string, MCPClient>();
+    private connectionAttempts = new Map<string, symbol>();
+    private closingConnections = new Map<string, Promise<void>>();
     /**
      * stdio 传输句柄（server name → transport）。保留引用只为在关闭时拿到子进程 pid 做
      * Windows 进程树兜底清理：stdio server 配成裸 `node`/`npx` 时走内部 Electron 二进制
@@ -67,7 +70,7 @@ export class MCPClientManager {
     async connectAll(): Promise<MCPConnectResult[]> {
         this.results = [];
 
-        for (const config of this.configs) {
+        for (const config of [...this.configs]) {
             if (config.disabled) {
                 log.info('跳过（已禁用）', { server: config.name });
                 continue;
@@ -138,10 +141,14 @@ export class MCPClientManager {
     async disconnectAll(): Promise<void> {
         this.stopHealthCheck();
         for (const name of [...this.reconnecting.keys()]) this.cancelReconnect(name);
+        this.connectionAttempts.clear();
         // 并行关闭：SDK 的 stdio close() 最坏要走「等 stdin 关闭 2s → SIGTERM 2s → SIGKILL」，
         // 串行累加会轻松超过宿主的退出兜底窗口；并行后整体≈单台最慢的一台。allSettled 保证
         // 任一台抛错不中断其余。
-        await Promise.allSettled([...this.clients].map(([name, client]) => this.closeOne(name, client)));
+        await Promise.allSettled([
+            ...this.closingConnections.values(),
+            ...[...this.clients].map(([name, client]) => this.closeOne(name, client))
+        ]);
         this.clients.clear();
         this.stdioTransports.clear();
     }
@@ -206,6 +213,7 @@ export class MCPClientManager {
                     } catch {
                         // 忽略关闭错误
                     }
+                    if (this.clients.get(name) !== client) continue;
                     this.clients.delete(name);
                     this.stdioTransports.delete(name);
                     // 更新 results 状态
@@ -262,6 +270,7 @@ export class MCPClientManager {
                 log.info('自动重连中', { server: name, attempt: attempts + 1 });
                 this.results = this.results.filter((r) => r.name !== name);
                 const result = await this.connectOne(cur);
+                if (this.reconnecting.get(name)?.timer !== timer) return;
                 if (result.ok) {
                     this.reconnecting.delete(name);
                     log.info('自动重连成功', { server: name });
@@ -295,92 +304,99 @@ export class MCPClientManager {
         return structuredClone(this.configs);
     }
 
+    getConfig(name: string): MCPServerConfig | undefined {
+        return structuredClone(this.configs.find((config) => config.name === name));
+    }
+
     /** 运行时添加一个 server 并连接（disabled 的 server 只注册不连接） */
     async addServer(config: MCPServerConfig): Promise<MCPConnectResult> {
         config = structuredClone(config);
         this.configs.push(config);
-        if (config.disabled) {
-            this.results.push({ name: config.name, ok: false, error: 'Disabled' });
-            return { name: config.name, ok: false, error: 'Disabled' };
-        }
-        const result = await this.connectOne(config);
-        return result;
+        return this.connectOne(config);
     }
 
     /** 运行时移除一个 server 并断开连接 */
     async removeServer(name: string): Promise<boolean> {
-        this.cancelReconnect(name);
-        const client = this.clients.get(name);
-        if (client) {
-            await client.close().catch(() => {});
-            this.clients.delete(name);
-            this.stdioTransports.delete(name);
-        }
         this.configs = this.configs.filter((c) => c.name !== name);
         this.results = this.results.filter((r) => r.name !== name);
+        await this.closeCurrentConnection(name);
         return true;
     }
 
-    /** 运行时更新一个 server 配置（断开旧的 → 更新 → 重连）；原位置替换，保持列表顺序稳定 */
-    async updateServer(name: string, config: MCPServerConfig): Promise<MCPConnectResult> {
-        // 旧客户端关闭会异步等待，必须先捕获本次更新值。
+    /** 先更新配置，再关闭旧连接并重连。HTTP 改名可沿用移除后追加的列表顺序。 */
+    async updateServer(
+        name: string,
+        config: MCPServerConfig,
+        { append = false }: { append?: boolean } = {}
+    ): Promise<MCPConnectResult> {
         config = structuredClone(config);
-        this.cancelReconnect(name);
-        const oldClient = this.clients.get(name);
-        if (oldClient) {
-            await oldClient.close().catch(() => {});
-            this.clients.delete(name);
-            this.stdioTransports.delete(name);
-        }
-        // 原位置更新配置（找不到则追加）
         const idx = this.configs.findIndex((c) => c.name === name);
-        if (idx >= 0) {
+        if (idx >= 0 && !append) {
             this.configs[idx] = config;
         } else {
+            if (idx >= 0) this.configs.splice(idx, 1);
             this.configs.push(config);
         }
         this.results = this.results.filter((r) => r.name !== name);
+        const closing = this.closeCurrentConnection(name);
+        if (closing && name !== config.name) {
+            const targetClosing = this.closingConnections.get(config.name);
+            this.trackClosing(
+                config.name,
+                targetClosing ? Promise.all([closing, targetClosing]).then(() => {}) : closing
+            );
+        }
         return this.connectOne(config);
     }
 
     /** 运行时禁用一个 server：断开连接但保留配置（原位置），保持列表顺序稳定 */
     async disableServer(name: string): Promise<void> {
-        this.cancelReconnect(name);
-        const client = this.clients.get(name);
-        if (client) {
-            await client.close().catch(() => {});
-            this.clients.delete(name);
-            this.stdioTransports.delete(name);
-        }
         const idx = this.configs.findIndex((c) => c.name === name);
         if (idx >= 0) {
             this.configs[idx] = { ...this.configs[idx], disabled: true };
         }
         this.results = this.results.filter((r) => r.name !== name);
         this.results.push({ name, ok: false, error: 'Disabled' });
+        await this.closeCurrentConnection(name);
     }
 
     /** 手动重连指定 server */
     async reconnectServer(name: string): Promise<MCPConnectResult> {
-        this.cancelReconnect(name);
         const config = this.configs.find((c) => c.name === name);
         if (!config) {
             return { name, ok: false, error: `Server "${name}" not found in configs` };
         }
-        const oldClient = this.clients.get(name);
-        if (oldClient) {
-            await oldClient.close().catch(() => {});
-            this.clients.delete(name);
-            this.stdioTransports.delete(name);
-        }
+        if (config.disabled) return { name, ok: false, error: 'Disabled' };
         this.results = this.results.filter((r) => r.name !== name);
+        this.closeCurrentConnection(name);
         return this.connectOne(config);
+    }
+
+    private closeCurrentConnection(name: string): Promise<void> | undefined {
+        this.cancelReconnect(name);
+        this.connectionAttempts.delete(name);
+        const client = this.clients.get(name);
+        this.clients.delete(name);
+        this.stdioTransports.delete(name);
+        if (!client) return this.closingConnections.get(name);
+
+        // 先摘下旧连接使工具立即失效，同时让同名新进程等待旧进程释放独占资源。
+        const closing = client.close().catch(() => {});
+        this.trackClosing(name, closing);
+        return closing;
+    }
+
+    private trackClosing(name: string, closing: Promise<void>): void {
+        this.closingConnections.set(name, closing);
+        void closing.then(() => {
+            if (this.closingConnections.get(name) === closing) this.closingConnections.delete(name);
+        });
     }
 
     /** 获取所有 server 的运行时状态 */
     async getAllStatus(): Promise<MCPServerStatus[]> {
         const statuses: MCPServerStatus[] = [];
-        for (const config of this.configs) {
+        for (const config of [...this.configs]) {
             const client = this.clients.get(config.name);
             let toolCount = 0;
             if (client) {
@@ -414,8 +430,29 @@ export class MCPClientManager {
 
     /** 连接单个 server 的内部方法 */
     private async connectOne(config: MCPServerConfig): Promise<MCPConnectResult> {
+        const { name } = config;
+        const closing = this.closingConnections.get(name);
+        const superseded = { name, ok: false, error: '连接已被后续操作替换' };
+        if (!this.configs.includes(config)) return superseded;
+        if (config.disabled) {
+            this.results.push({ name, ok: false, error: 'Disabled' });
+            await closing;
+            return { name, ok: false, error: 'Disabled' };
+        }
+        const attempt = Symbol();
+        this.connectionAttempts.set(name, attempt);
+        let stdio: StdioClientTransport | undefined;
         try {
+            if (closing) {
+                await closing;
+                if (this.connectionAttempts.get(name) !== attempt) return superseded;
+            }
             const needsAuth = config.authType === 'oauth';
+            const binding = needsAuth ? tokenStore.prepareCredentials(name) : undefined;
+            if (binding) {
+                await binding;
+                if (this.connectionAttempts.get(name) !== attempt) return superseded;
+            }
             const authProvider = needsAuth
                 ? new MCPOAuthProvider(config.name, oauthCallbackUrl(), {
                       redirect_uris: [oauthCallbackUrl()],
@@ -432,12 +469,12 @@ export class MCPClientManager {
                 const stdioEnv = buildStdioEnv(config.env);
                 // 重连同样复用 Electron 内部 node；漏掉此变量会把脚本当 Electron 应用启动。
                 if (launch.usesInternalNode) stdioEnv.ELECTRON_RUN_AS_NODE = '1';
-                transport = new StdioClientTransport({
+                stdio = new StdioClientTransport({
                     command: launch.command,
                     args: launch.args,
                     env: stdioEnv
                 });
-                this.stdioTransports.set(config.name, transport);
+                transport = stdio;
             } else if (config.transport === 'sse') {
                 // 旧 SSE 通过 endpoint 事件协商 POST 地址，与 Streamable HTTP 握手不同，保留已有服务兼容。
                 transport = new SSEClientTransport(new URL(config.url!), {
@@ -460,11 +497,21 @@ export class MCPClientManager {
                     })
             })) as MCPClient;
 
-            this.clients.set(config.name, client);
+            // 等待握手期间可能已删除、禁用或更新配置，旧连接不能重新进入工具列表。
+            if (this.connectionAttempts.get(name) !== attempt) {
+                await Promise.allSettled([
+                    this.killProcessTreeOnWindows(stdio?.pid ?? undefined, name),
+                    client.close()
+                ]);
+                return superseded;
+            }
+            if (stdio) this.stdioTransports.set(name, stdio);
+            this.clients.set(name, client);
             this.results.push({ name: config.name, ok: true });
             log.info('已连接', { server: config.name });
             return { name: config.name, ok: true };
         } catch (error) {
+            if (this.connectionAttempts.get(name) !== attempt) return superseded;
             // 百度网盘使用 URL query 携带令牌，传输层错误与堆栈可能包含该 URL。
             const message = config.connectorId
                 ? '应用连接未完成，请检查授权或重试'
@@ -477,6 +524,8 @@ export class MCPClientManager {
                 log.debug('连接失败堆栈', { server: config.name, stack: error.stack });
             }
             return { name: config.name, ok: false, error: message };
+        } finally {
+            if (this.connectionAttempts.get(name) === attempt) this.connectionAttempts.delete(name);
         }
     }
 }

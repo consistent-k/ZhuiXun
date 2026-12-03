@@ -119,7 +119,14 @@ beforeEach(async () => {
     fakes.conversations.truncateFrom.mockResolvedValue({ id: 'conv' });
     fakes.conversations.handleProjectRemoval.mockResolvedValue(['conv']);
     fakes.projects.list.mockResolvedValue([]);
-    fakes.projects.get.mockResolvedValue({ id: 'proj', name: 'Project' });
+    fakes.projects.get.mockResolvedValue({
+        id: 'proj',
+        name: 'Project',
+        version: 1,
+        createdAt: 1,
+        updatedAt: 1,
+        roots: []
+    });
     fakes.projects.upsert.mockImplementation(async (id, input) => ({ id, ...input }));
     fakes.projects.restore.mockResolvedValue({ id: 'proj' });
     fakes.validateDir.mockResolvedValue({ ok: true });
@@ -182,7 +189,7 @@ describe('conversation HTTP boundary', () => {
         await req('conversations/conv', 'PUT', { title: '', messages: [] });
         expect(fakes.conversations.upsert).toHaveBeenLastCalledWith(
             'conv',
-            expect.objectContaining({ createdAt: expect.any(Number), projectId: undefined })
+            expect.objectContaining({ createdAt: undefined, projectId: undefined })
         );
         for (const invalid of [
             null,
@@ -304,7 +311,14 @@ describe('project HTTP boundary', () => {
     });
 
     it('updates existing projects, trust, soft/hard deletion, restoration and missing IDs', async () => {
-        expect(await req('projects/proj')).toEqual({ id: 'proj', name: 'Project' });
+        expect(await req('projects/proj')).toEqual({
+            id: 'proj',
+            name: 'Project',
+            version: 1,
+            createdAt: 1,
+            updatedAt: 1,
+            roots: []
+        });
         await req('projects/proj', 'PUT', { name: 'Changed', roots: [] });
         expect(fakes.projects.upsert).toHaveBeenLastCalledWith('proj', { name: 'Changed', roots: [] });
         expect(await req('projects/proj/trust', 'PUT', { trusted: true })).toEqual({

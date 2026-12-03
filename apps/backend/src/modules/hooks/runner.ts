@@ -12,7 +12,7 @@ import { paths } from '@/config/paths';
 import { KILL_GRACE_MS, WORKSPACE_DIR } from '@/config/shell';
 import { createLogger } from '@/platform/logging/index';
 
-import { activeHooksConfig, type HookCommand, type HookEntry } from './config';
+import { matchingHooks, type HookCommand } from './config';
 
 const log = createLogger('Hooks');
 
@@ -230,15 +230,6 @@ export async function readHookAudit(limit = 50): Promise<HookAuditEntry[]> {
 // 运行器
 // ---------------------------------------------------------------------------
 
-function matching(entries: HookEntry[], toolName?: string): Array<{ entry: HookEntry; hook: HookCommand }> {
-    const out: Array<{ entry: HookEntry; hook: HookCommand }> = [];
-    for (const entry of entries) {
-        if (toolName !== undefined && entry.pattern && !entry.pattern.test(toolName)) continue;
-        for (const hook of entry.hooks) out.push({ entry, hook });
-    }
-    return out;
-}
-
 function inputPath(input: unknown): string | undefined {
     if (!input || typeof input !== 'object') return undefined;
     const rec = input as Record<string, unknown>;
@@ -264,8 +255,7 @@ export function createHookRunner(ctx: HookRunContext = {}): HookRunner {
         payload: Record<string, unknown>,
         extraEnv: Record<string, string>
     ) => {
-        const config = activeHooksConfig();
-        const targets = config ? matching(config[event], toolName) : [];
+        const targets = matchingHooks(event, toolName);
         if (targets.length === 0) return [];
         if (!ctx.cwd) fs.mkdirSync(WORKSPACE_DIR, { recursive: true });
         const env = {
@@ -276,14 +266,14 @@ export function createHookRunner(ctx: HookRunContext = {}): HookRunner {
         const body = { event, sessionId: ctx.sessionId, projectId: ctx.projectId, cwd, ...payload };
         // 同一事件的多个 hook 并行执行，结论按配置顺序合并
         return Promise.all(
-            targets.map(async ({ entry, hook }) => {
+            targets.map(async ({ matcher, hook }) => {
                 const exec = await executeHookCommand(hook, body, env, cwd);
                 const outcome = interpretExecution(exec);
                 recordHookAudit({
                     ts: dayjs().toISOString(),
                     event,
                     ...(toolName ? { toolName } : {}),
-                    ...(entry.matcher ? { matcher: entry.matcher } : {}),
+                    ...(matcher ? { matcher } : {}),
                     command: hook.command.slice(0, AUDIT_COMMAND_MAX),
                     exitCode: exec.exitCode,
                     durationMs: exec.durationMs,
@@ -304,8 +294,7 @@ export function createHookRunner(ctx: HookRunContext = {}): HookRunner {
 
     return {
         matches(event, toolName) {
-            const config = activeHooksConfig();
-            return !!config && matching(config[event], toolName).length > 0;
+            return matchingHooks(event, toolName).length > 0;
         },
 
         async pre(call): Promise<HookVerdict> {

@@ -85,8 +85,8 @@ export class JobStore {
                 log.error('读取后台任务文件失败，按空清单处理', { err });
             }
         }
-        this.cache = data;
-        return data;
+        // 并发冷读可能比已提交的写入更晚返回，缓存一旦发布，旧读不得覆盖。
+        return (this.cache ??= data);
     }
 
     private enqueue<T>(fn: (data: JobFileData) => T): Promise<T> {
@@ -116,14 +116,17 @@ export class JobStore {
     async create(input: JobCreateRequest): Promise<JobRecord> {
         const prompt = input.prompt?.trim();
         if (!prompt) throw new Error('任务指令（prompt）不能为空');
+        // 只捕获落盘字段，避免队列等待期间调用方修改任务归属或结算结果。
+        const title = input.title?.trim() || prompt.slice(0, 30);
+        const { ownerSessionId } = input;
         return this.enqueue((data) => {
             const now = Date.now();
             data.seq += 1;
             const record: JobRecord = {
                 id: String(data.seq),
-                title: input.title?.trim() || prompt.slice(0, 30),
+                title,
                 prompt,
-                ownerSessionId: input.ownerSessionId,
+                ownerSessionId,
                 status: 'queued',
                 createdAt: now
             };
@@ -162,14 +165,15 @@ export class JobStore {
         id: string,
         patch: { status: JobStatus; result?: string; error?: string; steps?: number }
     ): Promise<JobRecord | null> {
+        const { status, result, error, steps } = patch;
         return this.enqueue((data) => {
             const job = data.jobs.find((j) => j.id === id);
             if (!job || isTerminal(job.status)) return null;
-            job.status = patch.status;
+            job.status = status;
             job.endedAt = Date.now();
-            if (patch.result !== undefined) job.result = patch.result;
-            if (patch.error !== undefined) job.error = patch.error;
-            if (patch.steps !== undefined) job.steps = patch.steps;
+            if (result !== undefined) job.result = result;
+            if (error !== undefined) job.error = error;
+            if (steps !== undefined) job.steps = steps;
             return { ...job };
         });
     }

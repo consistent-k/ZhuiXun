@@ -35,6 +35,8 @@ export interface ConnectorConnection {
     serverName?: string;
     status: ConnectorStatus;
     configured: boolean;
+    /** 官方 CLI 已注销，仍需清理本地连接记录。 */
+    cleanupPending?: true;
     installed?: boolean;
     enabled: boolean;
     toolCount: number;

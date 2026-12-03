@@ -167,6 +167,19 @@ describe('ConversationStore persistence', () => {
         await expect(store.updateProjectId('missing', 'p')).resolves.toBeNull();
     });
 
+    it('serializes overlapping metadata edits while preserving messages and index fields', async () => {
+        await save('s');
+        const before = (await store.get('s'))!;
+        await Promise.all([
+            store.updateProjectId('s', 'moved'),
+            store.updatePersonaId('s', 'concise'),
+            store.updateTitle('s', ' Renamed ', { auto: true })
+        ]);
+        const expected = { id: 's', projectId: 'moved', personaId: 'concise', title: 'Renamed', titleAuto: true };
+        await expect(store.get('s')).resolves.toMatchObject({ ...expected, messages: before.messages });
+        await expect(store.list('moved')).resolves.toMatchObject([expected]);
+    });
+
     it('updates compaction without changing ordering or timestamps, then truncates messages', async () => {
         await save('s');
         await store.appendMessages('s', [message('m2'), message('m3')]);

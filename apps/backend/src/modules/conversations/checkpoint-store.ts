@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
-import { writeFileAtomic } from '@/config/atomic-json';
+import { KeyedSerialQueue, writeFileAtomic } from '@/config/atomic-json';
 import { paths } from '@/config/paths';
 import { createLogger } from '@/platform/logging/index';
 
@@ -57,20 +57,10 @@ function hashPath(absPath: string): string {
 export class CheckpointStore {
     private readonly sessionsRoot: string;
     /** 按 sessionId 串行化读-改-写，避免并发快照/回滚互相踩踏。 */
-    private queues = new Map<string, Promise<unknown>>();
+    private readonly writes = new KeyedSerialQueue();
 
     constructor(sessionsRoot = paths.sessionsDir()) {
         this.sessionsRoot = sessionsRoot;
-    }
-
-    private enqueue<T>(sid: string, task: () => Promise<T>): Promise<T> {
-        const prev = this.queues.get(sid) ?? Promise.resolve();
-        const next = prev.then(task, task);
-        this.queues.set(
-            sid,
-            next.catch(() => undefined)
-        );
-        return next;
     }
 
     private rootDir(sid: string): string {
@@ -130,7 +120,7 @@ export class CheckpointStore {
     private async record(sid: string, turnId: string, absPath: string): Promise<void> {
         const target = path.resolve(absPath);
         try {
-            await this.enqueue(sid, async () => {
+            await this.writes.run(sid, async () => {
                 // 维护 turnId 创建顺序
                 const order = await this.readOrder(sid);
                 if (!order.includes(turnId)) {
@@ -172,7 +162,7 @@ export class CheckpointStore {
      */
     async rewind(sid: string, toTurnId: string): Promise<RewindResult> {
         if (!isValidConversationId(sid)) return { restored: [], deleted: [], skipped: [] };
-        return this.enqueue(sid, async () => {
+        return this.writes.run(sid, async () => {
             const order = await this.readOrder(sid);
             const idx = order.indexOf(toTurnId);
             if (idx < 0) return { restored: [], deleted: [], skipped: [] };

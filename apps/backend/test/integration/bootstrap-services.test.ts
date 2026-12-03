@@ -9,7 +9,10 @@ const deps = vi.hoisted(() => {
         getStatus: vi.fn<() => 'ok' | 'degraded'>(),
         getResults: vi.fn<() => { name: string; ok: boolean; error?: string }[]>(),
         startHealthCheck: vi.fn(),
-        getConfigs: vi.fn<() => { name: string; oauth?: { scopes: string[] } }[]>()
+        getConfig:
+            vi.fn<
+                (name: string) => { name: string; oauth?: { scope: string }; oauthCredentialId?: string } | undefined
+            >()
     };
     const registry = {
         scan: vi.fn<() => Promise<void>>(),
@@ -24,7 +27,7 @@ const deps = vi.hoisted(() => {
         configs: [{ name: 'demo', transport: 'stdio' }],
         loadConfig: vi.fn<() => Promise<unknown>>(),
         convertConfig: vi.fn(),
-        setConfigResolver: vi.fn<(resolver: (name: string) => { oauth: unknown } | undefined) => void>(),
+        setConfigResolver: vi.fn<(resolver: typeof manager.getConfig) => void>(),
         ensureDir: vi.fn(),
         dangerous: vi.fn<() => boolean>(),
         prewarm: vi.fn(),
@@ -146,7 +149,12 @@ beforeEach(() => {
     deps.manager.disconnectAll.mockResolvedValue(undefined);
     deps.manager.getStatus.mockReturnValue('ok');
     deps.manager.getResults.mockReturnValue([]);
-    deps.manager.getConfigs.mockReturnValue([{ name: 'demo', oauth: { scopes: ['read'] } }, { name: 'no-oauth' }]);
+    deps.manager.getConfig.mockImplementation((name) =>
+        [
+            { name: 'demo', oauth: { scope: 'read' }, oauthCredentialId: 'fixture-credential-id' },
+            { name: 'no-oauth' }
+        ].find((config) => config.name === name)
+    );
     deps.registry.scan.mockResolvedValue(undefined);
     deps.registry.listMetadata.mockReturnValue([{ id: 'one' }, { id: 'two' }]);
     deps.loadConfig.mockResolvedValue(deps.config);
@@ -208,9 +216,15 @@ describe('bootstrap services composition', () => {
         );
 
         const resolver = deps.setConfigResolver.mock.calls[0]![0];
-        expect(resolver('demo')).toEqual({ oauth: { scopes: ['read'] } });
-        expect(resolver('no-oauth')).toEqual({ oauth: undefined });
+        expect(resolver('demo')).toMatchObject({
+            oauth: { scope: 'read' },
+            oauthCredentialId: 'fixture-credential-id'
+        });
+        expect(resolver('no-oauth')).toMatchObject({ name: 'no-oauth' });
         expect(resolver('missing')).toBeUndefined();
+        expect(deps.setConfigResolver.mock.invocationCallOrder[0]).toBeLessThan(
+            deps.manager.connectAll.mock.invocationCallOrder[0]
+        );
 
         connecting.resolve();
         await connecting.promise;

@@ -385,6 +385,73 @@ describe('MCP manager tools and CRUD', () => {
 });
 
 describe('MCP manager health checks, backoff and timer ownership', () => {
+    it('keeps unrelated servers in a status read while the first server is renamed', async () => {
+        const m = manager([remote('first'), remote('second')]);
+        await m.connectAll();
+        let finishListing!: (result: { tools: [] }) => void;
+        clients[0].listTools.mockImplementationOnce(
+            () =>
+                new Promise<{ tools: [] }>((resolve) => {
+                    finishListing = resolve;
+                })
+        );
+        const statuses = m.getAllStatus();
+        await m.updateServer('first', remote('renamed'), { append: true });
+        finishListing({ tools: [] });
+        expect((await statuses).map(({ name }) => name)).toEqual(['first', 'second']);
+        expect((await m.getAllStatus()).map(({ name }) => name)).toEqual(['second', 'renamed']);
+    });
+
+    it.each(['one', 'renamed'])('waits for the detached client to close before updating %s', async (name) => {
+        const m = manager([remote('one')]);
+        await m.connectAll();
+        let finishClosing!: () => void;
+        clients[0].close.mockImplementationOnce(
+            () =>
+                new Promise<void>((resolve) => {
+                    finishClosing = resolve;
+                })
+        );
+
+        const superseded = m.updateServer('one', remote(name, { url: 'https://earlier.invalid' }));
+        const latest = m.updateServer(name, remote(name, { url: 'https://latest.invalid' }));
+        await m.addServer(remote('independent'));
+        expect(sdk.sse.mock.calls.map(([url]) => url.hostname)).toEqual(['fixture.invalid', 'fixture.invalid']);
+        expect(m.getClient(name)).toBeUndefined();
+
+        finishClosing();
+        await expect(superseded).resolves.toMatchObject({ ok: false });
+        await expect(latest).resolves.toMatchObject({ ok: true });
+        expect(sdk.sse.mock.calls.map(([url]) => url.hostname)).toEqual([
+            'fixture.invalid',
+            'fixture.invalid',
+            'latest.invalid'
+        ]);
+    });
+
+    it.each(['disable', 'remove', 'replace'] as const)('closes a stale handshake after %s', async (action) => {
+        const stale = client();
+        let complete!: (value: FakeClient) => void;
+        sdk.createClient.mockImplementationOnce(
+            () =>
+                new Promise<FakeClient>((resolve) => {
+                    complete = resolve;
+                })
+        );
+        const m = manager([remote('one')]);
+        const connecting = m.reconnectServer('one');
+        await Promise.resolve();
+
+        if (action === 'disable') await m.disableServer('one');
+        if (action === 'remove') await m.removeServer('one');
+        if (action === 'replace') await m.updateServer('one', remote('one', { url: 'https://new.invalid' }));
+
+        complete(stale);
+        await expect(connecting).resolves.toMatchObject({ ok: false });
+        expect(stale.close).toHaveBeenCalledTimes(1);
+        expect(m.getClient('one')).toBe(action === 'replace' ? clients[0] : undefined);
+    });
+
     it('probes sequentially and does not overlap slow checks; stopping suppresses the next tick', async () => {
         const m = manager([remote('one')]);
         await m.connectAll();

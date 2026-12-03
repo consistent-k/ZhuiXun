@@ -28,6 +28,17 @@ export interface ProjectMeta {
     updatedAt: number;
 }
 
+/** 项目详情响应，保留既有版本字段和表单回填字段。 */
+export interface ProjectDetail extends ProjectMeta {
+    version: number;
+    /** 项目级指令：该项目内所有会话的 systemPrompt 都会带上 */
+    instructions?: string;
+    /** 新会话默认技能 id */
+    defaultSkillId?: string;
+    /** 路由模式下限定启用的技能 id 集合；为空表示不限定 */
+    skillPreset?: string[];
+}
+
 /** 创建/更新项目入参 */
 export interface ProjectUpsertInput {
     name: string;

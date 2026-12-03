@@ -6,18 +6,15 @@ export type { MCPClient, MCPConnectResult, MCPServerConfig, MCPServerStatus } fr
 export { MCPClientManager } from './manager';
 export type { MCPConfigFile } from './config';
 export { loadMCPConfig, mcpConfigToServerConfigs, saveMCPConfig } from './config';
+export { MCPConfigEditor } from './config-editor';
 export { MCPToolAdapter } from './adapter';
 export { MCPToolDiscovery } from './discovery';
 export { setConfigResolver } from './oauth';
 export {
-    clearPendingAuth,
+    clearOAuthAuthorization,
     completeOAuthFlow,
-    completePendingAuth,
-    consumeOAuthState,
-    createOAuthState,
     getPendingAuth,
     resolveOAuthState,
-    setPendingAuth,
     startOAuthFlow,
     tokenStore
 } from './oauth';
