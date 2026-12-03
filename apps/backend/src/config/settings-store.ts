@@ -221,26 +221,35 @@ function loadSettings(): AppSettings {
     return cache;
 }
 
-/** 返回缓存配置；未加载则先同步加载。 */
-export function getSettings(): AppSettings {
+function readSettings(): AppSettings {
     return cache ?? loadSettings();
 }
 
-/** 原子写 settings.json（0600：仅属主可读写，apiKey 明文落盘）。同步版仅因引导链必须同步。 */
-function persist(settings: AppSettings): void {
-    writeJsonAtomicSync(settingsFile(), settings, { mode: 0o600 });
+/** 返回独立设置快照；未加载则先同步加载。 */
+export function getSettings(): AppSettings {
+    return structuredClone(readSettings());
 }
 
-/** 读取模型配置（多 provider）。settings.json 是唯一真源，无历史形态迁移。 */
-export function getModelSettings(): ModelSettings {
-    const model = getSettings().model;
+/** 原子写 settings.json（0600），成功后发布独立快照。同步版服务于启动引导。 */
+function commitSettings(settings: AppSettings): void {
+    const next = structuredClone(settings);
+    writeJsonAtomicSync(settingsFile(), next, { mode: 0o600 });
+    cache = next;
+}
+
+function readModelSettings(): ModelSettings {
+    const model = readSettings().model;
     return { providers: model?.providers ?? [], activeModel: model?.activeModel };
+}
+
+/** 读取模型配置快照。settings.json 是唯一真源，无历史形态迁移。 */
+export function getModelSettings(): ModelSettings {
+    return structuredClone(readModelSettings());
 }
 
 /** 落盘并热更 model 段。 */
 function saveModelSettings(model: ModelSettings): void {
-    cache = { ...getSettings(), model };
-    persist(cache);
+    commitSettings({ ...readSettings(), model });
 }
 
 /** 把 modelMeta 收敛为仅保留仍存在于 models[] 的键（避免删模型后残留孤儿条目）；空则返回 undefined。 */
@@ -258,14 +267,14 @@ function pruneModelMeta(
 }
 
 function toView(p: ProviderConfig): ProviderView {
-    return {
+    return structuredClone({
         name: p.name,
         kind: p.kind,
         baseURL: p.baseURL,
         models: p.models,
         modelMeta: p.modelMeta,
         configured: !!p.apiKey
-    };
+    });
 }
 
 /** 把 `providerName/modelName` 解析为运行层扁平配置；provider 不存在或格式非法返回 null。 */
@@ -287,13 +296,13 @@ function resolveRef(settings: ModelSettings, ref: string): ResolvedModel | null 
 
 /** 解析当前激活模型为运行层配置；未选择或引用失效返回 null。 */
 export function resolveActiveModel(): ResolvedModel | null {
-    const s = getModelSettings();
+    const s = readModelSettings();
     return s.activeModel ? resolveRef(s, s.activeModel) : null;
 }
 
 /** 解析任意 `providerName/modelName` 引用（供单次请求覆盖）。 */
 export function resolveModelRef(ref: string): ResolvedModel | null {
-    return resolveRef(getModelSettings(), ref);
+    return resolveRef(readModelSettings(), ref);
 }
 
 // MODEL_PROVIDER_CRUD
@@ -308,17 +317,18 @@ export class ProviderError extends Error {
 
 /** provider 列表（脱敏视图，无 apiKey）。 */
 export function listProviders(): ProviderView[] {
-    return getModelSettings().providers.map(toView);
+    return readModelSettings().providers.map(toView);
 }
 
 /** 取单个 provider 完整配置（含 apiKey，仅服务端内部使用，如连通性测试）。 */
 export function getProvider(name: string): ProviderConfig | undefined {
-    return getModelSettings().providers.find((p) => p.name === name);
+    const provider = readModelSettings().providers.find((p) => p.name === name);
+    return provider && structuredClone(provider);
 }
 
 /** 新增 provider；name 冲突抛 DUPLICATE_PROVIDER。 */
 export function addProvider(input: ProviderConfig): ProviderView {
-    const settings = getModelSettings();
+    const settings = readModelSettings();
     if (settings.providers.some((p) => p.name === input.name)) {
         throw new ProviderError('DUPLICATE_PROVIDER');
     }
@@ -340,7 +350,7 @@ export function addProvider(input: ProviderConfig): ProviderView {
  * name 不存在抛 PROVIDER_NOT_FOUND；改名撞已有 name 抛 DUPLICATE_PROVIDER。
  */
 export function updateProvider(name: string, patch: Partial<ProviderConfig>): ProviderView {
-    const settings = getModelSettings();
+    const settings = readModelSettings();
     const idx = settings.providers.findIndex((p) => p.name === name);
     if (idx < 0) throw new ProviderError('PROVIDER_NOT_FOUND');
     const cur = settings.providers[idx];
@@ -369,7 +379,7 @@ export function updateProvider(name: string, patch: Partial<ProviderConfig>): Pr
 
 /** 删除 provider；若 activeModel 指向它则一并清空。返回是否命中删除。 */
 export function deleteProvider(name: string): boolean {
-    const settings = getModelSettings();
+    const settings = readModelSettings();
     const providers = settings.providers.filter((p) => p.name !== name);
     if (providers.length === settings.providers.length) return false;
     const activeModel = settings.activeModel?.startsWith(`${name}/`) ? undefined : settings.activeModel;
@@ -379,7 +389,7 @@ export function deleteProvider(name: string): boolean {
 
 /** 设置激活模型；provider 不存在或该模型不在其 models 列表内抛 INVALID_ACTIVE_MODEL。 */
 export function setActiveModel(ref: string): string {
-    const settings = getModelSettings();
+    const settings = readModelSettings();
     const i = ref.indexOf('/');
     const name = i > 0 ? ref.slice(0, i) : '';
     const modelName = i > 0 ? ref.slice(i + 1) : '';
@@ -419,7 +429,7 @@ export function isValidUserEnvKey(key: string): boolean {
 
 /** 列出 settings.json env 段已配置的键名（排序；只回键名，不回值，对齐 apiKey 的 configured 约定）。 */
 export function listEnvKeys(): string[] {
-    return Object.keys(getSettings().env ?? {}).sort();
+    return Object.keys(readSettings().env ?? {}).sort();
 }
 
 /**
@@ -429,26 +439,24 @@ export function listEnvKeys(): string[] {
  */
 export function setEnvVar(key: string, value: string): void {
     if (!isValidUserEnvKey(key)) throw new Error(`非法或受保护的环境变量键名：${key}`);
-    const settings = getSettings();
-    cache = { ...settings, env: { ...(settings.env ?? {}), [key]: value } };
-    persist(cache);
+    const settings = readSettings();
+    commitSettings({ ...settings, env: { ...(settings.env ?? {}), [key]: value } });
     process.env[key] = value;
 }
 
 /** 删除单个环境变量：从 settings.json env 段移除并落盘，同时从 process.env 删除（不存在则 no-op）。 */
 export function removeEnvVar(key: string): void {
-    const settings = getSettings();
+    const settings = readSettings();
     const env = { ...(settings.env ?? {}) };
     if (!(key in env)) return;
     delete env[key];
-    cache = { ...settings, env };
-    persist(cache);
+    commitSettings({ ...settings, env });
     delete process.env[key];
 }
 
 /** 应用级偏好读取（含默认值兜底 + 阈值 clamp）。 */
 export function getAppSettings(): AppSettingsView {
-    const app = getSettings().app ?? {};
+    const app = readSettings().app ?? {};
     const rawThreshold = app.autoCompactThreshold;
     const threshold =
         Number.isFinite(rawThreshold) && (rawThreshold as number) > 0
@@ -500,20 +508,19 @@ export function getAppSettings(): AppSettingsView {
 
 /** 读取风格配置原始段；具体校验与内置合并由 modules/persona 负责。 */
 export function getPersonaSettings(): PersonaSettings {
-    return getSettings().persona ?? {};
+    return structuredClone(readSettings().persona ?? {});
 }
 
 /** 整体保存风格配置段；调用方负责传入已校验、已归一的自定义列表。 */
 export function setPersonaSettings(next: PersonaSettings): PersonaSettings {
-    const settings = getSettings();
-    cache = { ...settings, persona: next };
-    persist(cache);
+    const settings = readSettings();
+    commitSettings({ ...settings, persona: next });
     return getPersonaSettings();
 }
 
 /** 读取 Hooks 设置（总开关缺省关闭；hash 非字符串视为未信任）。 */
 export function getHooksSettings(): { enabled: boolean; trustedHash?: string } {
-    const h = getSettings().hooks ?? {};
+    const h = readSettings().hooks ?? {};
     return {
         enabled: h.enabled === true,
         ...(typeof h.trustedHash === 'string' && h.trustedHash ? { trustedHash: h.trustedHash } : {})
@@ -522,9 +529,8 @@ export function getHooksSettings(): { enabled: boolean; trustedHash?: string } {
 
 /** 浅合并更新 Hooks 设置并落盘。 */
 export function updateHooksSettings(patch: HooksSettings): { enabled: boolean; trustedHash?: string } {
-    const settings = getSettings();
-    cache = { ...settings, hooks: { ...(settings.hooks ?? {}), ...patch } };
-    persist(cache);
+    const settings = readSettings();
+    commitSettings({ ...settings, hooks: { ...(settings.hooks ?? {}), ...patch } });
     return getHooksSettings();
 }
 
@@ -534,15 +540,14 @@ export function updateHooksSettings(patch: HooksSettings): { enabled: boolean; t
  * @returns 合并后的完整 app 偏好
  */
 export function updateAppSettings(patch: AppPrefs): AppSettingsView {
-    const settings = getSettings();
-    cache = { ...settings, app: { ...(settings.app ?? {}), ...patch } };
-    persist(cache);
+    const settings = readSettings();
+    commitSettings({ ...settings, app: { ...(settings.app ?? {}), ...patch } });
     return getAppSettings();
 }
 
 /** 读取渠道配置段（缺省空对象）。 */
 export function getChannelsSettings(): ChannelsSettings {
-    return getSettings().channels ?? {};
+    return structuredClone(readSettings().channels ?? {});
 }
 
 /**
@@ -550,12 +555,11 @@ export function getChannelsSettings(): ChannelsSettings {
  * @param patch 待合并的 channels 字段
  */
 export function updateChannelsSettings(patch: ChannelsSettings): ChannelsSettings {
-    const settings = getSettings();
+    const settings = readSettings();
     const current = settings.channels ?? {};
     const merged: ChannelsSettings = { plugins: patch.plugins ?? current.plugins };
-    cache = { ...settings, channels: merged };
-    persist(cache);
-    return merged;
+    commitSettings({ ...settings, channels: merged });
+    return getChannelsSettings();
 }
 
 /** SkillHub 配置默认值。 */
@@ -567,7 +571,7 @@ export const SKILLHUB_DEFAULTS: Required<SkillhubSettings> = {
 
 /** 读取 SkillHub 配置（含默认值兜底），供市场客户端使用。 */
 export function getSkillhubSettings(): Required<SkillhubSettings> {
-    const s = getSettings().skillhub ?? {};
+    const s = readSettings().skillhub ?? {};
     const apiBase = (s.apiBase ?? '').trim() || SKILLHUB_DEFAULTS.apiBase;
     const maxResults =
         Number.isFinite(s.maxResults) && (s.maxResults as number) > 0
@@ -585,21 +589,20 @@ export function getSkillhubSettings(): Required<SkillhubSettings> {
  * @param patch 待合并的 skillhub 字段
  */
 export function updateSkillhubSettings(patch: SkillhubSettings): Required<SkillhubSettings> {
-    const settings = getSettings();
+    const settings = readSettings();
     const current = settings.skillhub ?? {};
     const merged: SkillhubSettings = {
         apiBase: patch.apiBase !== undefined ? patch.apiBase : current.apiBase,
         maxResults: patch.maxResults !== undefined ? patch.maxResults : current.maxResults,
         timeoutMs: patch.timeoutMs !== undefined ? patch.timeoutMs : current.timeoutMs
     };
-    cache = { ...settings, skillhub: merged };
-    persist(cache);
+    commitSettings({ ...settings, skillhub: merged });
     return getSkillhubSettings();
 }
 
 /** 读取记忆配置（含默认值兜底）。 */
 export function getMemorySettings(): Required<MemorySettings> {
-    const m = getSettings().memory ?? {};
+    const m = readSettings().memory ?? {};
     return {
         enabled: typeof m.enabled === 'boolean' ? m.enabled : MEMORY_DEFAULTS.enabled,
         autoExtract: typeof m.autoExtract === 'boolean' ? m.autoExtract : MEMORY_DEFAULTS.autoExtract,
@@ -609,9 +612,8 @@ export function getMemorySettings(): Required<MemorySettings> {
 
 /** 更新记忆配置并落盘（浅合并）。 */
 export function updateMemorySettings(patch: MemorySettings): Required<MemorySettings> {
-    const settings = getSettings();
-    cache = { ...settings, memory: { ...(settings.memory ?? {}), ...patch } };
-    persist(cache);
+    const settings = readSettings();
+    commitSettings({ ...settings, memory: { ...(settings.memory ?? {}), ...patch } });
     return getMemorySettings();
 }
 
@@ -652,7 +654,7 @@ export function isValidWebProxyUrl(value: string): boolean {
 
 /** 读取 Web 访问配置（含默认值兜底与区间 clamp）。 */
 export function getWebSettings(): Required<WebSettings> {
-    const w = getSettings().web ?? {};
+    const w = readSettings().web ?? {};
     const proxyUrl = typeof w.proxyUrl === 'string' ? w.proxyUrl.trim() : '';
     return {
         enabled: typeof w.enabled === 'boolean' ? w.enabled : WEB_DEFAULTS.enabled,
@@ -669,7 +671,7 @@ export function getWebSettings(): Required<WebSettings> {
 
 /** 更新 Web 访问配置并落盘（浅合并 + 归一）。 */
 export function updateWebSettings(patch: WebSettings): Required<WebSettings> {
-    const settings = getSettings();
+    const settings = readSettings();
     const current = getWebSettings();
     const merged: WebSettings = {
         enabled: patch.enabled ?? current.enabled,
@@ -682,8 +684,7 @@ export function updateWebSettings(patch: WebSettings): Required<WebSettings> {
         maxBytes: patch.maxBytes ?? current.maxBytes,
         maxChars: patch.maxChars ?? current.maxChars
     };
-    cache = { ...settings, web: merged };
-    persist(cache);
+    commitSettings({ ...settings, web: merged });
     return getWebSettings();
 }
 
@@ -708,17 +709,17 @@ function filterSensitiveEnv(env: Record<string, string>): Record<string, string>
  *   skillhub（apiBase 决定技能安装来源）。这几段一旦能经导入改写，等于绕过本机确认。
  */
 export function exportSettings(): AppSettings {
-    const { providers, activeModel } = getModelSettings();
-    const settings = getSettings();
+    const { providers, activeModel } = readModelSettings();
+    const settings = readSettings();
     const { proxyUrl: _proxyUrl, ...web } = settings.web ?? {};
-    return {
+    return structuredClone({
         model: { providers: providers.map((p) => ({ ...p, apiKey: '' })), activeModel },
         env: Object.fromEntries(Object.keys(settings.env ?? {}).map((key) => [key, ''])),
         app: settings.app ?? {},
         persona: settings.persona ?? {},
         memory: settings.memory ?? {},
         web
-    };
+    });
 }
 
 /**
@@ -733,8 +734,8 @@ export function exportSettings(): AppSettings {
  * @param incoming 外部导入的配置
  */
 export function importSettings(incoming: AppSettings): void {
-    const settings = getSettings();
-    const current = getModelSettings();
+    const settings = readSettings();
+    const current = readModelSettings();
     const byName = new Map(current.providers.map((p) => [p.name, p]));
     for (const p of incoming.model?.providers ?? []) {
         const existing = byName.get(p.name);
@@ -768,6 +769,5 @@ export function importSettings(incoming: AppSettings): void {
         memory: { ...(settings.memory ?? {}), ...(incoming.memory ?? {}) },
         web: { ...(settings.web ?? {}), ...web }
     };
-    cache = merged;
-    persist(merged);
+    commitSettings(merged);
 }

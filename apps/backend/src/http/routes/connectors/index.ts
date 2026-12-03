@@ -10,15 +10,7 @@ import {
     getCliConnectorService,
     type CliConnectorService
 } from '@/modules/connectors';
-import {
-    clearPendingAuth,
-    getPendingAuth,
-    saveMCPConfig,
-    setPendingAuth,
-    startOAuthFlow,
-    tokenStore,
-    type MCPClientManager
-} from '@/modules/mcp';
+import { getPendingAuth, startOAuthFlow, tokenStore, type MCPClientManager, type MCPConfigEditor } from '@/modules/mcp';
 
 type Manager = Pick<
     MCPClientManager,
@@ -28,21 +20,10 @@ type Manager = Pick<
 /** 统一应用连接 API；安装/授权命令只来自后端目录声明，客户端仅提交表单值与动作。 */
 export function createConnectorsRouter(
     getManager: () => Manager | undefined,
-    getConfigPath: () => string,
+    editor: MCPConfigEditor,
     getCli: () => CliConnectorService = getCliConnectorService
 ) {
     const router = new Hono();
-    let queue: Promise<unknown> = Promise.resolve();
-    const mutate = <T>(action: () => Promise<T>) => {
-        const next = queue.then(action);
-        queue = next.catch(() => undefined);
-        return next;
-    };
-    const persist = async (manager: Manager) => {
-        await saveMCPConfig(getConfigPath(), {
-            servers: Object.fromEntries(manager.getConfigs().map(({ name, ...config }) => [name, config]))
-        });
-    };
     const mcpView = async (
         id: string,
         manager: Manager,
@@ -119,12 +100,8 @@ export function createConnectorsRouter(
             if (action === 'auth') {
                 const config = manager.getConfigs().find((item) => item.connectorId === id);
                 if (!config?.url || config.authType !== 'oauth') return fail(c, 400, '请先创建 OAuth 连接');
-                if (input.force === true) {
-                    tokenStore.clear(config.name);
-                    clearPendingAuth(config.name);
-                }
                 const redirectUrl = oauthCallbackUrl();
-                const result = await startOAuthFlow(
+                await startOAuthFlow(
                     config.name,
                     config.url,
                     redirectUrl,
@@ -136,39 +113,37 @@ export function createConnectorsRouter(
                         scope: config.oauth?.scope
                     },
                     config.oauth?.scope,
-                    config.oauth?.clientId
+                    config.oauth?.clientId,
+                    input.force === true
                 );
-                if (result.authorizationUrl) setPendingAuth(config.name, result.authorizationUrl);
                 return ok(c, await mcpView(id, manager));
             }
-            return await mutate(async () => {
-                const existing = manager.getConfigs().find((item) => item.connectorId === id);
+            const respond = async () => ok(c, await mcpView(id, manager));
+            if (action === 'refresh') return await respond();
+
+            return await editor.run<Response>(manager, ({ configs, put, remove, disable }) => {
+                const existing = configs.find((item) => item.connectorId === id);
                 if (action === 'connect') {
                     const values = input.values as Record<string, string> | undefined;
                     const config =
                         existing && (!values || Object.values(values).every((value) => !value.trim()))
                             ? { ...existing, disabled: false }
                             : createConnectorConfig(id, values);
-                    const conflict = manager
-                        .getConfigs()
-                        .find((item) => item.name === config.name && item.connectorId !== id);
-                    if (conflict) return fail(c, 409, '应用连接名称与自定义 MCP 冲突，请先重命名');
-                    if (existing) await manager.updateServer(existing.name, config);
-                    else await manager.addServer(config);
-                } else if (action === 'disconnect') {
-                    if (existing) {
-                        await manager.removeServer(existing.name);
-                        tokenStore.clear(existing.name);
-                        clearPendingAuth(existing.name);
-                        await tokenStore.flush();
-                    }
-                } else if (action !== 'refresh') {
-                    if (!existing) return fail(c, 400, '应用尚未连接');
-                    if (action === 'disable') await manager.disableServer(existing.name);
-                    else await manager.updateServer(existing.name, { ...existing, disabled: false });
+                    const conflict = configs.find((item) => item.name === config.name && item.connectorId !== id);
+                    if (conflict) return { response: fail(c, 409, '应用连接名称与自定义 MCP 冲突，请先重命名') };
+                    return put(config, existing?.name, respond);
                 }
-                if (action !== 'refresh') await persist(manager);
-                return ok(c, await mcpView(id, manager));
+                if (action === 'disconnect') {
+                    if (!existing) return { response: respond() };
+                    return remove(existing.name, async () => {
+                        await tokenStore.flush();
+                        return respond();
+                    });
+                }
+                if (!existing) return { response: fail(c, 400, '应用尚未连接') };
+                return action === 'disable'
+                    ? disable(existing.name, respond)
+                    : put({ ...existing, disabled: false }, existing.name, respond);
             });
         } catch {
             return fail(c, 400, '连接操作未完成，请检查配置后重试');

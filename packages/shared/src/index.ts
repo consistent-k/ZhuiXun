@@ -97,7 +97,7 @@ export type {
     MCPToolItem
 } from './mcp';
 
-export type { ProjectMeta, ProjectRoot, ProjectUpsertInput } from './project';
+export type { ProjectDetail, ProjectMeta, ProjectRoot, ProjectUpsertInput } from './project';
 export type { ConversationMeta, ConversationOrigin } from './conversation';
 export type {
     ChannelItem,

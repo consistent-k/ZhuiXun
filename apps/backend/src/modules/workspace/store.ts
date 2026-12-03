@@ -3,7 +3,7 @@ import path from 'node:path';
 
 import type { WorkspaceSummary } from '@zhuixun/shared';
 
-import { writeFileAtomic } from '@/config/atomic-json';
+import { KeyedSerialQueue, writeFileAtomic } from '@/config/atomic-json';
 import { paths } from '@/config/paths';
 import { isValidConversationId } from '@/modules/conversations';
 
@@ -19,7 +19,7 @@ interface WorkspaceState {
     version: 1;
     turns: WorkspaceTurn[];
 }
-const queues = new Map<string, Promise<unknown>>();
+const writes = new KeyedSerialQueue();
 const listeners = new Map<string, Set<(summary: WorkspaceSummary) => void>>();
 
 function statePath(id: string): string {
@@ -40,23 +40,13 @@ export async function readWorkspace(id: string): Promise<WorkspaceState> {
 }
 
 /** 每会话串行读改写，rename 成功后才发布，防止旧快照覆盖新工具结果。 */
-export function mutateWorkspace(id: string, mutate: (state: WorkspaceState) => void): Promise<void> {
-    const previous = queues.get(id) ?? Promise.resolve();
-    const next = previous
-        .catch(() => undefined)
-        .then(async () => {
-            const state = await readWorkspace(id);
-            mutate(state);
-            // 保留紧凑 JSON 与私有权限；原子替换和失败清理由同一实现保证。
-            await writeFileAtomic(statePath(id), JSON.stringify(state), { mode: 0o600 });
-        });
-    queues.set(id, next);
-    void next
-        .finally(() => {
-            if (queues.get(id) === next) queues.delete(id);
-        })
-        .catch(() => undefined);
-    return next;
+function mutateWorkspace(id: string, mutate: (state: WorkspaceState) => void): Promise<void> {
+    return writes.run(id, async () => {
+        const state = await readWorkspace(id);
+        mutate(state);
+        // 保留紧凑 JSON 与私有权限；原子替换和失败清理由同一实现保证。
+        await writeFileAtomic(statePath(id), JSON.stringify(state), { mode: 0o600 });
+    });
 }
 
 /** 建立轮次上下文；审批续跑不重置已有摘要。 */

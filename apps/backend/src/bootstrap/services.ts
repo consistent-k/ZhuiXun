@@ -60,7 +60,7 @@ export function getContainer(): ServiceContainer | undefined {
 
 /**
  * 解析 MCP 配置路径。主配置落在用户可写目录 `~/.zhuixun/.mcp.json`（MCP_CONFIG_PATH 可覆盖），
- * 运行时 CRUD（routes/mcp/index.ts 的 persistConfig → saveMCPConfig）写此可写路径——打包形态下
+ * 运行时通过 MCPConfigEditor 保存到此路径。打包形态下
  * resources 只读，写回旧位置会失败。文件不存在时 loadMCPConfig 返回空配置，按无 server 降级。
  */
 function resolveMcpConfigPath(): string {
@@ -136,6 +136,7 @@ export async function initializeServices(channelPlugins?: Readonly<Record<string
     }
     runtime.skills = registry.listMetadata().length;
 
+    setConfigResolver((name) => mcp.getConfig(name));
     connectMcpInBackground(mcp, runtime);
     // Windows：后台预探测 shell（pwsh/powershell/cmd）与系统代码页，首轮对话不必为此等待
     prewarmWindowsShell();
@@ -152,12 +153,6 @@ export async function initializeServices(channelPlugins?: Readonly<Record<string
     } catch (error) {
         appLog.error('渠道注册失败（不影响其余服务）', { err: error });
     }
-
-    // OAuth 模块需要访问 server 配置（scope 等），注册 resolver 避免循环依赖
-    setConfigResolver((name) => {
-        const cfg = mcp.getConfigs().find((c) => c.name === name);
-        return cfg ? { oauth: cfg.oauth } : undefined;
-    });
 
     // 自动化任务调度器：复用受限 headless runAgent（无人值守安全底线），结果落 conversations。
     // start() 会恢复上次残留的在途任务并排下一次 timer；失败只告警不影响其余服务。

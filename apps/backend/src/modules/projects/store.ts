@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
-import type { ProjectMeta, ProjectRoot, ProjectUpsertInput } from '@zhuixun/shared';
+import type { ProjectDetail, ProjectMeta, ProjectRoot, ProjectUpsertInput } from '@zhuixun/shared';
 
 import { SerialQueue, writeFileAtomic } from '@/config/atomic-json';
 import { paths } from '@/config/paths';
@@ -129,6 +129,17 @@ function toMeta(project: SavedProject): ProjectMeta {
     };
 }
 
+/** 详情在元信息基础上显式公布字段，避免磁盘扩展字段进入 HTTP。 */
+export function toProjectDetail(project: SavedProject): ProjectDetail {
+    return {
+        ...toMeta(project),
+        version: project.version,
+        instructions: project.instructions,
+        defaultSkillId: project.defaultSkillId,
+        skillPreset: project.skillPreset
+    };
+}
+
 /** 列表按最近更新倒序，与侧栏展示一致 */
 function sortMetas(metas: ProjectMeta[]): ProjectMeta[] {
     return [...metas].sort((a, b) => b.updatedAt - a.updatedAt);
@@ -160,20 +171,22 @@ export class ProjectStore {
 
     private async loadIndex(): Promise<ProjectMeta[]> {
         if (this.indexCache) return this.indexCache;
+        let index: ProjectMeta[];
         try {
             const raw = await fs.readFile(this.indexPath, 'utf8');
             const parsed: unknown = JSON.parse(raw);
             // JSON 可解析不代表是有效索引；关键字段损坏也必须走已有重建流程。
             if (!Array.isArray(parsed) || !parsed.every(isProjectMeta)) throw new Error('项目索引形状无效');
-            this.indexCache = parsed;
+            index = parsed;
         } catch (err) {
             if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
                 log.error('索引读取/解析失败，扫描项目目录重建', { err });
             }
             // 首次运行、索引缺失或损坏：扫描 `<id>/project.json` 重建（不落盘，等下次写操作再持久化）
-            this.indexCache = await this.rebuildIndex();
+            index = await this.rebuildIndex();
         }
-        return this.indexCache;
+        // 并发冷读或重建仅能初始化缓存，不能覆盖期间成功写入的索引。
+        return (this.indexCache ??= index);
     }
 
     /** 扫描目录重建索引；跳过非项目目录与解析失败的单个项目 */

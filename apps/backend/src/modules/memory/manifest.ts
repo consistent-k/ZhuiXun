@@ -17,10 +17,12 @@ interface CacheEntry {
 }
 
 const cache = new Map<string, CacheEntry>();
+const pending = new Map<string, symbol>();
 
 /** 写/删后失效某根清单缓存。 */
 export function invalidateManifest(root: string): void {
     cache.delete(root);
+    pending.delete(root);
 }
 
 async function dirMtime(root: string): Promise<number> {
@@ -33,15 +35,33 @@ async function dirMtime(root: string): Promise<number> {
 
 /** 扫描某记忆根，读各 .md 的 frontmatter 生成清单（按 mtime 降序，封顶 200）。带目录 mtime 缓存。 */
 export async function scanManifest(root: string): Promise<MemoryManifestItem[]> {
-    const mtime = await dirMtime(root);
-    const cached = cache.get(root);
-    if (cached && cached.dirMtimeMs === mtime) return cached.items;
+    const scan = Symbol();
+    pending.set(root, scan);
+    try {
+        const mtime = await dirMtime(root);
+        const cached = cache.get(root);
+        if (cached && cached.dirMtimeMs === mtime) return copyItems(cached.items);
 
+        const items = await readManifest(root);
+        if (!items) return [];
+        // 写入失效或较新的扫描会撤销发布权，旧结果只返回给发起它的读取。
+        if (pending.get(root) === scan) cache.set(root, { items, dirMtimeMs: mtime });
+        return copyItems(items);
+    } finally {
+        if (pending.get(root) === scan) pending.delete(root);
+    }
+}
+
+function copyItems(items: MemoryManifestItem[]): MemoryManifestItem[] {
+    return items.map((item) => ({ ...item }));
+}
+
+async function readManifest(root: string): Promise<MemoryManifestItem[] | undefined> {
     let files: string[];
     try {
         files = (await fs.readdir(root)).filter((f) => f.endsWith('.md') && f !== MEMORY_INDEX_FILE);
     } catch {
-        return [];
+        return undefined;
     }
 
     const items: MemoryManifestItem[] = [];
@@ -63,7 +83,5 @@ export async function scanManifest(root: string): Promise<MemoryManifestItem[]> 
     }
 
     items.sort((a, b) => b.mtimeMs - a.mtimeMs);
-    const capped = items.slice(0, MANIFEST_FILE_CAP);
-    cache.set(root, { items: capped, dirMtimeMs: mtime });
-    return capped;
+    return items.slice(0, MANIFEST_FILE_CAP);
 }

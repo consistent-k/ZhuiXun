@@ -41,7 +41,8 @@ function parseUpsert(body: unknown): ConversationUpsert | null {
         messages.push(msg);
     }
 
-    const createdAt = typeof b.createdAt === 'number' ? b.createdAt : Date.now();
+    // 不在路由中补当前时间，否则省略字段的更新会覆盖已存创建时间。
+    const createdAt = typeof b.createdAt === 'number' ? b.createdAt : undefined;
     const projectId = typeof b.projectId === 'string' && b.projectId ? b.projectId : undefined;
     const personaId = typeof b.personaId === 'string' && b.personaId ? b.personaId : undefined;
     return { title: b.title, projectId, personaId, createdAt, messages };

@@ -48,3 +48,17 @@ it('publishes the same channel metadata for rename, move and list while preservi
     expect(saved).toEqual({ ...expected, projectId: 'project' });
     expect(await request(`/${id}`)).toMatchObject({ ...saved, version: 1, messages });
 });
+
+it('assigns a creation time on the first PUT and preserves it on later PUTs without createdAt', async () => {
+    const path = `/${randomUUID()}`;
+    const before = Date.now();
+    const created = await request<ConversationMeta>(path, 'PUT', { title: 'Initial', messages: [] });
+    expect(created.createdAt).toBeGreaterThanOrEqual(before);
+    expect(created.createdAt).toBeLessThanOrEqual(Date.now());
+
+    const original = 123;
+    await request<ConversationMeta>(path, 'PUT', { title: 'Initial', createdAt: original, messages: [] });
+    const updated = await request<ConversationMeta>(path, 'PUT', { title: 'Edited', messages: [] });
+    expect(updated).toMatchObject({ title: 'Edited', createdAt: original });
+    expect(await request(path)).toMatchObject({ createdAt: original });
+});

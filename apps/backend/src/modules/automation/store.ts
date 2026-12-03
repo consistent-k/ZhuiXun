@@ -142,8 +142,8 @@ export class AutomationStore {
                 log.error('读取自动化任务文件失败，按空清单处理', { err });
             }
         }
-        this.cache = data;
-        return data;
+        // 并发冷读仅能初始化缓存，不能覆盖期间已提交的写入。
+        return (this.cache ??= data);
     }
 
     /** 串行化「读-改-写」：深拷贝草稿，持久化成功后才提交缓存，避免写盘失败留脏缓存。 */

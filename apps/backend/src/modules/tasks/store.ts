@@ -195,7 +195,9 @@ export class TaskStore {
 
     /** 读取会话任务快照 */
     async list(sessionId?: string): Promise<Task[]> {
-        const data = await this.load(this.key(sessionId));
+        const key = this.key(sessionId);
+        // 冷读与删除共用队列，防止迟到的文件读取重新发布已失效缓存。
+        const data = this.cache.get(key) ?? (await this.queue.run(() => this.load(key)));
         // 返回独立快照，依赖数组不能让调用方绕过队列修改仓储缓存。
         return data.tasks.map((t) => structuredClone(t));
     }
@@ -311,9 +313,11 @@ export class TaskStore {
     /** 删除某会话的任务文件（随会话删除清理，幂等） */
     async delete(sessionId: string): Promise<void> {
         const key = this.key(sessionId);
-        await this.enqueue(key, () => undefined).catch(() => {});
-        this.cache.delete(key);
-        await fs.rm(this.filePath(key), { force: true }).catch(() => {});
+        await this.queue.run(async () => {
+            // 删除与缓存失效必须是同一次排队操作，后续写入才能从新清单开始。
+            await fs.rm(this.filePath(key), { force: true }).catch(() => {});
+            this.cache.delete(key);
+        });
     }
 }
 

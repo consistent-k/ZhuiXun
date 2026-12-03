@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createConnectorsRouter } from '@/http/routes/connectors';
 import { CliConnectorService } from '@/modules/connectors';
 import type { MCPServerConfig } from '@/modules/mcp';
+import { MCPConfigEditor } from '@/modules/mcp/config-editor';
 
 import { createTempData } from '../helpers/temp-data';
 
@@ -15,13 +16,15 @@ const oauth = vi.hoisted(() => ({
     start: vi.fn()
 }));
 vi.mock('@/modules/mcp', () => ({
-    saveMCPConfig: oauth.save,
     getPendingAuth: (name: string) => oauth.pending.get(name),
-    setPendingAuth: (name: string, authorizationUrl: string) =>
-        oauth.pending.set(name, { authorizationUrl, completed: false }),
-    clearPendingAuth: (name: string) => oauth.pending.delete(name),
-    tokenStore: { clear: oauth.clear, flush: oauth.flush },
-    startOAuthFlow: oauth.start
+    tokenStore: { flush: oauth.flush },
+    startOAuthFlow: async (name: string, ...args: unknown[]) => {
+        const result = await oauth.start(name, ...args);
+        if (result.authorizationUrl) {
+            oauth.pending.set(name, { authorizationUrl: result.authorizationUrl, completed: false });
+        }
+        return result;
+    }
 }));
 
 describe('统一连接器 HTTP API', () => {
@@ -70,7 +73,7 @@ describe('统一连接器 HTTP API', () => {
             '/',
             createConnectorsRouter(
                 () => (ready ? manager : undefined),
-                () => '/fake/mcp.json',
+                new MCPConfigEditor((_manager, config) => oauth.save('/fake/mcp.json', config), oauth.clear),
                 () => cli
             )
         );
@@ -134,6 +137,20 @@ describe('统一连接器 HTTP API', () => {
         configs = [{ name: 'app-linear', transport: 'stdio', command: 'fixture' }];
         await request('linear/connect', {}, 409);
     });
+    it('落盘失败保留连接和 OAuth 状态，重试才断开', async () => {
+        await request('linear/connect', {});
+        oauth.save.mockRejectedValueOnce(new Error('fixture write failure'));
+
+        await request('linear/disconnect', {}, 400);
+        expect(configs.map((config) => config.name)).toEqual(['app-linear']);
+        expect(oauth.clear).not.toHaveBeenCalled();
+        expect(oauth.flush).not.toHaveBeenCalled();
+
+        await request('linear/disconnect', {});
+        expect(configs).toEqual([]);
+        expect(oauth.clear).toHaveBeenCalledWith('app-linear');
+        expect(oauth.flush).toHaveBeenCalledTimes(1);
+    });
     it('OAuth 使用既有 SDK 授权编排，失败不会回显上游原始错误', async () => {
         connected = false;
         await request('linear/connect', {});
@@ -141,7 +158,7 @@ describe('统一连接器 HTTP API', () => {
         expect(JSON.stringify(await request('linear/auth', { force: true }))).toContain(
             'https://auth.invalid/authorize'
         );
-        expect(oauth.clear).toHaveBeenCalledWith('app-linear');
+        expect(oauth.start.mock.lastCall?.[6]).toBe(true);
         oauth.start.mockRejectedValueOnce(new Error('upstream-fixture-secret'));
         const response = await app.request('/api/connectors/linear/auth', { method: 'POST', body: '{}' });
         expect(response.status).toBe(400);

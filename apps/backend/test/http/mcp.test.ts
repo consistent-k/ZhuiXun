@@ -5,30 +5,25 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { errorHandler } from '@/http/middleware/error-handler';
 import { createMCPRouter } from '@/http/routes/mcp';
 import type { MCPServerConfig } from '@/modules/mcp';
+import { MCPConfigEditor } from '@/modules/mcp/config-editor';
 
 const oauth = vi.hoisted(() => ({
     save: vi.fn(),
     getTokens: vi.fn(),
     clear: vi.fn(),
     pending: vi.fn(),
-    setPending: vi.fn(),
-    clearPending: vi.fn(),
     start: vi.fn(),
     complete: vi.fn(),
-    resolve: vi.fn(),
-    consume: vi.fn()
+    resolve: vi.fn()
 }));
 vi.mock('@/modules/mcp', async () => ({
     ...(await vi.importActual('@/modules/mcp/catalog')),
-    saveMCPConfig: oauth.save,
-    tokenStore: { getTokens: oauth.getTokens, clear: oauth.clear },
+    tokenStore: { getTokens: oauth.getTokens, prepareCredentials: () => undefined },
+    clearOAuthAuthorization: oauth.clear,
     getPendingAuth: oauth.pending,
-    setPendingAuth: oauth.setPending,
-    clearPendingAuth: oauth.clearPending,
     startOAuthFlow: oauth.start,
     completeOAuthFlow: oauth.complete,
-    resolveOAuthState: oauth.resolve,
-    consumeOAuthState: oauth.consume
+    resolveOAuthState: oauth.resolve
 }));
 
 let configs: MCPServerConfig[];
@@ -48,7 +43,7 @@ app.route(
     '/',
     createMCPRouter(
         () => (ready ? manager : undefined),
-        () => '/fake/mcp.json'
+        new MCPConfigEditor((_manager, config) => oauth.save('/fake/mcp.json', config), oauth.clear)
     )
 );
 app.onError(errorHandler);
@@ -92,9 +87,10 @@ beforeEach(() => {
     manager.getAllStatus.mockResolvedValue([{ name: 'local', status: 'connected', toolCount: 2 }]);
     for (const fn of [manager.addServer, manager.updateServer, manager.reconnectServer])
         fn.mockResolvedValue({ name: 'local', ok: true });
+    manager.disableServer.mockResolvedValue(undefined);
     manager.getServerTools.mockResolvedValue([{ name: 'tool', description: 'desc' }]);
     oauth.resolve.mockReturnValue('remote');
-    oauth.complete.mockResolvedValue(undefined);
+    oauth.complete.mockImplementation(async (_name, _code, onAuthorized: () => Promise<void>) => onAuthorized());
     oauth.start.mockResolvedValue({ authenticated: true });
 });
 
@@ -187,7 +183,6 @@ describe('MCP real HTTP routes', () => {
             expect(malformed.status).toBe(500);
             expect(((await malformed.json()) as { code: number }).code).toBe(500);
         }
-        await req('servers', 'POST', { name: 'new', transport: 'stdio' }, 400);
         await req('servers', 'POST', stdio, 409);
         await req('servers/local', 'PUT', remote, 409);
         await req('servers/missing', 'PUT', { name: 'new', transport: 'stdio', command: 'fake' }, 404);
@@ -197,7 +192,45 @@ describe('MCP real HTTP routes', () => {
         await req('servers', 'POST', { name: 'new', transport: 'stdio', command: 'fake' }, 500);
     });
 
-    it('adds, renames, updates, removes and persists the exact manager snapshot', async () => {
+    it.each(['POST', 'PUT'])('preserves validation priority and error messages for %s', async (method) => {
+        const route = method === 'POST' ? '/api/mcp/servers' : '/api/mcp/servers/local';
+        const cases = [
+            [{ headers: { Authorization: 42 } }, 'headers 必须为字符串键值对'],
+            [{ headers: null }, 'headers 必须为字符串键值对'],
+            [{ headers: [] }, 'headers 必须为字符串键值对'],
+            [{ headers: { 'Invalid Header': 'fixture' } }, '请求头格式不正确'],
+            [{}, 'name 和 transport 为必填项'],
+            [{ name: 'new', transport: 'unknown' }, 'transport 必须为 stdio / sse / streamableHttp'],
+            [{ name: 'new', transport: 'sse' }, 'sse 模式下 url 为必填项'],
+            [{ name: 'new', transport: 'streamableHttp' }, 'streamableHttp 模式下 url 为必填项']
+        ] as const;
+        for (const [body, message] of cases) {
+            const response = await app.request(route, {
+                method,
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify(body)
+            });
+            expect(response.status, message).toBe(400);
+            expect(await response.json()).toEqual({ code: 400, message });
+        }
+        expect(manager.addServer).not.toHaveBeenCalled();
+        expect(manager.updateServer).not.toHaveBeenCalled();
+        expect(oauth.save).not.toHaveBeenCalled();
+    });
+
+    it('preserves the existing stdio command requirement for creation and omission on update', async () => {
+        const body = { name: 'local', transport: 'stdio' };
+        await req('servers', 'POST', body, 400);
+        expect(manager.addServer).not.toHaveBeenCalled();
+        expect(oauth.save).not.toHaveBeenCalled();
+        await req('servers/local', 'PUT', body);
+        expect(manager.updateServer).toHaveBeenCalledWith(
+            'local',
+            expect.objectContaining({ command: undefined, authType: 'none', disabled: false })
+        );
+    });
+
+    it('adds, renames, updates, removes and persists the new configuration', async () => {
         expect(
             await req('servers', 'POST', { name: 'new', transport: 'stdio', command: 'fake', disabled: true })
         ).toEqual({ name: 'new', status: 'connected' });
@@ -207,20 +240,25 @@ describe('MCP real HTTP routes', () => {
         expect(oauth.save).toHaveBeenLastCalledWith('/fake/mcp.json', {
             servers: {
                 local: { transport: 'stdio', command: 'fake', args: ['arg'], env: { SAFE: 'value' } },
-                remote: { transport: 'sse', url: remote.url, authType: 'oauth', oauth: remote.oauth }
+                remote: { transport: 'sse', url: remote.url, authType: 'oauth', oauth: remote.oauth },
+                new: { transport: 'stdio', command: 'fake', disabled: true, authType: 'none' }
             }
         });
         manager.updateServer.mockResolvedValueOnce({ name: 'local', ok: false, error: 'offline' });
         expect(await req('servers/local', 'PUT', stdio)).toEqual({ name: 'local', status: 'failed', error: 'offline' });
         expect(manager.updateServer).toHaveBeenLastCalledWith('local', expect.objectContaining({ name: 'local' }));
-        manager.addServer.mockResolvedValueOnce({ name: 'renamed', ok: false, error: 'offline' });
+        manager.updateServer.mockResolvedValueOnce({ name: 'renamed', ok: false, error: 'offline' });
         expect(await req('servers/local', 'PUT', { ...stdio, name: 'renamed' })).toEqual({
             name: 'renamed',
             status: 'failed',
             error: 'offline'
         });
-        expect(manager.removeServer).toHaveBeenLastCalledWith('local');
+        expect(manager.updateServer).toHaveBeenLastCalledWith('local', expect.objectContaining({ name: 'renamed' }), {
+            append: true
+        });
+        expect(Object.keys(oauth.save.mock.lastCall?.[1].servers)).toEqual(['remote', 'renamed']);
         expect(await req('servers/local', 'DELETE')).toEqual({ name: 'local', deleted: true });
+        expect(Object.keys(oauth.save.mock.lastCall?.[1].servers)).toEqual(['remote']);
         await req('servers/missing', 'DELETE', undefined, 404);
     });
 
@@ -261,11 +299,11 @@ describe('MCP real HTTP routes', () => {
             expect.stringContaining('/api/mcp/oauth/callback'),
             expect.objectContaining({ client_name: '追寻 (remote)', scope: 'read' }),
             'read',
-            'client'
+            'client',
+            false
         );
         oauth.start.mockResolvedValueOnce({ authorizationUrl: 'https://auth.test/start' });
         expect(await req('servers/remote/auth', 'POST')).toEqual({ authorizationUrl: 'https://auth.test/start' });
-        expect(oauth.setPending).toHaveBeenCalledWith('remote', 'https://auth.test/start');
         oauth.start.mockResolvedValueOnce({});
         await req('servers/remote/auth', 'POST', undefined, 500);
         for (const error of [new Error('denied'), 'denied']) {
@@ -284,10 +322,9 @@ describe('MCP real HTTP routes', () => {
         expect(await req('servers/remote/auth/status')).toEqual({ authenticated: true, pendingAuthorization: false });
         expect(await req('servers/remote/auth/revoke', 'POST')).toEqual({ revoked: true });
         expect(oauth.clear).toHaveBeenCalledWith('remote');
-        expect(oauth.clearPending).toHaveBeenCalledWith('remote');
     });
 
-    it('callback HTML escapes errors and enforces state, consumes only after successful token exchange', async () => {
+    it('callback HTML escapes errors and requires a resolved state before token exchange', async () => {
         await callback('?error=%3Cscript%3E', '&lt;script&gt;');
         await callback('', '缺少授权码');
         oauth.resolve.mockReturnValueOnce(undefined);
@@ -298,17 +335,15 @@ describe('MCP real HTTP routes', () => {
         await callback('?code=code&state=state', '未找到服务: remote');
         ready = true;
         await callback('?code=code&state=state', '授权成功');
-        expect(oauth.complete).toHaveBeenCalledWith('remote', 'code');
-        expect(oauth.consume).toHaveBeenCalledWith('state');
+        expect(oauth.complete).toHaveBeenCalledWith('remote', 'code', expect.any(Function));
         manager.reconnectServer.mockRejectedValueOnce(new Error('offline'));
         await callback('?code=code&state=state', '授权成功');
-        await callback('?code=code', '授权成功');
-        oauth.consume.mockClear();
+        oauth.resolve.mockReturnValueOnce(undefined);
+        await callback('?code=code', '无效的 state 参数');
         for (const error of [new Error('<secret>'), '<secret>']) {
             oauth.complete.mockRejectedValueOnce(error);
             await callback('?code=code&state=state', '&lt;secret&gt;');
         }
-        expect(oauth.consume).not.toHaveBeenCalled();
     });
 });
 
@@ -358,7 +393,6 @@ describe('内置应用连接', () => {
         );
         await req('servers/app-baidu-netdisk', 'DELETE');
         expect(oauth.clear).toHaveBeenCalledWith('app-baidu-netdisk');
-        expect(oauth.clearPending).toHaveBeenCalledWith('app-baidu-netdisk');
     });
 
     it('连接 OAuth 应用时不接受客户端端点或凭证配置，重新授权清除失效数据', async () => {
@@ -368,6 +402,7 @@ describe('内置应用连接', () => {
             connectorId: 'linear',
             transport: 'streamableHttp',
             authType: 'oauth',
+            oauthCredentialId: expect.any(String),
             url: 'https://mcp.linear.app/mcp'
         });
         configs.push({
@@ -378,7 +413,7 @@ describe('内置应用连接', () => {
             url: 'https://mcp.linear.app/mcp'
         });
         await req('servers/app-linear/auth?force=1', 'POST');
-        expect(oauth.clear).toHaveBeenCalledWith('app-linear');
+        expect(oauth.start.mock.lastCall?.[6]).toBe(true);
     });
 });
 

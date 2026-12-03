@@ -1,21 +1,18 @@
-import type { MCPServerItem, MCPToolItem } from '@zhuixun/shared';
+import type { MCPServerItem, MCPServerUpsertInput, MCPToolItem } from '@zhuixun/shared';
 import { Hono } from 'hono';
 import { html } from 'hono/html';
 
 import { oauthCallbackUrl } from '@/config/server';
 import { fail, ok } from '@/http/respond';
-import type { MCPConfigFile } from '@/modules/mcp';
-import type { MCPClientManager, MCPServerConfig } from '@/modules/mcp';
-import { saveMCPConfig, connectorCatalog, createConnectorConfig } from '@/modules/mcp';
+import type { MCPClientManager, MCPConfigEditor, MCPConnectResult, MCPServerConfig } from '@/modules/mcp';
+import { connectorCatalog, createConnectorConfig } from '@/modules/mcp';
 import {
     tokenStore,
-    setPendingAuth,
     getPendingAuth,
-    clearPendingAuth,
+    clearOAuthAuthorization,
     startOAuthFlow,
     completeOAuthFlow,
-    resolveOAuthState,
-    consumeOAuthState
+    resolveOAuthState
 } from '@/modules/mcp';
 import { createLogger } from '@/platform/logging/index';
 
@@ -34,7 +31,46 @@ type MCPRouteManager = Pick<
     | 'getServerTools'
 >;
 
-export function createMCPRouter(getManager: () => MCPRouteManager | undefined, getConfigPath: () => string) {
+function parseServerConfig(body: MCPServerUpsertInput, operation: 'create' | 'update'): MCPServerConfig | string {
+    const { name, transport, command, args, env, headers, url, disabled, authType, oauth } = body;
+    if (headers !== undefined) {
+        if (
+            !headers ||
+            typeof headers !== 'object' ||
+            Array.isArray(headers) ||
+            Object.values(headers).some((value) => typeof value !== 'string')
+        )
+            return 'headers 必须为字符串键值对';
+        try {
+            new Headers(headers);
+        } catch {
+            return '请求头格式不正确';
+        }
+    }
+
+    if (!name || !transport) return 'name 和 transport 为必填项';
+    if (!['stdio', 'sse', 'streamableHttp'].includes(transport)) {
+        return 'transport 必须为 stdio / sse / streamableHttp';
+    }
+    // 旧的 PUT 支持省略命令；现有配置的启停仍有独立入口。
+    if (operation === 'create' && transport === 'stdio' && !command) return 'stdio 模式下 command 为必填项';
+    if (transport !== 'stdio' && !url) return `${transport} 模式下 url 为必填项`;
+
+    return {
+        name,
+        transport,
+        command,
+        args,
+        env,
+        headers,
+        url,
+        disabled: !!disabled,
+        authType: authType || 'none',
+        oauth
+    };
+}
+
+export function createMCPRouter(getManager: () => MCPRouteManager | undefined, editor: MCPConfigEditor) {
     const mcp = new Hono();
 
     mcp.get('/api/mcp/apps', (c) =>
@@ -59,16 +95,18 @@ export function createMCPRouter(getManager: () => MCPRouteManager | undefined, g
         } catch {
             return fail(c, 400, '请输入有效的 Access Token');
         }
-        const existing = manager.getConfigs().find((item) => item.name === config.name);
-        if (existing && existing.connectorId !== id)
-            return fail(c, 409, '应用连接名称被自定义 MCP 占用，请先重命名该服务');
-        const result = existing ? await manager.updateServer(config.name, config) : await manager.addServer(config);
-        await persistConfig(manager, getConfigPath);
-        // 传输错误可能包含完整 URL，内置应用只返回可操作提示，避免泄露 query 中的令牌。
-        return ok(c, {
-            name: config.name,
-            status: result.ok ? 'connected' : 'failed',
-            error: result.ok ? undefined : '连接未完成，请检查授权或重试'
+        return editor.run<Response>(manager, ({ configs, put }) => {
+            const existing = configs.find((item) => item.name === config.name);
+            if (existing && existing.connectorId !== id)
+                return { response: fail(c, 409, '应用连接名称被自定义 MCP 占用，请先重命名该服务') };
+            // 传输错误可能包含完整 URL，内置应用只返回可操作提示，避免泄露 query 中的令牌。
+            return put(config, existing?.name, (result) =>
+                ok(c, {
+                    name: config.name,
+                    status: result.ok ? 'connected' : 'failed',
+                    error: result.ok ? undefined : '连接未完成，请检查授权或重试'
+                })
+            );
         });
     });
 
@@ -81,6 +119,7 @@ export function createMCPRouter(getManager: () => MCPRouteManager | undefined, g
 
         const configs = manager.getConfigs();
         const statuses = await manager.getAllStatus();
+        await Promise.all(configs.map(({ name }) => tokenStore.prepareCredentials(name)?.catch(() => undefined)));
 
         const servers: MCPServerItem[] = configs.map((cfg) => {
             const st = statuses.find((s) => s.name === cfg.name);
@@ -120,64 +159,21 @@ export function createMCPRouter(getManager: () => MCPRouteManager | undefined, g
             return fail(c, 503, '服务尚未就绪');
         }
 
-        const body = await c.req.json();
-        const { name, transport, command, args, env, url, disabled, authType, oauth, headers } = body;
+        const config = parseServerConfig(await c.req.json<MCPServerUpsertInput>(), 'create');
+        if (typeof config === 'string') return fail(c, 400, config);
+        const { name } = config;
 
-        if (headers !== undefined) {
-            if (
-                !headers ||
-                typeof headers !== 'object' ||
-                Array.isArray(headers) ||
-                Object.values(headers).some((value) => typeof value !== 'string')
-            )
-                return fail(c, 400, 'headers 必须为字符串键值对');
-            try {
-                new Headers(headers);
-            } catch {
-                return fail(c, 400, '请求头格式不正确');
+        return editor.run<Response>(manager, ({ configs, put }) => {
+            // 检查重名
+            const existing = configs.find((c) => c.name === name);
+            if (existing) {
+                return { response: fail(c, 409, `Server "${name}" 已存在`) };
             }
-        }
 
-        if (!name || !transport) {
-            return fail(c, 400, 'name 和 transport 为必填项');
-        }
-
-        if (!['stdio', 'sse', 'streamableHttp'].includes(transport)) {
-            return fail(c, 400, 'transport 必须为 stdio / sse / streamableHttp');
-        }
-
-        if (transport === 'stdio' && !command) {
-            return fail(c, 400, 'stdio 模式下 command 为必填项');
-        }
-
-        if ((transport === 'sse' || transport === 'streamableHttp') && !url) {
-            return fail(c, 400, `${transport} 模式下 url 为必填项`);
-        }
-
-        // 检查重名
-        const existing = manager.getConfigs().find((c) => c.name === name);
-        if (existing) {
-            return fail(c, 409, `Server "${name}" 已存在`);
-        }
-
-        const config: MCPServerConfig = {
-            name,
-            transport,
-            command,
-            args,
-            env,
-            headers,
-            url,
-            disabled: !!disabled,
-            authType: authType || 'none',
-            oauth
-        };
-        const result = await manager.addServer(config);
-
-        // 持久化
-        await persistConfig(manager, getConfigPath);
-
-        return ok(c, { name, status: result.ok ? 'connected' : 'failed', error: result.error });
+            return put(config, undefined, (result) =>
+                ok(c, { name, status: result.ok ? 'connected' : 'failed', error: result.error })
+            );
+        });
     });
 
     /** PUT /api/mcp/servers/:name — 更新 server */
@@ -188,84 +184,45 @@ export function createMCPRouter(getManager: () => MCPRouteManager | undefined, g
         }
 
         const oldName = c.req.param('name');
-        const body = await c.req.json();
-        const { name, transport, command, args, env, url, disabled, authType, oauth, headers } = body;
+        const input = parseServerConfig(await c.req.json<MCPServerUpsertInput>(), 'update');
+        if (typeof input === 'string') return fail(c, 400, input);
+        const { name, authType, oauth, headers } = input;
 
-        if (headers !== undefined) {
-            if (
-                !headers ||
-                typeof headers !== 'object' ||
-                Array.isArray(headers) ||
-                Object.values(headers).some((value) => typeof value !== 'string')
-            )
-                return fail(c, 400, 'headers 必须为字符串键值对');
-            try {
-                new Headers(headers);
-            } catch {
-                return fail(c, 400, '请求头格式不正确');
+        return editor.run<Response>(manager, ({ configs, put }) => {
+            // 如果改了 name，需要检查新名称是否冲突
+            if (name !== oldName) {
+                const conflicting = configs.find((c) => c.name === name);
+                if (conflicting) {
+                    return { response: fail(c, 409, `Server "${name}" 已存在`) };
+                }
             }
-        }
 
-        if (!name || !transport) {
-            return fail(c, 400, 'name 和 transport 为必填项');
-        }
-
-        if (!['stdio', 'sse', 'streamableHttp'].includes(transport)) {
-            return fail(c, 400, 'transport 必须为 stdio / sse / streamableHttp');
-        }
-
-        if ((transport === 'sse' || transport === 'streamableHttp') && !url) {
-            return fail(c, 400, `${transport} 模式下 url 为必填项`);
-        }
-
-        // 如果改了 name，需要检查新名称是否冲突
-        if (name !== oldName) {
-            const conflicting = manager.getConfigs().find((c) => c.name === name);
-            if (conflicting) {
-                return fail(c, 409, `Server "${name}" 已存在`);
+            const oldConfig = configs.find((c) => c.name === oldName);
+            if (oldConfig?.connectorId) return { response: fail(c, 400, '内置应用请通过连接弹窗管理') };
+            if (!oldConfig) {
+                return { response: fail(c, 404, `Server "${oldName}" 不存在`) };
             }
-        }
 
-        const oldConfig = manager.getConfigs().find((c) => c.name === oldName);
-        if (oldConfig?.connectorId) return fail(c, 400, '内置应用请通过连接弹窗管理');
-        if (!oldConfig) {
-            return fail(c, 404, `Server "${oldName}" 不存在`);
-        }
-
-        // 如果 name 变了，先删旧的再加新的
-        if (name !== oldName) {
-            await manager.removeServer(oldName);
-        }
-
-        const config: MCPServerConfig = {
-            name,
-            transport,
-            command,
-            args,
-            env,
-            headers:
-                headers === undefined
-                    ? oldConfig.headers
-                    : Object.fromEntries(
-                          Object.entries(headers as Record<string, string>).map(([key, value]) => [
-                              key,
-                              value || oldConfig.headers?.[key] || ''
-                          ])
-                      ),
-            url,
-            disabled: !!disabled,
-            authType: authType || 'none',
-            oauth:
-                authType === 'oauth'
-                    ? { ...oauth, clientSecret: oauth?.clientSecret || oldConfig.oauth?.clientSecret }
-                    : undefined
-        };
-        const result = name !== oldName ? await manager.addServer(config) : await manager.updateServer(oldName, config);
-
-        // 持久化
-        await persistConfig(manager, getConfigPath);
-
-        return ok(c, { name, status: result.ok ? 'connected' : 'failed', error: result.error });
+            const config: MCPServerConfig = {
+                ...input,
+                headers:
+                    headers === undefined
+                        ? oldConfig.headers
+                        : Object.fromEntries(
+                              Object.entries(headers).map(([key, value]) => [
+                                  key,
+                                  value || oldConfig.headers?.[key] || ''
+                              ])
+                          ),
+                oauth:
+                    authType === 'oauth'
+                        ? { ...oauth, clientSecret: oauth?.clientSecret || oldConfig.oauth?.clientSecret }
+                        : undefined
+            };
+            return put(config, oldName, (result) =>
+                ok(c, { name, status: result.ok ? 'connected' : 'failed', error: result.error })
+            );
+        });
     });
 
     /** DELETE /api/mcp/servers/:name — 删除 server */
@@ -276,19 +233,13 @@ export function createMCPRouter(getManager: () => MCPRouteManager | undefined, g
         }
 
         const name = c.req.param('name');
-        const config = manager.getConfigs().find((c) => c.name === name);
-        if (!config) {
-            return fail(c, 404, `Server "${name}" 不存在`);
-        }
+        return editor.run<Response>(manager, ({ configs, remove }) => {
+            if (!configs.some((config) => config.name === name)) {
+                return { response: fail(c, 404, `Server "${name}" 不存在`) };
+            }
 
-        await manager.removeServer(name);
-        tokenStore.clear(name);
-        clearPendingAuth(name);
-
-        // 持久化
-        await persistConfig(manager, getConfigPath);
-
-        return ok(c, { name, deleted: true });
+            return remove(name, () => ok(c, { name, deleted: true }));
+        });
     });
 
     /** POST /api/mcp/servers/:name/reconnect — 手动重连 */
@@ -319,31 +270,24 @@ export function createMCPRouter(getManager: () => MCPRouteManager | undefined, g
         }
 
         const name = c.req.param('name');
-        const config = manager.getConfigs().find((cfg) => cfg.name === name);
-        if (!config) {
-            return fail(c, 404, `Server "${name}" 不存在`);
-        }
+        return editor.run<Response>(manager, ({ configs, disable, put }) => {
+            const config = configs.find((cfg) => cfg.name === name);
+            if (!config) {
+                return { response: fail(c, 404, `Server "${name}" 不存在`) };
+            }
 
-        const newDisabled = !config.disabled;
-        const updatedConfig: MCPServerConfig = { ...config, disabled: newDisabled };
+            const newDisabled = !config.disabled;
 
-        let result;
-        if (newDisabled) {
-            // 禁用：断开连接但保留配置（原位置），避免列表顺序变动
-            await manager.disableServer(name);
-            result = { name, ok: true };
-        } else {
-            // 启用：更新配置并连接
-            result = await manager.updateServer(name, updatedConfig);
-        }
-
-        await persistConfig(manager, getConfigPath);
-
-        return ok(c, {
-            name,
-            disabled: newDisabled,
-            status: result.ok ? 'connected' : 'failed',
-            error: config.connectorId && result.error ? '连接失败，请检查授权' : result.error
+            const respond = (result: MCPConnectResult) =>
+                ok(c, {
+                    name,
+                    disabled: newDisabled,
+                    status: result.ok ? 'connected' : 'failed',
+                    error: config.connectorId && result.error ? '连接失败，请检查授权' : result.error
+                });
+            return newDisabled
+                ? disable(name, () => respond({ name, ok: true }))
+                : put({ ...config, disabled: false }, name, respond);
         });
     });
 
@@ -381,10 +325,6 @@ export function createMCPRouter(getManager: () => MCPRouteManager | undefined, g
             return fail(c, 400, `Server "${name}" 缺少 url 配置`);
         }
 
-        if (c.req.query('force') === '1') {
-            tokenStore.clear(name);
-            clearPendingAuth(name);
-        }
         const redirectUrl = oauthCallbackUrl();
 
         try {
@@ -400,7 +340,8 @@ export function createMCPRouter(getManager: () => MCPRouteManager | undefined, g
                     scope: config.oauth?.scope
                 },
                 config.oauth?.scope,
-                config.oauth?.clientId
+                config.oauth?.clientId,
+                c.req.query('force') === '1'
             );
 
             if (result.authenticated) {
@@ -408,7 +349,6 @@ export function createMCPRouter(getManager: () => MCPRouteManager | undefined, g
             }
 
             if (result.authorizationUrl) {
-                setPendingAuth(name, result.authorizationUrl);
                 return ok(c, { authorizationUrl: result.authorizationUrl });
             }
 
@@ -423,6 +363,7 @@ export function createMCPRouter(getManager: () => MCPRouteManager | undefined, g
     /** GET /api/mcp/servers/:name/auth/status — 查询 OAuth 授权状态 */
     mcp.get('/api/mcp/servers/:name/auth/status', async (c) => {
         const name = c.req.param('name');
+        await tokenStore.prepareCredentials(name)?.catch(() => undefined);
         const pending = getPendingAuth(name);
         const hasTokens = !!tokenStore.getTokens(name);
 
@@ -436,9 +377,11 @@ export function createMCPRouter(getManager: () => MCPRouteManager | undefined, g
     /** POST /api/mcp/servers/:name/auth/revoke — 撤销 OAuth token */
     mcp.post('/api/mcp/servers/:name/auth/revoke', async (c) => {
         const name = c.req.param('name');
-        tokenStore.clear(name);
-        clearPendingAuth(name);
-
+        try {
+            await clearOAuthAuthorization(name);
+        } catch {
+            return fail(c, 500, '撤销授权未能保存，请重试');
+        }
         return ok(c, { revoked: true });
     });
 
@@ -501,16 +444,13 @@ export function createMCPRouter(getManager: () => MCPRouteManager | undefined, g
         }
 
         try {
-            await completeOAuthFlow(serverName, code);
-            // state 一次性，成功后消费掉
-            if (state) consumeOAuthState(state);
-
-            // 尝试重连（async 方法，必须捕获拒绝，否则会产生 unhandledRejection 导致进程退出）
-            try {
-                await manager?.reconnectServer(serverName);
-            } catch (reconnectError) {
-                log.error('鉴权后重连失败', { server: serverName, err: reconnectError });
-            }
+            await completeOAuthFlow(serverName, code, async () => {
+                try {
+                    await manager?.reconnectServer(serverName);
+                } catch (reconnectError) {
+                    log.error('鉴权后重连失败', { server: serverName, err: reconnectError });
+                }
+            });
 
             return c.html(html`
                 <html>
@@ -539,29 +479,4 @@ export function createMCPRouter(getManager: () => MCPRouteManager | undefined, g
     });
 
     return mcp;
-}
-
-/** 将当前 manager 中的配置持久化到 .mcp.json */
-async function persistConfig(manager: MCPRouteManager, getConfigPath: () => string): Promise<void> {
-    const configs = manager.getConfigs();
-    const config: MCPConfigFile = {
-        servers: Object.fromEntries(
-            configs.map((c) => [
-                c.name,
-                {
-                    connectorId: c.connectorId,
-                    transport: c.transport,
-                    command: c.command,
-                    args: c.args,
-                    env: c.env,
-                    headers: c.headers,
-                    url: c.url,
-                    disabled: c.disabled,
-                    authType: c.authType,
-                    oauth: c.oauth
-                }
-            ])
-        )
-    };
-    await saveMCPConfig(getConfigPath(), config);
 }

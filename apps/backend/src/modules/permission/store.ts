@@ -59,8 +59,8 @@ function cloneRules(rules: PermissionRuleSet): PermissionRuleSet {
 function cloneData(data: PermissionData): PermissionData {
     return {
         ...data,
-        bash: { allow: [...data.bash.allow] },
-        write: { allow: [...data.write.allow] },
+        bash: { allow: data.bash.allow.map((rule) => ({ ...rule })) },
+        write: { allow: data.write.allow.map((rule) => ({ ...rule })) },
         rules: cloneRules(data.rules)
     };
 }
@@ -158,7 +158,7 @@ function resolvePermissionFile(): string {
  */
 export class PermissionStore {
     private readonly filePath: string;
-    private cache: PermissionData | null = null;
+    private cache: { data: PermissionData; failure?: unknown } | null = null;
     private readonly queue = new SerialQueue();
 
     constructor(filePath = resolvePermissionFile()) {
@@ -169,46 +169,48 @@ export class PermissionStore {
     /** 会话内存 Write 规则：sessionId -> 已放行目录集合 */
     private sessionWriteAllow = new Map<string, Set<string>>();
 
-    private loadFailure?: unknown;
-
     private async load(throwOnError = false): Promise<PermissionData> {
-        if (this.cache) {
-            if (throwOnError && this.loadFailure) throw this.loadFailure;
-            return this.cache;
-        }
+        const loaded = this.cache ?? (await this.read());
+        // 缓存和失败状态一起发布。迟到冷读不得覆盖已经加载或持久化的快照。
+        const snapshot = this.cache ?? loaded;
+        if (throwOnError && 'failure' in snapshot) throw snapshot.failure;
+        return (this.cache ??= snapshot).data;
+    }
+
+    private async read(): Promise<{ data: PermissionData; failure?: unknown }> {
         try {
             const raw = await fs.readFile(this.filePath, 'utf8');
             const parsed = JSON.parse(raw) as Partial<PermissionData>;
-            this.cache = {
-                version: typeof parsed.version === 'number' ? parsed.version : DEFAULT_DATA.version,
-                // 缺省视为开启（与 DEFAULT 一致）；仅显式 false 才关闭
-                autoApprovalEnabled: parsed.autoApprovalEnabled !== false,
-                bash: {
-                    allow: Array.isArray(parsed.bash?.allow)
-                        ? parsed.bash!.allow.filter(
-                              (r): r is BashRule => !!r && typeof r.id === 'string' && typeof r.head === 'string'
-                          )
-                        : []
-                },
-                write: {
-                    allow: Array.isArray(parsed.write?.allow)
-                        ? parsed.write!.allow.filter(
-                              (r): r is WriteRule => !!r && typeof r.id === 'string' && typeof r.dir === 'string'
-                          )
-                        : []
-                },
-                rules: readRules(parsed.rules)
+            return {
+                data: {
+                    version: typeof parsed.version === 'number' ? parsed.version : DEFAULT_DATA.version,
+                    // 缺省视为开启（与 DEFAULT 一致）；仅显式 false 才关闭
+                    autoApprovalEnabled: parsed.autoApprovalEnabled !== false,
+                    bash: {
+                        allow: Array.isArray(parsed.bash?.allow)
+                            ? parsed.bash!.allow.filter(
+                                  (r): r is BashRule => !!r && typeof r.id === 'string' && typeof r.head === 'string'
+                              )
+                            : []
+                    },
+                    write: {
+                        allow: Array.isArray(parsed.write?.allow)
+                            ? parsed.write!.allow.filter(
+                                  (r): r is WriteRule => !!r && typeof r.id === 'string' && typeof r.dir === 'string'
+                              )
+                            : []
+                    },
+                    rules: readRules(parsed.rules)
+                }
             };
         } catch (err) {
             if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
                 // 文件损坏：告警并按空规则处理（fail-safe，绝不因此自动放行）
-                this.loadFailure = err;
                 log.error('读取权限文件失败，按空规则处理', { err });
-                if (throwOnError) throw err;
+                return { data: cloneData(DEFAULT_DATA), failure: err };
             }
-            this.cache = cloneData(DEFAULT_DATA);
+            return { data: cloneData(DEFAULT_DATA) };
         }
-        return this.cache;
     }
 
     private enqueue<T>(fn: (data: PermissionData) => T): Promise<T> {
@@ -224,8 +226,7 @@ export class PermissionStore {
     private async persist(data: PermissionData): Promise<void> {
         // 原子写与失败清理委托给 config/atomic-json；写入成功后才提交内存缓存。
         await writeJsonAtomic(this.filePath, data);
-        this.cache = data;
-        this.loadFailure = undefined;
+        this.cache = { data };
     }
 
     /** 读取永久权限快照（总开关 + 规则列表）。 */
@@ -240,8 +241,9 @@ export class PermissionStore {
 
     /** 整段覆盖写用户声明式规则（调用方负责校验规整）。 */
     async setRules(rules: PermissionRuleSet): Promise<PermissionRuleSet> {
+        const snapshot = cloneRules(rules);
         return this.enqueue((data) => {
-            data.rules = cloneRules(rules);
+            data.rules = snapshot;
             return cloneRules(data.rules);
         });
     }
@@ -333,10 +335,10 @@ export class PermissionStore {
 
         return this.enqueue((data) => {
             const existing = data.bash.allow.find((r) => r.head === head);
-            if (existing) return { rule: existing };
+            if (existing) return { rule: { ...existing } };
             const rule: BashRule = { id: crypto.randomUUID(), head, createdAt: Date.now() };
             data.bash.allow.push(rule);
-            return { rule };
+            return { rule: { ...rule } };
         });
     }
 
@@ -354,10 +356,10 @@ export class PermissionStore {
 
         return this.enqueue((data) => {
             const existing = data.write.allow.find((r) => r.dir === dir);
-            if (existing) return { rule: existing };
+            if (existing) return { rule: { ...existing } };
             const rule: WriteRule = { id: crypto.randomUUID(), dir, createdAt: Date.now() };
             data.write.allow.push(rule);
-            return { rule };
+            return { rule: { ...rule } };
         });
     }
 

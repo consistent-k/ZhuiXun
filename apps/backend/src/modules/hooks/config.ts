@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import type { HookEventName, HooksStatus, HooksView } from '@zhuixun/shared';
 
 import { paths } from '@/config/paths';
-import { getHooksSettings } from '@/config/settings-store';
+import { getHooksSettings, updateHooksSettings } from '@/config/settings-store';
 import { createLogger } from '@/platform/logging/index';
 
 const log = createLogger('Hooks');
@@ -49,7 +49,7 @@ interface LoadedHooks {
     error?: string;
 }
 
-let cache: { key: string; loaded: LoadedHooks } | undefined;
+let cache: { file: string; key: string; loaded: LoadedHooks } | undefined;
 
 function emptyConfig(): HookConfig {
     return { PreToolUse: [], PostToolUse: [], Stop: [] };
@@ -103,8 +103,8 @@ export function hashContent(content: string): string {
     return crypto.createHash('sha256').update(content, 'utf8').digest('hex');
 }
 
-/** 同步读取（工具审批的 matches 是同步调用）；按 mtime + size 缓存。 */
-export function loadHooksFile(): LoadedHooks {
+/** 同步读取（工具审批的 matches 是同步调用）；按路径、mtime 和大小缓存。 */
+function loadHooksFile(): LoadedHooks {
     const file = paths.hooksFile();
     let stat: fs.Stats;
     try {
@@ -115,7 +115,7 @@ export function loadHooksFile(): LoadedHooks {
         return { status: 'error', error: 'hooks.json 无法读取' };
     }
     const key = `${stat.mtimeMs}:${stat.size}`;
-    if (cache?.key === key) return cache.loaded;
+    if (cache?.file === file && cache.key === key) return cache.loaded;
     let loaded: LoadedHooks;
     try {
         const content = fs.readFileSync(file, 'utf8');
@@ -131,17 +131,26 @@ export function loadHooksFile(): LoadedHooks {
         log.warn('hooks.json 读取失败，全部 hooks 不执行', { err: error });
         loaded = { status: 'error', error: 'hooks.json 无法读取' };
     }
-    cache = { key, loaded };
+    cache = { file, key, loaded };
     return loaded;
 }
 
 /** 当前可执行的配置：仅在已启用且已信任时返回，否则 undefined（不执行任何 hook）。 */
-export function activeHooksConfig(): HookConfig | undefined {
+function activeHooksConfig(): HookConfig | undefined {
     const loaded = loadHooksFile();
     if (loaded.status !== 'ready' || !loaded.config) return undefined;
     const settings = getHooksSettings();
     if (!settings.enabled || !settings.trustedHash || settings.trustedHash !== loaded.hash) return undefined;
     return loaded.config;
+}
+
+/** 只返回已信任配置中匹配的命令副本，编译结果留在缓存内部。 */
+export function matchingHooks(event: HookEventName, toolName?: string): Array<{ matcher?: string; hook: HookCommand }> {
+    const entries = activeHooksConfig()?.[event] ?? [];
+    return entries.flatMap(({ pattern, matcher, hooks }) => {
+        if (toolName !== undefined && pattern && !pattern.test(toolName)) return [];
+        return hooks.map((hook) => ({ matcher, hook: { ...hook } }));
+    });
 }
 
 /** 设置页视图。 */
@@ -172,4 +181,29 @@ export function hooksView(): HooksView {
 /** 测试用：清空文件缓存。 */
 export function resetHooksCache(): void {
     cache = undefined;
+}
+
+export class HooksTrustError extends Error {
+    constructor(message: string) {
+        super(message);
+        this.name = 'HooksTrustError';
+    }
+}
+
+/**
+ * 信任当前配置 / 切换总开关。
+ * 传入的 hash 必须等于此刻文件的 hash（防用户审阅后文件被替换的 TOCTOU），否则抛 HooksTrustError。
+ */
+export function updateHooksTrust(patch: { hash?: string; enabled?: boolean }): HooksView {
+    if (patch.hash !== undefined) {
+        const loaded = loadHooksFile();
+        if (loaded.status !== 'ready' || loaded.hash !== patch.hash) {
+            throw new HooksTrustError('配置已变化，请刷新后重新确认');
+        }
+    }
+    updateHooksSettings({
+        ...(patch.hash !== undefined ? { trustedHash: patch.hash } : {}),
+        ...(patch.enabled !== undefined ? { enabled: patch.enabled } : {})
+    });
+    return hooksView();
 }

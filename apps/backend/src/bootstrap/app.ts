@@ -30,6 +30,7 @@ import {
     settingsRouter
 } from '@/http/routes';
 import { hooksView } from '@/modules/hooks';
+import { clearOAuthAuthorization, MCPConfigEditor, saveMCPConfig } from '@/modules/mcp';
 import { loadBaseline } from '@/modules/permission';
 
 import { getContainer, type ServiceContainer } from './services';
@@ -85,22 +86,20 @@ export function createApp(getServices: () => ServiceContainer | undefined = getC
         createSkillHubRouter(() => getServices()?.registry)
     );
 
-    // MCP 服务器管理 CRUD
-    app.route(
-        '/',
-        createMCPRouter(
-            () => getServices()?.mcp,
-            () => getServices()?.mcpConfigPath ?? ''
-        )
+    // 两组管理路由编辑同一份 MCP 配置，走同一个写入入口。
+    const getMcp = () => getServices()?.mcp;
+    const mcpConfig = new MCPConfigEditor(
+        (manager, config, context) => {
+            const services = getServices();
+            if (services?.mcp !== manager) throw new Error('MCP 服务已切换，请重试');
+            return saveMCPConfig(services.mcpConfigPath, config, context);
+        },
+        (name) => {
+            void clearOAuthAuthorization(name);
+        }
     );
-
-    app.route(
-        '/',
-        createConnectorsRouter(
-            () => getServices()?.mcp,
-            () => getServices()?.mcpConfigPath ?? ''
-        )
-    );
+    app.route('/', createMCPRouter(getMcp, mcpConfig));
+    app.route('/', createConnectorsRouter(getMcp, mcpConfig));
 
     // 工具标签：技能工具 + 已连接 MCP 工具合并成「工具名 → 标签」一次下发（前端单个请求查表）
     app.route(

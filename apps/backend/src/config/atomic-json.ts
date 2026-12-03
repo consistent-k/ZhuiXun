@@ -113,4 +113,29 @@ export class SerialQueue {
         this.tail = next.catch(() => undefined);
         return next;
     }
+
+    /** 等待调用时已入队的任务；单个任务的失败由 run 的返回值报告。 */
+    async drain(): Promise<void> {
+        await this.tail;
+    }
+}
+
+/** 同一键按入队顺序执行。不同键可并行，空闲键会从队列移除。 */
+export class KeyedSerialQueue {
+    private readonly tails = new Map<string, Promise<unknown>>();
+
+    hasPending(key: string): boolean {
+        return this.tails.has(key);
+    }
+
+    run<T>(key: string, fn: () => Promise<T>): Promise<T> {
+        const previous = this.tails.get(key) ?? Promise.resolve();
+        const next = previous.then(fn, fn);
+        this.tails.set(key, next);
+        const release = () => {
+            if (this.tails.get(key) === next) this.tails.delete(key);
+        };
+        void next.then(release, release);
+        return next;
+    }
 }

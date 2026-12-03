@@ -29,6 +29,68 @@ afterEach(() => {
 });
 
 describe('settings source and persistence', () => {
+    it('publishes only successfully persisted settings across model and app updates', async () => {
+        const store = await load({ model: { providers: [provider()] }, app: { maxAgentSteps: 40 } });
+        const before = store.getSettings();
+        const disk = fs.readFileSync(process.env.SETTINGS_CONFIG_PATH!, 'utf8');
+        const rename = vi.spyOn(fs, 'renameSync').mockImplementation(() => {
+            throw new Error('fixture write failure');
+        });
+        try {
+            expect(() => store.updateAppSettings({ maxAgentSteps: 50 })).toThrow('fixture write failure');
+            expect(() => store.updateProvider('fixture', { models: ['other'] })).toThrow('fixture write failure');
+            expect(store.getSettings()).toEqual(before);
+            expect(fs.readFileSync(process.env.SETTINGS_CONFIG_PATH!, 'utf8')).toBe(disk);
+        } finally {
+            rename.mockRestore();
+        }
+        expect(store.updateAppSettings({ maxAgentSteps: 50 }).maxAgentSteps).toBe(50);
+        expect(store.getProvider('fixture')?.models).toEqual(['workspace', 'vendor/model']);
+    });
+
+    it('isolates nested provider inputs and all settings read views', async () => {
+        const store = await load({ persona: { defaultId: 'default' }, channels: { plugins: ['demo'] } });
+        const input = provider('fixture', { modelMeta: { workspace: { contextWindow: 8192 } } });
+        const added = store.addProvider(input);
+        input.models.push('caller');
+        added.models.push('view');
+        added.modelMeta!.workspace.contextWindow = 1;
+        store.getProvider('fixture')!.models.push('provider');
+        store.getModelSettings().providers[0].models.push('model');
+        store.listProviders()[0].models.push('listed');
+        store.getSettings().model!.providers[0].models.push('settings');
+        const backup = store.exportSettings();
+        backup.model!.providers[0].models.push('backup');
+        backup.persona!.defaultId = 'changed';
+        store.getChannelsSettings().plugins!.push('channel');
+        expect(store.getProvider('fixture')).toMatchObject({
+            models: ['workspace', 'vendor/model'],
+            modelMeta: { workspace: { contextWindow: 8192 } }
+        });
+        expect(store.getPersonaSettings().defaultId).toBe('default');
+        expect(store.getChannelsSettings().plugins).toEqual(['demo']);
+    });
+
+    it('isolates channel, persona and import objects from committed settings', async () => {
+        const store = await load();
+        const channels = { plugins: ['demo'] };
+        const saved = store.updateChannelsSettings(channels);
+        channels.plugins.push('caller');
+        saved.plugins!.push('returned');
+        const persona = { defaultId: 'default' };
+        const savedPersona = store.setPersonaSettings(persona);
+        persona.defaultId = 'caller';
+        savedPersona.defaultId = 'returned';
+        const incoming = { model: { providers: [provider()] }, web: { allowedHosts: ['example.invalid'] } };
+        store.importSettings(incoming);
+        incoming.model.providers[0].models.push('imported');
+        incoming.web.allowedHosts.push('other.invalid');
+        expect(store.getChannelsSettings().plugins).toEqual(['demo']);
+        expect(store.getPersonaSettings().defaultId).toBe('default');
+        expect(store.getProvider('fixture')?.models).toEqual(['workspace', 'vendor/model']);
+        expect(store.getWebSettings().allowedHosts).toEqual(['example.invalid']);
+    });
+
     it('uses safe defaults for absent and damaged JSON, caches until a new module instance', async () => {
         let store = await load();
         expect(store.getModelSettings()).toEqual({ providers: [], activeModel: undefined });

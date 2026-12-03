@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { getMemoryStore, MemoryStore } from '@/modules/memory';
 
@@ -31,6 +31,55 @@ describe('MemoryStore', () => {
                 expect.objectContaining({ name: 'user-preference', type: 'user', description: 'updated' })
             ]);
             await expect(store.readIndex()).resolves.toContain('user-preference');
+        } finally {
+            await temp.cleanup();
+        }
+    });
+
+    it('keeps caller mutations out of both cold and cached manifest results', async () => {
+        const temp = await createTempData();
+        try {
+            const store = new MemoryStore(temp.memory);
+            await store.write({ name: 'entry', type: 'user', description: 'original', content: 'facts' });
+
+            const first = await store.list();
+            first[0]!.description = 'changed';
+            first.length = 0;
+
+            const cached = await store.list();
+            expect(cached).toMatchObject([{ name: 'entry', description: 'original' }]);
+            cached[0]!.name = 'changed';
+            await expect(store.list()).resolves.toMatchObject([{ name: 'entry', description: 'original' }]);
+        } finally {
+            await temp.cleanup();
+        }
+    });
+
+    it('does not republish a scan invalidated by a write at the same directory mtime', async () => {
+        const temp = await createTempData();
+        const store = new MemoryStore(temp.memory);
+        const timestamp = new Date('2026-01-01T00:00:00Z');
+        let release!: (entries: never[]) => void;
+        const delayed = new Promise<never[]>((resolve) => {
+            release = resolve;
+        });
+        try {
+            await fs.mkdir(temp.memory);
+            await fs.utimes(temp.memory, timestamp, timestamp);
+            const readdir = vi.spyOn(fs, 'readdir').mockImplementationOnce(() => delayed);
+            const scanning = store.list();
+            try {
+                await vi.waitFor(() => expect(readdir).toHaveBeenCalledTimes(1));
+                await store.write({ name: 'new-entry', type: 'user', description: 'new', content: 'facts' });
+                await fs.utimes(temp.memory, timestamp, timestamp);
+                release([]);
+                await scanning;
+                await expect(store.list()).resolves.toMatchObject([{ name: 'new-entry' }]);
+            } finally {
+                release([]);
+                await scanning;
+                readdir.mockRestore();
+            }
         } finally {
             await temp.cleanup();
         }
@@ -210,7 +259,13 @@ describe('MemoryStore recovery and manifest consistency', () => {
             expect(list).toHaveLength(200);
             expect(list[0].name).toBe('item-201');
             expect(list.at(-1)?.name).toBe('item-2');
-            expect(await store.list()).toBe(list);
+            const readdir = vi.spyOn(fs, 'readdir');
+            try {
+                expect(await store.list()).toEqual(list);
+                expect(readdir).not.toHaveBeenCalled();
+            } finally {
+                readdir.mockRestore();
+            }
         } finally {
             await temp.cleanup();
         }

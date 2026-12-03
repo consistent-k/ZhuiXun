@@ -16,7 +16,7 @@ import {
     resetHooksCache,
     updateHooksTrust
 } from '@/modules/hooks';
-import { hashContent, parseHooksConfig } from '@/modules/hooks/config';
+import { hashContent, matchingHooks, parseHooksConfig } from '@/modules/hooks/config';
 import { executeHookCommand, flushHookAudit, interpretExecution } from '@/modules/hooks/runner';
 
 class FakeChild extends EventEmitter {
@@ -147,6 +147,37 @@ describe('hooks config', () => {
         writeHooks({ ...editHooks, Stop: [] });
         expect(hooksView().status).toBe('untrusted');
         expect(createHookRunner().matches('PreToolUse', 'Bash')).toBe(false);
+    });
+
+    it('returns matching commands without exposing the trusted cached configuration', () => {
+        trust(editHooks);
+        const matches = matchingHooks('PreToolUse', 'Edit');
+        expect(matches).toEqual([{ matcher: 'Bash|Edit', hook: { command: 'check.sh', timeout: 1 } }]);
+        matches[0]!.hook.command = 'changed';
+        matches[0]!.matcher = 'different';
+        expect(matchingHooks('PreToolUse', 'Edit')).toEqual([
+            { matcher: 'Bash|Edit', hook: { command: 'check.sh', timeout: 1 } }
+        ]);
+        expect(matchingHooks('PreToolUse', 'Read')).toEqual([]);
+    });
+
+    it('binds a cached configuration to its file path even when stat metadata matches', () => {
+        const original = paths.hooksFile();
+        const hash = writeHooks(editHooks);
+        const replacement = `${original}.alternate`;
+        const time = new Date('2026-01-01T00:00:00Z');
+        fs.writeFileSync(replacement, JSON.stringify(editHooks).replace('check.sh', 'other.sh'));
+        fs.utimesSync(original, time, time);
+        fs.utimesSync(replacement, time, time);
+        try {
+            expect(updateHooksTrust({ hash, enabled: true }).status).toBe('active');
+            vi.stubEnv('HOOKS_CONFIG_PATH', replacement);
+            expect(hooksView()).toMatchObject({ status: 'untrusted', trusted: false });
+            expect(createHookRunner().matches('PreToolUse', 'Edit')).toBe(false);
+            expect(() => updateHooksTrust({ hash })).toThrow(HooksTrustError);
+        } finally {
+            fs.rmSync(replacement, { force: true });
+        }
     });
 
     it('rejects trusting a stale hash (TOCTOU) or a file that fails to parse', () => {

@@ -107,12 +107,12 @@ describe('Discovery with real SDK tools, real adapter and memory transport', () 
             discovery.getAllTools(),
             discovery.getAllTools()
         ]);
-        expect(a).toBe(b);
-        expect(b).toBe(c);
+        expect(a).toEqual(b);
+        expect(b).toEqual(c);
         expect(transport.count('tools/list')).toBe(1);
         transport.definitions = [transport.definitions[0]];
         vi.advanceTimersByTime(30_000);
-        expect(await discovery.getAllTools()).toBe(a);
+        expect(await discovery.getAllTools()).toEqual(a);
         vi.advanceTimersByTime(1);
         expect((await discovery.getAllTools()).map((tool) => tool.name)).toEqual(['read_record']);
         expect(transport.count('tools/list')).toBe(2);
@@ -120,6 +120,30 @@ describe('Discovery with real SDK tools, real adapter and memory transport', () 
         await discovery.refreshCache();
         expect(await discovery.getAllTools()).toEqual([]);
         expect(transport.count('tools/list')).toBe(3);
+    });
+
+    it('keeps published tool lists and nested metadata detached from cached search inputs', async () => {
+        const { transport, discovery } = await fixture();
+        const list = await discovery.getAllTools();
+        const tool = list.find((entry) => entry.name === 'read_record')!;
+        tool.tags.push('outsider');
+        const schema = tool.inputSchema as { properties: { id: { type: string } } };
+        schema.properties.id.type = 'number';
+        list.length = 0;
+
+        const found = await discovery.getToolByName('read_record');
+        expect(found?.tags).not.toContain('outsider');
+        expect(found?.inputSchema).toMatchObject({ properties: { id: { type: 'string' } } });
+        const byServer = await discovery.getToolsByServer('docs');
+        byServer.find((entry) => entry.name === 'read_record')!.description = 'different';
+        const [ranked] = await discovery.searchTools('read_record');
+        expect(ranked?.description).toBe('Read project record');
+        ranked!.name = 'renamed';
+        const [sorted] = await discovery.searchTools('', undefined, 1);
+        sorted!.tags.push('extra');
+        expect((await discovery.getAllTools()).flatMap((entry) => entry.tags)).not.toContain('extra');
+        expect(await discovery.getToolByName('read_record')).toBeDefined();
+        expect(transport.count('tools/list')).toBe(1);
     });
 
     it('ranks exact names ahead of substring/description/server/tag matches with stable filtering and limits', async () => {

@@ -1,9 +1,12 @@
+import fs from 'node:fs/promises';
 import os from 'node:os';
+import path from 'node:path';
 
-import type { ApiResponse, ProjectMeta, ProjectUpsertInput } from '@zhuixun/shared';
+import type { ApiResponse, ProjectDetail, ProjectMeta, ProjectUpsertInput } from '@zhuixun/shared';
 import { Hono } from 'hono';
 import { expect, it } from 'vitest';
 
+import { paths } from '@/config/paths';
 import { createProjectsRouter } from '@/http/routes/projects';
 
 const app = new Hono().route('/', createProjectsRouter());
@@ -33,12 +36,16 @@ it('preserves project metadata, detail and legacy write compatibility across the
     };
     expect(created).toEqual(meta);
     expect(await request<ProjectMeta[]>()).toContainEqual(created);
-    expect(await request(`/${created.id}`)).toEqual({ ...meta, version: 1, instructions: input.instructions });
+    expect(await request<ProjectDetail>(`/${created.id}`)).toEqual({
+        ...meta,
+        version: 1,
+        instructions: input.instructions
+    });
 
     const update: ProjectUpsertInput = { name: 'Updated', roots: [] };
     const updated = await request<ProjectMeta>(`/${created.id}`, 'PUT', update);
     expect(updated).toEqual({ ...meta, id: created.id, name: 'Updated', roots: [] });
-    expect(await request(`/${created.id}`)).toEqual({
+    expect(await request<ProjectDetail>(`/${created.id}`)).toEqual({
         id: created.id,
         name: 'Updated',
         roots: [],
@@ -47,4 +54,18 @@ it('preserves project metadata, detail and legacy write compatibility across the
         version: 1,
         instructions: input.instructions
     });
+});
+
+it('projects only declared detail fields from the stored record', async () => {
+    const created = await request<ProjectMeta>('', 'POST', { name: 'Detail', skillPreset: ['example'] });
+    const file = path.join(paths.projectsDir(), created.id, 'project.json');
+    const stored = JSON.parse(await fs.readFile(file, 'utf8'));
+    await fs.writeFile(file, JSON.stringify({ ...stored, internalNote: 'storage-only' }));
+
+    expect(await request<ProjectDetail>(`/${created.id}`)).toEqual({
+        ...created,
+        version: stored.version,
+        skillPreset: ['example']
+    });
+    expect(JSON.parse(await fs.readFile(file, 'utf8'))).toHaveProperty('internalNote', 'storage-only');
 });
