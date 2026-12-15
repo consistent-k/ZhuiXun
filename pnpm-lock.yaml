@@ -201,7 +201,7 @@ overrides:
   dompurify@>=3.4.4 <3.4.17: 3.5.0
   body-parser@>=2 <2.4.0: 2.4.0
   undici@6: ^6.29.1
-  undici@7: ^7.30.1
+  undici@7: ^8.14.1
   bash-tool@1.3.19>zod: ^4.6.7
   eslint-plugin-react-hooks@7.1.1>zod: ^4.6.7
 
@@ -6146,9 +6146,9 @@ packages:
     resolution: {integrity: sha512-EvRlUt/QqAEvXdQeRMYUfwOQsfzpDztykrG2owGEE/rBOBoYv9uF39ZzsNDh4lTFHhTr2XOZjKkYgueD12ZmGA==}
     engines: {node: '>=18.17'}
 
-  undici@7.30.2:
-    resolution: {integrity: sha512-mLyPQnHwUxaM/rideoK/+KL8DaAJLRl4aBCfmX444aCSLnIaomqPLtNRe2jdCYcsk5wZzXrDIQC8ZeYNRAYyIA==}
-    engines: {node: '>=20.18.1'}
+  undici@8.14.1:
+    resolution: {integrity: sha512-mZ8eZekRw1Cv94xAigmXNwZJqvLz8VSt4w61TYkf61twqjTMog818vNzOIbnnuUeyWE5VrKQHG3607WVwRHEGQ==}
+    engines: {node: '>=22.19.0'}
 
   universalify@0.1.2:
     resolution: {integrity: sha512-rBJeI5CXAlmy1pV+617WB9J63U6XcazHHF2f2dbJix4XzpUF0RS3Zbj0FGIOCAva5P/d/GBOYaACQ1w+0azUkg==}
@@ -6961,7 +6961,7 @@ snapshots:
       semver: 7.8.5
       sumchecker: 3.0.1(supports-color@10.2.2)
     optionalDependencies:
-      undici: 7.30.2
+      undici: 8.14.1
     transitivePeerDependencies:
       - supports-color
 
@@ -12486,7 +12486,7 @@ snapshots:
 
   undici@6.29.1: {}
 
-  undici@7.30.2:
+  undici@8.14.1:
     optional: true
 
   universalify@0.1.2: {}
