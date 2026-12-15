@@ -9,6 +9,7 @@ import { createLogger } from '@/platform/logging/index';
 
 import { loadSkillFromDirectory, parseSkillFrontmatter, formatSkillCatalog, readSkillSource } from './loader';
 import type { LoadedSkill, SkillMetadata, SkillUpsertInput } from './loader';
+import { listResourceFilePaths } from './resource-files';
 import * as store from './store';
 
 const log = createLogger('SkillRegistry');
@@ -179,13 +180,10 @@ export class SkillRegistry {
     async listResourceFiles(id: string): Promise<string[]> {
         const meta = this.metadata.get(id);
         if (!meta || meta.disabled) return [];
-        const entries = await fs.readdir(meta.dirPath, { recursive: true, withFileTypes: true });
-        return entries
-            .filter((entry) => entry.isFile())
-            .map((entry) =>
-                path.relative(meta.dirPath, path.join(entry.parentPath, entry.name)).split(path.sep).join('/')
-            )
+        const files = await listResourceFilePaths(meta.dirPath);
+        return files
             .filter((file) => file !== 'SKILL.md')
+            .map((file) => file.split(path.sep).join('/'))
             .sort();
     }
 
