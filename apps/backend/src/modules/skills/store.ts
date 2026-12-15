@@ -1,4 +1,3 @@
-import type { Dirent } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
@@ -7,6 +6,7 @@ import { unzipSync, zipSync, strToU8, strFromU8 } from 'fflate';
 import { writeJsonAtomic } from '@/config/atomic-json';
 
 import { parseSkillMarkdownString, serializeSkillMarkdown, type SkillUpsertInput } from './loader';
+import { listResourceFilePaths } from './resource-files';
 
 /**
  * 用户技能目录的写盘层。
@@ -267,20 +267,17 @@ export async function exportSkillToZip(dirPath: string): Promise<Uint8Array> {
     files['SKILL.md'] = strToU8(skillMd);
 
     for (const sub of ALLOWED_RESOURCE_DIRS) {
-        const subDir = path.join(dirPath, sub);
-        let dirents: Dirent[] | undefined;
+        const subDir = path.resolve(dirPath, sub);
+        let resourcePaths: string[];
         try {
-            // engines 要求 Node >= 24，readdir 原生支持 recursive + withFileTypes（返回 Dirent[]），
-            // 无需再用 as any 掩盖类型
-            dirents = await fs.readdir(subDir, { withFileTypes: true, recursive: true });
+            if (!(await fs.lstat(subDir)).isDirectory()) continue;
+            resourcePaths = await listResourceFilePaths(subDir);
         } catch {
             continue;
         }
-        for (const d of dirents ?? []) {
-            if (!d.isFile?.()) continue;
-            const abs = path.join(d.parentPath || subDir, d.name);
-            const rel = path.relative(dirPath, abs).split(path.sep).join('/');
-            files[rel] = new Uint8Array(await fs.readFile(abs));
+        for (const resourcePath of resourcePaths) {
+            const archivePath = path.join(sub, resourcePath).split(path.sep).join('/');
+            files[archivePath] = new Uint8Array(await fs.readFile(path.join(subDir, resourcePath)));
         }
     }
 

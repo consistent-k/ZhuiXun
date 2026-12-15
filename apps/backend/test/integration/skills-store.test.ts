@@ -129,6 +129,18 @@ describe('skills store zip import and export', () => {
         expect(Object.keys(reexported).sort()).toEqual(Object.keys(exported).sort());
     });
 
+    it('skips linked resource roots and linked directories when exporting', async () => {
+        await importSkillFromZip(temp.skills, archive({ 'SKILL.md': markdown(), 'references/guide.md': 'guide' }));
+        const outside = path.join(temp.root, 'outside');
+        await fs.mkdir(outside);
+        await fs.writeFile(path.join(outside, 'outside.md'), 'fixture');
+        await fs.symlink(outside, skillFile('examples'), 'dir');
+        await fs.symlink(outside, skillFile('references/link'), 'dir');
+
+        const exported = unzipSync(await exportSkillToZip(skillFile()));
+        expect(Object.keys(exported).sort()).toEqual(['SKILL.md', 'references/guide.md']);
+    });
+
     it('prefers root SKILL.md and supports resource-free exports', async () => {
         await importSkillFromZip(
             temp.skills,
