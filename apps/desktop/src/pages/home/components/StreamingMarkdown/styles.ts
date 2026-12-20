@@ -58,12 +58,16 @@ const useStyles = createStyles(({ css }) => {
                 '--margin-ul-ol': '0 0 12px 12px',
                 '--margin-li': '0 0 6px 0',
 
+                '& :is(h1,h2,h3,h4)': { textWrap: 'balance', overflowWrap: 'anywhere', scrollMarginTop: 16 },
+                '& p': { textWrap: 'pretty' },
                 '& h1, & h2': {
                     fontFamily: typography['heading-serif'],
-                    fontSize: 'clamp(22px, 2vw, 28px)',
+                    fontSize: 'clamp(20px, 1.8vw, 24px)',
                     lineHeight: 1.35,
                     letterSpacing: '-0.02em'
-                }
+                },
+                '& h2': { fontSize: '20px' },
+                '& h3': { fontSize: '17px', lineHeight: 1.45 }
             }
         },
 

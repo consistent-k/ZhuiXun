@@ -47,6 +47,9 @@ const useStyles = createStyles(({ css }) => {
                 '& .token.comment, & .token.punctuation': { color: colors.muted },
                 padding: '12px 14px',
                 '& pre, & code': {
+                    whiteSpace: 'pre',
+                    color: colors.body,
+                    fontFamily: 'ui-monospace, Menlo, Consolas, monospace',
                     background: 'transparent !important',
                     margin: '0 !important',
                     padding: '0 !important',

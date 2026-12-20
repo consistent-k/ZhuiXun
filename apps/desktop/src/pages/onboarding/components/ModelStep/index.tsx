@@ -5,6 +5,7 @@ import { useRef, useState } from 'react';
 import { SUCCESS_CODE } from '@/constant/code';
 import { createProviderApi, fetchModelConfigApi, setActiveModelApi, testProviderApi } from '@/services';
 import type { ProviderKind } from '@/services';
+import { endpointRules, providerEndpoints } from '@/utils/provider-endpoint';
 
 interface ModelStepProps {
     /** 向父级上报模型是否就绪（已存在激活模型或本次创建并激活成功），用于控制推进闸口 */
@@ -27,14 +28,6 @@ const KIND_OPTIONS = [
     { value: 'openai-compatible', label: 'OpenAI 兼容接口' }
 ];
 
-/** 按接入类型预填 API 地址，减少输入；兼容类型留空由用户填网关地址 */
-const BASE_URL_PRESET: Record<ProviderKind, string> = {
-    openai: 'https://api.openai.com/v1',
-    anthropic: 'https://api.anthropic.com',
-    google: 'https://generativelanguage.googleapis.com/v1beta',
-    'openai-compatible': ''
-};
-
 /**
  * 引导第二步（必填闸口）：配置并激活一个模型 provider。
  * 挂载时探测后端已有激活模型，有则直接放行；否则需填写并保存后才放行。
@@ -42,6 +35,8 @@ const BASE_URL_PRESET: Record<ProviderKind, string> = {
 export function ModelStep({ onReady, onSaving }: ModelStepProps) {
     const { message } = App.useApp();
     const [form] = Form.useForm<ModelFormValues>();
+    const addresses = useRef({ ...providerEndpoints });
+    const previousKind = useRef<ProviderKind>('openai');
     const [active, setActive] = useState('');
     const [selected, setSelected] = useState('');
     const [saving, setSaving] = useState(false);
@@ -116,6 +111,8 @@ export function ModelStep({ onReady, onSaving }: ModelStepProps) {
                 mutate({ ...data, data: { ...data.data, providers: [...providers, res.data] } });
                 setSelected(ref);
                 form.resetFields();
+                addresses.current = { ...providerEndpoints };
+                previousKind.current = 'openai';
             }
             const result = await setActiveModelApi(ref);
             if (result.code !== SUCCESS_CODE) return;
@@ -176,7 +173,7 @@ export function ModelStep({ onReady, onSaving }: ModelStepProps) {
                     initialValues={{
                         kind: 'openai',
                         name: providers.length ? '' : 'default',
-                        baseURL: BASE_URL_PRESET.openai
+                        baseURL: providerEndpoints.openai
                     }}
                     scrollToFirstError={{ focus: true, block: 'center' }}
                     onFinish={save}
@@ -200,13 +197,20 @@ export function ModelStep({ onReady, onSaving }: ModelStepProps) {
                     <Form.Item name="kind" label="接入类型" rules={[{ required: true }]}>
                         <Select
                             options={KIND_OPTIONS}
-                            onChange={(kind: ProviderKind) => form.setFieldValue('baseURL', BASE_URL_PRESET[kind])}
+                            onChange={(kind: ProviderKind) => {
+                                // 各协议地址独立保留，切换回来时不覆盖用户手填的网关。
+                                addresses.current[previousKind.current] = form.getFieldValue('baseURL') ?? '';
+                                previousKind.current = kind;
+                                form.setFieldValue('baseURL', addresses.current[kind]);
+                                form.setFieldValue('apiKey', '');
+                            }}
                         />
                     </Form.Item>
                     <Form.Item
                         name="baseURL"
                         label="API 地址"
-                        rules={[{ required: true, whitespace: true, message: '请输入 API 地址' }]}
+                        rules={endpointRules}
+                        extra="填写服务商的基础地址，无需追加 /chat/completions。切换接入类型会清空密钥。"
                     >
                         <Input placeholder="https://api.openai.com/v1" autoComplete="url" />
                     </Form.Item>
@@ -220,6 +224,7 @@ export function ModelStep({ onReady, onSaving }: ModelStepProps) {
                     <Form.Item
                         name="model"
                         label="模型名称"
+                        extra="填写服务商控制台中的模型 ID，保留大小写和版本号。"
                         rules={[{ required: true, whitespace: true, message: '请输入模型名称' }]}
                     >
                         <Input placeholder="输入服务商提供的模型名称" />

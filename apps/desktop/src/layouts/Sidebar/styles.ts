@@ -204,6 +204,17 @@ const useStyles = createStyles(({ css }) => {
                 margin: '16px 10px 8px'
             },
 
+            '& .sidebar-conv-title mark': {
+                color: colors['body-strong'],
+                background: `color-mix(in srgb, ${colors.primary} 17%, transparent)`,
+                borderRadius: 3
+            },
+            '& .sidebar-search-count': {
+                fontSize: 12,
+                color: colors.muted,
+                whiteSpace: 'nowrap',
+                fontVariantNumeric: 'tabular-nums'
+            },
             '& .sidebar-search': {
                 marginBlock: '4px 8px',
                 minHeight: 34,

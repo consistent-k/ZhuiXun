@@ -24,9 +24,9 @@ import {
 } from '@ant-design/icons';
 import { Conversations } from '@ant-design/x';
 import { App, Button, Collapse, Dropdown, Form, Input, Popconfirm, Tooltip } from 'antd';
-import type { MenuProps } from 'antd';
-import type { ReactNode } from 'react';
-import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import type { InputRef, MenuProps } from 'antd';
+import type { ReactNode, Ref } from 'react';
+import { useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import { useShallow } from 'zustand/react/shallow';
 
@@ -42,6 +42,7 @@ import dayjs from '@/utils/dayjs';
 import { groupConversations, UNGROUPED, type ConversationLite, type ProjectLite } from './conversation-groups';
 import { parseConversationImport } from './conversation-import';
 import { blockHeight, blockSize, rowGap } from './conversation-layout';
+import { conversationPattern, searchGroups } from './conversation-search';
 import { formatConversationTime } from './conversation-time';
 import useStyles from './styles';
 
@@ -103,6 +104,7 @@ function ConversationList({ virtualize, ...props }: ConversationListProps & { vi
 }
 
 interface SidebarProps {
+    ref?: Ref<{ focusSearch: () => void }>;
     conversations: ConversationLite[];
     projects: ProjectLite[];
     currentConversationId: string | null;
@@ -178,6 +180,7 @@ function NavRow({
 }
 
 export function Sidebar({
+    ref,
     conversations,
     projects,
     currentConversationId,
@@ -199,7 +202,18 @@ export function Sidebar({
     const searchButton = useRef<HTMLButtonElement>(null);
     const [searchOpen, setSearchOpen] = useState(false);
     const [searchText, setSearchText] = useState('');
-    const query = searchText.trim().toLocaleLowerCase();
+    const query = useMemo(() => conversationPattern(searchText), [searchText]);
+    const searchInput = useRef<InputRef>(null);
+    useImperativeHandle(
+        ref,
+        () => ({
+            focusSearch() {
+                setSearchOpen(true);
+                searchInput.current?.focus({ cursor: 'all' });
+            }
+        }),
+        []
+    );
     const closeSearch = () => {
         setSearchText('');
         setSearchOpen(false);
@@ -272,7 +286,9 @@ export function Sidebar({
             <span className="sidebar-conv-label" aria-current={conv.id === selectedConversationId ? 'true' : undefined}>
                 {conv.id !== selectedConversationId && <DraftLabel id={conv.id} />}
                 <span className="sidebar-conv-title" title={conv.title}>
-                    {conv.title}
+                    {query
+                        ? conv.title.split(query).map((part, i) => (i % 2 ? <mark key={i}>{part}</mark> : part))
+                        : conv.title}
                 </span>
                 {status && (
                     <span className={`sidebar-conv-state is-${status}`} title={label} aria-label={label} role="img">
@@ -381,14 +397,7 @@ export function Sidebar({
         setCollapsedKeys(groups.map((g) => g.key).filter((k) => !open.has(k)));
     };
 
-    const visibleGroups = query
-        ? groups
-              .map((group) => ({
-                  ...group,
-                  items: group.items.filter((conv) => conv.title.toLocaleLowerCase().includes(query))
-              }))
-              .filter((group) => group.items.length > 0)
-        : groups;
+    const visibleGroups = useMemo(() => searchGroups(groups, query), [groups, query]);
     // 侧栏共用一个滚动容器。大量小项目也会超过可视范围，按整栏会话数决定是否分段。
     const virtualize = conversations.length > blockSize * 2;
     const collapseItems = visibleGroups.map((group) => {
@@ -467,14 +476,13 @@ export function Sidebar({
         };
     });
 
-    const visibleChannelGroups = query
-        ? channelGroups
-              .map((group) => ({
-                  ...group,
-                  items: group.items.filter((conv) => conv.title.toLocaleLowerCase().includes(query))
-              }))
-              .filter((group) => group.items.length > 0)
-        : channelGroups;
+    const visibleChannelGroups = useMemo(() => searchGroups(channelGroups, query), [channelGroups, query]);
+    const matches = useMemo(() => {
+        if (!query) return { count: 0, only: undefined };
+        const sections = [...visibleGroups, ...visibleChannelGroups];
+        const count = sections.reduce((total, group) => total + group.items.length, 0);
+        return { count, only: count === 1 ? sections[0].items[0].id : undefined };
+    }, [query, visibleGroups, visibleChannelGroups]);
     const channelCollapseItems = visibleChannelGroups.map((group) => ({
         key: `channel:${group.key}`,
         label: (
@@ -587,7 +595,12 @@ export function Sidebar({
             </div>
 
             <nav className="sidebar-nav">
-                <NavRow icon={<FormOutlined />} label="新建对话" onClick={onNewConversation} />
+                <NavRow
+                    icon={<FormOutlined />}
+                    label="新建对话"
+                    hint={isMac ? '⌘N' : 'Ctrl+N'}
+                    onClick={onNewConversation}
+                />
                 <NavRow
                     icon={<ApiOutlined />}
                     label="技能 + 连接器"
@@ -610,7 +623,9 @@ export function Sidebar({
                         {/* 悬停浮层会占据 Esc 栈顶，导致退出搜索后第二次 Esc 只关闭提示。 */}
                         <Button
                             ref={searchButton}
-                            title="搜索会话"
+                            className="sidebar-search-trigger"
+                            title={`搜索会话（${isMac ? '⌘K' : 'Ctrl+K'}）`}
+                            aria-keyshortcuts={isMac ? 'Meta+K' : 'Control+K'}
                             type="text"
                             size="small"
                             aria-label="搜索会话"
@@ -688,7 +703,17 @@ export function Sidebar({
                 </div>
                 {searchOpen && (
                     <Input
+                        ref={searchInput}
                         className="sidebar-search"
+                        suffix={
+                            <span className="sidebar-search-count" role="status">
+                                {query && matches.count
+                                    ? matches.count === 1
+                                        ? '回车打开'
+                                        : `${matches.count} 条`
+                                    : ''}
+                            </span>
+                        }
                         size="small"
                         autoFocus
                         allowClear
@@ -698,10 +723,21 @@ export function Sidebar({
                         value={searchText}
                         onChange={(event) => setSearchText(event.target.value)}
                         onKeyDown={(event) => {
+                            if (event.nativeEvent.isComposing || event.keyCode === 229) {
+                                event.stopPropagation();
+                                return;
+                            }
+                            if (event.key === 'Enter' && matches.only && !event.repeat) {
+                                event.preventDefault();
+                                setSearchText('');
+                                setSearchOpen(false);
+                                onSelectConversation(matches.only);
+                                return;
+                            }
                             if (event.key !== 'Escape') return;
                             // 先退出搜索，不把同一次 Escape 交给外层导航抽屉。
                             event.stopPropagation();
-                            if (!event.nativeEvent.isComposing) closeSearch();
+                            closeSearch();
                         }}
                     />
                 )}
@@ -789,6 +825,7 @@ export function Sidebar({
                 <NavRow
                     icon={<SettingOutlined />}
                     label="设置"
+                    hint={isMac ? '⌘,' : 'Ctrl+,'}
                     onClick={handleNavigateToSettings}
                     active={pathname.startsWith('/settings')}
                 />

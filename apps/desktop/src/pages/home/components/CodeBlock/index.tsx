@@ -4,6 +4,7 @@ import type { ComponentProps } from '@ant-design/x-markdown';
 import { App, Button, Flex } from 'antd';
 import { isValidElement, useMemo, useState, type ReactNode } from 'react';
 
+import { codeLayout } from './code-layout';
 import useStyles from './styles';
 
 const chatHighlight = { useInlineStyles: false };
@@ -46,6 +47,7 @@ export function CodeBlock(props: ComponentProps & { chat?: boolean }) {
     const lang = resolveLang(props);
     const text = useMemo(() => extractText(children), [children]);
     const [showSource, setShowSource] = useState(false);
+    const [collapsed, setCollapsed] = useState(false);
     const [wrap, setWrap] = useState(false);
 
     // 行内 code：保持原生 <code>，不套高亮块
@@ -105,39 +107,58 @@ export function CodeBlock(props: ComponentProps & { chat?: boolean }) {
         );
     }
 
-    // 默认 oneLight 会把浅色语法色写进行内样式，聊天区交给主题变量控制。
+    const { lines, plain } = codeLayout(text, lang);
+    if (!props.chat && !plain) return <CodeHighlighter lang={lang}>{text}</CodeHighlighter>;
     return (
-        <CodeHighlighter
-            lang={lang}
-            className={props.chat ? cx('chat-code', wrap && 'chat-code-wrap', styles.toString()) : undefined}
-            header={
-                props.chat ? (
-                    <div className="chat-code-toolbar">
-                        <span title={lang}>{lang || '代码'}</span>
-                        <Button size="small" type="text" aria-pressed={wrap} onClick={() => setWrap(!wrap)}>
-                            {wrap ? '取消换行' : '自动换行'}
-                        </Button>
-                        <Button
-                            size="small"
-                            type="text"
-                            icon={<CopyOutlined />}
-                            aria-label="复制代码"
-                            onClick={async () => {
-                                try {
-                                    await navigator.clipboard.writeText(text);
-                                    message.success('已复制代码');
-                                } catch {
-                                    message.error('复制失败，请手动选择');
-                                }
-                            }}
-                        />
+        <div className={cx('chat-code', wrap && 'chat-code-wrap', styles.toString())}>
+            <div className="chat-code-toolbar">
+                <span title={lang}>
+                    {lang || '文本'}
+                    {lines > 1 && ` · ${lines} 行`}
+                </span>
+                {(lines >= 12 || collapsed) && (
+                    <Button
+                        size="small"
+                        type="text"
+                        aria-expanded={!collapsed}
+                        onClick={() => setCollapsed(!collapsed)}
+                    >
+                        {collapsed ? '展开' : '收起'}
+                    </Button>
+                )}
+                {!collapsed && (
+                    <Button size="small" type="text" aria-pressed={wrap} onClick={() => setWrap(!wrap)}>
+                        {wrap ? '取消换行' : '自动换行'}
+                    </Button>
+                )}
+                <Button
+                    size="small"
+                    type="text"
+                    icon={<CopyOutlined />}
+                    aria-label="复制代码"
+                    onClick={async () => {
+                        try {
+                            await navigator.clipboard.writeText(text);
+                            message.success('已复制代码');
+                        } catch {
+                            message.error('复制失败，请手动选择');
+                        }
+                    }}
+                />
+            </div>
+            {!collapsed &&
+                (plain ? (
+                    <div className="zhuixun-codeHighlighter-code">
+                        <pre>
+                            <code>{text}</code>
+                        </pre>
                     </div>
-                ) : undefined
-            }
-            highlightProps={props.chat ? chatHighlight : undefined}
-        >
-            {text}
-        </CodeHighlighter>
+                ) : (
+                    <CodeHighlighter lang={lang} header={false} highlightProps={chatHighlight}>
+                        {text}
+                    </CodeHighlighter>
+                ))}
+        </div>
     );
 }
 

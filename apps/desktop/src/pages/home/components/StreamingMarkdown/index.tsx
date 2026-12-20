@@ -82,7 +82,7 @@ interface StreamingMarkdownProps {
  * 原来整段交给一个 `XMarkdown`，每 50ms 提交都要把整条回复重新 marked → DOMPurify → html-react-parser，
  * 成本随回复长度线性增长（实测单次提交 50–240ms）。分块后已完成的块被 memo 冻结，实际只重算末尾块。
  *
- * 已知取舍：引用式链接（`[text][ref]` + 文末 `[ref]: url`）跨块后不再解析；LLM 输出极少使用。
+ * 含引用定义的文档保留整篇解析，避免跨段链接丢失。
  */
 export const StreamingMarkdown = memo(function StreamingMarkdown({
     text,

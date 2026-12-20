@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 
 import Modal from '@/components/Modal';
 import type { ProviderConfig, ProviderKind, ProviderView } from '@/services';
+import { endpointRules, providerEndpoints } from '@/utils/provider-endpoint';
 
 interface ProviderFormProps {
     open: boolean;
@@ -31,9 +32,7 @@ const KIND_OPTIONS = [
 
 /** 按接入类型给出 API 地址输入提示，减少用户查文档；实际值仍由用户填写 */
 const BASE_URL_PLACEHOLDER: Record<ProviderKind, string> = {
-    openai: 'https://api.openai.com/v1',
-    anthropic: 'https://api.anthropic.com',
-    google: 'https://generativelanguage.googleapis.com/v1beta',
+    ...providerEndpoints,
     'openai-compatible': 'https://your-gateway.example.com/v1'
 };
 
@@ -145,11 +144,7 @@ export function ProviderForm({ open, editingProvider, onClose, onSubmit }: Provi
                     </Form.Item>
                 </div>
 
-                <Form.Item
-                    name="baseURL"
-                    label="API 地址"
-                    rules={[{ required: true, whitespace: true, message: '请输入 API 地址' }]}
-                >
+                <Form.Item name="baseURL" label="API 地址" rules={endpointRules}>
                     <Input placeholder={BASE_URL_PLACEHOLDER[kind]} autoComplete="url" />
                 </Form.Item>
                 <Form.Item
