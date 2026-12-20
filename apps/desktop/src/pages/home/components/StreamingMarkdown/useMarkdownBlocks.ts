@@ -1,4 +1,4 @@
-import { Lexer, type Token } from 'marked';
+import { Lexer } from 'marked';
 import { useMemo } from 'react';
 
 /** 一个可独立渲染的 Markdown 顶层块 */
@@ -19,7 +19,9 @@ const SKIP_TOKEN_TYPES = new Set(['space', 'def']);
  * 不会在块内部被切断，切出来的每块都能独立交给 XMarkdown 渲染。
  */
 export function splitMarkdownBlocks(text: string): MarkdownBlock[] {
-    const tokens = Lexer.lex(text) as Token[];
+    const tokens = Lexer.lex(text);
+    // 引用定义由 marked 在整篇内解析，拆开后跨段引用会退化成原始 Markdown。
+    if (Object.keys(tokens.links).length) return [{ key: 0, raw: text }];
     const blocks: MarkdownBlock[] = [];
     let offset = 0;
     for (const token of tokens) {

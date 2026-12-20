@@ -29,6 +29,10 @@ export function Modal({ okText = '保存', cancelText = '取消', styles, classN
             width={MODAL_WIDTH}
             centered
             destroyOnHidden
+            keyboard={!rest.confirmLoading}
+            closable={!rest.confirmLoading}
+            mask={rest.confirmLoading ? { closable: false } : undefined}
+            cancelButtonProps={{ disabled: rest.confirmLoading }}
             okText={okText}
             cancelText={cancelText}
             // 容器限高，滚动只发生在正文，长表单仍可直接保存或取消。
@@ -55,6 +59,8 @@ export function Modal({ okText = '保存', cancelText = '取消', styles, classN
                     body: {
                         minHeight: 0,
                         overflowY: 'auto',
+                        overscrollBehavior: 'contain',
+                        scrollPaddingBlock: spacing.md,
                         padding: `${spacing.md}px ${gutter}`,
                         ...overrides?.body
                     },

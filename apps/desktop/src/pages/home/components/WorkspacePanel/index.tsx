@@ -1,6 +1,6 @@
-import { CloseOutlined } from '@ant-design/icons';
+import { CloseOutlined, MoreOutlined } from '@ant-design/icons';
 import type { WorkspaceFileReference, WorkspaceSummary } from '@zhuixun/shared';
-import { Alert, Button, Tabs } from 'antd';
+import { Alert, Button, Dropdown, Tabs } from 'antd';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
 import { useMediaQuery } from '@/hooks/useMediaQuery';
@@ -12,6 +12,7 @@ import { FileTurnContext } from './file-reference';
 import { FilePreview } from './FilePreview';
 import { FileReference } from './FileReference';
 import useStyles from './styles';
+import { closeTabs, moveTab } from './tab-actions';
 
 /** 与 ChatSession 的流式 Context 分离，只订阅工作区结构化状态。 */
 export function ChatWorkspace({ children }: { children: ReactNode }) {
@@ -30,7 +31,8 @@ export function ChatWorkspace({ children }: { children: ReactNode }) {
     const drag = useRef<AbortController | null>(null);
     // 文件始终内嵌；扣除分隔线后为聊天保留 320px，不足时预览覆盖聊天区。
     const maxWidth = Math.max(280, Math.min(720, available - 325));
-    const actualWidth = Math.max(280, Math.min(width, maxWidth));
+    const [dragWidth, setDragWidth] = useState<number>();
+    const actualWidth = Math.max(280, Math.min(dragWidth ?? width, maxWidth));
     useEffect(() => {
         const element = container.current;
         if (!element) return;
@@ -150,6 +152,18 @@ export function ChatWorkspace({ children }: { children: ReactNode }) {
                             drag.current = controller;
                             const { signal } = controller;
                             const { pointerId, clientX } = event;
+                            // 宽度在持久化 store 中，逐个 pointermove 写入会同步序列化所有会话标签。
+                            let pending = actualWidth;
+                            let frame: number | undefined;
+                            signal.addEventListener(
+                                'abort',
+                                () => {
+                                    if (frame !== undefined) cancelAnimationFrame(frame);
+                                    if (pending !== actualWidth) useWorkspacePanelStore.getState().setWidth(pending);
+                                    setDragWidth(undefined);
+                                },
+                                { once: true }
+                            );
                             const end = (pointer: PointerEvent) => {
                                 if (pointer.pointerId === pointerId) controller.abort();
                             };
@@ -158,9 +172,14 @@ export function ChatWorkspace({ children }: { children: ReactNode }) {
                                 (pointer) => {
                                     if (pointer.pointerId !== pointerId) return;
                                     if (!(pointer.buttons & 1)) return controller.abort();
-                                    useWorkspacePanelStore
-                                        .getState()
-                                        .setWidth(Math.min(maxWidth, actualWidth + clientX - pointer.clientX));
+                                    pending = Math.max(
+                                        280,
+                                        Math.min(maxWidth, actualWidth + clientX - pointer.clientX)
+                                    );
+                                    frame ??= requestAnimationFrame(() => {
+                                        frame = undefined;
+                                        setDragWidth(pending);
+                                    });
                                 },
                                 { signal }
                             );
@@ -213,6 +232,27 @@ function PanelContents({ id }: { id: string }) {
             <Tabs
                 type="editable-card"
                 hideAdd
+                tabBarExtraContent={
+                    panel.tabs.length > 1 && (
+                        <Dropdown
+                            trigger={['click']}
+                            placement="bottomRight"
+                            menu={{
+                                items: [
+                                    { key: 'others', label: '关闭其他标签' },
+                                    { key: 'all', label: '关闭全部标签' }
+                                ],
+                                onClick: ({ key }) => {
+                                    if (key !== 'others' && key !== 'all') return;
+                                    beginFileOpen(id);
+                                    useWorkspacePanelStore.getState().change(id, (p) => closeTabs(p, key));
+                                }
+                            }}
+                        >
+                            <Button type="text" aria-label="管理预览标签" icon={<MoreOutlined />} />
+                        </Dropdown>
+                    )
+                }
                 activeKey={panel.active}
                 onChange={(key) => {
                     // 标签操作比尚在解析的文件链接更新，旧请求返回时不能抢走当前标签。
@@ -231,25 +271,25 @@ function PanelContents({ id }: { id: string }) {
                         label: (
                             <span
                                 className="workspace-tab-label"
-                                title={tab.reference.name}
+                                title={tab.reference.kind === 'workspace' ? tab.reference.path : tab.reference.name}
                                 draggable
                                 onDragStart={() => {
                                     dragged.current = tab.id;
                                 }}
-                                onDragOver={(event) => event.preventDefault()}
-                                onDrop={() =>
-                                    useWorkspacePanelStore.getState().change(id, (p) => {
-                                        const from = p.tabs.find((t) => t.id === dragged.current);
-                                        if (!from || from.id === tab.id) return p;
-                                        const tabs = p.tabs.filter((t) => t.id !== from.id);
-                                        tabs.splice(
-                                            tabs.findIndex((t) => t.id === tab.id),
-                                            0,
-                                            from
-                                        );
-                                        return { ...p, tabs };
-                                    })
-                                }
+                                onDragEnd={() => {
+                                    dragged.current = '';
+                                }}
+                                onDragOver={(event) => {
+                                    if (dragged.current) event.preventDefault();
+                                }}
+                                onDrop={(event) => {
+                                    // 取消拖动后不让外部文件拖入复用上一次的来源。
+                                    const source = dragged.current;
+                                    if (!source) return;
+                                    event.preventDefault();
+                                    dragged.current = '';
+                                    useWorkspacePanelStore.getState().change(id, (p) => moveTab(p, source, tab.id));
+                                }}
                             >
                                 {tab.reference.name}
                             </span>

@@ -54,7 +54,7 @@ export default createStyles(({ css, token, prefixCls }) =>
                 '&:hover, &:focus-visible': { background: token.colorPrimary }
             },
             '& .workspace-close': { position: 'absolute', right: 0, top: 2, zIndex: 1 },
-            [`& .${prefixCls}-tabs`]: { flex: '0 0 auto', paddingRight: 28 },
+            [`& .${prefixCls}-tabs`]: { flex: '0 0 auto', paddingRight: 36 },
             [`& .${prefixCls}-tabs-nav`]: { marginBottom: 0 },
             '& .workspace-tab-label': {
                 display: 'block',

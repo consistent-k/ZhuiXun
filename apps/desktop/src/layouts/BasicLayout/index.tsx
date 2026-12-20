@@ -11,6 +11,7 @@ import { chatRegistry } from '@/stores/chatRegistry';
 import { Sidebar } from '../Sidebar';
 
 import { ProjectCreateModal } from './components/ProjectCreateModal';
+import { desktopShortcut } from './shortcuts';
 import useStyles from './styles';
 
 /** 全局主布局：承载会话侧边栏，内容区由子路由通过 Outlet 渲染 */
@@ -313,8 +314,44 @@ const BasicLayout = () => {
         [message]
     );
 
+    const sidebarRef = useRef<{ focusSearch: () => void }>(null);
+    const pendingSearch = useRef(false);
+    useEffect(() => {
+        const handleShortcut = (event: KeyboardEvent) => {
+            const editingForm =
+                !pathname.startsWith('/chat/') &&
+                event.target instanceof HTMLElement &&
+                (event.target.isContentEditable || event.target.matches('input,textarea,select'));
+            const action = desktopShortcut(event, window.zhuixun?.platform === 'darwin', editingForm);
+            if (!action || event.keyCode === 229) return;
+            const dialogs = document.querySelectorAll('[role="dialog"], [aria-modal="true"]');
+            if (
+                Array.from(dialogs).some(
+                    (dialog) =>
+                        dialog.getClientRects().length &&
+                        !dialog.contains(document.querySelector('.sidebar-search-trigger'))
+                )
+            )
+                return;
+            event.preventDefault();
+            if (event.repeat) return;
+            if (action === 'new') return handleNewConversation();
+            if (action === 'settings') {
+                navigate('/settings');
+                return;
+            }
+            if (compact && !navigationOpen) {
+                pendingSearch.current = true;
+                setNavigationOpen(true);
+            } else sidebarRef.current?.focusSearch();
+        };
+        window.addEventListener('keydown', handleShortcut);
+        return () => window.removeEventListener('keydown', handleShortcut);
+    }, [compact, navigationOpen, navigate, handleNewConversation, pathname]);
+
     const sidebar = (
         <Sidebar
+            ref={sidebarRef}
             conversations={conversations}
             projects={projects}
             currentConversationId={currentConversationId}
@@ -343,6 +380,11 @@ const BasicLayout = () => {
                         placement="left"
                         size={Math.min(320, window.innerWidth - 32)}
                         open={navigationOpen}
+                        afterOpenChange={(open) => {
+                            // 等抽屉完成自动聚焦，再将焦点交给搜索框。
+                            if (open && pendingSearch.current) sidebarRef.current?.focusSearch();
+                            pendingSearch.current = false;
+                        }}
                         onClose={() => setNavigationOpen(false)}
                         styles={{
                             body: { padding: 0 },
