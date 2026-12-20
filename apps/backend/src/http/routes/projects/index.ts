@@ -5,8 +5,11 @@ import path from 'node:path';
 
 import { Hono } from 'hono';
 
+import { clearConversationReplays } from '@/http/conversation-cleanup';
 import { fail, ok } from '@/http/respond';
-import { getConversationStore } from '@/modules/conversations';
+import { sessionRuntime } from '@/modules/chat';
+import { ConversationConflictError, getConversationStore } from '@/modules/conversations';
+import { forgetSessionGoals } from '@/modules/goal';
 import {
     getProjectStore,
     isValidProjectId,
@@ -15,6 +18,7 @@ import {
     type ProjectRoot,
     type ProjectUpsert
 } from '@/modules/projects';
+import { revokeWorkspaceAccess } from '@/modules/workspace';
 
 /**
  * 项目管理 REST：供前端项目仓储读写。
@@ -181,16 +185,50 @@ export function createProjectsRouter() {
         const id = c.req.param('id');
         if (!isValidProjectId(id)) return fail(c, 400, '非法项目 id');
         const hard = c.req.query('hard') === '1';
-        if (!hard) {
-            // 软删：会话复位未分组（保持侧栏可见），项目目录与记忆保留、可恢复
-            const movedSessions = await getConversationStore().handleProjectRemoval(id, false);
-            await getProjectStore().softDelete(id);
-            return ok(c, { id, mode: 'soft', movedSessions });
+        const cascade = hard && c.req.query('cascade') === '1';
+        const releaseProject = sessionRuntime.reserveProjectRemoval(id);
+        if (!releaseProject) return fail(c, 409, '项目正在使用或删除中，请稍后重试');
+        const releases: Array<() => void> = [];
+        const busy = () => new ConversationConflictError('项目中仍有会话正在处理任务，请结束后再删除');
+        try {
+            const movedSessions = await getConversationStore().handleProjectRemoval(
+                id,
+                cascade,
+                async (ids, remove) => {
+                    if (!cascade) {
+                        // 会话只是移到未分组，不能使用会清空待投递结果的 removeIdle。
+                        for (const sessionId of ids) {
+                            const release = sessionRuntime.reserveIdle(sessionId);
+                            if (!release) throw busy();
+                            releases.push(release);
+                        }
+                        await remove();
+                        return;
+                    }
+                    const removed = await sessionRuntime.removeIdle(ids, async () => {
+                        await clearConversationReplays(ids);
+                        await remove();
+                        for (const sessionId of ids) {
+                            revokeWorkspaceAccess(sessionId);
+                            forgetSessionGoals(sessionId);
+                        }
+                    });
+                    if (!removed) throw busy();
+                }
+            );
+            if (!hard) {
+                await getProjectStore().softDelete(id);
+                return ok(c, { id, mode: 'soft', movedSessions });
+            }
+            await getProjectStore().hardDelete(id);
+            return ok(c, { id, mode: 'hard', cascade, movedSessions });
+        } catch (error) {
+            if (error instanceof ConversationConflictError) return fail(c, 409, error.message);
+            throw error;
+        } finally {
+            releaseProject();
+            for (const release of releases) release();
         }
-        const cascade = c.req.query('cascade') === '1';
-        const movedSessions = await getConversationStore().handleProjectRemoval(id, cascade);
-        await getProjectStore().hardDelete(id);
-        return ok(c, { id, mode: 'hard', cascade, movedSessions });
     });
 
     // 恢复软删项目

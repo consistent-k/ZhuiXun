@@ -1,4 +1,4 @@
-import { colors, spacing, typography } from '@/theme/tokens';
+import { colors, rounded, spacing } from '@/theme/tokens';
 import createStyles from '@/utils/createStyles';
 
 const useStyles = createStyles(({ css }) => {
@@ -6,23 +6,88 @@ const useStyles = createStyles(({ css }) => {
         '&.message-list': {
             display: 'flex',
             flexDirection: 'column',
-            gap: spacing.lg
+            gap: spacing.md
         },
 
         '&.message-list-placeholder': {
             paddingBlock: spacing.lg,
-            '& h1': {
-                fontFamily: typography['title-md'].fontFamily,
-                fontSize: 'clamp(26px, 3vw, 36px)',
-                fontWeight: 600,
-                letterSpacing: '-0.025em',
-                lineHeight: 1.18,
+            textAlign: 'center',
+            containerType: 'inline-size',
+            '& .welcome-compass': {
+                width: 48,
+                display: 'block',
+                margin: '0 auto 16px',
                 color: colors.ink
             },
-            '& p': {
-                marginTop: spacing.sm,
-                fontSize: typography['body-sm'].fontSize,
-                color: colors.muted
+            '& h1': {
+                margin: 0,
+                fontSize: 'clamp(23px, 5cqi, 30px)',
+                fontWeight: 600,
+                lineHeight: 1.35,
+                letterSpacing: '-0.02em',
+                color: colors.ink
+            },
+            '& .chat-starters': {
+                display: 'grid',
+                gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
+                maxWidth: 576,
+                margin: '28px auto 0',
+                gap: spacing.sm,
+                '& button': {
+                    height: 72,
+                    paddingInline: 14,
+                    justifyContent: 'flex-start',
+                    gap: 10,
+                    borderRadius: rounded.xl,
+                    background: colors['surface-elevated'],
+                    boxShadow: 'none',
+                    color: colors.ink,
+                    borderColor: colors.hairline,
+                    '&:enabled:is(:hover, :focus-visible)': {
+                        color: colors.ink,
+                        borderColor: colors['surface-cream-strong'],
+                        background: colors['surface-soft'],
+                        '& .starter-icon': { background: colors.ink, color: colors.canvas }
+                    }
+                },
+                '& .starter-icon': {
+                    transition:
+                        'background-color var(--motion-fast) var(--motion-ease), color var(--motion-fast) var(--motion-ease)',
+                    display: 'grid',
+                    placeItems: 'center',
+                    width: 32,
+                    height: 32,
+                    borderRadius: '50%',
+                    background: colors['surface-soft'],
+                    fontSize: 16
+                },
+                '& .starter-copy': {
+                    display: 'grid',
+                    gap: 3,
+                    textAlign: 'left',
+                    fontSize: 14,
+                    fontWeight: 500,
+                    lineHeight: 1.45,
+                    '& span': { color: colors.muted, fontSize: 12, fontWeight: 400 }
+                }
+            },
+            '@container (max-width: 559px)': {
+                '& .chat-starters': {
+                    gridTemplateColumns: 'minmax(0, 1fr)',
+                    maxWidth: 330,
+                    gap: spacing.xs,
+                    marginTop: 20,
+                    '& button': { height: 52 },
+                    '& .starter-copy': {
+                        display: 'flex',
+                        flex: 1,
+                        alignItems: 'center',
+                        justifyContent: 'space-between'
+                    }
+                }
+            },
+            '@container (max-width: 264px)': {
+                '& .chat-starters .starter-copy span': { display: 'none' }
             }
         }
     });

@@ -19,10 +19,6 @@ const useStyles = createStyles(({ css }) => {
                 marginLeft: spacing.xs
             },
 
-            '& .memory-items-empty': {
-                marginTop: spacing.md
-            },
-
             '& .memory-items-hint': {
                 color: colors.muted,
                 fontSize: typography['body-sm'].fontSize,

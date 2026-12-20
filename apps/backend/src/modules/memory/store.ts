@@ -65,7 +65,7 @@ export class MemoryStore {
      * 返回值带 created 标记：调用方（尤其 write_memory 工具）需要据此区分「新建」与「覆盖」，
      * 避免模型把幻觉出的记忆名当成既有条目的「更新」而静默沉淀成新事实。
      */
-    async write(input: WriteMemoryInput): Promise<WriteMemoryResult> {
+    async write(input: WriteMemoryInput, createOnly = false): Promise<WriteMemoryResult> {
         const slug = sanitizeMemoryName(input.name);
         if (!slug) throw new Error('非法的记忆名称');
         const record: MemoryRecord = {
@@ -83,7 +83,7 @@ export class MemoryStore {
                 .then(() => false)
                 .catch(() => true);
             await fs.mkdir(this.root, { recursive: true });
-            await writeFileAtomic(this.filePath(slug), serializeMemoryRecord(record));
+            await writeFileAtomic(this.filePath(slug), serializeMemoryRecord(record), { createOnly });
             await this.rebuildIndex();
             invalidateManifest(this.root);
             return { record, created };

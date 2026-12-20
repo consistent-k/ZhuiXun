@@ -403,10 +403,10 @@ describe('normalizeAttachments with the real store and extractor', () => {
             { id: 'assistant-1', role: 'assistant', parts: [{ type: 'text', text: 'answer' }] },
             { id: 'malformed', role: 'user' } as UIMessage
         ];
-        const normalized = await normalizeAttachments(messages);
+        const normalized = await normalizeAttachments(messages, sid);
         expect(normalized).not.toBe(messages);
         normalized.forEach((message, index) => expect(message).toBe(messages[index]));
-        await expect(normalizeAttachments([])).resolves.toEqual([]);
+        await expect(normalizeAttachments([], sid)).resolves.toEqual([]);
     });
 
     it('extracts stored text/CSV/DOCX and inlines image/PDF bytes without mutating persisted references', async () => {
@@ -428,7 +428,7 @@ describe('normalizeAttachments with the real store and extractor', () => {
         const parts = stored.map(({ url }) => ({ type: 'file', url }));
         const message = user([textPart, ...parts]);
         const before = structuredClone(message);
-        const [normalized] = await normalizeAttachments([message]);
+        const [normalized] = await normalizeAttachments([message], sid);
         expect(normalized).not.toBe(message);
         expect(normalized.parts[0]).toBe(textPart);
         expect(normalized.parts.slice(1, 4)).toEqual([
@@ -454,9 +454,10 @@ describe('normalizeAttachments with the real store and extractor', () => {
             mediaType: binaryType,
             data: strToU8('text')
         });
-        const [normalized] = await normalizeAttachments([
-            user([{ type: 'file', filename: 'renamed.md', mediaType: 'text/plain', url: saved.url }])
-        ]);
+        const [normalized] = await normalizeAttachments(
+            [user([{ type: 'file', filename: 'renamed.md', mediaType: 'text/plain', url: saved.url }])],
+            sid
+        );
         expect(normalized.parts).toEqual([{ type: 'text', text: '\n\n【附件：renamed.md】\ntext\n' }]);
     });
 
@@ -466,9 +467,10 @@ describe('normalizeAttachments with the real store and extractor', () => {
             mediaType: 'image/png',
             data: strToU8('x')
         });
-        const [normalized] = await normalizeAttachments([
-            user([{ type: 'file', filename: 'preview.pdf', mediaType: 'application/pdf', url: saved.url }])
-        ]);
+        const [normalized] = await normalizeAttachments(
+            [user([{ type: 'file', filename: 'preview.pdf', mediaType: 'application/pdf', url: saved.url }])],
+            sid
+        );
         expect(normalized.parts).toEqual([
             {
                 type: 'file',
@@ -477,6 +479,26 @@ describe('normalizeAttachments with the real store and extractor', () => {
                 url: 'data:application/pdf;base64,eA=='
             }
         ]);
+    });
+
+    it('isolates imported references and skips malformed local URLs without losing valid text', async () => {
+        const saved = await saveAttachment('another', {
+            filename: 'a.txt',
+            mediaType: 'text/plain',
+            data: strToU8('private')
+        });
+        const message = user([
+            { type: 'text', text: '继续' },
+            ...[saved.url, '/api/chat/files/%/bad', '/api/chat/files/missing'].map((url) => ({ type: 'file', url }))
+        ]);
+        const report = vi.fn();
+        const [normalized] = await normalizeAttachments([message], sid, report);
+        expect(report).toHaveBeenCalledWith(message, Array(3).fill({ filename: '附件', reason: 'missing' }));
+        expect(normalized.parts).toEqual([
+            { type: 'text', text: '继续' },
+            { type: 'text', text: expect.stringContaining('已忽略 3') }
+        ]);
+        expect(message.parts).toHaveLength(4);
     });
 
     it('drops missing and unparseable files, appending one aggregate explanation after preserved parts', async () => {
@@ -493,20 +515,27 @@ describe('normalizeAttachments with the real store and extractor', () => {
         const text = { type: 'text', text: 'question' };
         const external = { type: 'file', mediaType: 'image/png', url: 'https://example.invalid/image.png' };
         const message = user([
-            { type: 'file', filename: 'missing.pdf', url: `/api/chat/files/${sid}/missing` },
+            { type: 'file', filename: 'C:/private/missing.pdf', url: `/api/chat/files/${sid}/missing` },
             text,
             { type: 'file', url: `/api/chat/files/${sid}/missing-without-label` },
             { type: 'file', filename: 'broken.docx', url: broken.url },
             external,
             { type: 'file', url: legacy.url }
         ]);
-        const [normalized] = await normalizeAttachments([message]);
+        const report = vi.fn();
+        const [normalized] = await normalizeAttachments([message], sid, report);
+        expect(report).toHaveBeenCalledWith(message, [
+            { filename: 'missing.pdf', reason: 'missing' },
+            { filename: '附件', reason: 'missing' },
+            { filename: 'broken.docx', reason: 'unreadable' },
+            { filename: 'legacy.xls', reason: 'unreadable' }
+        ]);
         expect(normalized.parts).toEqual([
             text,
             external,
             {
                 type: 'text',
-                text: '\n\n（已忽略 4 个已失效或无法解析的附件：missing.pdf（已失效）、附件（已失效）、broken.docx、附件）'
+                text: '\n\n（已忽略 4 个已失效或无法解析的附件：missing.pdf（已失效）、附件（已失效）、broken.docx、legacy.xls）'
             }
         ]);
         expect(normalized.parts[0]).toBe(text);
@@ -527,7 +556,7 @@ describe('normalizeAttachments with the real store and extractor', () => {
                 }
             ]
         };
-        const [normalized] = await normalizeAttachments([assistant]);
+        const [normalized] = await normalizeAttachments([assistant], sid);
         expect(normalized).toBe(assistant);
     });
 });

@@ -1,8 +1,9 @@
 import { FolderOutlined, HomeOutlined, VerticalAlignTopOutlined } from '@ant-design/icons';
 import { useRequest } from 'ahooks';
-import { Button, Empty, Spin } from 'antd';
+import { Button } from 'antd';
 import { useState } from 'react';
 
+import { EmptyState, LoadFailure, LoadingState } from '@/components/ContentState';
 import Modal from '@/components/Modal';
 import { SUCCESS_CODE } from '@/constant/code';
 import { browseDirApi } from '@/services';
@@ -32,7 +33,7 @@ function Browser({ initialPath, onSelect, onCancel }: BrowserProps) {
     // 当前请求的目录；undefined 时后端返回主目录
     const [current, setCurrent] = useState<string | undefined>(initialPath);
 
-    const { data, loading } = useRequest(
+    const { data, loading, error, refresh } = useRequest(
         async () => {
             const res = await browseDirApi(current);
             return res.code === SUCCESS_CODE && res.data ? res.data : null;
@@ -55,26 +56,40 @@ function Browser({ initialPath, onSelect, onCancel }: BrowserProps) {
                     上级
                 </Button>
                 <span className="dir-picker-current" title={data?.path}>
-                    {data?.path ?? '加载中…'}
+                    {loading || error || !data ? (current ?? '主目录') : data.path}
                 </span>
             </div>
-            <Spin spinning={loading}>
-                <div className="dir-picker-list">
-                    {data && data.entries.length === 0 ? (
-                        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="该目录下没有子文件夹" />
+            <div className="dir-picker-list">
+                {
+                    /* 切换目录时请求可能保留上次数据，失败或加载中不能误选旧路径。 */
+                    loading ? (
+                        <LoadingState title="正在读取目录" />
+                    ) : error || !data ? (
+                        <LoadFailure title="无法读取目录" hint="请检查路径和访问权限。" retry={refresh} />
+                    ) : data.entries.length === 0 ? (
+                        <EmptyState title="该目录下没有子文件夹" />
                     ) : (
                         data?.entries.map((e) => (
-                            <div key={e.path} className="dir-picker-item" onClick={() => setCurrent(e.path)}>
+                            <button
+                                type="button"
+                                key={e.path}
+                                className="dir-picker-item"
+                                onClick={() => setCurrent(e.path)}
+                            >
                                 <FolderOutlined />
                                 <span className="dir-picker-item-name">{e.name}</span>
-                            </div>
+                            </button>
                         ))
-                    )}
-                </div>
-            </Spin>
+                    )
+                }
+            </div>
             <div className="dir-picker-footer">
                 <Button onClick={onCancel}>取消</Button>
-                <Button type="primary" disabled={!data} onClick={() => data && onSelect(data.path)}>
+                <Button
+                    type="primary"
+                    disabled={loading || !!error || !data}
+                    onClick={() => data && onSelect(data.path)}
+                >
                     选择当前目录
                 </Button>
             </div>

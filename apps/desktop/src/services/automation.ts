@@ -11,7 +11,7 @@ import { subscribeJsonEvents } from '@/utils/request/events';
 
 /** 任务列表（可按启用/停用/全部筛选） */
 export function fetchAutomationsApi(status: AutomationFilter = 'all'): Promise<BaseResponse<AutomationView[]>> {
-    return request.get('/api/automation', { params: { status } });
+    return request.get('/api/automation', { params: { status }, hideError: true });
 }
 
 /** 创建任务 */
@@ -47,7 +47,7 @@ export function fetchAutomationRunsApi(
     id: string,
     params: { page?: number; pageSize?: number } = {}
 ): Promise<BaseResponse<AutomationRunsPage>> {
-    return request.get(`/api/automation/${encodeURIComponent(id)}/runs`, { params });
+    return request.get(`/api/automation/${encodeURIComponent(id)}/runs`, { params, hideError: true });
 }
 
 /**

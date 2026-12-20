@@ -45,6 +45,8 @@ const chatRequestSchema = z.object({
     sessionId: z.string().optional(),
     // 项目 id：会话所属项目，用于注入项目级指令/知识与技能集。
     projectId: z.string().optional(),
+    baseMessageIds: z.array(z.string().min(1)).optional(),
+    expectedReplyId: z.string().min(1).optional(),
     requestId: z.uuid().optional()
 });
 
@@ -123,7 +125,7 @@ export function createChatRouter(getRegistry: () => SkillRegistry | undefined) {
                 stream,
                 // 旁路录制到可恢复流缓冲，供刷新/重连回放（无 sessionId 则不支持恢复）
                 consumeSseStream: handle.canResume
-                    ? ({ stream: sse }) => getResumableStreamStore().record(handle.chatId, sse)
+                    ? ({ stream: sse }) => getResumableStreamStore().record(handle.chatId, sse, requestId)
                     : undefined
             });
         } catch (error) {

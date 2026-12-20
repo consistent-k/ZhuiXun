@@ -10,6 +10,7 @@ import { createConversationsRouter } from '@/http/routes/conversations';
 import { createMemoryRouter } from '@/http/routes/memory';
 import { createPermissionRouter } from '@/http/routes/permission';
 import { createProjectsRouter } from '@/http/routes/projects';
+import { sessionRuntime } from '@/modules/chat';
 import type * as conversationsModule from '@/modules/conversations';
 import type * as memoryModule from '@/modules/memory';
 import type * as permissionModule from '@/modules/permission';
@@ -116,7 +117,10 @@ beforeEach(async () => {
         personaId: personaId ?? undefined
     }));
     fakes.conversations.updateTitle.mockImplementation(async (id, title) => ({ id, title }));
-    fakes.conversations.truncateFrom.mockResolvedValue({ id: 'conv' });
+    fakes.conversations.truncateFrom.mockImplementation(async (id, turn, restore) => {
+        await restore([turn, 'u2']);
+        return { id };
+    });
     fakes.conversations.handleProjectRemoval.mockResolvedValue(['conv']);
     fakes.projects.list.mockResolvedValue([]);
     fakes.projects.get.mockResolvedValue({
@@ -186,6 +190,10 @@ describe('conversation HTTP boundary', () => {
         };
         expect(await req('conversations/conv', 'PUT', body)).toEqual({ id: 'conv', ...body });
         expect(fakes.conversations.upsert).toHaveBeenLastCalledWith('conv', body);
+        for (const baseMessageIds of [null, 1, ['ok', false]])
+            await req('conversations/conv', 'PUT', { ...body, baseMessageIds }, 400);
+        await req('conversations/conv', 'PUT', { ...body, baseMessageIds: ['u1'] });
+        expect(fakes.conversations.upsert).toHaveBeenLastCalledWith('conv', { ...body, baseMessageIds: ['u1'] });
         await req('conversations/conv', 'PUT', { title: '', messages: [] });
         expect(fakes.conversations.upsert).toHaveBeenLastCalledWith(
             'conv',
@@ -208,6 +216,19 @@ describe('conversation HTTP boundary', () => {
         await badJson('conversations/conv', 'PUT');
     });
 
+    it('校验原值并将写入冲突映射为 409', async () => {
+        const { ConversationConflictError } = await import('@/modules/conversations');
+        fakes.conversations.updateTitle.mockRejectedValueOnce(new ConversationConflictError());
+        await req('conversations/conv/title', 'PATCH', { title: '新标题', expected: '旧标题' }, 409);
+        expect(fakes.conversations.updateTitle).toHaveBeenCalledWith('conv', '新标题', {
+            auto: true,
+            expected: '旧标题'
+        });
+        await req('conversations/conv/title', 'PATCH', { title: '标题', expected: null }, 400);
+        await req('conversations/conv/project', 'PATCH', { projectId: null, expected: 42 }, 400);
+        await req('conversations/conv/persona', 'PATCH', { personaId: null, expected: {} }, 400);
+    });
+
     it('gets and exports missing/existing conversations and supports lightweight title/project patches', async () => {
         for (const route of ['conversations/conv', 'conversations/conv/export'])
             await req(route, 'GET', undefined, 404);
@@ -223,7 +244,12 @@ describe('conversation HTTP boundary', () => {
             id: 'conv',
             projectId: null
         });
-        await badJson('conversations/conv/project', 'PATCH', 200);
+        fakes.conversations.updateProjectId.mockClear();
+        await badJson('conversations/conv/project', 'PATCH');
+        for (const invalid of [{}, { projectId: false }, { projectId: 123 }]) {
+            await req('conversations/conv/project', 'PATCH', invalid, 400);
+        }
+        expect(fakes.conversations.updateProjectId).not.toHaveBeenCalled();
         expect(await req('conversations/conv/title', 'PATCH', { title: ' New title ' })).toEqual({
             id: 'conv',
             title: 'New title'
@@ -236,14 +262,14 @@ describe('conversation HTTP boundary', () => {
             personaId: 'default'
         });
         expect(await req('conversations/conv/persona', 'PATCH', { personaId: null })).toEqual({ id: 'conv' });
-        expect(fakes.conversations.updatePersonaId).toHaveBeenLastCalledWith('conv', null);
+        expect(fakes.conversations.updatePersonaId).toHaveBeenLastCalledWith('conv', null, undefined);
         await req('conversations/conv/persona', 'PATCH', { personaId: 'missing' }, 400);
         await req('conversations/conv/persona', 'PATCH', {}, 400);
         await badJson('conversations/conv/persona', 'PATCH');
         fakes.conversations.updateProjectId.mockResolvedValueOnce(null);
         fakes.conversations.updatePersonaId.mockResolvedValueOnce(null);
         fakes.conversations.updateTitle.mockResolvedValueOnce(null);
-        await req('conversations/conv/project', 'PATCH', {}, 404);
+        await req('conversations/conv/project', 'PATCH', { projectId: null }, 404);
         await req('conversations/conv/persona', 'PATCH', { personaId: null }, 404);
         await req('conversations/conv/title', 'PATCH', { title: 'x' }, 404);
         for (const field of ['project', 'persona', 'title'])
@@ -256,11 +282,10 @@ describe('conversation HTTP boundary', () => {
             meta: { id: 'conv' },
             files: { restored: ['a'] }
         });
-        expect(fakes.checkpoint.rewind.mock.invocationCallOrder.at(-1)).toBeLessThan(
-            fakes.conversations.truncateFrom.mock.invocationCallOrder.at(-1)!
-        );
+        expect(fakes.checkpoint.rewind).toHaveBeenCalledWith('conv', ['u1', 'u2']);
         fakes.conversations.truncateFrom.mockResolvedValueOnce(null);
         await req('conversations/conv/rewind', 'POST', { toMessageId: 'u1' }, 404);
+        expect(fakes.checkpoint.rewind).toHaveBeenCalledTimes(1);
         await req('conversations/bad%21/rewind', 'POST', {}, 400);
         await req('conversations/conv/rewind', 'POST', {}, 400);
         await badJson('conversations/conv/rewind', 'POST');
@@ -335,7 +360,11 @@ describe('project HTTP boundary', () => {
                 cascade,
                 movedSessions: ['conv']
             });
-            expect(fakes.conversations.handleProjectRemoval).toHaveBeenLastCalledWith('proj', cascade);
+            expect(fakes.conversations.handleProjectRemoval).toHaveBeenLastCalledWith(
+                'proj',
+                cascade,
+                expect.any(Function)
+            );
         }
         expect(await req('projects/proj/restore', 'POST')).toEqual({ id: 'proj' });
         fakes.projects.restore.mockResolvedValueOnce(null);
@@ -496,6 +525,9 @@ describe('memory HTTP boundary', () => {
             description: '',
             content: ''
         });
+        fakes.memory.write.mockRejectedValueOnce(Object.assign(new Error('exists'), { code: 'EEXIST' }));
+        await req('memory/item?createOnly=true', 'PUT', { name: 'note', type: 'user' }, 409);
+        expect(fakes.memory.write).toHaveBeenLastCalledWith(expect.objectContaining({ name: 'note' }), true);
         await req('memory/item', 'PUT', { name: 'note', type: 'invalid' }, 400);
         await badJson('memory/item', 'PUT');
         fakes.memory.write.mockRejectedValueOnce(new Error('非法名称')).mockRejectedValueOnce('failure');
@@ -547,4 +579,22 @@ describe('dependency failures cross the real router and global error handler', (
             expect(await response.json()).toEqual({ code: 500, message: 'store unavailable' });
         }
     );
+});
+
+it('活跃会话或重复回滚不触碰文件，失败后释放占用', async () => {
+    const rewind = (status: number) => req('conversations/conv/rewind', 'POST', { toMessageId: 'u1' }, status);
+    sessionRuntime.beginTurn('conv', 'user');
+    try {
+        await rewind(409);
+    } finally {
+        sessionRuntime.endTurn('conv', 'user', 'completed');
+    }
+    expect(fakes.checkpoint.rewind).not.toHaveBeenCalled();
+    fakes.checkpoint.rewind.mockImplementationOnce(async () => {
+        await rewind(409);
+        throw new Error('fixture failure');
+    });
+    await rewind(500);
+    expect(sessionRuntime.isBusy('conv')).toBe(false);
+    expect(fakes.checkpoint.rewind).toHaveBeenCalledTimes(1);
 });

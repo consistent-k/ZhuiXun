@@ -50,6 +50,8 @@ interface EvaluateFormValues {
 /** 规则试算：选工具 + 填参数，按当前策略给出判定与命中规则，只判定不执行。 */
 export function RuleEvaluateModal({ open, onClose }: RuleEvaluateModalProps) {
     const { styles, cx } = useStyles();
+    // 修改参数或关闭弹窗后，旧试算结果不再代表当前输入，迟到的响应也不能覆盖新结果。
+    const revision = useRef(0);
     const submitInFlight = useRef(false);
     const [form] = Form.useForm<EvaluateFormValues>();
     const toolName = Form.useWatch('toolName', form) ?? 'Bash';
@@ -57,8 +59,21 @@ export function RuleEvaluateModal({ open, onClose }: RuleEvaluateModalProps) {
     const [running, setRunning] = useState(false);
     const field = TOOL_FIELD[toolName];
 
+    const invalidate = () => {
+        revision.current++;
+        submitInFlight.current = false;
+        setRunning(false);
+        setResult(null);
+    };
+    const close = () => {
+        invalidate();
+        onClose();
+    };
+
     const handleSubmit = async (values: EvaluateFormValues) => {
         if (submitInFlight.current) return;
+        const version = ++revision.current;
+        setResult(null);
         submitInFlight.current = true;
         const name = values.toolName.trim();
         const fieldKey = TOOL_FIELD[name]?.key;
@@ -70,10 +85,13 @@ export function RuleEvaluateModal({ open, onClose }: RuleEvaluateModalProps) {
                 cwd: values.cwd?.trim() || undefined,
                 mcp: values.mcp
             });
-            if (res.code === SUCCESS_CODE && res.data?.decision) setResult(res.data.decision);
+            if (version === revision.current && res.code === SUCCESS_CODE && res.data?.decision)
+                setResult(res.data.decision);
         } finally {
-            submitInFlight.current = false;
-            setRunning(false);
+            if (version === revision.current) {
+                submitInFlight.current = false;
+                setRunning(false);
+            }
         }
     };
 
@@ -84,13 +102,13 @@ export function RuleEvaluateModal({ open, onClose }: RuleEvaluateModalProps) {
             className={cx('rule-evaluate-modal', styles.toString())}
             title="规则试算"
             open={open}
-            onCancel={onClose}
+            onCancel={close}
             afterClose={() => {
                 setResult(null);
                 form.resetFields();
             }}
             footer={[
-                <Button key="close" onClick={onClose}>
+                <Button key="close" onClick={close}>
                     关闭
                 </Button>,
                 <Button key="run" type="primary" loading={running} onClick={() => form.submit()}>
@@ -99,6 +117,10 @@ export function RuleEvaluateModal({ open, onClose }: RuleEvaluateModalProps) {
             ]}
         >
             <Form<EvaluateFormValues>
+                onValuesChange={(changed) => {
+                    invalidate();
+                    if ('toolName' in changed) form.setFieldValue('value', undefined);
+                }}
                 onFinish={handleSubmit}
                 form={form}
                 layout="vertical"

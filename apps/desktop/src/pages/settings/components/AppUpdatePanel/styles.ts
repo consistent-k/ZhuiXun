@@ -7,13 +7,14 @@ const useStyles = createStyles(({ css }) => {
             display: 'flex',
             flexDirection: 'column',
             gap: spacing.md,
-            marginTop: spacing.md,
-            paddingTop: spacing.lg,
-            borderTop: `1px solid ${colors.hairline}`,
+            // 更新服务可能返回无空格的长错误或版本号，避免撑开设置页。
+            overflowWrap: 'anywhere',
+            paddingTop: 20,
+            borderTop: `1px solid ${colors['hairline-soft']}`,
 
             '& .app-update-panel-title': {
                 fontFamily: typography['title-sm'].fontFamily,
-                fontSize: typography['title-sm'].fontSize,
+                fontSize: 14,
                 fontWeight: typography['title-sm'].fontWeight,
                 color: colors.ink
             },
@@ -22,9 +23,7 @@ const useStyles = createStyles(({ css }) => {
                 display: 'flex',
                 alignItems: 'center',
                 gap: spacing.sm,
-                flexWrap: 'wrap',
-                paddingBottom: spacing.sm,
-                borderBottom: `1px solid ${colors.hairline}`
+                flexWrap: 'wrap'
             },
 
             '& .app-update-panel-label': {

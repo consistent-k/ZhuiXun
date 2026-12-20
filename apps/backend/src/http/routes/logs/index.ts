@@ -1,4 +1,5 @@
 import fsp from 'node:fs/promises';
+import path from 'node:path';
 
 import { Hono } from 'hono';
 
@@ -35,11 +36,13 @@ export function createLogsRouter() {
         let content: string;
         try {
             content = await fsp.readFile(file, 'utf8');
-        } catch {
-            return fail(c, 404, '暂无日志文件');
+        } catch (error) {
+            // 只有文件不存在属于空状态，其他读取异常需要向用户反馈失败。
+            if ((error as NodeJS.ErrnoException).code === 'ENOENT') return fail(c, 404, '暂无日志文件');
+            return fail(c, 500, '无法读取当天日志文件');
         }
         c.header('Content-Type', 'application/x-ndjson');
-        c.header('Content-Disposition', `attachment; filename="${file.split('/').pop()}"`);
+        c.header('Content-Disposition', `attachment; filename="${path.basename(file)}"`);
         return c.body(content);
     });
 

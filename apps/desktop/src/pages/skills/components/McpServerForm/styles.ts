@@ -6,29 +6,24 @@ const useStyles = createStyles(({ css }) => {
         '&.mcp-server-form': {
             display: 'flex',
             flexDirection: 'column',
-            gap: spacing.md,
+            containerType: 'inline-size',
 
-            '& .mcp-server-form-arg-row': {
-                display: 'flex',
-                marginBottom: 4
+            // 固定宽度会把窄弹窗中的移除按钮挤出可视区。
+            '& .mcp-arg, & .mcp-pair': {
+                display: 'grid',
+                gridTemplateColumns: 'minmax(0, 1fr) auto',
+                alignItems: 'start',
+                gap: spacing.xs,
+                marginBottom: spacing.sm,
+                '& > *': { minWidth: 0, marginBottom: 0 }
             },
-
-            '& .mcp-server-form-arg-input': {
-                width: 400
-            },
-
-            '& .mcp-server-form-env-row': {
-                display: 'flex',
-                alignItems: 'center',
-                gap: spacing.xs
-            },
-
-            '& .mcp-server-form-env-key': {
-                flex: 1
-            },
-
-            '& .mcp-server-form-env-value': {
-                flex: 2
+            '& .mcp-pair': { gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 2fr) auto' },
+            '@container (max-width: 420px)': {
+                '& .mcp-pair': {
+                    gridTemplateColumns: 'minmax(0, 1fr) auto',
+                    '& > :nth-child(2)': { gridColumn: 1 },
+                    '& > button': { gridColumn: 2, gridRow: 1 }
+                }
             },
 
             '& .mcp-server-form-oauth-section': {

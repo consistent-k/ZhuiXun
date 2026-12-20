@@ -2,20 +2,30 @@ import { Chat } from '@ai-sdk/react';
 import type { AskUserQuestionOutput, RetryNotice, WorkspaceSummary } from '@zhuixun/shared';
 import {
     DefaultChatTransport,
+    getToolName,
     isToolUIPart,
     lastAssistantMessageIsCompleteWithApprovalResponses,
     lastAssistantMessageIsCompleteWithToolCalls,
-    type UIMessage
+    type UIMessage,
+    type UIMessageChunk
 } from 'ai';
 
-import { collectPendingInteractions, parseQuestionInput, parseQuestionOutput } from '@/chat/interactions';
+import { attachmentLabel } from '@/chat/attachment-label';
+import {
+    ASK_USER_QUESTION_TOOL,
+    canAnswerQuestion,
+    collectPendingInteractions,
+    parseQuestionInput,
+    parseQuestionOutput
+} from '@/chat/interactions';
+import { canReplaceReply, prepareRevision } from '@/chat/revisions';
 import { SUCCESS_CODE } from '@/constant/code';
 import { fetchActiveStreamsApi } from '@/services';
 import type { Message } from '@/types/chat';
 import { API_BASE_URL, authHeaders, desktopApprovalBridge } from '@/utils/request';
 
 import { useAppConfigStore } from './appConfigStore';
-import { useChatStore } from './chatStore';
+import { confirmedMessageIds, useChatStore } from './chatStore';
 import { useProjectStore } from './projectStore';
 import { useWorkspacePanelStore } from './workspacePanelStore';
 
@@ -55,16 +65,18 @@ function toStoreMessages(messages: UIMessage[], previous: Message[] | undefined)
                 .filter((part) => part.type === 'text')
                 .map((part) => part.text)
                 .join('');
+            // 纯附件没有 text part，不能在轮末整单写穿时把服务端已存的用户消息过滤掉。
+            const content = text || attachmentLabel(msg.parts.filter((part) => part.type === 'file'));
             const hasToolParts = msg.parts.some(isToolUIPart);
             return {
                 id: msg.id,
                 role: msg.role === 'assistant' ? ('assistant' as const) : ('user' as const),
-                content: text,
+                content,
                 parts: msg.parts,
                 // 保留 metadata（含本轮最后一步 usage），落库后历史会话仍可还原用量
                 metadata: msg.metadata,
                 timestamp: known.get(msg.id) ?? now,
-                _hasContent: text.length > 0 || hasToolParts
+                _hasContent: content.length > 0 || hasToolParts
             };
         })
         .filter((msg) => msg._hasContent)
@@ -83,7 +95,9 @@ const instances = new Map<string, Entry>();
 const lru: string[] = []; // 访问顺序，末尾最新
 const activeIds = new Set<string>(); // 后端 /active 报告的进行中会话（刷新恢复用）
 const resumedIds = new Set<string>(); // 已触发过 resumeStream 的会话（保证只重连一次）
-const replayingIds = new Set<string>(); // SSE 回放只恢复显示，不据旧工具结果发起新一轮
+// SSE 回放只恢复显示，不据旧工具结果发起新一轮。重发回放完成后还需核对服务端的问答版本。
+const replaying = new WeakMap<Chat<UIMessage>, 'revision' | 'normal'>();
+let streamingSnapshot: ReadonlySet<string> = new Set();
 const streamListeners = new Set<() => void>();
 
 let initialized = false;
@@ -95,6 +109,9 @@ function notifyStreamChange(): void {
     if (notifyScheduled) return;
     notifyScheduled = true;
     queueMicrotask(() => {
+        // 并发生成时所有实例都可能被保护，结束后用户不一定再切换会话。
+        // 在同一轮通知中统一回收，避免批量结束时反复扫描或触发额外通知。
+        evictIdle();
         notifyScheduled = false;
         for (const cb of streamListeners) cb();
     });
@@ -105,6 +122,8 @@ function ensureInit(): void {
     if (initialized) return;
     initialized = true;
     useChatStore.subscribe((state, prev) => {
+        // 手动压缩不改变 SDK 的流状态，结束时也需补做超限回收。
+        if (instances.size > MAX_INSTANCES && state.compactingById !== prev.compactingById) notifyStreamChange();
         if (state.conversations === prev.conversations) return;
         const alive = new Set(state.conversations.map((c) => c.id));
         for (const c of prev.conversations) {
@@ -114,30 +133,75 @@ function ensureInit(): void {
 }
 
 /** 每会话独立的 transport：body 绑定「自己的」会话上下文，而非全局当前会话 */
-const turnRequests = new WeakMap<Chat<UIMessage>, string>();
+// 首字前断网或取消时，SDK 已移除旧回复，必须在写穿前恢复完整问答。
+const replacing = new WeakMap<Chat<UIMessage>, UIMessage[]>();
+const turnRequests = new WeakMap<Chat<UIMessage>, { id: string; stopping: boolean }>();
 
-function buildTransport(convId: string, onRequest: (id: string) => void): DefaultChatTransport<UIMessage> {
-    return new DefaultChatTransport<UIMessage>({
+class TurnConflict extends Error {}
+
+class ConversationTransport extends DefaultChatTransport<UIMessage> {
+    protected override processResponseStream(stream: ReadableStream<Uint8Array<ArrayBufferLike>>) {
+        // 代理或回放缓冲可能在半条回复处正常关闭字节流。SDK 会把 EOF 当成功，需检查本轮协议结束帧。
+        let ended = false;
+        return super.processResponseStream(stream).pipeThrough(
+            new TransformStream<UIMessageChunk, UIMessageChunk>({
+                transform(chunk, controller) {
+                    if (chunk.type === 'finish' || chunk.type === 'abort' || chunk.type === 'error') ended = true;
+                    controller.enqueue(chunk);
+                },
+                flush(controller) {
+                    // 排在已有内容后交给 SDK 的错误处理，保留已生成文字并阻止工具自动续跑。
+                    if (!ended) controller.enqueue({ type: 'error', errorText: '连接提前结束，未收到完整回复。' });
+                }
+            })
+        );
+    }
+}
+
+function buildTransport(
+    convId: string,
+    onRequest: (id: string, messages: UIMessage[]) => void
+): DefaultChatTransport<UIMessage> {
+    return new ConversationTransport({
         api: `${API_BASE_URL}/api/chat/stream`,
         headers: authHeaders(),
-        body: () => {
+        fetch: async (url, init) => {
+            const response = await fetch(url, init);
+            // 请求未被接纳时禁止从 onFinish 再发整单 PUT，否则旧窗口会把已回滚的消息写回去。
+            if (response.status === 409) {
+                const detail = await response.json().catch(() => null);
+                throw new TurnConflict(detail?.message || '会话已变更，请重新加载');
+            }
+            return response;
+        },
+        // SDK 重连 GET 也会求值 body，只有新发和重新生成的 POST 才能分配轮次标识。
+        prepareSendMessagesRequest: ({ body, id, messages, trigger, messageId }) => {
             const chat = useChatStore.getState();
             const conv = chat.conversations.find((c) => c.id === convId);
             const personaId = conv?.personaId ?? chat.draftPersonaById[convId];
             const approval = chat.approvalById[convId];
             const requestId = crypto.randomUUID();
-            onRequest(requestId);
+            onRequest(requestId, messages);
             return {
-                requestId,
-                // 模型配置真源在后端 settings.json，请求体不再携带 modelConfig（后端用 getModelConfig 兜底）
-                sessionId: convId,
-                // 已落库会话取其项目；草稿取当前选中项目，让首轮就注入项目上下文
-                projectId: conv?.projectId ?? useProjectStore.getState().currentProjectId ?? undefined,
-                personaId,
-                approvalMode: approval?.mode,
-                approvalGrant: approval?.mode === 'full-access' && desktopApprovalBridge() ? approval.grant : undefined,
-                // 默认对话加载模式来自后端 app 设置（progressive 时按需加载工具、省上下文）
-                agentMode: useAppConfigStore.getState().defaultAgentMode
+                body: {
+                    ...body,
+                    id,
+                    messages,
+                    trigger,
+                    messageId,
+                    requestId,
+                    baseMessageIds: confirmedMessageIds(chat.messagesById[convId]),
+                    // 模型配置真源在后端 settings.json，请求体不再携带 modelConfig（后端用 getModelConfig 兜底）
+                    sessionId: convId,
+                    // 已落库会话取其项目；草稿取当前选中项目，让首轮就注入项目上下文
+                    projectId: conv ? conv.projectId : (useProjectStore.getState().currentProjectId ?? undefined),
+                    personaId,
+                    approvalMode: approval?.mode,
+                    approvalGrant:
+                        approval?.mode === 'full-access' && desktopApprovalBridge() ? approval.grant : undefined,
+                    // 默认对话加载模式来自后端 app 设置（progressive 时按需加载工具、省上下文）
+                    agentMode: useAppConfigStore.getState().defaultAgentMode
+                }
             };
         }
     });
@@ -160,22 +224,56 @@ function isFirstTurn(messages: UIMessage[]): boolean {
     return messages.filter((m) => m.role === 'user').length === 1;
 }
 
+// 与后端续跑校验一致，只认最后一步由用户回填的审批与回答。普通服务端工具结果不触发新的请求。
+function interactionKey(messages: UIMessage[]): string | undefined {
+    const latest = messages.at(-1);
+    if (latest?.role !== 'assistant') return;
+    const start = latest.parts.findLastIndex((part) => part.type === 'step-start');
+    const calls = latest.parts
+        .slice(start + 1)
+        .filter(isToolUIPart)
+        .filter(
+            (part) =>
+                part.state === 'approval-responded' ||
+                (part.state === 'output-available' && getToolName(part) === ASK_USER_QUESTION_TOOL)
+        )
+        .map((part) => part.toolCallId);
+    return calls.length ? JSON.stringify([latest.id, start, calls]) : undefined;
+}
+
 function createChat(convId: string): Chat<UIMessage> {
+    let submittedInteraction: string | undefined;
     const instance = new Chat<UIMessage>({
         id: convId,
         // 用落库历史 seed（切换会话激活前路由层已 loadMessages 填充缓存）
         messages: toUIMessages(useChatStore.getState().messagesById[convId]),
-        transport: buildTransport(convId, (id) => turnRequests.set(instance, id)),
-        // 工具批准后、客户端工具（askUserQuestion）回填后自动续跑
-        sendAutomaticallyWhen: (opts) =>
-            !replayingIds.has(convId) &&
-            (lastAssistantMessageIsCompleteWithApprovalResponses(opts) ||
-                lastAssistantMessageIsCompleteWithToolCalls(opts)),
+        transport: buildTransport(convId, (id, messages) => {
+            turnRequests.set(instance, { id, stopping: false });
+            submittedInteraction = interactionKey(messages);
+        }),
+        // 续跑返回空步骤时 SDK 仍可能保留上一次回答，不能把它当作新的用户选择再次自动提交。
+        sendAutomaticallyWhen: (opts) => {
+            if (replaying.has(instance)) return false;
+            const key = interactionKey(opts.messages);
+            return (
+                !!key &&
+                key !== submittedInteraction &&
+                (lastAssistantMessageIsCompleteWithApprovalResponses(opts) ||
+                    lastAssistantMessageIsCompleteWithToolCalls(opts))
+            );
+        },
         // 后端上下文压缩期间下发的瞬态状态（data-compaction）：驱动聊天区「压缩中」指示。
         // transient part 不进消息历史，只经此回调投递。phase=start 进入压缩中，done 结束。
         // data-retry：首输出前限流/过载/断连自动重试，phase=start 展示「正在重试」，done（新流已产出）收起。
         onData: (part) => {
-            if (part.type === 'data-workspace-summary') {
+            // 回滚或重建后，旧实例的迟到事件不能修改同 id 的新一轮。
+            if (instances.get(convId)?.chat !== instance) return;
+            if (part.type === 'data-resumed-turn') {
+                // 仅重连时绑定后端提供的原轮次，常规回复内容不能覆盖取消目标。
+                if (replaying.has(instance) && typeof part.data === 'string' && !turnRequests.has(instance)) {
+                    turnRequests.set(instance, { id: part.data, stopping: false });
+                }
+            } else if (part.type === 'data-workspace-summary') {
                 useWorkspacePanelStore.getState().receive(part.data as WorkspaceSummary);
             } else if (part.type === 'data-compaction') {
                 const phase = (part.data as { phase?: string } | undefined)?.phase;
@@ -187,15 +285,29 @@ function createChat(convId: string): Chat<UIMessage> {
         },
         // 每段流结束（含审批暂停、出错、中断）都落库：审批暂停也要持久化，否则刷新拿不到 approval-requested 态
         onFinish: ({ messages }) => {
+            turnRequests.delete(instance);
+            const previous = replacing.get(instance);
+            replacing.delete(instance);
+            if (previous && !hasReply(messages)) {
+                messages = previous;
+                instance.messages = previous;
+            }
+            if (instances.get(convId)?.chat !== instance) return;
             const store = useChatStore.getState();
             store.setCompacting(convId, false); // 一轮结束，清除「压缩中」兜底
             store.setRetrying(convId, undefined);
             if (!store.conversations.some((c) => c.id === convId)) return; // 会话已删除，无处落库
+            // 重连时会话快照可能还是编辑前的问答，回放流只负责展示，不能持久化两版拼接的结果。
+            if (instance.error instanceof TurnConflict || replaying.get(instance) === 'revision') return;
             // 自动标题：后端在首轮把 AI 标题挂到 assistant 消息 metadata 下发。
             // 先更新内存标题再整体回写消息，使写穿携带新标题（后端标题锁也会拒绝旧标题覆盖，双保险）。
             const title = extractGeneratedTitle(messages);
             if (title) store.applyGeneratedTitle(convId, title);
-            store.replaceMessages(convId, toStoreMessages(messages, store.messagesById[convId]));
+            store.replaceMessages(convId, toStoreMessages(messages, store.messagesById[convId]), (merged) => {
+                const active = instances.get(convId)?.chat;
+                if (active && active.status !== 'streaming' && active.status !== 'submitted')
+                    active.messages = toUIMessages(merged);
+            });
             void useWorkspacePanelStore.getState().load(convId);
             // 竞态兜底：标题生成慢于回答时本轮 metadata 不带标题，首轮后延时重取列表，拉取后端已落库标题。
             if (!title && isFirstTurn(messages)) {
@@ -206,19 +318,32 @@ function createChat(convId: string): Chat<UIMessage> {
     return instance;
 }
 
-async function stopTurn(chat: Chat<UIMessage>): Promise<void> {
-    const requestId = turnRequests.get(chat);
+async function stopTurn(chat: Chat<UIMessage>): Promise<'stopped' | 'unconfirmed' | undefined> {
+    const turn = turnRequests.get(chat);
+    if (turn?.stopping || (chat.status !== 'streaming' && chat.status !== 'submitted')) return;
+    if (!turn) {
+        await chat.stop();
+        return 'unconfirmed';
+    }
+    turn.stopping = true;
+    let confirmed = false;
     try {
-        if (requestId) {
-            await fetch(`${API_BASE_URL}/api/chat/${encodeURIComponent(chat.id)}/cancel?requestId=${requestId}`, {
+        const response = await fetch(
+            `${API_BASE_URL}/api/chat/${encodeURIComponent(chat.id)}/cancel?requestId=${encodeURIComponent(turn.id)}`,
+            {
                 method: 'POST',
                 headers: authHeaders(),
                 signal: AbortSignal.timeout(2000)
-            });
-        }
-    } finally {
-        await chat.stop();
+            }
+        );
+        confirmed = response.ok && (await response.json())?.data?.cancelled === true;
+    } catch {
+        // 断网或超时只能停止本地接收，不能向用户承诺服务端已停止。
     }
+    // 服务端可能先结束 SSE 再返回取消结果。同一 Chat 已被新一轮复用时，旧请求绝不能停止新回复。
+    if (turnRequests.get(chat) !== turn) return;
+    await chat.stop();
+    return confirmed ? 'stopped' : 'unconfirmed';
 }
 
 function touch(convId: string): void {
@@ -234,25 +359,48 @@ function maybeResume(convId: string): void {
     if (!entry) return;
     resumedIds.add(convId);
     // SDK 在回放结束后也会检查自动续跑；重放已有答案不等于用户再次提交。
-    replayingIds.add(convId);
+    // 只有可重发的旧回答仍在快照中时，回放才可能跨越一次版本替换；工具续跑沿用同一消息。
+    const seed = entry.chat.messages.at(-1);
+    replaying.set(entry.chat, seed && canReplaceReply(seed) ? 'revision' : 'normal');
     void entry.chat
         .resumeStream()
+        .then(async () => {
+            // 回放完成后读取服务端已提交的整轮，包括无活动流（204）与查询之间刚好结束的请求。
+            if (
+                replaying.get(entry.chat) === 'revision' &&
+                instances.get(convId) === entry &&
+                useChatStore.getState().conversations.some((c) => c.id === convId)
+            )
+                await reloadConversation(convId);
+        })
         .catch(() => {
             /* 无活动流(204)或重连失败：忽略，保持落库历史 */
         })
-        .finally(() => replayingIds.delete(convId));
+        .finally(() => {
+            // 204 或重连失败可能没有 SDK 状态变化。按实例取消保护，旧请求不能解除新实例的回放保护。
+            replaying.delete(entry.chat);
+            if (instances.size > MAX_INSTANCES) notifyStreamChange();
+        });
 }
 
 /** 超上限时从最久未访问起回收空闲实例（不动当前会话与流式中的实例） */
-function evictIdle(): void {
+function evictIdle(acquiredId?: string): void {
     if (instances.size <= MAX_INSTANCES) return;
-    const currentId = useChatStore.getState().currentConversationId;
+    const { currentConversationId: currentId, compactingById } = useChatStore.getState();
     for (const convId of [...lru]) {
         if (instances.size <= MAX_INSTANCES) break;
-        if (convId === currentId) continue;
-        const status = instances.get(convId)?.chat.status;
-        if (status === 'streaming' || status === 'submitted') continue;
+        if (convId === acquiredId || convId === currentId || compactingById[convId]) continue;
+        const chat = instances.get(convId)?.chat;
+        if (!chat || replaying.has(chat) || chat.experimental_queuedMessages.length) continue;
+        if (chat.status === 'streaming' || chat.status === 'submitted') continue;
         dispose(convId);
+        // acquire 可在 React 渲染期间执行。提交后再释放镜像，期间重新访问的会话必须保留。
+        queueMicrotask(() => {
+            const state = useChatStore.getState();
+            if (instances.has(convId) || state.currentConversationId === convId) return;
+            state.releaseHistory(convId, () => !instances.has(convId));
+            useWorkspacePanelStore.getState().release(convId);
+        });
     }
 }
 
@@ -268,7 +416,7 @@ function acquire(convId: string): Chat<UIMessage> {
     }
     touch(convId);
     maybeResume(convId);
-    evictIdle();
+    evictIdle(convId);
     return entry.chat;
 }
 
@@ -281,6 +429,10 @@ function dispose(convId: string): void {
         /* 已结束/未在流式：忽略 */
     });
     instances.delete(convId);
+    // 旧实例的 onFinish 可能晚于下一次 acquire，释放时主动移除其瞬态提示。
+    const store = useChatStore.getState();
+    if (store.compactingById[convId]) store.setCompacting(convId, false);
+    if (store.retryingById[convId]) store.setRetrying(convId, undefined);
     const i = lru.indexOf(convId);
     if (i >= 0) lru.splice(i, 1);
     activeIds.delete(convId);
@@ -289,12 +441,16 @@ function dispose(convId: string): void {
 }
 
 /** 当前处于生成中（submitted/streaming）的会话 id 集合 */
-function getStreamingIds(): Set<string> {
+function getStreamingIds(): ReadonlySet<string> {
     const ids = new Set<string>();
     for (const [convId, entry] of instances) {
         const status = entry.chat.status;
         if (status === 'streaming' || status === 'submitted') ids.add(convId);
     }
+    // React 在渲染与订阅之间会复查快照。成员不变时复用引用，避免同一轮从提交到流式时重复渲染。
+    if (ids.size === streamingSnapshot.size && [...ids].every((id) => streamingSnapshot.has(id)))
+        return streamingSnapshot;
+    streamingSnapshot = ids;
     return ids;
 }
 
@@ -318,7 +474,8 @@ async function resumeActive(): Promise<void> {
             for (const id of res.data.ids) {
                 activeIds.add(id);
                 // 先备好落库历史（含本轮 user 气泡）再重连，避免只显示 assistant
-                await useChatStore.getState().loadMessages(id);
+                // 单条历史失败不创建空实例，也不阻断其余会话恢复。用户重试成功后由 acquire 续接。
+                if ((await useChatStore.getState().loadMessages(id)) === null) continue;
                 acquire(id); // acquire 内部 maybeResume 会据 activeIds 触发重连
             }
         } catch {
@@ -334,16 +491,22 @@ async function resumeActive(): Promise<void> {
  * 让正打开该会话的桌面端无需刷新即可看到更新。本地正在流式的会话不打断。
  */
 async function reloadConversation(convId: string): Promise<void> {
+    // 等待 HTTP 时可能已开始新一轮，或首读完成后挂载了实例。写入前重新检查。
+    const idle = () => {
+        const status = instances.get(convId)?.chat.status;
+        return status !== 'streaming' && status !== 'submitted';
+    };
+    if (!idle()) return;
+    const fresh = await useChatStore.getState().reloadMessages(convId, idle);
     const entry = instances.get(convId);
-    if (entry && (entry.chat.status === 'streaming' || entry.chat.status === 'submitted')) return;
-    const fresh = await useChatStore.getState().reloadMessages(convId);
-    if (entry) entry.chat.messages = toUIMessages(fresh);
+    if (entry && fresh && idle() && useChatStore.getState().messagesById[convId] === fresh)
+        entry.chat.messages = toUIMessages(fresh);
 }
 
 /** 整组结果直接回填 SDK；持久化沿用会话链路，不把回填完成当成保存确认。 */
 async function answerQuestion(convId: string, toolCallId: string, output: AskUserQuestionOutput): Promise<void> {
     const chat = instances.get(convId)?.chat;
-    if (!chat || chat.status !== 'ready') throw new Error('请等待本轮结束后再回答');
+    if (!chat || !canAnswerQuestion(chat.status)) throw new Error('请等待本轮结束后再回答');
     const pending = collectPendingInteractions(chat.messages).some(
         (item) => item.kind === 'question' && item.toolCallId === toolCallId
     );
@@ -354,11 +517,95 @@ async function answerQuestion(convId: string, toolCallId: string, output: AskUse
     const input = part && 'input' in part ? parseQuestionInput(part.input) : null;
     const answer = input ? parseQuestionOutput(input, output) : null;
     if (!pending || !answer) throw new Error('该问题当前不可回答或答案不完整');
+    // 只有确实可回答且通过校验的交互才解除断流错误，续跑仍由后端核对待处理快照。
+    if (chat.status === 'error') chat.clearError();
     await chat.addToolOutput({ tool: 'askUserQuestion', toolCallId, output: answer });
+}
+
+// SDK 按队列异步更新消息。在首次更新生效前同步占用审批项，避免双击重复写入记住规则。
+const submittingApprovals = new WeakSet<object>();
+
+async function respondApproval(convId: string, id: string, approved: boolean): Promise<boolean> {
+    const chat = instances.get(convId)?.chat;
+    if (!chat || useChatStore.getState().currentConversationId !== convId) return false;
+    const pending = collectPendingInteractions(chat.messages).find(
+        (item) => item.kind === 'approval' && item.approvalId === id
+    );
+    if (!pending || submittingApprovals.has(pending.part)) return false;
+    submittingApprovals.add(pending.part);
+    try {
+        await chat.addToolApprovalResponse({ id, approved });
+        return chat.messages.some(
+            (message) =>
+                message.id === pending.messageId &&
+                message.parts.some(
+                    (part) =>
+                        isToolUIPart(part) &&
+                        part.state === 'approval-responded' &&
+                        part.approval.id === id &&
+                        part.approval.approved === approved
+                )
+        );
+    } finally {
+        submittingApprovals.delete(pending.part);
+    }
+}
+
+function hasReply(messages: UIMessage[]) {
+    const last = messages.at(-1);
+    return (
+        last?.role === 'assistant' &&
+        last.parts.some((p) => isToolUIPart(p) || p.type === 'file' || (p.type === 'text' && p.text.trim()))
+    );
+}
+
+async function replaceReply(chat: Chat<UIMessage>, expectedId: string, edited?: string) {
+    if (
+        replacing.has(chat) ||
+        chat.status === 'submitted' ||
+        chat.status === 'streaming' ||
+        collectPendingInteractions(chat.messages).length
+    )
+        return false;
+    const previous = chat.messages;
+    const request = prepareRevision(previous, expectedId, edited);
+    if (!request) return false;
+    replacing.set(chat, previous);
+    try {
+        chat.clearError();
+        await chat.sendMessage(
+            { messageId: request.id, parts: request.parts, metadata: request.metadata },
+            { body: { expectedReplyId: expectedId } }
+        );
+        return chat.messages.at(-1)?.id !== expectedId && hasReply(chat.messages);
+    } finally {
+        // 请求尚未建立时 SDK 不一定触发 onFinish。
+        if (replacing.get(chat) === previous) {
+            replacing.delete(chat);
+            if (!hasReply(chat.messages)) chat.messages = previous;
+        }
+    }
+}
+
+async function retryReply(chat: Chat<UIMessage>) {
+    if (chat.status === 'streaming' || chat.status === 'submitted') return;
+    // regenerate 会移除整条助手消息。交互续跑失败时需原样重交最后一步的选择，由后端校验待处理快照。
+    if (collectPendingInteractions(chat.messages).length) return;
+    const continuing = interactionKey(chat.messages);
+    const last = chat.messages.at(-1);
+    chat.clearError();
+    if (continuing) await chat.sendMessage();
+    else if (last && chat.messages.at(-2)?.role === 'user' && canReplaceReply(last)) await replaceReply(chat, last.id);
+    // 含有工具或附件的回复不可删除重跑。与「继续」保持一致，保留工具执行和审批历史。
+    else if (hasReply(chat.messages)) await chat.sendMessage({ text: '继续完成上一个任务' });
+    else await chat.regenerate();
 }
 
 export const chatRegistry = {
     answerQuestion,
+    respondApproval,
+    retryReply,
+    replaceReply,
     stopTurn,
     acquire,
     dispose,

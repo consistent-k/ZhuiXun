@@ -22,12 +22,11 @@ import { App, Button, Menu, Radio, Select, Space, Upload } from 'antd';
 import { useState } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 
-import PageHeader from '@/components/PageHeader';
+import PageHeader, { PageTitle } from '@/components/PageHeader';
 import { SUCCESS_CODE } from '@/constant/code';
 import { exportSettingsApi, importSettingsApi, updateAppSettingsApi } from '@/services';
 import type { AgentMode, SettingsPayload } from '@/services';
 import { useAppConfigStore, usePersonaStore, useSettingsStore } from '@/stores';
-import { spacing } from '@/theme/tokens';
 
 import { AgentGuardPanel } from './components/AgentGuardPanel';
 import { AppUpdatePanel } from './components/AppUpdatePanel';
@@ -123,10 +122,10 @@ export function SettingsPage() {
     const setDefaultAgentMode = useAppConfigStore((s) => s.setDefaultAgentMode);
     const resetOnboarding = useSettingsStore((s) => s.resetOnboarding);
 
-    // 恢复初始化配置：非破坏性——仅重新进入引导页，不清空已配模型
+    // 重新进入引导：非破坏性——仅重新进入引导页，不清空已配模型
     const handleResetOnboarding = () => {
         modal.confirm({
-            title: '恢复初始化配置',
+            title: '重新进入引导',
             content: '将重新进入初始化引导页，可重新配置模型与主题。已配置的模型不会被清空。',
             okText: '进入引导',
             cancelText: '取消',
@@ -192,8 +191,8 @@ export function SettingsPage() {
 
     return (
         <div className={cx('settings-page', styles.toString())}>
-            <PageHeader paddingBlock={spacing.md}>
-                <span className="settings-page-title">设置</span>
+            <PageHeader className="settings-page-header">
+                <PageTitle>设置</PageTitle>
             </PageHeader>
             <Select
                 className="settings-page-mobile-nav"
@@ -214,79 +213,88 @@ export function SettingsPage() {
                     onClick={({ key }) => setActiveTab(key as SettingsTab)}
                     items={settingsGroups}
                 />
-                <div className="settings-page-main-panel" key={activeTab}>
-                    <section className="settings-page-section" aria-labelledby="settings-section-title">
-                        <h1 id="settings-section-title">
-                            {
-                                settingsGroups.flatMap((group) => group.children).find((item) => item.key === activeTab)
-                                    ?.label
-                            }
-                        </h1>
-                        {activeTab === 'model' && <ModelProviderPanel />}
-                        {activeTab === 'memory' && <MemoryPanel />}
-                        {activeTab === 'persona' && <PersonaPanel />}
-                        {activeTab === 'context' && <ContextCompactPanel />}
-                        {activeTab === 'guard' && <AgentGuardPanel />}
-                        {activeTab === 'permission' && <PermissionPanel />}
-                        {activeTab === 'hooks' && <HooksPanel />}
-                        {activeTab === 'commands' && <CommandPanel />}
-                        {activeTab === 'web' && <WebAccessPanel />}
-                        {activeTab === 'channel' && <ChannelPanel />}
-                        {activeTab === 'env' && <EnvVarPanel />}
-                        {activeTab === 'logs' && <LogPanel />}
-                        {activeTab === 'recycle' && <RecycleBinPanel />}
-                        {activeTab === 'app' && (
-                            <div className="settings-page-app-panel">
-                                <div className="settings-page-toolbar">
-                                    <span className="settings-page-hint">应用级偏好与配置导入导出</span>
-                                    <Space>
-                                        <Button
-                                            icon={<ExportOutlined />}
-                                            loading={exporting}
-                                            onClick={handleExportSettings}
-                                        >
-                                            导出配置
-                                        </Button>
-                                        <Upload
-                                            accept="application/json,.json"
-                                            showUploadList={false}
-                                            beforeUpload={handleImportFile}
-                                        >
-                                            <Button icon={<ImportOutlined />} loading={importing}>
-                                                导入配置
+                <div className="settings-page-form-container">
+                    <div className="settings-page-main-panel" key={activeTab}>
+                        <section className="settings-page-section" aria-labelledby="settings-section-title">
+                            <h1 id="settings-section-title">
+                                {
+                                    settingsGroups
+                                        .flatMap((group) => group.children)
+                                        .find((item) => item.key === activeTab)?.label
+                                }
+                            </h1>
+                            {activeTab === 'model' && <ModelProviderPanel />}
+                            {activeTab === 'memory' && <MemoryPanel />}
+                            {activeTab === 'persona' && <PersonaPanel />}
+                            {activeTab === 'context' && <ContextCompactPanel />}
+                            {activeTab === 'guard' && <AgentGuardPanel />}
+                            {activeTab === 'permission' && <PermissionPanel />}
+                            {activeTab === 'hooks' && <HooksPanel />}
+                            {activeTab === 'commands' && <CommandPanel />}
+                            {activeTab === 'web' && <WebAccessPanel />}
+                            {activeTab === 'channel' && <ChannelPanel />}
+                            {activeTab === 'env' && <EnvVarPanel />}
+                            {activeTab === 'logs' && <LogPanel />}
+                            {activeTab === 'recycle' && <RecycleBinPanel />}
+                            {activeTab === 'app' && (
+                                <div className="settings-page-app-panel">
+                                    <div className="settings-page-preference">
+                                        <div className="settings-page-preference-label">主题</div>
+                                        <ThemeSwitcher />
+                                    </div>
+                                    <div className="settings-page-preference">
+                                        <div className="settings-page-preference-label">默认对话模式</div>
+                                        <Radio.Group
+                                            value={defaultAgentMode}
+                                            disabled={agentModeSaving}
+                                            onChange={(e) => handleChangeAgentMode(e.target.value as AgentMode)}
+                                            options={[
+                                                { value: 'routed', label: '完整能力（默认）' },
+                                                { value: 'progressive', label: '按需加载（减少上下文占用）' }
+                                            ]}
+                                        />
+                                    </div>
+                                    <div className="settings-page-preference settings-page-action-row">
+                                        <span className="settings-page-preference-label">配置导入与导出</span>
+                                        <Space wrap>
+                                            <Button
+                                                icon={<ExportOutlined />}
+                                                loading={exporting}
+                                                onClick={handleExportSettings}
+                                            >
+                                                导出配置
                                             </Button>
-                                        </Upload>
-                                    </Space>
+                                            <Upload
+                                                accept="application/json,.json"
+                                                showUploadList={false}
+                                                beforeUpload={handleImportFile}
+                                            >
+                                                <Button icon={<ImportOutlined />} loading={importing}>
+                                                    导入配置
+                                                </Button>
+                                            </Upload>
+                                        </Space>
+                                    </div>
+                                    <div className="settings-page-preference settings-page-action-row">
+                                        <div>
+                                            <div className="settings-page-preference-label">初始化引导</div>
+                                            <span id="reset-onboarding-hint" className="settings-page-hint">
+                                                保留已配置的模型
+                                            </span>
+                                        </div>
+                                        <Button
+                                            icon={<ReloadOutlined />}
+                                            onClick={handleResetOnboarding}
+                                            aria-describedby="reset-onboarding-hint"
+                                        >
+                                            重新进入引导
+                                        </Button>
+                                    </div>
+                                    <AppUpdatePanel />
                                 </div>
-                                <div className="settings-page-preference">
-                                    <div className="settings-page-preference-label">默认对话模式</div>
-                                    <Radio.Group
-                                        value={defaultAgentMode}
-                                        disabled={agentModeSaving}
-                                        onChange={(e) => handleChangeAgentMode(e.target.value as AgentMode)}
-                                        options={[
-                                            { value: 'routed', label: '完整能力（默认）' },
-                                            { value: 'progressive', label: '按需加载（减少上下文占用）' }
-                                        ]}
-                                    />
-                                </div>
-                                <div className="settings-page-preference">
-                                    <div className="settings-page-preference-label">主题</div>
-                                    <ThemeSwitcher />
-                                </div>
-                                <div className="settings-page-preference">
-                                    <div className="settings-page-preference-label">初始化引导</div>
-                                    <Button icon={<ReloadOutlined />} onClick={handleResetOnboarding}>
-                                        恢复初始化配置
-                                    </Button>
-                                    <span className="settings-page-hint" style={{ marginLeft: 12 }}>
-                                        重新进入引导页，不会清空已配置的模型
-                                    </span>
-                                </div>
-                                <AppUpdatePanel />
-                            </div>
-                        )}
-                    </section>
+                            )}
+                        </section>
+                    </div>
                 </div>
             </div>
         </div>

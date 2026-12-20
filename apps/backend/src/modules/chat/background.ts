@@ -54,6 +54,8 @@ function runBackgroundTurn(
         try {
             const store = getConversationStore();
             const conversation = isValidConversationId(req.sessionId) ? await store.get(req.sessionId) : null;
+            // 完成通知可能在原会话删除之后才获投递，不能因此创建只有通知的空会话。
+            if (req.source === 'job' && !conversation) return;
             const messages = [...toUIMessages(conversation?.messages ?? []), userMessage(req.text)];
             const handle = await runChatTurn(
                 {

@@ -12,6 +12,7 @@ interface ThinkingBlockProps {
     text: string;
     /** 该 reasoning part 是否已完成（state === 'done'） */
     done: boolean;
+    interrupted?: boolean;
 }
 
 /**
@@ -21,7 +22,7 @@ interface ThinkingBlockProps {
  * 正文只在展开时挂载，避免长思考逐 chunk 重解析 Markdown。
  * 用户手动展开后不再被任何自动策略收起（本组件没有自动收起）。
  */
-export const ThinkingBlock = memo(function ThinkingBlock({ text, done }: ThinkingBlockProps) {
+export const ThinkingBlock = memo(function ThinkingBlock({ text, done, interrupted }: ThinkingBlockProps) {
     const { styles, cx } = useStyles();
     const { stopScroll } = useContext(ChatScrollContext);
     const [expanded, setExpanded] = useState(false);
@@ -36,7 +37,13 @@ export const ThinkingBlock = memo(function ThinkingBlock({ text, done }: Thinkin
         setDurationMs(durationRef.current);
     }, [done]);
 
-    const label = done ? (durationMs != null ? `已思考 ${formatDuration(durationMs)}` : '已思考') : '思考中…';
+    const label = interrupted
+        ? '思考已中断'
+        : done
+          ? durationMs != null
+              ? `已思考 ${formatDuration(durationMs)}`
+              : '已思考'
+          : '思考中…';
     const summaryText = truncateSingleLine(done ? firstLine(text) : lastLine(text), 100);
 
     const handleExpand = (next: boolean) => {

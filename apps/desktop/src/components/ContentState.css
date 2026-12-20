@@ -1,0 +1,64 @@
+.content-state {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    min-width: 0;
+    padding: clamp(28px, 6vh, 56px) 16px;
+    text-align: center;
+    overflow-wrap: anywhere;
+    font-size: 14px;
+    line-height: 1.6;
+    color: var(--color-muted);
+}
+.content-state-icon {
+    display: grid;
+    place-items: center;
+    width: 42px;
+    height: 42px;
+    border-radius: 14px;
+    font-size: 21px;
+    color: var(--color-body);
+    background: var(--color-surface-soft);
+    box-shadow: inset 0 0 0 1px var(--color-hairline);
+}
+.content-state-title {
+    font-weight: 500;
+    color: var(--color-ink);
+}
+.content-state-hint {
+    max-width: 32em;
+    margin-top: 4px;
+    font-size: 13px;
+}
+.content-state-error .content-state-icon {
+    color: var(--color-error);
+}
+.content-state-loading {
+    flex-direction: row;
+    gap: 8px;
+    min-height: 132px;
+    font-size: 13px;
+}
+.content-state-ring {
+    width: 15px;
+    height: 15px;
+    border-radius: 50%;
+    border: 2px solid var(--color-hairline);
+    border-top-color: var(--color-body);
+    animation: content-state-spin 850ms linear infinite;
+}
+@keyframes content-state-spin {
+    to {
+        transform: rotate(360deg);
+    }
+}
+@media (prefers-reduced-motion: reduce) {
+    .content-state-ring {
+        animation: none;
+    }
+}
+.zhuixun-table-placeholder .content-state {
+    padding-block: 20px;
+}

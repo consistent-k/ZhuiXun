@@ -1,8 +1,9 @@
 import { DeleteOutlined, EditOutlined, ExperimentOutlined, LinkOutlined, PlusOutlined } from '@ant-design/icons';
 import { useRequest } from 'ahooks';
-import { App, Button, Card, Empty, Popconfirm, Select, Space, Spin, Tag } from 'antd';
+import { App, Button, Card, Popconfirm, Select, Space, Spin, Tag } from 'antd';
 import { useState } from 'react';
 
+import { EmptyState, LoadFailure, LoadingState } from '@/components/ContentState';
 import { SUCCESS_CODE } from '@/constant/code';
 import {
     createProviderApi,
@@ -30,9 +31,11 @@ export function ModelProviderPanel() {
     const [testingName, setTestingName] = useState<string>();
 
     // 模型配置真源在后端 settings.json：面板挂载时拉取 providers + activeModel
-    const { data, loading, refresh } = useRequest(async () => {
+    const { data, loading, refresh, error } = useRequest(async () => {
         const res = await fetchModelConfigApi();
-        return res.code === SUCCESS_CODE ? res.data : undefined;
+        // 读取失败时不能提示用户重新配置，更不能按过期的提供方信息提交覆盖。
+        if (res.code !== SUCCESS_CODE || !res.data) throw new Error('模型配置加载失败');
+        return res.data;
     });
     const providers = data?.providers ?? [];
     const activeModel = data?.activeModel;
@@ -94,12 +97,13 @@ export function ModelProviderPanel() {
         <div className="settings-page-provider-panel">
             <div className="settings-page-toolbar">
                 <span className="settings-page-hint">管理模型提供方和本机默认模型</span>
-                <Button type="primary" icon={<PlusOutlined />} onClick={handleAdd}>
+                <Button type="primary" icon={<PlusOutlined />} disabled={loading || !!error} onClick={handleAdd}>
                     添加提供方
                 </Button>
             </div>
 
-            {activeOptions.length > 0 && (
+            {error && <LoadFailure title="模型配置加载失败" loading={loading} retry={refresh} />}
+            {!error && activeOptions.length > 0 && (
                 <div className="settings-page-active-row">
                     <span className="settings-page-active-label">激活模型</span>
                     <Select
@@ -108,91 +112,94 @@ export function ModelProviderPanel() {
                         value={activeModel}
                         options={activeOptions}
                         loading={activeSaving}
-                        disabled={activeOptions.length === 0}
+                        disabled={activeSaving || loading}
                         placeholder={activeOptions.length === 0 ? '请先为提供方添加模型' : '选择激活模型'}
                         onChange={changeActive}
                     />
                 </div>
             )}
 
-            <Spin spinning={loading}>
-                {providers.length === 0 && !loading ? (
-                    <Empty
-                        className="settings-page-empty"
-                        description="尚未配置模型提供方"
-                        image={Empty.PRESENTED_IMAGE_SIMPLE}
-                    />
-                ) : (
-                    providers.map((p) => (
-                        <Card key={p.name} className="settings-page-server-card" size="small">
-                            <div className="settings-page-card-header">
-                                <div className="settings-page-card-title">
-                                    <LinkOutlined />
-                                    {p.name}
-                                    <Tag>{KIND_LABEL[p.kind] ?? p.kind}</Tag>
-                                    {p.configured ? (
-                                        <Tag color="success">已配置密钥</Tag>
-                                    ) : (
-                                        <Tag color="warning">未配置密钥</Tag>
-                                    )}
-                                </div>
-                                <Space>
-                                    <Button
-                                        type="text"
-                                        size="small"
-                                        icon={<ExperimentOutlined />}
-                                        loading={testingName === p.name}
-                                        onClick={() => handleTest(p)}
-                                    >
-                                        测试
-                                    </Button>
-                                    <Button
-                                        type="text"
-                                        size="small"
-                                        icon={<EditOutlined />}
-                                        onClick={() => handleEdit(p)}
-                                    >
-                                        编辑
-                                    </Button>
-                                    <Popconfirm
-                                        title="确定删除此 provider？"
-                                        description="删除后若激活模型指向它将一并清空"
-                                        onConfirm={() => handleDelete(p.name)}
-                                        okText="删除"
-                                        cancelText="取消"
-                                        okButtonProps={{ danger: true }}
-                                    >
-                                        <Button type="text" size="small" danger icon={<DeleteOutlined />}>
-                                            删除
+            {!error && (
+                <Spin spinning={loading && !!providers.length}>
+                    {!providers.length && loading ? (
+                        <LoadingState title="正在加载模型配置" />
+                    ) : !providers.length ? (
+                        <EmptyState title="尚未配置模型提供方" />
+                    ) : (
+                        providers.map((p) => (
+                            <Card key={p.name} className="settings-page-server-card" size="small">
+                                <div className="settings-page-card-header">
+                                    <div className="settings-page-card-title">
+                                        <LinkOutlined />
+                                        {p.name}
+                                        <Tag>{KIND_LABEL[p.kind] ?? p.kind}</Tag>
+                                        {p.configured ? (
+                                            <Tag color="success">已配置密钥</Tag>
+                                        ) : (
+                                            <Tag color="warning">未配置密钥</Tag>
+                                        )}
+                                    </div>
+                                    <Space>
+                                        <Button
+                                            type="text"
+                                            size="small"
+                                            icon={<ExperimentOutlined />}
+                                            loading={testingName === p.name}
+                                            disabled={!!testingName && testingName !== p.name}
+                                            onClick={() => handleTest(p)}
+                                        >
+                                            测试
                                         </Button>
-                                    </Popconfirm>
-                                </Space>
-                            </div>
-                            <div className="settings-page-card-meta">
-                                <span>API 地址: {p.baseURL}</span>
-                                <span className="settings-page-model-tags">
-                                    {p.models.length > 0 ? (
-                                        p.models.map((m) => {
-                                            const cw = p.modelMeta?.[m]?.contextWindow;
-                                            return (
-                                                <Tag
-                                                    key={m}
-                                                    color={activeModel === `${p.name}/${m}` ? 'processing' : undefined}
-                                                >
-                                                    {m}
-                                                    {cw ? ` · ${cw.toLocaleString()}` : ''}
-                                                </Tag>
-                                            );
-                                        })
-                                    ) : (
-                                        <span className="settings-page-hint">未添加模型</span>
-                                    )}
-                                </span>
-                            </div>
-                        </Card>
-                    ))
-                )}
-            </Spin>
+                                        <Button
+                                            type="text"
+                                            size="small"
+                                            icon={<EditOutlined />}
+                                            onClick={() => handleEdit(p)}
+                                        >
+                                            编辑
+                                        </Button>
+                                        <Popconfirm
+                                            title="确定删除此模型提供方？"
+                                            description="如果正在使用该提供方，删除后需重新选择激活模型"
+                                            onConfirm={() => handleDelete(p.name)}
+                                            okText="删除"
+                                            cancelText="取消"
+                                            okButtonProps={{ danger: true }}
+                                        >
+                                            <Button type="text" size="small" danger icon={<DeleteOutlined />}>
+                                                删除
+                                            </Button>
+                                        </Popconfirm>
+                                    </Space>
+                                </div>
+                                <div className="settings-page-card-meta">
+                                    <span>API 地址 {p.baseURL}</span>
+                                    <span className="settings-page-model-tags">
+                                        {p.models.length > 0 ? (
+                                            p.models.map((m) => {
+                                                const cw = p.modelMeta?.[m]?.contextWindow;
+                                                return (
+                                                    <Tag
+                                                        key={m}
+                                                        color={
+                                                            activeModel === `${p.name}/${m}` ? 'processing' : undefined
+                                                        }
+                                                    >
+                                                        {m}
+                                                        {cw ? ` · ${cw.toLocaleString()}` : ''}
+                                                    </Tag>
+                                                );
+                                            })
+                                        ) : (
+                                            <span className="settings-page-hint">未添加模型</span>
+                                        )}
+                                    </span>
+                                </div>
+                            </Card>
+                        ))
+                    )}
+                </Spin>
+            )}
 
             <ProviderForm
                 open={formOpen}

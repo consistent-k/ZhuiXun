@@ -14,6 +14,7 @@ import { readWorkspace, updateWorkspace } from './store';
 
 export {
     approveFile,
+    revokeWorkspaceAccess,
     inspectFile,
     readFileContent,
     resolveFile,
@@ -21,7 +22,14 @@ export {
     consumeFileDownload,
     WorkspaceError
 } from './files';
-export { beginWorkspace, pruneWorkspace, readWorkspace, subscribeWorkspace, updateWorkspace } from './store';
+export {
+    beginWorkspace,
+    discardWorkspaceTurns,
+    pruneWorkspace,
+    readWorkspace,
+    subscribeWorkspace,
+    updateWorkspace
+} from './store';
 
 const identityLoads = new Map<string, Promise<{ workspaceInstanceId: string }>>();
 

@@ -37,11 +37,14 @@ const useStyles = createStyles(({ css }) => {
                 gap: spacing.xs,
                 margin: `0 0 ${spacing.xs}`,
                 padding: 0,
-                listStyle: 'none'
+                listStyle: 'none',
+                '& li': { minWidth: 0, maxWidth: '100%' }
             },
 
             '& .approval-dock-queue-item': {
                 display: 'inline-flex',
+                maxWidth: '100%',
+                '& > span:last-child': { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
                 alignItems: 'center',
                 gap: spacing.xxs,
                 padding: `${spacing.xxs}px ${spacing.xs}px`,

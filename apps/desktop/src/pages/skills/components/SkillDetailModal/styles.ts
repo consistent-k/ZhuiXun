@@ -16,7 +16,9 @@ const useStyles = createStyles(({ css }) => {
             '& .skill-detail-modal-description': {
                 margin: '0 !important',
                 fontFamily: typography['body-md'].fontFamily,
-                fontSize: typography['body-md'].fontSize,
+                fontSize: 15,
+                lineHeight: 1.65,
+                overflowWrap: 'anywhere',
                 color: colors.body
             },
 
@@ -26,7 +28,7 @@ const useStyles = createStyles(({ css }) => {
 
             '& .skill-detail-modal-section-title': {
                 fontFamily: typography['title-sm'].fontFamily,
-                fontSize: typography['title-sm'].fontSize,
+                fontSize: 15,
                 fontWeight: typography['title-sm'].fontWeight,
                 color: colors.ink,
                 marginBottom: spacing.sm
@@ -36,7 +38,7 @@ const useStyles = createStyles(({ css }) => {
                 display: 'grid',
                 gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 150px), 1fr))',
                 padding: spacing.sm,
-                borderRadius: rounded.md,
+                borderRadius: rounded.lg,
                 background: colors['surface-soft'],
                 gap: `${spacing.sm}px ${spacing.lg}px`
             },
@@ -49,7 +51,7 @@ const useStyles = createStyles(({ css }) => {
 
             '& .skill-detail-modal-info-label': {
                 fontSize: typography['body-sm'].fontSize,
-                color: colors['muted-soft']
+                color: colors.muted
             },
 
             '& .skill-detail-modal-info-value': {
@@ -73,7 +75,7 @@ const useStyles = createStyles(({ css }) => {
 
             '& .skill-detail-modal-tool-name': {
                 fontFamily: typography['title-sm'].fontFamily,
-                fontSize: typography['title-sm'].fontSize,
+                fontSize: 15,
                 fontWeight: typography['title-sm'].fontWeight,
                 color: colors.primary,
                 marginBottom: spacing.xxs

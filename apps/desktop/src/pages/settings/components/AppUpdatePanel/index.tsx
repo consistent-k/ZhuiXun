@@ -1,6 +1,6 @@
 import { useRequest } from 'ahooks';
 import { App, Button, Progress, Radio, Tag } from 'antd';
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 
 import {
     checkForUpdate,
@@ -19,7 +19,7 @@ import useStyles from './styles';
 /** 设置「应用设置」页的「关于与更新」区块：当前版本 + 更新渠道 + 手动检查 + 状态/进度/平台差异。 */
 export function AppUpdatePanel() {
     const { styles, cx } = useStyles();
-    const { message } = App.useApp();
+    const { message, notification } = App.useApp();
     const supported = isUpdaterSupported();
 
     const status = useUpdaterStore((s) => s.status);
@@ -42,6 +42,24 @@ export function AppUpdatePanel() {
         });
     }, [supported, setChannels, setChannelId]);
 
+    // 面板内的操作进入视口后，收起同一更新通知，避免在窄窗口遮挡导航。
+    const actionRow = useRef<HTMLDivElement>(null);
+    useEffect(() => {
+        const row = actionRow.current;
+        if (!row) return;
+        const observer = new IntersectionObserver(
+            ([entry]) => {
+                if (entry?.intersectionRatio >= 0.9) {
+                    notification.destroy('app-update');
+                    observer.disconnect();
+                }
+            },
+            { threshold: 0.9 }
+        );
+        observer.observe(row);
+        return () => observer.disconnect();
+    }, [status, latestVersion, notification]);
+
     const { loading, run: handleCheck } = useRequest(
         async () => {
             const res = await checkForUpdate();
@@ -55,7 +73,8 @@ export function AppUpdatePanel() {
         async (id: string) => {
             const res = await setUpdateChannel(id);
             setChannelId(res.id);
-            message.success('已切换更新渠道');
+            if (res.id === id) message.success('已切换更新渠道');
+            else message.error('未能切换更新渠道，请稍后重试');
         },
         { manual: true }
     );
@@ -67,6 +86,18 @@ export function AppUpdatePanel() {
             <div className="app-update-panel-row">
                 <span className="app-update-panel-label">当前版本</span>
                 <Tag>{currentVersion || '—'}</Tag>
+                {supported ? (
+                    <Button
+                        size="small"
+                        loading={loading || status === 'checking'}
+                        disabled={switching || status === 'downloading'}
+                        onClick={handleCheck}
+                    >
+                        检查更新
+                    </Button>
+                ) : (
+                    <span className="app-update-panel-hint">仅桌面打包版支持应用更新</span>
+                )}
             </div>
 
             {channels.length > 0 && (
@@ -75,34 +106,24 @@ export function AppUpdatePanel() {
                     <Radio.Group
                         optionType="button"
                         value={channelId}
-                        disabled={!supported || switching}
+                        disabled={
+                            !supported || switching || loading || status === 'checking' || status === 'downloading'
+                        }
                         onChange={(e) => handleChannelChange(e.target.value as string)}
                         options={channels.map((c) => ({ label: c.displayName, value: c.id }))}
                     />
                 </div>
             )}
 
-            <div className="app-update-panel-row">
-                <Button
-                    type="primary"
-                    loading={loading || status === 'checking'}
-                    disabled={!supported}
-                    onClick={handleCheck}
-                >
-                    检查更新
-                </Button>
-                {!supported && <span className="app-update-panel-hint">仅桌面打包版支持应用更新</span>}
-            </div>
-
             {status === 'available' && latestVersion && (
-                <div className="app-update-panel-row">
+                <div ref={actionRow} className="app-update-panel-row">
                     <span>发现新版本 v{latestVersion}</span>
                     {canAutoInstall ? (
-                        <Button size="small" onClick={() => void downloadUpdate()}>
+                        <Button size="small" type="primary" onClick={() => void downloadUpdate()}>
                             下载更新
                         </Button>
                     ) : (
-                        <Button size="small" onClick={() => void openReleasePage(releaseUrl)}>
+                        <Button size="small" type="primary" onClick={() => void openReleasePage(releaseUrl)}>
                             前往下载
                         </Button>
                     )}
@@ -111,13 +132,18 @@ export function AppUpdatePanel() {
 
             {status === 'downloading' && progress && (
                 <div className="app-update-panel-row">
-                    <Progress percent={progress.percent} size="small" style={{ maxWidth: 240 }} />
+                    <span>正在下载</span>
+                    <Progress
+                        percent={progress.percent}
+                        size="small"
+                        style={{ flex: 1, minWidth: 120, maxWidth: 240 }}
+                    />
                 </div>
             )}
 
             {status === 'downloaded' && (
-                <div className="app-update-panel-row">
-                    <span>新版本已下载完成</span>
+                <div ref={actionRow} className="app-update-panel-row">
+                    <span>v{latestVersion} 已下载完成</span>
                     <Button size="small" type="primary" onClick={() => void quitAndInstall()}>
                         重启并安装
                     </Button>
@@ -126,7 +152,9 @@ export function AppUpdatePanel() {
 
             {status === 'not-available' && <div className="app-update-panel-hint">已是最新版本</div>}
             {status === 'error' && errorMessage && (
-                <div className="app-update-panel-error">检查更新失败：{errorMessage}</div>
+                <div role="alert" className="app-update-panel-error">
+                    更新失败：{errorMessage}
+                </div>
             )}
         </div>
     );

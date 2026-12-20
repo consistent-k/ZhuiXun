@@ -10,11 +10,17 @@
 
 在源码工作区运行 `pnpm dev:cli` 启动追寻 CLI。终端使用与桌面版相同的后端，支持流式对话、工具审批、会话恢复，以及 Telegram 和微信渠道管理。详见 [CLI 使用说明](apps/cli/README.md)。
 
+## 会话导入与导出
+
+在侧栏可导出单个会话或全部会话。JSON 文件保存会话记录，不包含附件原文件、项目目录或文件备份。迁移设备时请另行保存需要的文件。若提示有会话文件缺失，请保留之前的完整备份。导出包中的 `skipped` 记录本次索引中找不到正文文件的条数。
+
+导入支持单个会话 JSON、会话数组和整包文件。遇到相同或保留的标识时，应用会为导入的会话分配新标识。原项目不在当前项目列表时，会话暂时显示在「未分组」。
+
 ## 会话工作面板
 
 宽屏右侧留白足够时，悬浮摘要卡片汇集每轮任务、引用来源与交付产物，支持查看历史轮次；空间不足时隐藏。标题栏不设常驻入口，点击消息、附件或产物中的文件预览按钮打开右侧文件标签区。智能体使用 `register_artifact` 登记交付文件，普通源码修改不会自动列为产物。
 
-点击消息文件名右侧的预览按钮，可查看 Markdown、文本/代码、图片或 PDF。预览只读，支持复制、手动刷新和下载；文本上限 1 MiB、图片 10 MiB、PDF 20 MiB，超限文件仍可经权限校验后下载。Write/Edit 更新已打开文件时提示刷新，不替换正在阅读的内容。
+点击消息文件名右侧的预览按钮，可查看 Markdown、文本/代码、图片或 PDF。PDF 默认适宽，可按 25% 步长放大至 300%，点击倍率恢复适宽，翻页保留倍率。预览只读，支持复制、手动刷新和下载；文本上限 1 MiB、图片 10 MiB、PDF 20 MiB，超限文件仍可经权限校验后下载。Write/Edit 更新已打开文件时提示刷新，不替换正在阅读的内容。
 
 标签、顺序、当前标签及面板开关按会话保存，刷新和重启后恢复；宽窄窗口均使用页面内嵌分栏，预览宽度随空间收缩。文件访问仅限当前会话附件、有效项目目录及会话独立临时工作区，遵守 Read deny/ask/allow，恢复时重新校验权限。旧的共享临时目录不会自动授予新会话访问权限。
 
@@ -114,7 +120,7 @@ pnpm package
 - `pnpm --filter @zhuixun/desktop package`：`vite build` 经 **vite-plugin-electron** 产出渲染进程 `dist/` + 主进程 `dist-electron/main.js` + preload `dist-electron/preload.cjs`，再 `electron-builder` 出当前平台安装包（各平台命令见下方「按平台打包」）；
 - `electron-builder.yml` 的 `extraResources` 把 `apps/backend/dist` 拷入安装包的 `resources/backend/`。
 
-运行时 Electron 主进程 `app.whenReady` 后 `import` `resources/backend/server.js` 调 `startServer()`，在**进程内**监听 `localhost:31001`；`before-quit` 优雅关闭（无子进程）。
+运行时 Electron 主进程 `app.whenReady` 后 `import` `resources/backend/server.js` 调 `startServer()`，在**进程内**监听 `localhost:31001`；窗口确认退出后在 `will-quit` 优雅关闭（无子进程）。
 
 macOS 关闭主窗口后可从 Dock 恢复，Windows 可从系统托盘恢复。关闭窗口期间会话和后台任务继续运行。macOS 可用菜单「追寻 → 退出追寻」或 `⌘Q` 退出，Windows 可用托盘菜单「退出追寻」。
 
@@ -206,6 +212,12 @@ pnpm exec electron-builder --mac --dir       # 只产出未打包目录，最快
 - **会话级覆盖**：对话页顶部「风格」下拉可单独切换；选择「跟随默认」可清除覆盖。
 - **生效时机**：切换只影响下一条消息，不回溯改写已生成的回答。
 - **存储位置**：自定义风格与默认选择落在 `~/.zhuixun/settings.json` 的 `persona` 段；会话只保存可选的 `personaId`。
+
+会话建档时可以指定项目与风格。已有会话的消息保存会保留最新归属和风格，避免旧请求覆盖刚完成的操作。接入 HTTP API 时，请用 `PATCH /api/conversations/:id/project` 和 `PATCH /api/conversations/:id/persona` 分别修改这两项。将 `projectId` 或 `personaId` 设为 `null` 可移回未分组或恢复跟随默认。
+
+多窗口编辑同一会话时，窗口重新获得焦点会刷新会话列表。标题、项目、风格的 PATCH 请求可以携带 `expected`，填入编辑前的字段值（未分组或跟随默认时为 `null`）。若原值已改变且目标值与当前值不同，服务端返回 409，桌面端刷新列表。重命名弹窗会保留输入，方便核对后重新提交。不传 `expected` 的旧客户端仍直接写入。
+
+桌面端整单保存消息时，`PUT /api/conversations/:id` 携带上一次确认的消息 ID 顺序 `baseMessageIds`。若其他窗口已追加消息，服务端按现有顺序合并独立追加，通过 `mergedMessages` 返回合并结果。若历史已回滚，或重新生成和其他窗口的追加冲突，服务端返回 409。此时请先复制需要保留的内容再重新加载。省略该字段的旧客户端仍走整单替换。
 
 ## 运行护栏与上下文
 

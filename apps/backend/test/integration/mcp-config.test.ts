@@ -3,9 +3,15 @@ import path from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { paths } from '@/config/paths';
 import { loadMCPConfig, mcpConfigToServerConfigs, saveMCPConfig } from '@/modules/mcp/config';
 
 import { createTempData } from '../helpers/temp-data';
+
+const logError = vi.hoisted(() => vi.fn());
+vi.mock('@/platform/logging/index', () => ({
+    createLogger: () => ({ error: logError, info: vi.fn(), warn: vi.fn() })
+}));
 
 describe('MCP config real-file round trips', () => {
     let temp: Awaited<ReturnType<typeof createTempData>>;
@@ -171,6 +177,28 @@ describe('MCP config real-file round trips', () => {
                 remote: { transport: 'sse', url: 'https://edited.invalid', oauth: {} }
             }
         });
+    });
+
+    it('only suppresses missing implicit default config errors', async () => {
+        vi.stubEnv('MCP_CONFIG_PATH', undefined);
+        const defaultPath = paths.mcpConfigPath();
+        const read = vi.spyOn(fs, 'readFile');
+        try {
+            logError.mockClear();
+            const missing = Object.assign(new Error('missing'), { code: 'ENOENT' });
+            read.mockRejectedValueOnce(missing);
+            expect(await loadMCPConfig(defaultPath)).toEqual({ servers: {} });
+            expect(logError).not.toHaveBeenCalled();
+            read.mockResolvedValueOnce('{invalid');
+            await loadMCPConfig(defaultPath);
+            expect(logError).toHaveBeenCalledTimes(1);
+            vi.stubEnv('MCP_CONFIG_PATH', defaultPath);
+            read.mockRejectedValueOnce(missing);
+            await loadMCPConfig(defaultPath);
+            expect(logError).toHaveBeenCalledTimes(2);
+        } finally {
+            read.mockRestore();
+        }
     });
 
     it('returns empty for missing/malformed files and missing server sections', async () => {

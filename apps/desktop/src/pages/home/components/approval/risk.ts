@@ -24,6 +24,12 @@ function readString(record: Record<string, unknown>, keys: readonly string[]): s
     return '';
 }
 
+/** 只显示本地文件工具的目标；队列中不展开任意连接器参数或命令正文。 */
+export function approvalFileTarget(toolName: string, input: unknown) {
+    if (!['Read', 'Write', 'Edit', 'Grep', 'Glob', 'LS'].includes(toolName)) return '';
+    return readString(asRecord(input), ['file_path', 'path', 'directory']);
+}
+
 function sourceOf(reason: string | undefined): string {
     const text = reason ?? '';
     if (/PreToolUse hook|hook/i.test(text)) return 'Hook';

@@ -8,6 +8,21 @@ import { getMemoryStore, MemoryStore } from '@/modules/memory';
 import { createTempData } from '../helpers/temp-data';
 
 describe('MemoryStore', () => {
+    it('新建同名记忆拒绝覆盖，原正文仍可读取', async () => {
+        const temp = await createTempData();
+        try {
+            const store = new MemoryStore(temp.memory);
+            const record = { name: 'note', type: 'user' as const, description: 'note', content: 'original' };
+            await store.write(record, true);
+            await expect(store.write({ ...record, content: 'changed' }, true)).rejects.toMatchObject({
+                code: 'EEXIST'
+            });
+            expect((await store.read('note'))?.content).toBe('original');
+        } finally {
+            await temp.cleanup();
+        }
+    });
+
     it('persists records, reports created state and rebuilds the index', async () => {
         const temp = await createTempData();
         try {

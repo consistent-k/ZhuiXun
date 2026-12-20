@@ -4,6 +4,7 @@ import createStyles from '@/utils/createStyles';
 const useStyles = createStyles(({ css }) => {
     return css({
         '&.command-panel': {
+            '& td': { overflowWrap: 'anywhere' },
             '& .command-panel-toolbar': {
                 flexWrap: 'wrap',
                 display: 'flex',

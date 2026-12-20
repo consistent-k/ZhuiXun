@@ -16,7 +16,7 @@ interface PageHeaderProps {
     className?: string;
     /** flex 间距，默认 spacing.sm(12px) */
     gap?: number;
-    /** 垂直内边距，默认 spacing.sm(12px)；水平恒为 spacing.lg(24px) */
+    /** 垂直内边距，默认 spacing.xs(8px)，窄屏缩小水平留白 */
     paddingBlock?: number;
     /** 透传额外 inline 样式 */
     style?: CSSProperties;
@@ -36,7 +36,7 @@ export default function PageHeader({
     children,
     className,
     gap = spacing.sm,
-    paddingBlock = spacing.sm,
+    paddingBlock = spacing.xs,
     style
 }: PageHeaderProps) {
     const { styles, cx } = useStyles();
@@ -66,5 +66,13 @@ export default function PageHeader({
             )}
             {children}
         </div>
+    );
+}
+
+export function PageTitle({ children, className }: { children: string; className?: string }) {
+    return (
+        <span className={['page-header-title', className].filter(Boolean).join(' ')} title={children}>
+            {children}
+        </span>
     );
 }

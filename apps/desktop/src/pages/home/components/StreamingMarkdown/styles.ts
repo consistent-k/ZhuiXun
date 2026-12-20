@@ -8,6 +8,42 @@ const useStyles = createStyles(({ css }) => {
             fontSize: typography['body-md'].fontSize,
             lineHeight: 1.75,
 
+            minWidth: 0,
+            overflowWrap: 'anywhere',
+            '& > .x-markdown .markdown-table-scroll': {
+                maxWidth: '100%',
+                overflowX: 'auto',
+                scrollbarWidth: 'thin',
+                // 边框跟随滚动容器，横向滚动时左右边线也始终可见。
+                borderRadius: 10,
+                border: `1px solid ${colors.hairline}`,
+                '&:focus-visible': { outlineOffset: -2 },
+                '& table': {
+                    display: 'table',
+                    border: 0,
+                    boxShadow: 'none',
+                    fontSize: 14,
+                    lineHeight: 1.6,
+                    borderCollapse: 'separate',
+                    borderSpacing: 0,
+                    width: 'max-content',
+                    maxWidth: 'none',
+                    minWidth: '100%',
+                    margin: 0
+                },
+                '& :is(td,th)': {
+                    maxWidth: 'min(360px,65vw)',
+                    overflowWrap: 'anywhere',
+                    whiteSpace: 'normal',
+                    padding: '9px 12px',
+                    verticalAlign: 'top',
+                    border: 0
+                },
+                '& th:not([align])': { textAlign: 'start' },
+                '& th, & tbody tr:not(:last-child) td': { borderBottom: `1px solid ${colors['hairline-soft']}` },
+                '& th': { background: colors['surface-soft'], fontWeight: 500, color: colors.ink },
+                '& tbody tr:hover td': { background: colors['surface-soft'] }
+            },
             '& > .x-markdown-light': {
                 '--font-size': '16px',
                 '--primary-color': colors.primary,

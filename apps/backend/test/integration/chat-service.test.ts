@@ -7,7 +7,9 @@ import { WORKSPACE_DIR } from '@/config/shell';
 import type { ResolvedModel } from '@/config/types';
 import { desktopApprovalGrants } from '@/modules/chat/approval-grants';
 import { runChatTurn, ChatTurnError, turnPhaseOf } from '@/modules/chat/service';
+import { sessionRuntime } from '@/modules/chat/session-runtime';
 import { TurnMachine } from '@/modules/chat/turn-machine';
+import { ConversationConflictError } from '@/modules/conversations';
 import type { SkillRegistry } from '@/modules/skills';
 
 const f = vi.hoisted(() => ({
@@ -33,6 +35,7 @@ const f = vi.hoisted(() => ({
 }));
 vi.mock('@/config/model', () => ({ activeModel: f.activeModel, modelByRef: f.modelByRef }));
 vi.mock('@/modules/conversations', () => ({
+    ConversationConflictError: class extends Error {},
     getConversationStore: () => ({ get: f.get, appendMessages: f.append, updateTitle: f.updateTitle }),
     isValidConversationId: (id: string) => /^[a-z\d]+(?:-[a-z\d]+)*$/.test(id),
     generateConversationTitle: f.title
@@ -125,7 +128,7 @@ beforeEach(() => {
     f.project.mockResolvedValue(null);
     f.roots.mockResolvedValue({ additionalDirs: [], warnings: [] });
     f.append.mockResolvedValue(undefined);
-    f.updateTitle.mockResolvedValue(undefined);
+    f.updateTitle.mockImplementation(async (id, title) => ({ id, title }));
     f.title.mockResolvedValue('主题标题');
     f.maintenance.mockResolvedValue(undefined);
     f.normalize.mockImplementation(async (messages) => messages);
@@ -156,6 +159,36 @@ describe('runChatTurn real UI stream orchestration', () => {
         expect(f.normalize).not.toHaveBeenCalled();
         expect(new ChatTurnError(409, 'conflict').status).toBe(409);
         expect(turnPhaseOf(new TurnMachine())).toBe('preparing');
+    });
+
+    it.each([0, 1])('only warns about attachments dropped from the current send (index %i)', async (index) => {
+        f.normalize.mockImplementationOnce(
+            async (messages: UIMessage[], sid: string, report: (message: UIMessage, failures: unknown[]) => void) => {
+                expect(sid).toBe('session');
+                report(messages[index], [
+                    { filename: 'a.pdf', reason: 'missing' },
+                    { filename: 'b.docx', reason: 'unreadable' }
+                ]);
+                return messages;
+            }
+        );
+        const { chunks } = await consume({ messages: [user('old', '旧问题'), user()], sessionId: 'session' });
+        const start = chunks.find((chunk) => chunk.type === 'start');
+        const saved = f.append.mock.calls.at(-1)?.[1].at(-1);
+        expect(saved.role).toBe('assistant');
+        const expected = index === 1 ? 2 : undefined;
+        expect(
+            (start?.messageMetadata as { droppedAttachmentCount?: number } | undefined)?.droppedAttachmentCount
+        ).toBe(expected);
+        expect(saved.metadata.droppedAttachmentCount).toBe(expected);
+        expect(saved.metadata.attachmentFailures).toEqual(
+            index === 1
+                ? [
+                      { filename: 'a.pdf', reason: 'missing' },
+                      { filename: 'b.docx', reason: 'unreadable' }
+                  ]
+                : undefined
+        );
     });
 
     it('persists full original history despite attachment normalization and compacted input; uses final-step usage/title/marker', async () => {
@@ -208,7 +241,7 @@ describe('runChatTurn real UI stream orchestration', () => {
             content: '回答',
             metadata: finishMetadata(result.chunks)
         });
-        expect(f.updateTitle).toHaveBeenCalledWith('session', '主题标题', { auto: true });
+        expect(f.updateTitle).toHaveBeenCalledWith('session', '主题标题', { auto: true, onlyIfUnlocked: true });
         expect(f.maintenance).toHaveBeenCalledWith({
             transcript: [
                 { role: 'user', content: '旧问题' },
@@ -224,6 +257,36 @@ describe('runChatTurn real UI stream orchestration', () => {
             cwd: path.join(WORKSPACE_DIR, 'session')
         });
         expect(f.hooks.stop).toHaveBeenCalledWith({ stopReason: undefined, lastAssistantText: '回答' });
+    });
+
+    it.each([null, { deleted: true, trusted: true, roots: [{ path: '/old' }], skillPreset: ['old'] }])(
+        '旧客户端引用已移除项目时不带入项目上下文 %j',
+        async (project) => {
+            f.project.mockResolvedValue(project);
+            await consume({ messages: [user('m', 'hello')], sessionId: 'session', projectId: 'removed' });
+            expect(f.roots).toHaveBeenCalledWith(undefined);
+            const args = f.routed.mock.calls[0];
+            expect(args[4]).toBeUndefined();
+            expect(args[5]).toBeUndefined();
+            expect(args[6].trusted).not.toBe(true);
+        }
+    );
+
+    it('首轮准备期间阻止项目删除，读取失败释放占用，删除期间拒绝启动', async () => {
+        const input = { sessionId: 'new-chat', projectId: 'draft-project', messages: [user()] };
+        f.project.mockRejectedValueOnce(new Error('读取失败'));
+        const pending = runChatTurn(input, registry);
+        expect(sessionRuntime.reserveProjectRemoval(input.projectId)).toBeUndefined();
+        await expect(pending).rejects.toThrow('读取失败');
+        const release = sessionRuntime.reserveProjectRemoval(input.projectId)!;
+        try {
+            await expect(runChatTurn(input, registry)).rejects.toMatchObject({ status: 409 });
+            expect(sessionRuntime.isBusy(input.sessionId)).toBe(false);
+        } finally {
+            release();
+        }
+        await consume(input);
+        sessionRuntime.reserveProjectRemoval(input.projectId)!();
     });
 
     it('uses frozen session roots, propagates project trust/preset and latest user text/id', async () => {
@@ -364,12 +427,27 @@ describe('runChatTurn real UI stream orchestration', () => {
         }
     );
 
+    it('首轮生成期间已改名，未写入的候选标题不进入结束消息', async () => {
+        f.updateTitle.mockResolvedValue(null);
+        const result = await consume({ messages: [user()], sessionId: 'session' });
+        expect(f.updateTitle).toHaveBeenCalledWith('session', '主题标题', { auto: true, onlyIfUnlocked: true });
+        expect(finishMetadata(result.chunks) ?? {}).not.toHaveProperty('title');
+    });
+
     it.each([null, 'generated'])('title generation failure is best effort (%s)', async (title) => {
         f.title.mockResolvedValue(title);
         f.updateTitle.mockRejectedValue(new Error('title save failed'));
         await consume({ messages: [user()], sessionId: 'session' });
         expect(f.append).toHaveBeenCalledTimes(2);
         if (title) expect(f.warn).toHaveBeenCalledWith('首轮标题生成失败（忽略）', expect.anything());
+    });
+
+    it('rejects stale history before running a model', async () => {
+        f.append.mockRejectedValueOnce(new ConversationConflictError('会话历史已变更'));
+        await expect(
+            runChatTurn({ messages: [user()], sessionId: 'session', baseMessageIds: ['old'] }, registry)
+        ).rejects.toMatchObject({ status: 409 });
+        expect(f.routed).not.toHaveBeenCalled();
     });
 
     it('falls back when compaction, title lookup and persistence fail', async () => {

@@ -1,16 +1,19 @@
 import { QuestionCircleOutlined, SafetyOutlined } from '@ant-design/icons';
 import { Button } from 'antd';
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { flushSync } from 'react-dom';
 
 import type { PendingInteraction } from '@/chat/interactions';
 
+import { basename } from '../activity/format';
 import { toolDisplayLabel } from '../activity/registry';
 import { useChatActions, useChatMessages } from '../chat-context';
 import { ToolLabelContext } from '../tool-label-context';
 
 import { ApprovalCardBody, type ApproveRemember } from './ApprovalCardBody';
 import useStyles from './ApprovalDock/styles';
-import { LOCATE_APPROVAL_EVENT, LOCATE_QUESTION_EVENT, locateQuestion } from './locate';
+import { REVEAL_PENDING_EVENT, LOCATE_APPROVAL_EVENT, LOCATE_QUESTION_EVENT, locateQuestion } from './locate';
+import { approvalFileTarget } from './risk';
 import { usePendingInteractions } from './usePendingInteractions';
 
 /**
@@ -28,8 +31,9 @@ export function ApprovalDock() {
     const items = usePendingInteractions(messages);
     const [activeKey, setActiveKey] = useState<string | null>(null);
     // 记录「哪个审批正在提交」而不是布尔值：切换队列项时天然恢复可点，不需要 effect 重置状态
-    const [submittingFor, setSubmittingFor] = useState<string | null>(null);
-    const [queueOpen, setQueueOpen] = useState(false);
+    const [submittingFor, setSubmittingFor] = useState<ReadonlySet<string>>(new Set());
+    const [showQueue, setQueueOpen] = useState(false);
+    const queueOpen = items.length > 1 && showQueue;
     const dockRef = useRef<HTMLElement>(null);
     // 事件监听只注册一次；用 ref 读最新的待确认项，避免流式期间每 50ms 重挂 window 监听
     const itemsRef = useRef(items);
@@ -42,7 +46,7 @@ export function ApprovalDock() {
         [activeKey, items]
     );
     const activeIndex = active ? items.findIndex((item) => item.key === active.key) : -1;
-    const submitting = active?.approvalId != null && submittingFor === active.approvalId;
+    const submitting = active?.approvalId != null && submittingFor.has(active.approvalId);
 
     useEffect(() => {
         const onLocate = (event: Event) => {
@@ -58,7 +62,12 @@ export function ApprovalDock() {
             }
             if (detail?.toolCallId) {
                 const selector = `[data-question-anchor="${CSS.escape(detail.toolCallId)}"]`;
-                document.querySelector(selector)?.scrollIntoView({ block: 'center' });
+                flushSync(() => {
+                    window.dispatchEvent(new Event(REVEAL_PENDING_EVENT));
+                });
+                const card = document.querySelector<HTMLElement>(selector);
+                card?.scrollIntoView({ block: 'center' });
+                card?.focus({ preventScroll: true });
             }
         };
         window.addEventListener(LOCATE_APPROVAL_EVENT, onLocate);
@@ -69,30 +78,45 @@ export function ApprovalDock() {
         };
     }, []);
 
-    const handleApprove = useCallback(
-        (approvalId: string, remember?: ApproveRemember) => {
-            setSubmittingFor(approvalId);
-            actions.approveTool(approvalId, remember);
-            window.setTimeout(() => setSubmittingFor((current) => (current === approvalId ? null : current)), 3000);
+    const inFlight = useRef(new Set<string>());
+    const submit = useCallback(
+        async (approvalId: string, approved: boolean, remember?: ApproveRemember) => {
+            // 连点或切换队列再切回时，按审批 ID 拦截尚未返回的重复决定。
+            if (inFlight.current.has(approvalId)) return;
+            inFlight.current.add(approvalId);
+            setSubmittingFor(new Set(inFlight.current));
+            try {
+                if (approved) await actions.approveTool(approvalId, remember);
+                else await actions.denyTool(approvalId);
+            } finally {
+                inFlight.current.delete(approvalId);
+                setSubmittingFor(new Set(inFlight.current));
+            }
         },
         [actions]
     );
-
-    const handleDeny = useCallback(
-        (approvalId: string) => {
-            setSubmittingFor(approvalId);
-            actions.denyTool(approvalId);
-            window.setTimeout(() => setSubmittingFor((current) => (current === approvalId ? null : current)), 3000);
-        },
-        [actions]
-    );
+    const handleApprove = (id: string, remember?: ApproveRemember) => void submit(id, true, remember);
+    const handleDeny = (id: string) => void submit(id, false);
 
     const handleKeyDown = (event: KeyboardEvent<HTMLElement>) => {
-        if (!active || active.kind !== 'approval' || submitting) return;
+        // 展开队列后 Escape 只关闭列表，不能同时拒绝正在查看的审批。
+        if (queueOpen && event.key === 'Escape' && !event.nativeEvent.isComposing && event.keyCode !== 229) {
+            event.preventDefault();
+            event.stopPropagation();
+            setQueueOpen(false);
+            dockRef.current?.focus();
+            return;
+        }
+        if (!active || active.kind !== 'approval' || submitting || queueOpen) return;
         if (!event.currentTarget.contains(document.activeElement)) return;
         const target = event.target as Element;
         if (target.closest('input, textarea, select, [contenteditable="true"], [contenteditable=""]')) return;
         if (event.key !== 'Enter' && event.key !== 'Escape') return;
+        // 队列推进后焦点仍留在 dock，长按不能连带批准或拒绝下一项，也不能触发按钮的原生连击。
+        if (event.repeat) {
+            event.preventDefault();
+            return;
+        }
         if (event.key === 'Enter' && target.closest('button, a[href], [role="button"]')) return;
         if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
         // keyCode=229 补充 isComposing 未覆盖的输入法确认事件，避免组词时误触发审批快捷键。
@@ -136,24 +160,38 @@ export function ApprovalDock() {
                 </div>
             )}
 
-            {queueOpen && items.length > 1 && (
+            {queueOpen && (
                 <ul className="approval-dock-queue">
-                    {items.map((item) => (
-                        <li key={item.key}>
-                            <button
-                                type="button"
-                                className={cx('approval-dock-queue-item', item.key === active.key && 'is-active')}
-                                onClick={() => setActiveKey(item.key)}
-                            >
-                                {item.kind === 'approval' ? <SafetyOutlined /> : <QuestionCircleOutlined />}
-                                <span>
-                                    {item.kind === 'approval'
-                                        ? `${toolDisplayLabel(item.toolName, labels)} 待确认`
-                                        : '一组问题待回答'}
-                                </span>
-                            </button>
-                        </li>
-                    ))}
+                    {items.map((item, index) => {
+                        const target = approvalFileTarget(
+                            item.toolName,
+                            'input' in item.part ? item.part.input : undefined
+                        );
+                        return (
+                            <li key={item.key}>
+                                <button
+                                    type="button"
+                                    className={cx('approval-dock-queue-item', item.key === active.key && 'is-active')}
+                                    aria-current={item.key === active.key ? 'true' : undefined}
+                                    onClick={() => {
+                                        setActiveKey(item.key);
+                                        setQueueOpen(false);
+                                        dockRef.current?.focus();
+                                    }}
+                                >
+                                    {item.kind === 'approval' ? <SafetyOutlined /> : <QuestionCircleOutlined />}
+                                    <span title={target || undefined}>
+                                        {index + 1}.{' '}
+                                        {item.kind === 'approval'
+                                            ? [toolDisplayLabel(item.toolName, labels), basename(target)]
+                                                  .filter(Boolean)
+                                                  .join(' · ')
+                                            : '一组问题待回答'}
+                                    </span>
+                                </button>
+                            </li>
+                        );
+                    })}
                 </ul>
             )}
 
@@ -176,6 +214,9 @@ export function ApprovalDock() {
                                 type="link"
                                 size="small"
                                 onClick={() => {
+                                    flushSync(() => {
+                                        window.dispatchEvent(new Event(REVEAL_PENDING_EVENT));
+                                    });
                                     const target = document.getElementById(requestAnchor);
                                     target?.scrollIntoView({ block: 'nearest' });
                                     target?.focus({ preventScroll: true });

@@ -14,16 +14,6 @@ const useStyles = createStyles(({ css }) => {
             '--chat-column-width': '760px',
             '--chat-gutter': 'clamp(16px, 2vw, 24px)',
 
-            '@media (max-width: 560px)': {
-                '& > .zhuixun-page-header': { flexWrap: 'wrap', gap: 8, paddingInline: 12 },
-                '& .chat-area-title': { flex: 1 },
-                '& .chat-area-actions': { maxWidth: '100%', flexWrap: 'wrap', gap: 4 }
-            },
-            '& > .zhuixun-page-header': {
-                minHeight: 56,
-                borderBottomColor: colors.hairline
-            },
-
             '&:has(.message-list-placeholder) .chat-transcript-inner': {
                 justifyContent: 'safe center'
             },
@@ -64,36 +54,66 @@ const useStyles = createStyles(({ css }) => {
                 }
             },
 
-            '& .chat-area-title': {
+            // 后台提示参与标题栏布局，避免悬浮在输入框上方遮挡发送按钮。
+            '& .chat-area-header': {
+                flexWrap: 'wrap',
+                '& > button': { width: 32, height: 32, borderRadius: 10 }
+            },
+            '& .chat-area-heading': {
+                display: 'flex',
+                alignItems: 'center',
                 minWidth: 0,
-                flex: '0 1 auto',
-                overflow: 'hidden',
-                textOverflow: 'ellipsis',
+                flex: '1 1 76px',
+                flexWrap: 'wrap',
+                gap: spacing.xs
+            },
+            '& .home-page-background-streams': {
+                ...typography.caption,
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: spacing.xs,
                 whiteSpace: 'nowrap',
-                fontFamily: typography['title-md'].fontFamily,
-                fontSize: typography['title-sm'].fontSize,
-                fontWeight: 600,
-                color: colors.ink
+                padding: '4px 8px',
+                background: colors['surface-soft'],
+                borderRadius: rounded.pill,
+                color: colors.body
             },
 
             // 右侧操作区：风格 + 归属靠右排列
+            '& .chat-find-btn': {
+                WebkitAppRegion: 'no-drag',
+                color: colors.muted,
+                '&[aria-expanded=true]': { color: colors.ink, background: colors['surface-card'] }
+            },
             '& .chat-area-actions': {
                 marginLeft: 'auto',
                 display: 'flex',
                 alignItems: 'center',
                 gap: spacing.xs,
-                flex: 'none'
+                maxWidth: '100%',
+                flexWrap: 'wrap',
+                '&:empty': { display: 'none' }
             },
 
             '& .chat-area-persona, & .chat-area-project': {
                 display: 'flex',
                 alignItems: 'center',
-                paddingInlineStart: spacing.xs,
+                paddingInlineStart: 10,
                 minWidth: 0,
+                maxWidth: '100%',
+                height: 32,
+                fontSize: 14,
                 color: colors.muted,
-                borderRadius: rounded.md,
-                '&:hover, &:focus-within': { background: colors['surface-soft'] },
-                '& [class$="-select"]': { maxWidth: 144, fontSize: 13 }
+                borderRadius: rounded.lg,
+                background: colors['surface-soft'],
+                WebkitAppRegion: 'no-drag',
+                '&:hover': { background: colors['surface-card'] },
+                '&:focus-within': { boxShadow: `0 0 0 1px ${colors.primary}` },
+                '& .zhuixun-select': { minWidth: 0, maxWidth: 144, fontSize: 12, color: colors.body },
+                '& .zhuixun-select-suffix': { fontSize: 10 },
+                '@media (max-width: 560px)': {
+                    '& .zhuixun-select': { maxWidth: 120 }
+                }
             }
         }
     });

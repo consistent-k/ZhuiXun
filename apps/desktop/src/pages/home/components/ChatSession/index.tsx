@@ -2,7 +2,7 @@ import type { AskUserQuestionOutput } from '@zhuixun/shared';
 import { App } from 'antd';
 import { useCallback, useMemo, type ReactNode } from 'react';
 
-import { collectPendingInteractions } from '@/chat/interactions';
+import { canAnswerQuestion, collectPendingInteractions } from '@/chat/interactions';
 import { SUCCESS_CODE } from '@/constant/code';
 import { useChat } from '@/hooks';
 import { addPermissionApi } from '@/services';
@@ -39,39 +39,39 @@ interface ChatSessionProps {
 export function ChatSession({ children }: ChatSessionProps) {
     const { message } = App.useApp();
     const ai = useChat();
-    const { send, stop, regenerate, addToolApprovalResponse } = ai;
+    const { send, stop, regenerate } = ai;
     const conversationId = useChatStore((state) => state.currentConversationId);
 
-    const approveTool = useCallback(
-        (approvalId: string, remember?: ApproveRemember) => {
-            addToolApprovalResponse({ id: approvalId, approved: true });
-            if (!remember) return;
-            // 用户选择「记住」时，把命令/目录写进后端权限 store（本次批准已独立生效，写规则失败不阻断）
-            void addPermissionApi({
+    const respond = useCallback(
+        async (approvalId: string, approved: boolean, remember?: ApproveRemember) => {
+            if (!conversationId) return;
+            try {
+                const accepted = await chatRegistry.respondApproval(conversationId, approvalId, approved);
+                if (!accepted || !remember) return;
+            } catch {
+                message.error('提交审批失败，请重试');
+                return;
+            }
+            // 仅在 SDK 接受本次选择后记住规则，始终使用发起审批的会话。
+            const res = await addPermissionApi({
                 tool: remember.tool,
                 command: remember.command,
                 filePath: remember.filePath,
                 scope: remember.scope,
-                // 「本次会话」需带会话 id；草稿态为 null 时后端降级为仅本次放行
-                sessionId: useChatStore.getState().currentConversationId ?? undefined
-            }).then((res) => {
-                if (res.code === SUCCESS_CODE && res.data?.rule) {
-                    const noun = remember.tool === 'Write' ? '该目录' : '该命令';
-                    message.success(remember.scope === 'permanent' ? `已永久记住${noun}` : `本次会话内${noun}将免确认`);
-                } else {
-                    message.info('未能记住，本次已放行');
-                }
+                sessionId: conversationId
             });
+            if (useChatStore.getState().currentConversationId !== conversationId) return;
+            if (res.code === SUCCESS_CODE && res.data?.rule) {
+                const noun = remember.tool === 'Write' ? '该目录' : '该命令';
+                message.success(remember.scope === 'permanent' ? `已永久记住${noun}` : `已在本次会话记住${noun}`);
+            } else {
+                message.info('未能记住，本次审批选择已提交');
+            }
         },
-        [addToolApprovalResponse, message]
+        [conversationId, message]
     );
-
-    const denyTool = useCallback(
-        (approvalId: string) => {
-            addToolApprovalResponse({ id: approvalId, approved: false });
-        },
-        [addToolApprovalResponse]
-    );
+    const approveTool = useCallback((id: string, remember?: ApproveRemember) => respond(id, true, remember), [respond]);
+    const denyTool = useCallback((id: string) => respond(id, false), [respond]);
 
     // 回调捕获发起时的会话，await 之后不读取全局当前会话，避免切换后串答。
     const answerQuestion = useCallback(
@@ -88,14 +88,20 @@ export function ChatSession({ children }: ChatSessionProps) {
     const actions = useMemo<ChatActions>(
         () => ({
             send,
-            stop: () => void stop(),
+            stop: () => {
+                void stop().then((result) => {
+                    if (result === 'unconfirmed' && useChatStore.getState().currentConversationId === conversationId) {
+                        message.warning('已停止接收回复，未能确认后台任务是否停止');
+                    }
+                });
+            },
             regenerate,
             approveTool,
             denyTool,
             answerQuestion,
             continueRun
         }),
-        [send, stop, regenerate, approveTool, denyTool, answerQuestion, continueRun]
+        [send, stop, regenerate, approveTool, denyTool, answerQuestion, continueRun, message, conversationId]
     );
 
     // 只依赖原始值：ai 对象本身每 token 都是新引用，不能作为依赖
@@ -115,12 +121,9 @@ export function ChatSession({ children }: ChatSessionProps) {
         () => new Set(pendingApprovalKey ? pendingApprovalKey.split('|') : []),
         [pendingApprovalKey]
     );
-    const pendingQuestionKey =
-        ai.status === 'ready'
-            ? JSON.stringify(
-                  pendingInteractions.filter((item) => item.kind === 'question').map((item) => item.toolCallId)
-              )
-            : '[]';
+    const pendingQuestionKey = canAnswerQuestion(ai.status)
+        ? JSON.stringify(pendingInteractions.filter((item) => item.kind === 'question').map((item) => item.toolCallId))
+        : '[]';
     const pendingQuestionIds = useMemo(() => new Set<string>(JSON.parse(pendingQuestionKey)), [pendingQuestionKey]);
     const run = useMemo<ChatRunState>(
         () => ({

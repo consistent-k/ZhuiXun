@@ -1,7 +1,9 @@
 import type { WorkspaceFileView } from '@zhuixun/shared';
 import { Alert, App, Button } from 'antd';
-import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 
+import { formatFileSize } from '@/chat/file-size';
+import { LoadingState } from '@/components/ContentState';
 import { SUCCESS_CODE } from '@/constant/code';
 import {
     approveWorkspaceFileApi,
@@ -16,6 +18,11 @@ import { StreamingMarkdown } from '../StreamingMarkdown';
 
 import { FileTurnContext } from './file-reference';
 import { readingPosition, rememberPosition } from './reading-state';
+import { textBlocks } from './text-blocks';
+import { useMediaScroll } from './useMediaScroll';
+
+// 同一个标签切回时恢复阅读位置，只有显式点击文件链接产生的新引用才重新定位。
+const located = new WeakSet<object>();
 
 const PdfPreview = lazy(() => import('./PdfPreview'));
 
@@ -27,19 +34,33 @@ export function FilePreview({ id, tab, changed }: { id: string; tab: FileTab; ch
     const [text, setText] = useState('');
     const image = useRef<HTMLImageElement>(null);
     const [error, setError] = useState('');
+    const [declined, setDeclined] = useState(false);
     const [loading, setLoading] = useState(false);
     const [refresh, setRefresh] = useState(0);
     const [readVersion, setReadVersion] = useState(changed);
     const content = useRef<HTMLDivElement>(null);
+    const blocks = useMemo(
+        () => (text && view?.preview === 'text' ? textBlocks(text, tab.line) : []),
+        [text, tab.line, view?.preview]
+    );
+    const downloadTask = useRef<AbortController | null>(null);
+    const [downloading, setDownloading] = useState(false);
+    useEffect(() => () => downloadTask.current?.abort(), []);
     const positionKey = `${useWorkspacePanelStore.getState().instance}:${id}:${tab.id}`;
     useEffect(() => {
         if (!blob || !content.current) return;
         const element = content.current;
-        element.scrollTop = readingPosition(positionKey).scroll ?? 0;
+        const anchor = tab.line && !located.has(tab.reference) && element.querySelector('.workspace-code-selected');
+        if (anchor) {
+            located.add(tab.reference);
+            anchor.scrollIntoView({ block: 'center' });
+        } else {
+            element.scrollTop = readingPosition(positionKey).scroll ?? 0;
+        }
         const save = () => rememberPosition(positionKey, { scroll: element.scrollTop });
         element.addEventListener('scroll', save, { passive: true });
         return () => element.removeEventListener('scroll', save);
-    }, [blob, positionKey]);
+    }, [blob, positionKey, tab.line, tab.reference]);
     useEffect(() => {
         const controller = new AbortController();
         let cancelled = false;
@@ -47,11 +68,12 @@ export function FilePreview({ id, tab, changed }: { id: string; tab: FileTab; ch
         const load = async () => {
             setLoading(true);
             setError('');
+            setDeclined(false);
             setBlob(undefined);
             setText('');
             setView(undefined);
             try {
-                const result = await resolveWorkspaceFileApi(id, tab.reference);
+                const result = await resolveWorkspaceFileApi(id, tab.reference, controller.signal);
                 if (cancelled) return;
                 if (result.code !== SUCCESS_CODE || !result.data) throw new Error(result.message ?? '文件解析失败');
                 const file = result.data;
@@ -70,8 +92,11 @@ export function FilePreview({ id, tab, changed }: { id: string; tab: FileTab; ch
                         });
                     });
                     if (cancelled) return;
-                    if (!approved) throw new Error('已取消读取，可点击刷新重试');
-                    const grant = await approveWorkspaceFileApi(id, file.fileId);
+                    if (!approved) {
+                        setDeclined(true);
+                        return;
+                    }
+                    const grant = await approveWorkspaceFileApi(id, file.fileId, controller.signal);
                     if (grant.code !== SUCCESS_CODE) throw new Error(grant.message ?? '确认已失效');
                 }
                 const body = await readWorkspaceFileApi(id, file.fileId, controller.signal);
@@ -102,30 +127,43 @@ export function FilePreview({ id, tab, changed }: { id: string; tab: FileTab; ch
         if (image.current) image.current.src = objectUrl;
         return () => URL.revokeObjectURL(objectUrl);
     }, [blob, view?.preview]);
-    useEffect(() => {
-        if (!text || !tab.line) return;
-        content.current?.querySelector(`[data-line="${tab.line}"]`)?.scrollIntoView({ block: 'center' });
-    }, [text, tab.line]);
     const download = async () => {
+        // React 更新按钮前可能已发生第二次点击。关闭标签或切换文件后撤销本次下载的请求和确认框。
+        if (downloadTask.current) return;
+        const controller = new AbortController();
+        const { signal } = controller;
+        downloadTask.current = controller;
+        setDownloading(true);
         try {
-            const resolved = await resolveWorkspaceFileApi(id, tab.reference);
+            const resolved = await resolveWorkspaceFileApi(id, tab.reference, signal);
+            if (signal.aborted) return;
             if (resolved.code !== SUCCESS_CODE || !resolved.data) throw new Error(resolved.message ?? '文件解析失败');
             const file = resolved.data;
             if (file.approvalRequired) {
-                const allowed = await new Promise<boolean>((resolve) =>
-                    modal.confirm({
+                const allowed = await new Promise<boolean>((resolve) => {
+                    const dialog = modal.confirm({
                         title: '确认下载文件',
                         content: file.name,
                         onOk: () => resolve(true),
                         onCancel: () => resolve(false),
                         afterClose: () => resolve(false)
-                    })
-                );
-                if (!allowed) return;
-                const approved = await approveWorkspaceFileApi(id, file.fileId);
+                    });
+                    signal.addEventListener(
+                        'abort',
+                        () => {
+                            dialog.destroy();
+                            resolve(false);
+                        },
+                        { once: true }
+                    );
+                });
+                if (!allowed || signal.aborted) return;
+                const approved = await approveWorkspaceFileApi(id, file.fileId, signal);
+                if (signal.aborted) return;
                 if (approved.code !== SUCCESS_CODE) throw new Error(approved.message ?? '确认失败');
             }
-            const result = await downloadWorkspaceFileApi(id, file.fileId);
+            const result = await downloadWorkspaceFileApi(id, file.fileId, signal);
+            if (signal.aborted) return;
             if (result.code !== SUCCESS_CODE || !result.data) throw new Error(result.message ?? '下载失败');
             const anchor = document.createElement('a');
             anchor.href = `${API_BASE_URL}${result.data.url}`;
@@ -133,7 +171,10 @@ export function FilePreview({ id, tab, changed }: { id: string; tab: FileTab; ch
             anchor.referrerPolicy = 'no-referrer';
             anchor.click();
         } catch (reason) {
-            message.error(reason instanceof Error ? reason.message : '下载失败');
+            if (!signal.aborted) message.error(reason instanceof Error ? reason.message : '下载失败');
+        } finally {
+            downloadTask.current = null;
+            if (!signal.aborted) setDownloading(false);
         }
     };
     return (
@@ -141,12 +182,13 @@ export function FilePreview({ id, tab, changed }: { id: string; tab: FileTab; ch
             <div className="workspace-preview-actions">
                 <span title={tab.reference.kind === 'workspace' ? tab.reference.path : view?.name}>
                     {view?.name ?? tab.reference.name}
+                    {view && <small className="workspace-file-size"> · {formatFileSize(view.size)}</small>}
                 </span>
-                <Button size="small" onClick={() => setRefresh((value) => value + 1)}>
-                    刷新
+                <Button size="small" disabled={loading || downloading} onClick={() => setRefresh((value) => value + 1)}>
+                    {declined ? '重新读取' : error ? '重试' : '刷新'}
                 </Button>
                 {view && (
-                    <Button size="small" onClick={() => void download()}>
+                    <Button size="small" loading={downloading} disabled={loading} onClick={() => void download()}>
                         下载
                     </Button>
                 )}
@@ -165,8 +207,9 @@ export function FilePreview({ id, tab, changed }: { id: string; tab: FileTab; ch
                 )}
             </div>
             {changed !== readVersion && <Alert type="info" title="文件已更新，请刷新预览" />}
+            {declined && <Alert type="info" title="已取消读取" />}
             {error && <Alert type="error" title="无法预览文件" description={error} />}
-            {loading && <p role="status">正在加载预览…</p>}
+            {loading && <LoadingState title="正在加载预览" />}
             {view?.tooLarge && (
                 <Alert
                     type="warning"
@@ -175,35 +218,44 @@ export function FilePreview({ id, tab, changed }: { id: string; tab: FileTab; ch
                 />
             )}
             {view?.preview === 'unsupported' && <Alert type="info" title="暂不支持该文件类型的富预览" />}
-            <div className="workspace-preview-content" ref={content}>
-                {blob && view?.preview === 'markdown' && (
-                    <FileTurnContext.Provider value={tab.reference.turnId}>
-                        <StreamingMarkdown text={text} safeFile />
-                    </FileTurnContext.Provider>
-                )}
-                {blob && view?.preview === 'text' && (
-                    <pre className="workspace-code">
-                        {text.split('\n').map((line, index) => (
-                            <div
-                                key={`line-${index}`}
-                                data-line={index + 1}
-                                className={tab.line === index + 1 ? 'workspace-code-selected' : undefined}
-                            >
-                                <span className="workspace-line-number">{index + 1}</span>
-                                {line || ' '}
-                            </div>
-                        ))}
-                    </pre>
-                )}
-                {blob && view?.preview === 'image' && (
-                    <ImagePreview imageRef={image} name={view.name} positionKey={positionKey} />
-                )}
-                {blob && view?.preview === 'pdf' && (
-                    <Suspense fallback={<p>正在准备 PDF 预览…</p>}>
-                        <PdfPreview blob={blob} positionKey={positionKey} />
-                    </Suspense>
-                )}
-            </div>
+            {blob && view?.preview === 'image' && (
+                <ImagePreview imageRef={image} name={view.name} positionKey={positionKey} />
+            )}
+            {blob && view?.preview === 'pdf' && (
+                <Suspense fallback={<LoadingState title="正在准备 PDF 预览" />}>
+                    <PdfPreview blob={blob} positionKey={positionKey} />
+                </Suspense>
+            )}
+            {blob && (view?.preview === 'text' || view?.preview === 'markdown') && (
+                <div className="workspace-preview-content" ref={content}>
+                    {blob && text && view?.preview === 'markdown' && (
+                        <FileTurnContext.Provider value={tab.reference.turnId}>
+                            <StreamingMarkdown text={text} safeFile />
+                        </FileTurnContext.Provider>
+                    )}
+                    {blob && !text && (view?.preview === 'text' || view?.preview === 'markdown') && (
+                        <p role="status" className="workspace-empty">
+                            文件内容为空
+                        </p>
+                    )}
+                    {blocks.length > 0 && (
+                        <pre className="workspace-code">
+                            {blocks.map(({ line, numbers, body }) => (
+                                <div
+                                    key={line}
+                                    data-line={line}
+                                    className={tab.line === line ? 'workspace-code-selected' : undefined}
+                                >
+                                    <span aria-hidden="true" className="workspace-line-number">
+                                        {numbers}
+                                    </span>
+                                    <span>{body}</span>
+                                </div>
+                            ))}
+                        </pre>
+                    )}
+                </div>
+            )}
         </div>
     );
 }
@@ -218,24 +270,41 @@ function ImagePreview({
 }) {
     const [scale, setScale] = useState(readingPosition(positionKey).scale ?? 1);
     const [imageError, setImageError] = useState(false);
+    const [ready, setReady] = useState(false);
+    const viewport = useMediaScroll(positionKey, ready);
     const zoom = (next: number) => {
         setScale(next);
         rememberPosition(positionKey, { scale: next });
     };
     return (
         <div className="workspace-image">
-            <div className="workspace-preview-actions">
-                <Button onClick={() => zoom(Math.max(0.25, scale - 0.25))}>缩小</Button>
-                <Button onClick={() => zoom(1)}>适应面板</Button>
-                <Button onClick={() => zoom(Math.min(4, scale + 0.25))}>放大</Button>
+            {!imageError && (
+                <div className="workspace-preview-actions">
+                    <Button size="small" disabled={!ready || scale <= 0.25} onClick={() => zoom(scale - 0.25)}>
+                        缩小
+                    </Button>
+                    <Button size="small" disabled={!ready || scale === 1} onClick={() => zoom(1)}>
+                        适应面板
+                    </Button>
+                    <Button size="small" disabled={!ready || scale >= 4} onClick={() => zoom(scale + 0.25)}>
+                        放大
+                    </Button>
+                    <span role="status">{Math.round(scale * 100)}%</span>
+                </div>
+            )}
+            <div className="workspace-preview-content" ref={viewport} aria-busy={!ready && !imageError}>
+                {imageError ? (
+                    <Alert type="error" title="图片预览失败" description="无法解码图片，请检查文件格式或刷新重试。" />
+                ) : (
+                    <img
+                        ref={imageRef}
+                        alt={name}
+                        onLoad={() => setReady(true)}
+                        onError={() => setImageError(true)}
+                        style={{ width: `${scale * 100}%`, maxWidth: 'none' }}
+                    />
+                )}
             </div>
-            {imageError && <p role="alert">图片无法解码，请检查文件格式</p>}
-            <img
-                ref={imageRef}
-                alt={name}
-                onError={() => setImageError(true)}
-                style={{ width: `${scale * 100}%`, maxWidth: 'none' }}
-            />
         </div>
     );
 }

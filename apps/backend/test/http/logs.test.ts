@@ -56,8 +56,12 @@ describe('logs real HTTP router', () => {
         const missing = await app.request('/api/logs/export');
         expect(missing.status).toBe(404);
         expect(await missing.json()).toEqual({ code: 404, message: '暂无日志文件' });
+        logs.path.mockReturnValueOnce(path.join(dir, 'today.log', 'nested'));
         const raw = '{"level":"info","message":"test"}\n';
         await fs.writeFile(path.join(dir, 'today.log'), raw);
+        // 中间路径是普通文件，读取报 ENOTDIR，不能误报为当天无日志。
+        const failed = await app.request('/api/logs/export');
+        expect(failed.status).toBe(500);
         const response = await app.request('/api/logs/export');
         expect(response.status).toBe(200);
         expect(response.headers.get('content-type')).toBe('application/x-ndjson');

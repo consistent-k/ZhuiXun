@@ -36,15 +36,18 @@ export function fetchMemoryItemApi(params: {
 }
 
 /** 新建/覆盖单条记忆 */
-export function upsertMemoryItemApi(data: {
-    scope: MemoryScope;
-    projectId?: string;
-    name: string;
-    type: MemoryType;
-    description: string;
-    content: string;
-}): Promise<BaseResponse<MemoryRecord>> {
-    return request.put('/api/memory/item', { data });
+export function upsertMemoryItemApi(
+    data: {
+        scope: MemoryScope;
+        projectId?: string;
+        name: string;
+        type: MemoryType;
+        description: string;
+        content: string;
+    },
+    createOnly = false
+): Promise<BaseResponse<MemoryRecord>> {
+    return request.put('/api/memory/item', { data, params: createOnly ? { createOnly } : undefined });
 }
 
 /** 删除单条记忆 */

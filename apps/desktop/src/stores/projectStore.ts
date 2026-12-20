@@ -21,6 +21,7 @@ interface ProjectState {
 interface ProjectActions {
     /** 启动时从后端加载项目列表，幂等 */
     hydrate: () => Promise<void>;
+    refresh: () => Promise<void>;
     /** 创建项目：写穿后端成功后入内存并选中，返回新项目 id（失败返回 null） */
     createProject: (input: ProjectUpsertInput) => Promise<string | null>;
     /** 更新项目（名称/指令/技能集/归档等）：写穿后端后同步内存元信息 */
@@ -45,7 +46,13 @@ export const useProjectStore = create<ProjectState & ProjectActions>((set) => {
         const version = ++refreshVersion;
         try {
             const res = await fetchProjectsApi();
-            if (version === refreshVersion && res.code === SUCCESS_CODE && res.data) set({ projects: res.data });
+            if (version !== refreshVersion || res.code !== SUCCESS_CODE || !res.data) return;
+            // 其他窗口可能已经删除当前项目。只在取得最新有效列表后清除失效选择。
+            const projects = res.data;
+            set(({ currentProjectId }) => ({
+                projects,
+                currentProjectId: projects.some((project) => project.id === currentProjectId) ? currentProjectId : null
+            }));
         } catch (err) {
             console.error('[projectStore] 加载项目列表失败:', err);
         }
@@ -63,6 +70,7 @@ export const useProjectStore = create<ProjectState & ProjectActions>((set) => {
         currentProjectId: null,
         // React StrictMode 与重复挂载共享首次 promise；写后读取不占用首次 hydrate。
         hydrate: () => (hydratePromise ??= refresh()),
+        refresh,
 
         createProject: async (input) => {
             const res = await createProjectApi(input);

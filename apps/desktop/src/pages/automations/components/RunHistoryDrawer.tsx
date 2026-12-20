@@ -1,7 +1,7 @@
-import { Drawer, Empty, Table, Tag } from 'antd';
-import type { ColumnsType } from 'antd/es/table';
+import { Alert, Button, Drawer, Pagination, Tag } from 'antd';
 import { useEffect, useState } from 'react';
 
+import { EmptyState, LoadFailure, LoadingState } from '@/components/ContentState';
 import { SUCCESS_CODE } from '@/constant/code';
 import { fetchAutomationRunsApi, subscribeAutomationEvents } from '@/services';
 import type { AutomationRunView, AutomationView } from '@/types/automation';
@@ -26,21 +26,24 @@ function duration(start?: number, end?: number): string {
 }
 
 export default function RunHistoryDrawer({ automation, onClose }: RunHistoryDrawerProps) {
-    const [runs, setRuns] = useState<AutomationRunView[]>([]);
-    const [total, setTotal] = useState(0);
     const [page, setPage] = useState(1);
-    // 已完成拉取的 key；loading 由「当前 key 是否已拉取」派生，避免在 effect 里同步 setState（级联渲染）。
-    const [loadedKey, setLoadedKey] = useState('');
+    // 抽屉不遮挡任务列表，用户可直接切换任务。结果必须与任务和页码绑定，避免读取失败时串记录。
+    const [result, setResult] = useState<{ key: string; runs: AutomationRunView[]; total: number }>();
+    const [failure, setFailure] = useState<string>();
 
     // 任务切换时回到第一页：渲染期调整 state（React 推荐写法），不放进 effect。
     const [trackedId, setTrackedId] = useState(automation?.id);
     if (automation?.id !== trackedId) {
         setTrackedId(automation?.id);
         setPage(1);
+        setResult(undefined);
+        setFailure(undefined);
     }
 
     const fetchKey = automation ? `${automation.id}:${page}` : '';
-    const loading = fetchKey !== '' && fetchKey !== loadedKey;
+    const current = result?.key === fetchKey ? result : undefined;
+    const failed = failure === fetchKey;
+    const loading = !!automation && !failed && !current;
 
     // 抽屉自身的台账只按 [automation, page] 拉取，不随列表 store 刷新；订阅 SSE 在本任务有
     // dispatch/settle/changed 事件时自增 refreshTick 触发重拉，避免跑完后仍停在「执行中」。
@@ -59,50 +62,25 @@ export default function RunHistoryDrawer({ automation, onClose }: RunHistoryDraw
         void fetchAutomationRunsApi(automation.id, { page, pageSize: PAGE_SIZE })
             .then((res) => {
                 if (ignore) return;
-                if (res.code === SUCCESS_CODE && res.data) {
-                    setRuns(res.data.runs);
-                    setTotal(res.data.total);
+                if (res.code !== SUCCESS_CODE || !res.data) {
+                    setFailure(fetchKey);
+                    return;
                 }
+                setResult({ key: fetchKey, runs: res.data.runs, total: res.data.total });
+                setFailure(undefined);
             })
-            .finally(() => {
-                if (!ignore) setLoadedKey(fetchKey);
+            .catch(() => {
+                if (!ignore) setFailure(fetchKey);
             });
         return () => {
             ignore = true;
         };
     }, [automation, page, fetchKey, refreshTick]);
 
-    const columns: ColumnsType<AutomationRunView> = [
-        {
-            title: '计划时间',
-            dataIndex: 'scheduledAt',
-            render: (ts: number) => dayjs(ts).format('YYYY-MM-DD HH:mm:ss')
-        },
-        {
-            title: '结果',
-            dataIndex: 'outcome',
-            render: (outcome: AutomationRunView['outcome']) => {
-                const tag = outcomeTag(outcome);
-                return <Tag color={tag.color}>{tag.text}</Tag>;
-            }
-        },
-        {
-            title: '耗时',
-            render: (_: unknown, r) => duration(r.startedAt, r.endedAt)
-        },
-        {
-            title: '步数',
-            dataIndex: 'steps',
-            render: (steps?: number) => steps ?? '-'
-        },
-        {
-            title: '错误',
-            dataIndex: 'error',
-            render: (error?: string) =>
-                error ? <span style={{ color: 'var(--color-error)', wordBreak: 'break-all' }}>{error}</span> : '-'
-        }
-    ];
-
+    const retry = () => {
+        setFailure(undefined);
+        setRefreshTick((n) => n + 1);
+    };
     return (
         <Drawer
             // 渲染在页面内容区（相对定位容器）内、而非 portal 到 body：抽屉从表头下方展开，
@@ -113,25 +91,59 @@ export default function RunHistoryDrawer({ automation, onClose }: RunHistoryDraw
             title={automation ? `运行历史 · ${automation.title}` : '运行历史'}
             open={!!automation}
             onClose={onClose}
-            size={640}
+            size="min(640px, 100%)"
         >
-            {runs.length === 0 && !loading ? (
-                <Empty description="暂无运行记录" />
-            ) : (
-                <Table<AutomationRunView>
-                    rowKey="runId"
-                    size="small"
-                    loading={loading}
-                    columns={columns}
-                    dataSource={runs}
-                    pagination={{
-                        current: page,
-                        pageSize: PAGE_SIZE,
-                        total,
-                        onChange: setPage,
-                        showSizeChanger: false
-                    }}
+            {failed && current && (
+                <Alert
+                    type="warning"
+                    showIcon
+                    title="刷新失败，当前显示上次加载的记录"
+                    action={
+                        <Button size="small" onClick={retry}>
+                            重试
+                        </Button>
+                    }
                 />
+            )}
+            {failed && !current ? (
+                <LoadFailure title="运行历史加载失败" retry={retry} />
+            ) : loading ? (
+                <LoadingState title="正在加载运行记录" />
+            ) : current?.runs.length === 0 ? (
+                <EmptyState title="暂无运行记录" />
+            ) : (
+                <>
+                    <ul className="automation-history" aria-label="运行记录">
+                        {current?.runs.map((run) => {
+                            const outcome = outcomeTag(run.outcome);
+                            return (
+                                <li key={run.runId}>
+                                    <div className="automation-title">
+                                        <span>计划时间 {dayjs(run.scheduledAt).format('YYYY-MM-DD HH:mm:ss')}</span>
+                                        <Tag color={outcome.color}>{outcome.text}</Tag>
+                                    </div>
+                                    <div className="automation-history-meta">
+                                        耗时 {duration(run.startedAt, run.endedAt)} · 步数 {run.steps ?? '—'}
+                                    </div>
+                                    {run.error && <div className="automation-last-error">{run.error}</div>}
+                                </li>
+                            );
+                        })}
+                    </ul>
+                    <Pagination
+                        size="small"
+                        simple={{ readOnly: true }}
+                        hideOnSinglePage
+                        current={page}
+                        pageSize={PAGE_SIZE}
+                        total={current?.total ?? 0}
+                        onChange={(next) => {
+                            setFailure(undefined);
+                            setPage(next);
+                        }}
+                        showSizeChanger={false}
+                    />
+                </>
             )}
         </Drawer>
     );

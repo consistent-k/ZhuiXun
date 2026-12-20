@@ -72,6 +72,15 @@ describe('GoalService', () => {
         harness.service.dispose();
     });
 
+    it('删除会话时未完成的目标检查不会再唤醒原会话', async () => {
+        harness.service.arm('removed', '目标', 3);
+        const pending = harness.finishRound('removed');
+        harness.service.forget('removed');
+        await pending;
+        expect(harness.service.get('removed')).toBeNull();
+        expect(harness.delivered).toHaveLength(1);
+    });
+
     it('arm 后立即推进第一轮，prompt 带轮次与原始目标', () => {
         const view = harness.service.arm('s1', '把报告写完', 3);
         // arm 时若空闲会同步开第一轮，返回的视图已是 running。

@@ -24,10 +24,11 @@ export function ChatWorkspace({ children }: { children: ReactNode }) {
     const instance = useWorkspacePanelStore((s) => s.instance);
     const container = useRef<HTMLDivElement>(null);
     const [available, setAvailable] = useState(0);
-    const compact = useMediaQuery('(max-width: 760px)');
+    // 展开侧栏后窗口可能仍很宽，但工作区无法容纳聊天、分隔条和预览三者。
+    const compact = useMediaQuery('(max-width: 760px)') || (available > 0 && available < 320 + 5 + 280);
     const closeButton = useRef<HTMLButtonElement>(null);
-    const dragCleanup = useRef<(() => void) | undefined>(undefined);
-    // 文件始终内嵌；扣除分隔线后为聊天保留 320px，极窄窗口由容器横向滚动。
+    const drag = useRef<AbortController | null>(null);
+    // 文件始终内嵌；扣除分隔线后为聊天保留 320px，不足时预览覆盖聊天区。
     const maxWidth = Math.max(280, Math.min(720, available - 325));
     const actualWidth = Math.max(280, Math.min(width, maxWidth));
     useEffect(() => {
@@ -37,7 +38,6 @@ export function ChatWorkspace({ children }: { children: ReactNode }) {
         observer.observe(element);
         return () => {
             observer.disconnect();
-            dragCleanup.current?.();
         };
     }, []);
     useEffect(() => {
@@ -46,19 +46,31 @@ export function ChatWorkspace({ children }: { children: ReactNode }) {
     useEffect(() => {
         if (id && instance) void useWorkspacePanelStore.getState().load(id);
     }, [id, instance]);
+    const hasError = useWorkspacePanelStore((state) => !!state.summaryErrors[id]);
     const hasSummary = summaries.some(
         (summary) => summary.tasks.length > 0 || summary.sources.length > 0 || summary.artifacts.length > 0
     );
     // 按用户当前窗口适配：工作区达到 1140px 即展示，并为摘要预留右侧空间。
     const previewOpen = panel.open && panel.tabs.some((tab) => tab.id === panel.active);
-    const showSummary = hasSummary && !previewOpen && available >= 1140;
+    // 收起、切换会话或改变布局时，即使没有收到 pointerup 也要结束旧拖动。
+    useEffect(() => () => drag.current?.abort(), [id, previewOpen, compact, maxWidth]);
+    const showSummary = (hasSummary || hasError) && !previewOpen && available >= 1140;
+    // 收起面板或关闭末个标签后，焦点会落回 body。只在同一会话恢复，避免切换布局时抢走其他控件的焦点。
+    const returnFocus = useRef<{ id: string; element: HTMLElement } | null>(null);
     useEffect(() => {
-        if (!compact || !previewOpen) return;
-        const opener = document.activeElement;
-        closeButton.current?.focus({ preventScroll: true });
-        return () => {
-            if (opener instanceof HTMLElement && opener.isConnected) opener.focus({ preventScroll: true });
-        };
+        const active = document.activeElement;
+        const previous = returnFocus.current;
+        returnFocus.current = null;
+        if (previewOpen) {
+            if (active instanceof HTMLElement && container.current?.contains(active)) {
+                returnFocus.current = { id, element: active };
+            }
+        } else if (active === document.body && previous?.id === id && previous.element.isConnected) {
+            previous.element.focus({ preventScroll: true });
+        }
+    }, [id, previewOpen]);
+    useEffect(() => {
+        if (compact && previewOpen) closeButton.current?.focus({ preventScroll: true });
     }, [compact, previewOpen]);
     const close = () => {
         beginFileOpen(id);
@@ -69,10 +81,31 @@ export function ChatWorkspace({ children }: { children: ReactNode }) {
         <div
             className={cx(
                 'chat-workspace',
-                { 'chat-workspace-preview-open': previewOpen, 'chat-workspace-summary-visible': showSummary },
+                {
+                    'chat-workspace-preview-open': previewOpen,
+                    'chat-workspace-summary-visible': showSummary,
+                    'chat-workspace-compact': compact
+                },
                 styles.toString()
             )}
             ref={container}
+            onKeyDown={(event) => {
+                if (
+                    !previewOpen ||
+                    event.key !== 'Escape' ||
+                    event.defaultPrevented ||
+                    event.nativeEvent.isComposing ||
+                    event.keyCode === 229 ||
+                    event.repeat ||
+                    !(event.target instanceof Element) ||
+                    !event.currentTarget.contains(event.target) ||
+                    !event.target.closest('.workspace-panel, .workspace-divider')
+                )
+                    return;
+                event.preventDefault();
+                event.stopPropagation();
+                close();
+            }}
         >
             <div className="chat-workspace-chat" inert={compact && previewOpen}>
                 {identityError && (
@@ -98,27 +131,42 @@ export function ChatWorkspace({ children }: { children: ReactNode }) {
                         aria-valuemax={maxWidth}
                         tabIndex={0}
                         onKeyDown={(event) => {
-                            if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
-                                event.preventDefault();
-                                useWorkspacePanelStore
-                                    .getState()
-                                    .setWidth(Math.min(maxWidth, actualWidth + (event.key === 'ArrowLeft' ? 20 : -20)));
-                            }
+                            const next = {
+                                ArrowLeft: actualWidth + 20,
+                                ArrowRight: actualWidth - 20,
+                                Home: 280,
+                                End: maxWidth
+                            };
+                            if (!Object.hasOwn(next, event.key)) return;
+                            event.preventDefault();
+                            useWorkspacePanelStore
+                                .getState()
+                                .setWidth(Math.min(maxWidth, next[event.key as keyof typeof next]));
                         }}
                         onPointerDown={(event) => {
-                            const origin = event.clientX;
-                            const move = (pointer: PointerEvent) =>
-                                useWorkspacePanelStore
-                                    .getState()
-                                    .setWidth(Math.min(maxWidth, actualWidth + origin - pointer.clientX));
-                            const end = () => {
-                                window.removeEventListener('pointermove', move);
-                                window.removeEventListener('pointerup', end);
+                            if (event.button !== 0 || !event.isPrimary) return;
+                            drag.current?.abort();
+                            const controller = new AbortController();
+                            drag.current = controller;
+                            const { signal } = controller;
+                            const { pointerId, clientX } = event;
+                            const end = (pointer: PointerEvent) => {
+                                if (pointer.pointerId === pointerId) controller.abort();
                             };
-                            dragCleanup.current?.();
-                            dragCleanup.current = end;
-                            window.addEventListener('pointermove', move);
-                            window.addEventListener('pointerup', end, { once: true });
+                            window.addEventListener(
+                                'pointermove',
+                                (pointer) => {
+                                    if (pointer.pointerId !== pointerId) return;
+                                    if (!(pointer.buttons & 1)) return controller.abort();
+                                    useWorkspacePanelStore
+                                        .getState()
+                                        .setWidth(Math.min(maxWidth, actualWidth + clientX - pointer.clientX));
+                                },
+                                { signal }
+                            );
+                            window.addEventListener('pointerup', end, { signal });
+                            window.addEventListener('pointercancel', end, { signal });
+                            window.addEventListener('blur', () => controller.abort(), { signal });
                         }}
                     />
                     <aside className="workspace-panel" style={{ width: actualWidth }} aria-label="文件预览">
@@ -166,16 +214,24 @@ function PanelContents({ id }: { id: string }) {
                 type="editable-card"
                 hideAdd
                 activeKey={panel.active}
-                onChange={(key) => useWorkspacePanelStore.getState().change(id, (p) => ({ ...p, active: key }))}
+                onChange={(key) => {
+                    // 标签操作比尚在解析的文件链接更新，旧请求返回时不能抢走当前标签。
+                    beginFileOpen(id);
+                    useWorkspacePanelStore.getState().change(id, (p) => ({ ...p, active: key }));
+                }}
                 onEdit={(key, action) => {
-                    if (action === 'remove' && typeof key === 'string')
+                    if (action === 'remove' && typeof key === 'string') {
+                        beginFileOpen(id);
                         useWorkspacePanelStore.getState().closeFile(id, key);
+                    }
                 }}
                 items={[
                     ...panel.tabs.map((tab) => ({
                         key: tab.id,
                         label: (
                             <span
+                                className="workspace-tab-label"
+                                title={tab.reference.name}
                                 draggable
                                 onDragStart={() => {
                                     dragged.current = tab.id;
@@ -241,15 +297,15 @@ function SummaryView({ id }: { id: string }) {
             artifacts: [...artifacts.values()]
         };
     }, [summaries]);
-    if (error)
-        return (
-            <Alert
-                type="error"
-                title="摘要加载失败"
-                description={error}
-                action={<Button onClick={() => void useWorkspacePanelStore.getState().load(id)}>重试</Button>}
-            />
-        );
+    const warning = error && (
+        <Alert
+            type="error"
+            title="摘要加载失败"
+            description={error}
+            action={<Button onClick={() => void useWorkspacePanelStore.getState().load(id)}>重试</Button>}
+        />
+    );
+    if (!summary && warning) return warning;
     if (!summary)
         return (
             <div className="workspace-empty">
@@ -259,6 +315,7 @@ function SummaryView({ id }: { id: string }) {
         );
     return (
         <div className="workspace-summary">
+            {warning}
             <div className="workspace-summary-top">
                 <span>{statusLabels[summary.status]}</span>
             </div>

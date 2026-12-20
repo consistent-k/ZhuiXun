@@ -1,8 +1,9 @@
-import { PlusOutlined } from '@ant-design/icons';
-import { App, Button, Empty, Segmented } from 'antd';
-import { useEffect, useState } from 'react';
+import { ScheduleOutlined, PlusOutlined } from '@ant-design/icons';
+import { Alert, App, Button, Segmented } from 'antd';
+import { useEffect, useRef, useState } from 'react';
 
-import PageHeader from '@/components/PageHeader';
+import { EmptyState, LoadFailure, LoadingState } from '@/components/ContentState';
+import PageHeader, { PageTitle } from '@/components/PageHeader';
 import { useAutomationStore } from '@/stores';
 import type { AutomationFilter, AutomationSchedule, AutomationView } from '@/types/automation';
 
@@ -24,6 +25,7 @@ const AutomationsPage = () => {
         automations,
         filter,
         loading,
+        loadFailed,
         refresh,
         setFilter,
         create,
@@ -35,13 +37,15 @@ const AutomationsPage = () => {
         clearUnseen
     } = useAutomationStore();
 
+    const submitting = useRef(false);
+    const [saving, setSaving] = useState(false);
     const [editOpen, setEditOpen] = useState(false);
     const [editing, setEditing] = useState<AutomationView | null>(null);
     const [historyTarget, setHistoryTarget] = useState<AutomationView | null>(null);
 
     // 首次加载 + 挂 SSE：事件到达就地重拉；打开本页即清掉侧栏未读角标
     useEffect(() => {
-        void refresh();
+        void refresh().catch(() => undefined);
         clearUnseen();
         const unsubscribe = subscribe();
         return unsubscribe;
@@ -62,17 +66,21 @@ const AutomationsPage = () => {
         schedule: AutomationSchedule;
         enabled: boolean;
     }) => {
-        const ok = editing
-            ? await update(editing.id, values)
-            : await create({
-                  title: values.title,
-                  prompt: values.prompt,
-                  schedule: values.schedule,
-                  enabled: values.enabled
-              });
-        if (ok) {
-            message.success(editing ? '已保存' : '已创建');
-            setEditOpen(false);
+        // 连续点击或回车可能在按钮进入 loading 之前重复提交，创建接口会生成多条任务。
+        if (submitting.current) return;
+        submitting.current = true;
+        setSaving(true);
+        try {
+            const ok = editing ? await update(editing.id, values) : await create(values);
+            if (ok) {
+                message.success(editing ? '已保存' : '已创建');
+                setEditOpen(false);
+            }
+        } catch {
+            message.error('未能确认保存结果，请先核对任务列表');
+        } finally {
+            submitting.current = false;
+            setSaving(false);
         }
     };
 
@@ -88,13 +96,14 @@ const AutomationsPage = () => {
 
     return (
         <div className={cx('automations-page', styles.toString())}>
-            <PageHeader>
-                <span className="automations-title">自动化任务</span>
+            <PageHeader className="automations-header">
+                <PageTitle>自动化任务</PageTitle>
             </PageHeader>
             <div className="automations-content">
                 <div className="automations-scroll">
                     <div className="automations-toolbar">
                         <Segmented
+                            aria-label="任务状态"
                             options={FILTER_OPTIONS}
                             value={filter}
                             onChange={(v) => void setFilter(v as AutomationFilter)}
@@ -102,15 +111,49 @@ const AutomationsPage = () => {
                         <Button
                             type="primary"
                             icon={<PlusOutlined />}
-                            style={{ marginLeft: 'auto' }}
+
                             onClick={openCreate}
                         >
                             新建任务
                         </Button>
                     </div>
 
-                    {automations.length === 0 && !loading ? (
-                        <Empty description={filter === 'all' ? '还没有自动化任务' : '没有符合筛选条件的任务'} />
+                    {loadFailed && automations.length > 0 && (
+                        <Alert
+                            type="warning"
+                            showIcon
+                            title="刷新失败，当前显示上次加载的任务"
+                            action={
+                                <Button
+                                    size="small"
+                                    loading={loading}
+                                    onClick={() => void refresh().catch(() => undefined)}
+                                >
+                                    重试
+                                </Button>
+                            }
+                        />
+                    )}
+                    {!automations.length && loadFailed ? (
+                        <LoadFailure
+                            title="自动化任务加载失败"
+                            retry={() => void refresh().catch(() => undefined)}
+                            loading={loading}
+                        />
+                    ) : !automations.length && loading ? (
+                        <LoadingState title="正在加载任务" />
+                    ) : !automations.length ? (
+                        <EmptyState
+                            icon={<ScheduleOutlined />}
+                            title={filter === 'all' ? '还没有自动化任务' : '没有符合筛选条件的任务'}
+                            hint={filter === 'all' ? '设定时间和指令，让追寻定期整理周报或汇总待办。' : undefined}
+                        >
+                            {filter !== 'all' && (
+                                <Button size="small" onClick={() => void setFilter('all')}>
+                                    查看全部任务
+                                </Button>
+                            )}
+                        </EmptyState>
                     ) : (
                         <AutomationTable
                             data={automations}
@@ -132,8 +175,11 @@ const AutomationsPage = () => {
 
             <AutomationEditModal
                 open={editOpen}
+                saving={saving}
                 editing={editing}
-                onCancel={() => setEditOpen(false)}
+                onCancel={() => {
+                    if (!submitting.current) setEditOpen(false);
+                }}
                 onSubmit={(values) => void handleSubmit(values)}
             />
         </div>

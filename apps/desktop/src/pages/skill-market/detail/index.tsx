@@ -1,13 +1,16 @@
 import { LeftOutlined, SafetyCertificateOutlined } from '@ant-design/icons';
 import { XMarkdown } from '@ant-design/x-markdown';
 import '@ant-design/x-markdown/themes/light.css';
+import '@ant-design/x-markdown/themes/dark.css';
 import { useRequest } from 'ahooks';
-import { App, Avatar, Button, Empty, Spin, Tabs, Tag, Timeline, Typography } from 'antd';
+import { App, Avatar, Button, Tabs, Tag, Timeline, Typography } from 'antd';
 import { useCallback, useState } from 'react';
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
 
-import PageHeader from '@/components/PageHeader';
+import { EmptyState, LoadFailure, LoadingState } from '@/components/ContentState';
+import PageHeader, { PageTitle } from '@/components/PageHeader';
 import { SUCCESS_CODE } from '@/constant/code';
+import { useSettings } from '@/hooks';
 import { fetchSkillHubDetailApi, installSkillHubApi } from '@/services';
 import type { MarketSkillCard, MarketSkillDetail, SkillHubSecurityStatus } from '@/types/skillhub';
 
@@ -51,6 +54,13 @@ function mergeCard(
 }
 
 export function SkillMarketDetailPage() {
+    // 同一路由切换技能时，详情与本地安装状态都必须按完整身份重置。
+    const { pathname, search } = useLocation();
+    return <SkillDetail key={pathname + search} />;
+}
+
+function SkillDetail() {
+    const { theme } = useSettings();
     const { styles, cx } = useStyles();
     const navigate = useNavigate();
     const location = useLocation();
@@ -64,10 +74,11 @@ export function SkillMarketDetailPage() {
     const [detail, setDetail] = useState<MarketSkillDetail | null>(null);
     const [installedLocal, setInstalledLocal] = useState(false);
 
-    const { loading } = useRequest(
+    const { loading, error, refresh } = useRequest(
         async () => {
             const res = await fetchSkillHubDetailApi(slug, canonicalName);
-            if (res.code === SUCCESS_CODE && res.data) setDetail(res.data);
+            if (res.code !== SUCCESS_CODE || !res.data) throw new Error(res.message || '详情加载失败');
+            setDetail(res.data);
             return res;
         },
         { refreshDeps: [slug, canonicalName] }
@@ -137,15 +148,14 @@ export function SkillMarketDetailPage() {
                 <Button type="text" icon={<LeftOutlined />} onClick={() => navigate('/skill-market')}>
                     返回
                 </Button>
-                <span className="skill-detail-crumb">技能广场 / {card?.name || slug}</span>
+                <PageTitle>{`技能广场 / ${card?.name || slug}`}</PageTitle>
             </PageHeader>
 
+            {error && !loading && <LoadFailure title="技能详情加载失败" retry={refresh} />}
             {!card && loading ? (
-                <div className="skill-detail-loading">
-                    <Spin />
-                </div>
-            ) : !card ? (
-                <Empty description="技能不存在或已下架" style={{ marginTop: 80 }} />
+                <LoadingState title="正在加载技能详情" />
+            ) : !card && error ? null : !card ? (
+                <EmptyState title="技能不存在或已下架" />
             ) : (
                 <div className="skill-detail-body">
                     <div className="skill-detail-main">
@@ -181,7 +191,10 @@ export function SkillMarketDetailPage() {
                                     key: 'overview',
                                     label: '概述',
                                     children: card.overview ? (
-                                        <XMarkdown className="x-markdown-light" content={card.overview} />
+                                        <XMarkdown
+                                            className={theme === 'dark' ? 'x-markdown-dark' : 'x-markdown-light'}
+                                            content={card.overview}
+                                        />
                                     ) : (
                                         <Typography.Paragraph type="secondary">
                                             {card.description || '暂无概述'}
@@ -193,8 +206,8 @@ export function SkillMarketDetailPage() {
                                     label: '版本历史',
                                     children:
                                         loading && !detail ? (
-                                            <Spin />
-                                        ) : detail && detail.versions.length > 0 ? (
+                                            <LoadingState />
+                                        ) : error && !detail ? null : detail && detail.versions.length > 0 ? (
                                             <Timeline
                                                 items={detail.versions.map((v) => ({
                                                     children: (
@@ -210,7 +223,7 @@ export function SkillMarketDetailPage() {
                                                 }))}
                                             />
                                         ) : (
-                                            <Empty description="暂无版本历史" />
+                                            <EmptyState title="暂无版本历史" />
                                         )
                                 },
                                 {
@@ -228,7 +241,7 @@ export function SkillMarketDetailPage() {
                                                 );
                                             })
                                         ) : (
-                                            <Empty description="暂无安全扫描信息" />
+                                            <EmptyState title="暂无安全扫描信息" />
                                         )
                                 }
                             ]}

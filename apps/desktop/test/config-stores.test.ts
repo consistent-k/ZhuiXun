@@ -57,3 +57,15 @@ it('shares persona hydration and refreshes the full configuration without replac
     expect(usePersonaStore.getState().defaultId).toBe('new');
     expect(usePersonaStore.getState().refresh).toBeTypeOf('function');
 });
+
+it('风格读取失败保留上次配置，显式重试恢复', async () => {
+    api.fetchPersonasApi
+        .mockResolvedValueOnce({ code: 1 })
+        .mockResolvedValueOnce({ code: 0, data: { defaultId: 'next', items: [] } });
+    const { usePersonaStore: store } = await import('../src/stores/personaStore');
+    store.getState().applyConfig({ defaultId: 'saved', items: [] });
+    await store.getState().refresh();
+    expect(store.getState()).toMatchObject({ defaultId: 'saved', loadFailed: true });
+    await store.getState().refresh();
+    expect(store.getState()).toMatchObject({ defaultId: 'next', loadFailed: false });
+});

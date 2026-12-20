@@ -1,11 +1,12 @@
 import { LeftOutlined, SaveOutlined, FolderOpenOutlined, PlusOutlined, DeleteOutlined } from '@ant-design/icons';
 import { useRequest } from 'ahooks';
-import { App, Button, Card, Empty, Input, Select, Space, Spin, Switch, Tag } from 'antd';
+import { App, Button, Card, Input, Select, Space, Switch, Tag } from 'antd';
 import { useEffect, useState } from 'react';
 import { useBlocker, useNavigate, useParams } from 'react-router';
 
+import { EmptyState, LoadFailure, LoadingState } from '@/components/ContentState';
 import MemoryItems from '@/components/MemoryItems';
-import PageHeader from '@/components/PageHeader';
+import PageHeader, { PageTitle } from '@/components/PageHeader';
 import { SUCCESS_CODE } from '@/constant/code';
 import { fetchProjectApi, fetchSkillsApi, validateProjectPathApi } from '@/services';
 import { useProjectStore } from '@/stores';
@@ -37,7 +38,12 @@ const ProjectSettingsPage = () => {
     const snapshot = JSON.stringify({ name, instructions, defaultSkillId, skillPreset, roots });
 
     // 项目详情：projectId 变化时重拉，回填表单
-    const { data: project, loading: projectLoading } = useRequest(
+    const {
+        data: project,
+        loading: projectLoading,
+        error: projectError,
+        refresh
+    } = useRequest(
         async () => {
             if (!projectId) return null;
             const res = await fetchProjectApi(projectId);
@@ -67,7 +73,9 @@ const ProjectSettingsPage = () => {
         }
     );
 
-    const dirty = !!project && !projectLoading && snapshot !== savedSnapshot;
+    // 项目切换失败时，旧表单不能作为新项目的可保存内容。
+    const ready = !!project && !projectLoading && !projectError && project.id === projectId;
+    const dirty = ready && snapshot !== savedSnapshot;
     const blocker = useBlocker(dirty);
     // 页面导航给出明确的保留选择；关闭窗口也使用浏览器原生未保存保护。
     useEffect(() => {
@@ -155,7 +163,7 @@ const ProjectSettingsPage = () => {
     };
 
     const handleSave = async () => {
-        if (!projectId) return;
+        if (!projectId || !ready) return;
         if (!name.trim()) {
             message.warning('请输入项目名称');
             return;
@@ -181,25 +189,31 @@ const ProjectSettingsPage = () => {
     if (!projectId) {
         return (
             <div className={cx('project-settings', styles.toString())}>
-                <Empty description="未指定项目" />
+                <EmptyState title="未指定项目" />
             </div>
         );
     }
 
     return (
         <div className={cx('project-settings', styles.toString())}>
-            <PageHeader gap={spacing.md} paddingBlock={spacing.md}>
+            <PageHeader gap={spacing.md}>
                 <Button type="text" icon={<LeftOutlined />} onClick={() => navigate(-1)}>
                     返回
                 </Button>
-                <span className="project-settings-title">项目设置{project ? ` · ${project.name}` : ''}</span>
-                <Button type="primary" icon={<SaveOutlined />} loading={saving} onClick={handleSave}>
+                <PageTitle className="project-settings-title">
+                    {ready ? `项目设置 · ${project.name}` : '项目设置'}
+                </PageTitle>
+                <Button type="primary" icon={<SaveOutlined />} loading={saving} disabled={!ready} onClick={handleSave}>
                     保存
                 </Button>
             </PageHeader>
 
             <div className="project-settings-scroll">
-                <Spin spinning={projectLoading}>
+                {projectLoading ? (
+                    <LoadingState title="正在加载项目设置" />
+                ) : !ready ? (
+                    <LoadFailure title="项目设置加载失败" retry={refresh} />
+                ) : (
                     <div className="project-settings-body">
                         <Card title="基本信息" size="small">
                             <div className="project-field">
@@ -323,7 +337,7 @@ const ProjectSettingsPage = () => {
                             <MemoryItems scope="project" projectId={projectId} />
                         </Card>
                     </div>
-                </Spin>
+                )}
             </div>
 
             <DirectoryPickerModal

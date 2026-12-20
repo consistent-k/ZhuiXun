@@ -1,16 +1,22 @@
 import { Hono } from 'hono';
 
+import { clearConversationReplays } from '@/http/conversation-cleanup';
 import { fail, ok } from '@/http/respond';
-import { CompactError, compactConversation } from '@/modules/chat';
-import { getCheckpointStore } from '@/modules/conversations';
+import { CompactError, compactConversation, sessionRuntime } from '@/modules/chat';
 import {
+    ConversationConflictError,
+    getCheckpointStore,
+    type RewindResult,
     getConversationStore,
     isValidConversationId,
     QuestionValidationError,
     type ConversationUpsert,
     type StoredMessage
 } from '@/modules/conversations';
+import { forgetSessionGoals } from '@/modules/goal';
 import { listPersonas } from '@/modules/persona';
+import { discardWorkspaceTurns, revokeWorkspaceAccess } from '@/modules/workspace';
+import { getLogger } from '@/platform/logging/index';
 
 /**
  * 会话管理 REST：供前端会话仓储读写。
@@ -45,12 +51,22 @@ function parseUpsert(body: unknown): ConversationUpsert | null {
     const createdAt = typeof b.createdAt === 'number' ? b.createdAt : undefined;
     const projectId = typeof b.projectId === 'string' && b.projectId ? b.projectId : undefined;
     const personaId = typeof b.personaId === 'string' && b.personaId ? b.personaId : undefined;
-    return { title: b.title, projectId, personaId, createdAt, messages };
+    const base = b.baseMessageIds;
+    if (base !== undefined && (!Array.isArray(base) || !base.every((key) => typeof key === 'string'))) return null;
+    return {
+        title: b.title,
+        projectId,
+        personaId,
+        createdAt,
+        messages,
+        ...(base !== undefined ? { baseMessageIds: base } : {})
+    };
 }
 
 export function createConversationsRouter() {
     const router = new Hono();
     router.onError((error, c) => {
+        if (error instanceof ConversationConflictError) return fail(c, 409, error.message);
         if (error instanceof QuestionValidationError) {
             return fail(c, error.status, error.message, error.status);
         }
@@ -77,6 +93,15 @@ export function createConversationsRouter() {
     // 导出全部会话（JSON 包）。静态子路径，必须在 /:id 之前注册。
     router.get('/api/conversations/export', async (c) => {
         const data = await getConversationStore().exportAll();
+        // 下载直接返回可导入的 JSON，避免渲染线程解析整个信封后再序列化一次。
+        if (c.req.query('download') === '1') {
+            c.header('Cache-Control', 'no-store');
+            c.header('Content-Disposition', 'attachment; filename="conversations.json"');
+            c.header('Access-Control-Expose-Headers', 'X-Conversation-Count, X-Conversation-Skipped');
+            c.header('X-Conversation-Count', String(data.conversations.length));
+            c.header('X-Conversation-Skipped', String(data.skipped ?? 0));
+            return c.json(data);
+        }
         return ok(c, data);
     });
 
@@ -114,6 +139,7 @@ export function createConversationsRouter() {
         if (!upsert) {
             return fail(c, 400, '请求参数不合法');
         }
+        if (sessionRuntime.isRemoving(id)) return fail(c, 409, '会话正在删除，无法保存');
         const data = await getConversationStore().upsert(id, upsert);
         return ok(c, data);
     });
@@ -125,10 +151,17 @@ export function createConversationsRouter() {
         if (!isValidConversationId(id)) {
             return fail(c, 400, '非法会话 id');
         }
-        const body = (await c.req.json().catch(() => null)) as { projectId?: unknown } | null;
-        const rawPid = body?.projectId;
+        const body = (await c.req.json().catch(() => null)) as { projectId?: unknown; expected?: unknown } | null;
+        // 解析失败和缺字段不能被当作移出项目，仍兼容显式传空串的旧客户端。
+        if (!body || (body.projectId !== null && typeof body.projectId !== 'string')) {
+            return fail(c, 400, '请指定项目或传入 null 移至未分组');
+        }
+        const rawPid = body.projectId;
         const projectId = typeof rawPid === 'string' && rawPid ? rawPid : null;
-        const data = await getConversationStore().updateProjectId(id, projectId);
+        const expected = body.expected;
+        if (expected !== undefined && expected !== null && typeof expected !== 'string')
+            return fail(c, 400, '原值格式错误');
+        const data = await getConversationStore().updateProjectId(id, projectId, expected);
         if (!data) return fail(c, 404, '会话不存在');
         return ok(c, data);
     });
@@ -139,7 +172,7 @@ export function createConversationsRouter() {
         if (!isValidConversationId(id)) {
             return fail(c, 400, '非法会话 id');
         }
-        const body = (await c.req.json().catch(() => null)) as { personaId?: unknown } | null;
+        const body = (await c.req.json().catch(() => null)) as { personaId?: unknown; expected?: unknown } | null;
         if (!body || (body.personaId !== null && typeof body.personaId !== 'string')) {
             return fail(c, 400, '请求参数不合法');
         }
@@ -147,7 +180,10 @@ export function createConversationsRouter() {
         if (personaId && !listPersonas().items.some((item) => item.id === personaId)) {
             return fail(c, 400, '风格不存在');
         }
-        const data = await getConversationStore().updatePersonaId(id, personaId);
+        const expected = body.expected;
+        if (expected !== undefined && expected !== null && typeof expected !== 'string')
+            return fail(c, 400, '原值格式错误');
+        const data = await getConversationStore().updatePersonaId(id, personaId, expected);
         if (!data) return fail(c, 404, '会话不存在');
         return ok(c, data);
     });
@@ -159,12 +195,14 @@ export function createConversationsRouter() {
         if (!isValidConversationId(id)) {
             return fail(c, 400, '非法会话 id');
         }
-        const body = (await c.req.json().catch(() => null)) as { title?: unknown } | null;
+        const body = (await c.req.json().catch(() => null)) as { title?: unknown; expected?: unknown } | null;
         const title = typeof body?.title === 'string' ? body.title.trim() : '';
         if (!title) {
             return fail(c, 400, '标题不能为空');
         }
-        const data = await getConversationStore().updateTitle(id, title, { auto: true });
+        const expected = body?.expected;
+        if (expected !== undefined && typeof expected !== 'string') return fail(c, 400, '原标题格式错误');
+        const data = await getConversationStore().updateTitle(id, title, { auto: true, expected });
         if (!data) return fail(c, 404, '会话不存在');
         return ok(c, data);
     });
@@ -181,10 +219,26 @@ export function createConversationsRouter() {
         if (!toMessageId) {
             return fail(c, 400, '缺少 toMessageId');
         }
-        const files = await getCheckpointStore().rewind(id, toMessageId);
-        const meta = await getConversationStore().truncateFrom(id, toMessageId);
-        if (!meta) return fail(c, 404, '会话或消息不存在');
-        return ok(c, { meta, files });
+        const release = sessionRuntime.reserveIdle(id);
+        if (!release) return fail(c, 409, '会话正在处理其他操作，请稍后再回滚');
+        try {
+            let files: RewindResult | undefined;
+            const removed = new Set<string>();
+            const meta = await getConversationStore().truncateFrom(id, toMessageId, async (turns) => {
+                await clearConversationReplays([id]);
+                files = await getCheckpointStore().rewind(id, turns);
+                for (const turn of turns) removed.add(turn);
+            });
+            if (!meta || !files) return fail(c, 404, '会话或目标用户消息不存在');
+            revokeWorkspaceAccess(id, removed);
+            // 历史和文件已回滚，摘要清理异常不能让客户端继续使用回滚前的历史。
+            await discardWorkspaceTurns(id, removed).catch((err) =>
+                getLogger('Workspace').warn('回滚后的摘要清理失败', { id, err })
+            );
+            return ok(c, { meta, files });
+        } finally {
+            release();
+        }
     });
 
     // 手动压缩上下文（/compact）：写检查点供下一轮使用；生成中 409，无可压缩内容返回 changed=false
@@ -204,13 +258,30 @@ export function createConversationsRouter() {
 
     router.delete('/api/conversations/:id', async (c) => {
         const id = c.req.param('id');
-        await getConversationStore().delete(id);
+        if (!isValidConversationId(id)) return fail(c, 400, '非法会话 id');
+        const result = await sessionRuntime.removeIdle(id, async () => {
+            await clearConversationReplays([id]);
+            await getConversationStore().delete(id);
+            revokeWorkspaceAccess(id);
+            forgetSessionGoals(id);
+        });
+        if (!result) return fail(c, 409, '会话正在处理其他操作，请结束后再删除');
         return ok(c, { id });
     });
 
     router.delete('/api/conversations', async (c) => {
-        const cleared = await getConversationStore().clear();
-        return ok(c, { cleared });
+        const result = await sessionRuntime.removeIdle(undefined, async () => {
+            let removed: readonly string[] = [];
+            const count = await getConversationStore().clear(async (ids) => {
+                await clearConversationReplays(ids);
+                removed = ids;
+            });
+            for (const id of removed) revokeWorkspaceAccess(id);
+            forgetSessionGoals();
+            return count;
+        });
+        if (!result) return fail(c, 409, '仍有会话正在处理其他操作，请结束后再清空');
+        return ok(c, { cleared: result.value });
     });
 
     return router;

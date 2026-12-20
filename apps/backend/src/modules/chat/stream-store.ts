@@ -3,6 +3,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 
 import { paths, ensureDirSafe } from '@/config/paths';
+import { assertValidId } from '@/platform/fs/id';
 import { getLogger } from '@/platform/logging/index';
 
 /**
@@ -31,6 +32,7 @@ interface Subscriber {
 }
 
 interface ActiveStream {
+    requestId?: string;
     chatId: string;
     /** 已产出的 SSE 字符串帧（形如 `data: {...}\n\n`），供重连时整段回放 */
     frames: string[];
@@ -73,7 +75,7 @@ class ResumableStreamStore {
      * POST 流式时调用：把 tee 出来的 SSE 字符串流录入缓冲并实时广播给已重连的订阅者。
      * 同一会话串行发送（前端 send 有并发守卫），新一轮流直接覆盖旧缓冲。
      */
-    record(chatId: string, sse: ReadableStream<string>): void {
+    record(chatId: string, sse: ReadableStream<string>, requestId?: string): void {
         void this.evict(chatId);
         const filePath = paths.streamFile(chatId);
         let fileStream: fs.WriteStream | undefined;
@@ -91,7 +93,15 @@ class ResumableStreamStore {
                 err: err instanceof Error ? err.message : err
             });
         }
-        const entry: ActiveStream = { chatId, frames: [], done: false, subscribers: new Set(), fileStream, filePath };
+        const entry: ActiveStream = {
+            chatId,
+            requestId,
+            frames: [],
+            done: false,
+            subscribers: new Set(),
+            fileStream,
+            filePath
+        };
         this.streams.set(chatId, entry);
         void this.pump(entry, sse);
     }
@@ -121,6 +131,7 @@ class ResumableStreamStore {
         // 被替换/释放的旧 pump 仍可能在 await read 后返回，不能给新 entry 安排过期清理。
         if (entry.done || entry.disposed) return;
         entry.done = true;
+        entry.requestId = undefined;
         try {
             entry.fileStream?.write(`${JSON.stringify({ done: true })}\n`);
             entry.fileStream?.end();
@@ -129,7 +140,9 @@ class ResumableStreamStore {
         }
         for (const sub of entry.subscribers) sub.close();
         entry.subscribers.clear();
+        // 仅用于缓存清理，不能让宿主为等待回放过期而继续运行。
         entry.evictTimer = setTimeout(() => void this.evict(entry.chatId), DONE_TTL_MS);
+        entry.evictTimer.unref();
     }
 
     /**
@@ -145,6 +158,11 @@ class ResumableStreamStore {
         let sub: Subscriber | null = null;
         return new ReadableStream<Uint8Array>({
             start: (controller) => {
+                // 重连 GET 没有原 POST 的轮次标识。只向当前活动流的订阅者发送瞬态帧，不进入回放缓存和磁盘。
+                if (!entry.done && entry.requestId) {
+                    const part = { type: 'data-resumed-turn', data: entry.requestId, transient: true };
+                    controller.enqueue(encoder.encode(`data: ${JSON.stringify(part)}\n\n`));
+                }
                 for (const frame of entry.frames) controller.enqueue(encoder.encode(frame));
                 if (entry.done) {
                     controller.close();
@@ -198,6 +216,21 @@ class ResumableStreamStore {
         const ids: string[] = [];
         for (const [chatId, entry] of this.streams) if (!entry.done) ids.push(chatId);
         return ids;
+    }
+
+    /** 删除或回滚后不能再重放旧消息。重启后仅剩磁盘文件，也必须清理。 */
+    async forget(chatId: string): Promise<void> {
+        assertValidId(chatId, '会话 id');
+        const closing = this.evict(chatId, false);
+        // 和 record 一样，在让出执行权前移除旧文件，避免误删同名新轮次。
+        try {
+            fs.rmSync(paths.streamFile(chatId), { force: true });
+        } catch (error) {
+            // 流目录不可用时录制会降级为纯内存，此时不存在可删除的磁盘副本。
+            if ((error as NodeJS.ErrnoException).code !== 'ENOTDIR') throw error;
+        } finally {
+            await closing;
+        }
     }
 
     /** 释放当前实例持有的 reader、timer 与文件句柄；保留盘上缓冲，供重启后回放。 */

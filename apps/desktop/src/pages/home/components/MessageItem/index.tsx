@@ -1,14 +1,25 @@
-import { CopyOutlined, ThunderboltOutlined, UndoOutlined } from '@ant-design/icons';
+import {
+    LeftOutlined,
+    RightOutlined,
+    CopyOutlined,
+    EditOutlined,
+    ReloadOutlined,
+    ThunderboltOutlined,
+    UndoOutlined
+} from '@ant-design/icons';
 import type { CommandPartData, TurnStopReason } from '@zhuixun/shared';
 import { getToolName, type UIMessage } from 'ai';
 import { App, Button, Popconfirm, Popover, Tag } from 'antd';
-import { memo, useMemo, type ReactNode } from 'react';
+import { memo, useMemo, useState, type ReactNode } from 'react';
 
+import { attachmentWarnings } from '@/chat/attachment-label';
+import { versions } from '@/chat/revisions';
 import { SUCCESS_CODE } from '@/constant/code';
 import { rewindConversationApi } from '@/services';
 import { useChatStore } from '@/stores';
 import { chatRegistry } from '@/stores/chatRegistry';
-import { useWorkspacePanelStore } from '@/stores/workspacePanelStore';
+import { useComposerDraftStore } from '@/stores/composerDraftStore';
+import { useInlineEditStore, editableAnswerId } from '@/stores/inlineEditStore';
 
 import { ActivityGroup } from '../activity/ActivityGroup';
 import { buildTimeline } from '../activity/model';
@@ -21,6 +32,8 @@ import { ThinkingBlock } from '../ThinkingBlock';
 import { FileTurnContext, parseFileReference } from '../WorkspacePanel/file-reference';
 import { FileReference } from '../WorkspacePanel/FileReference';
 
+import { appendDraft, canReplaceReply, messageText } from './actions';
+import { InlineEdit } from './InlineEdit';
 import useStyles from './styles';
 
 /** 渲染单个附件 file part：图片直接缩略展示，其它类型（PDF 等）给可点击下载的文件条。 */
@@ -37,6 +50,9 @@ function renderFilePart(part: { mediaType?: string; url?: string; filename?: str
 
 interface MessageRowProps {
     message: UIMessage;
+    turnId?: string;
+    request?: UIMessage;
+    lastReply?: UIMessage;
     /** 该消息是否正在流式生成 */
     streaming?: boolean;
     /** 是否为会话最后一条消息（停止提示的「继续 / 重试」只对最后一条有意义） */
@@ -49,6 +65,8 @@ interface MessageRowProps {
 
 /** assistant 消息 metadata 中与停止提示相关的字段（后端 modules/chat/service.ts 写入） */
 interface StopMeta {
+    droppedAttachmentCount?: number;
+    attachmentFailures?: unknown;
     stopReason?: TurnStopReason;
     steps?: number;
 }
@@ -57,64 +75,122 @@ interface StopMeta {
  * 单条消息。用 `memo` 包住：AI SDK 的 `replaceMessage` 只克隆正在流式的那条消息，历史消息对象引用不变，
  * 所以流式更新时只有最后一行真正重渲染。回调一律走 Context（引用恒定），不进入 props。
  */
-export const MessageRow = memo(function MessageRow({ message, streaming, isLast, busy, error }: MessageRowProps) {
+export const MessageRow = memo(function MessageRow({
+    message,
+    turnId,
+    request,
+    lastReply,
+    streaming,
+    isLast,
+    busy,
+    error
+}: MessageRowProps) {
     const { styles, cx } = useStyles();
     const { message: messageApi } = App.useApp();
     const actions = useChatActions();
     const pendingQuestionIds = usePendingQuestionIds();
     const currentConversationId = useChatStore((s) => s.currentConversationId);
-    const storedMessages = useChatStore((state) => state.messagesById[currentConversationId ?? '']);
-    const turnId = useMemo(() => {
-        let turn: string | undefined;
-        for (const item of storedMessages ?? []) {
-            if (item.role === 'user') turn = item.id;
-            if (item.id === message.id) break;
-        }
-        return turn;
-    }, [storedMessages, message.id]);
     const isUser = message.role === 'user';
     const timeline = useMemo(() => (isUser ? [] : buildTimeline(message.parts)), [isUser, message.parts]);
 
     /** 回滚到本条用户消息：还原该轮及其后 Write/Edit 触碰的文件，并把对话截断到此。 */
     const handleRewind = async () => {
         if (!currentConversationId) return;
-        const res = await rewindConversationApi(currentConversationId, message.id);
-        if (res.code !== SUCCESS_CODE || !res.data) return;
-        await chatRegistry.reloadConversation(currentConversationId);
-        await useWorkspacePanelStore.getState().load(currentConversationId);
-        const { restored, deleted, skipped } = res.data.files;
-        messageApi.success(
-            `已回滚：还原 ${restored.length} 个文件` +
-                (deleted.length ? `，删除 ${deleted.length} 个新建文件` : '') +
-                (skipped.length ? `，${skipped.length} 个跳过` : '')
-        );
+        if (chatRegistry.getStreamingIds().has(currentConversationId)) {
+            messageApi.warning('请先停止生成，再回滚会话');
+            return;
+        }
+        const store = useChatStore.getState();
+        if (store.rewindingIds.has(currentConversationId) || store.currentConversationId !== currentConversationId)
+            return;
+        store.setRewinding(currentConversationId, true);
+        try {
+            const res = await rewindConversationApi(currentConversationId, message.id);
+            if (res.code !== SUCCESS_CODE || res.data?.meta?.id !== currentConversationId) return;
+            chatRegistry.dispose(currentConversationId);
+            useChatStore.getState().invalidateRewoundHistory(res.data.meta);
+            const { restored, deleted, skipped } = res.data.files;
+            const changes = [
+                restored.length && `还原 ${restored.length} 个文件`,
+                deleted.length && `删除 ${deleted.length} 个新建文件`,
+                skipped.length && `${skipped.length} 个文件未还原`
+            ].filter(Boolean);
+            const feedback = ['会话已回滚', ...changes].join('，');
+            if (skipped.length) messageApi.warning(feedback);
+            else messageApi.success(feedback);
+        } finally {
+            store.setRewinding(currentConversationId, false);
+        }
     };
 
-    /** 复制本条消息的纯文本（拼接所有 text part，忽略附件）。 */
-    const handleCopy = () => {
-        const text = message.parts
-            .filter((part) => part.type === 'text')
-            .map((part) => part.text)
-            .join('');
-        navigator.clipboard
-            .writeText(text)
-            .then(() => messageApi.success('已复制'))
-            .catch(() => messageApi.error('复制失败，请手动选择'));
+    const editing = useInlineEditStore((s) =>
+        isUser
+            ? s.edits.find((e) => e.conversationId === currentConversationId && e.messageId === message.id)
+            : undefined
+    );
+    const [selected, setSelected] = useState<number | null>(null);
+    const history = useMemo(() => versions(request), [request]);
+    const index = selected ?? history.length;
+    const revision = history[index];
+    const text = useMemo(() => revision?.answer ?? messageText(message), [message, revision]);
+    const editable = isUser && message.parts.every((part) => part.type === 'text') && !text.trim().startsWith('/');
+
+    const handleCopy = async () => {
+        try {
+            await navigator.clipboard.writeText(text);
+            messageApi.success('已复制');
+        } catch {
+            messageApi.error('复制失败，请手动选择');
+        }
+    };
+    const edit = () => {
+        if (!currentConversationId || currentConversationId !== useChatStore.getState().currentConversationId) return;
+        if (editable) {
+            useInlineEditStore.getState().start({
+                conversationId: currentConversationId,
+                messageId: message.id,
+                original: text,
+                text,
+                answerId: lastReply && canReplaceReply(lastReply) ? lastReply.id : undefined
+            });
+            return;
+        }
+        const store = useComposerDraftStore.getState();
+        const previous = store.drafts[currentConversationId]?.text;
+        store.update(currentConversationId, (draft) => ({ ...draft, text: appendDraft(draft.text, text) }));
+        const appended = previous && previous !== text;
+        if (message.parts.some((p) => p.type === 'file')) {
+            messageApi.info(appended ? '原文已追加到草稿末尾，原附件需重新添加' : '只带回文字，原附件需重新添加');
+        } else if (appended) messageApi.info('原文已追加到草稿末尾');
+        requestAnimationFrame(() => {
+            if (currentConversationId !== useChatStore.getState().currentConversationId) return;
+            const editor = document.querySelector<HTMLTextAreaElement>('#chat-composer textarea');
+            editor?.focus();
+            if (editor) editor.setSelectionRange(editor.value.length, editor.value.length);
+        });
     };
 
-    const content: ReactNode = isUser
-        ? renderUserParts(message, cx('message-item-command-popover', styles.toString()))
-        : renderAssistantParts(
-              timeline,
-              message.id,
-              Boolean(streaming),
-              'message-item-cursor',
-              actions,
-              currentConversationId ?? '',
-              pendingQuestionIds
-          );
+    const content: ReactNode = revision ? (
+        <>
+            {!!revision.question && <div className="reply-version-question">{revision.question}</div>}
+            <StreamingMarkdown text={revision.answer} streaming={false} safeFile />
+        </>
+    ) : isUser ? (
+        renderUserParts(message, cx('message-item-command-popover', styles.toString()))
+    ) : (
+        renderAssistantParts(
+            timeline,
+            message.id,
+            Boolean(streaming),
+            'message-item-cursor',
+            actions,
+            currentConversationId ?? '',
+            pendingQuestionIds
+        )
+    );
 
     const stop = isUser ? undefined : (message.metadata as StopMeta | undefined);
+    const warnings = attachmentWarnings(stop?.droppedAttachmentCount, stop?.attachmentFailures);
     // 停止提示只挂在最后一条 assistant 消息上：之后用户已继续对话则不再提示
     // 错误流不一定带 finish metadata；实时错误与已保存的 stopReason 共用一个入口，避免漏报或重复提示。
     const reason = isUser ? undefined : error ? 'error' : stop?.stopReason;
@@ -126,23 +202,25 @@ export const MessageRow = memo(function MessageRow({ message, streaming, isLast,
                 error={error}
                 hasOutput={content !== null}
                 onContinue={actions.continueRun}
-                onRetry={actions.regenerate}
+                onRetry={() => actions.regenerate()}
                 disabled={busy}
             />
         ) : null;
 
     // 助手消息无任何可见内容且非流式时，renderAssistantParts 返回 null：
     // 整条消息都不渲染，避免留下空的消息容器；出错的空消息仍保留停止提示以便重试。
-    if (!isUser && content === null && !stopNotice) return null;
+    if (!isUser && content === null && !stopNotice && !warnings.length) return null;
 
     return (
         <FileTurnContext.Provider value={turnId}>
             <div
                 className={cx(
                     'message-item',
+                    editing && 'is-editing',
                     isUser ? 'message-item--user' : 'message-item--assistant',
                     styles.toString()
                 )}
+                data-message-id={message.id}
                 id={isUser ? `chat-request-${message.id}` : undefined}
                 tabIndex={isUser ? -1 : undefined}
             >
@@ -150,6 +228,34 @@ export const MessageRow = memo(function MessageRow({ message, streaming, isLast,
                     <div className="message-item-author">
                         {!isUser && <img src="/favicon.svg" width={24} height={24} alt="" />}
                         <span>{isUser ? '你' : '追寻'}</span>
+                        {history.length > 0 && !streaming && (
+                            <div className="reply-versions">
+                                <Button
+                                    type="text"
+                                    size="small"
+                                    aria-label="上一版回答"
+                                    icon={<LeftOutlined />}
+                                    disabled={!index}
+                                    onClick={() => setSelected(index - 1)}
+                                />
+                                <span role="status">
+                                    {index + 1} / {history.length + 1}
+                                </span>
+                                <Button
+                                    type="text"
+                                    size="small"
+                                    aria-label="下一版回答"
+                                    icon={<RightOutlined />}
+                                    disabled={!revision}
+                                    onClick={() => setSelected(index + 1 === history.length ? null : index + 1)}
+                                />
+                                {revision && (
+                                    <Button type="text" size="small" onClick={() => setSelected(null)}>
+                                        返回最新版
+                                    </Button>
+                                )}
+                            </div>
+                        )}
                     </div>
                     <div
                         className={cx(
@@ -157,26 +263,75 @@ export const MessageRow = memo(function MessageRow({ message, streaming, isLast,
                             isUser ? 'message-item-bubble--user' : 'message-item-bubble--assistant'
                         )}
                     >
-                        {content}
+                        {warnings.length > 0 && (
+                            <div role="status" className="message-item-attachment-warning">
+                                {warnings.map((warning) => (
+                                    <div key={warning}>{warning}</div>
+                                ))}
+                            </div>
+                        )}
+                        {editing && currentConversationId ? (
+                            <InlineEdit
+                                text={editing.text}
+                                setText={(value) => useInlineEditStore.getState().update(editing, value)}
+                                conversationId={currentConversationId}
+                                answerId={editableAnswerId(editing, lastReply)}
+                                close={() => useInlineEditStore.getState().close(editing)}
+                            />
+                        ) : (
+                            content
+                        )}
                     </div>
-                    {stopNotice}
+                    {!revision && stopNotice}
                     {/* 操作条：用户/助手都常驻占位（高度恒定），保证每条消息结构一致、间距均匀；
                     默认隐藏，悬停该条消息时淡入。回滚只对用户消息有意义。 */}
-                    {content !== null && (
+                    {!editing && content !== null && (
                         <div className="message-item-actions">
-                            <Button
-                                className="message-item-action-btn"
-                                type="text"
-                                size="small"
-                                icon={<CopyOutlined />}
-                                onClick={handleCopy}
-                            >
-                                复制
-                            </Button>
+                            {text.trim() && (
+                                <Button
+                                    className="message-item-action-btn"
+                                    type="text"
+                                    size="small"
+                                    icon={<CopyOutlined />}
+                                    onClick={handleCopy}
+                                >
+                                    复制
+                                </Button>
+                            )}
+                            {isUser && currentConversationId && text.trim() && (
+                                <Button
+                                    type="text"
+                                    size="small"
+                                    className="message-item-action-btn"
+                                    title={editable ? '编辑并重发' : '将文字带回输入框，保留原消息'}
+                                    icon={<EditOutlined />}
+                                    onClick={edit}
+                                >
+                                    编辑
+                                </Button>
+                            )}
+                            {request && !revision && isLast && !busy && !reason && canReplaceReply(message) && (
+                                <Popconfirm
+                                    title="重新生成回复？"
+                                    description="原回答将保留在历史版本中。"
+                                    okText="重新生成"
+                                    cancelText="取消"
+                                    onConfirm={() => actions.regenerate(message.id)}
+                                >
+                                    <Button
+                                        type="text"
+                                        size="small"
+                                        className="message-item-action-btn"
+                                        icon={<ReloadOutlined />}
+                                    >
+                                        重新生成
+                                    </Button>
+                                </Popconfirm>
+                            )}
                             {isUser && currentConversationId && (
                                 <Popconfirm
                                     title="回滚到此处"
-                                    description="将撤销该消息之后的文件改动并截断对话，不可恢复"
+                                    description="将删除这条消息及后续对话，并尝试还原这些轮次修改的文件。此操作不可撤销。"
                                     okText="回滚"
                                     cancelText="取消"
                                     onConfirm={handleRewind}
@@ -214,10 +369,7 @@ function textAfterCommand(text: string, name: string): string {
 }
 
 function renderUserParts(message: UIMessage, popoverClass: string): ReactNode {
-    const text = message.parts
-        .filter((part) => part.type === 'text')
-        .map((part) => part.text)
-        .join('');
+    const text = messageText(message);
     const files = message.parts.filter((part) => part.type === 'file');
     // slash 命令：用可查看展开内容的 Tag 承载命令行，正文只渲染命令之外的参数
     const command = message.parts.find((part) => part.type === 'data-command') as
@@ -263,6 +415,7 @@ function renderAssistantParts(
 
     nodes.forEach((node, index) => {
         if (node.kind === 'text') {
+            if (!node.part.text) return;
             hasVisibleContent = true;
             // openLinksInNewTab：正文链接统一加 target="_blank"。web 下开新标签页；Electron 下经 window.open
             // 命中主进程 setWindowOpenHandler → shell.openExternal 用系统默认浏览器打开，避免替换当前应用地址。
@@ -278,8 +431,16 @@ function renderAssistantParts(
             return;
         }
         if (node.kind === 'reasoning') {
+            if (!node.part.text) return;
             hasVisibleContent = true;
-            rendered.push(<ThinkingBlock key={node.key} text={node.part.text} done={node.part.state === 'done'} />);
+            rendered.push(
+                <ThinkingBlock
+                    key={node.key}
+                    text={node.part.text}
+                    done={!streaming || node.part.state === 'done'}
+                    interrupted={!streaming && node.part.state === 'streaming'}
+                />
+            );
             return;
         }
         if (node.kind === 'file') {
@@ -324,10 +485,10 @@ function renderAssistantParts(
 
         hasVisibleContent = true;
         // 首个工具出现时就挂载分组，流式追加第二个工具时保留用户的展开态。
-        rendered.push(<ActivityGroup key={node.key} items={node.items} />);
+        rendered.push(<ActivityGroup key={node.key} items={node.items} streaming={streaming} />);
     });
 
-    if (streaming) {
+    if (streaming && hasVisibleContent && nodes.at(-1)?.kind === 'text') {
         rendered.push(<span key="cursor" className={cursorClass} />);
     } else if (!hasVisibleContent) {
         // 空的 assistant 消息（如出错且无任何输出）不留空白气泡

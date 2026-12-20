@@ -1,4 +1,4 @@
-import { colors, rounded, spacing, typography } from '@/theme/tokens';
+import { colors, spacing } from '@/theme/tokens';
 import createStyles from '@/utils/createStyles';
 
 const useStyles = createStyles(({ css }) => {
@@ -13,80 +13,42 @@ const useStyles = createStyles(({ css }) => {
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'space-between',
+                gap: spacing.xs,
+                flexWrap: 'wrap',
+                padding: 'var(--page-block-inset) var(--extension-inset) 16px'
+            },
+            '& .skill-panel-title': {
+                display: 'flex',
+                alignItems: 'baseline',
                 gap: spacing.sm,
                 flexWrap: 'wrap',
-                padding: `${spacing.md}px var(--extension-gutter)`
+                '& h2': { margin: 0, fontSize: 21, fontWeight: 600, color: colors.ink }
             },
-
-            '& .skill-panel-count': {
-                fontSize: typography.caption.fontSize,
-                color: colors.muted
-            },
-
-            '& .skill-panel-search-input': {
-                width: 'clamp(140px, 20vw, 240px)'
-            },
-
-            '& .skill-panel-category-bar': {
-                display: 'flex',
-                alignItems: 'center',
-                gap: spacing.xs,
-                padding: `0 var(--extension-gutter) ${spacing.sm}px`,
-                overflowX: 'auto',
-                scrollbarWidth: 'none',
-
-                '&::-webkit-scrollbar': {
-                    display: 'none'
-                }
-            },
-
-            '& .skill-panel-category-item': {
-                flexShrink: 0,
-                padding: `${spacing.xxs}px ${spacing.sm}px`,
-                borderRadius: rounded.pill,
-                fontFamily: typography['nav-link'].fontFamily,
-                fontSize: typography['nav-link'].fontSize,
-                fontWeight: typography['nav-link'].fontWeight,
-                color: colors.muted,
-                cursor: 'pointer',
-                border: 0,
-                background: 'transparent',
-                whiteSpace: 'nowrap',
-                transition:
-                    'background-color var(--motion-fast) var(--motion-ease), border-color var(--motion-fast) var(--motion-ease), box-shadow var(--motion-fast) var(--motion-ease)',
-
-                '&:hover': {
-                    color: colors.ink,
-                    background: colors['surface-soft']
-                },
-
-                '&.active': {
-                    color: colors.ink,
-                    background: colors['surface-card']
-                }
+            '& .skill-panel-count': { fontSize: 12, color: colors.muted },
+            '& .skill-panel-actions': { display: 'flex', gap: spacing.xs },
+            '& .skill-panel-filters': { padding: '0 var(--extension-inset) 16px' },
+            '@media (max-width: 560px)': {
+                '& .skill-panel-title': { flexDirection: 'column', gap: 2, minHeight: 48 },
+                '& .skill-panel-title h2': { fontSize: 18 },
+                '& .skill-panel-actions .zhuixun-btn': { paddingInline: 10 },
+                '& .skill-panel-toolbar': { paddingBottom: 12 }
             },
 
             '& .skill-panel-content': {
                 flex: 1,
                 minHeight: 0,
                 overflowY: 'auto',
-                padding: `${spacing.xxs}px var(--extension-gutter) ${spacing.lg}px`
+                paddingBlock: `${spacing.xxs}px var(--page-block-inset)`
             },
 
             '& .skill-panel-grid': {
                 display: 'grid',
-                maxWidth: 'var(--extension-width)',
-                marginInline: 'auto',
-                gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 300px), 1fr))',
-                gap: spacing.xs,
+                gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 284px), 1fr))',
+                gap: spacing.sm,
                 alignItems: 'stretch'
             },
 
-            '& .skill-panel-empty': {
-                textAlign: 'center',
-                color: colors.muted,
-                padding: spacing.xxl
-            }
+            '& .zhuixun-alert': { marginBottom: spacing.sm }
         }
     });
 });

@@ -1,4 +1,4 @@
-import { colors, spacing, typography } from '@/theme/tokens';
+import { colors, rounded, spacing, typography } from '@/theme/tokens';
 import createStyles from '@/utils/createStyles';
 
 const useStyles = createStyles(({ css }) => {
@@ -7,7 +7,7 @@ const useStyles = createStyles(({ css }) => {
             '& .memory-panel-row': {
                 padding: spacing.md,
                 background: colors['surface-soft'],
-                borderRadius: 8,
+                borderRadius: rounded.lg,
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'space-between',
@@ -16,7 +16,7 @@ const useStyles = createStyles(({ css }) => {
 
             '& .memory-panel-title': {
                 fontFamily: typography['title-sm'].fontFamily,
-                fontSize: typography['title-sm'].fontSize,
+                fontSize: 15,
                 fontWeight: typography['title-sm'].fontWeight,
                 color: colors.ink
             },

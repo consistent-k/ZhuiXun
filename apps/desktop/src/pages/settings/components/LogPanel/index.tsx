@@ -1,9 +1,10 @@
 import { DownloadOutlined, ReloadOutlined } from '@ant-design/icons';
 import { useRequest } from 'ahooks';
-import { Alert, Button, Empty, Select, Spin, Tag } from 'antd';
+import { Alert, App, Button, Select, Tag } from 'antd';
 
+import { EmptyState, LoadFailure, LoadingState } from '@/components/ContentState';
 import { SUCCESS_CODE } from '@/constant/code';
-import { fetchLogsApi, getLogExportUrl, type LogLevel, type LogRecord } from '@/services';
+import { exportLogsApi, fetchLogsApi, type LogLevel, type LogRecord } from '@/services';
 import dayjs from '@/utils/dayjs';
 
 import useStyles from './styles';
@@ -11,7 +12,7 @@ import useStyles from './styles';
 const LEVEL_COLOR: Record<LogLevel, string> = {
     error: 'error',
     warn: 'warning',
-    info: 'blue',
+    info: 'processing',
     debug: 'default'
 };
 
@@ -50,15 +51,33 @@ export function LogPanel() {
     const { styles, cx } = useStyles();
 
     // level 过滤直接通过 run(level) 触发请求，不额外维护 state
-    const { data, loading, run, refresh } = useRequest(
+    const { data, loading, run, refresh, error } = useRequest(
         async (lvl?: LogLevel) => {
             const res = await fetchLogsApi({ level: lvl, limit: 500 });
-            return res.code === SUCCESS_CODE ? res.data : undefined;
+            if (res.code !== SUCCESS_CODE || !res.data) throw new Error('日志加载失败');
+            return res.data;
         },
         { manual: false }
     );
 
-    const records = data?.records ?? [];
+    const { message } = App.useApp();
+    const { run: download, loading: exporting } = useRequest(
+        async () => {
+            const blob = await exportLogsApi();
+            const url = URL.createObjectURL(blob);
+            const link = document.createElement('a');
+            link.href = url;
+            link.download = `zhuixun-${dayjs().format('YYYY-MM-DD')}.ndjson`;
+            try {
+                link.click();
+            } finally {
+                URL.revokeObjectURL(url);
+            }
+        },
+        { manual: true, onError: (e) => message.error(e.message) }
+    );
+    // useRequest 会保留上一次成功结果，切换日志级别时不能把旧数据当成新筛选结果。
+    const records = loading || error ? [] : (data?.records ?? []);
     const enabled = data?.enabled ?? true;
 
     return (
@@ -66,6 +85,7 @@ export function LogPanel() {
             <div className="log-panel-toolbar">
                 <Select<LogLevel | 'all'>
                     size="small"
+                    aria-label="日志级别"
                     defaultValue="all"
                     style={{ width: 120 }}
                     onChange={(v) => run(v === 'all' ? undefined : v)}
@@ -80,19 +100,13 @@ export function LogPanel() {
                 <Button size="small" icon={<ReloadOutlined />} onClick={refresh}>
                     刷新
                 </Button>
-                <Button
-                    size="small"
-                    icon={<DownloadOutlined />}
-                    href={getLogExportUrl()}
-                    target="_blank"
-                    rel="noreferrer"
-                >
+                <Button size="small" icon={<DownloadOutlined />} loading={exporting} onClick={() => download()}>
                     导出当天日志
                 </Button>
-                <span className="log-panel-hint">最新 {records.length} 条</span>
+                {!error && !loading && <span className="log-panel-hint">最新 {records.length} 条</span>}
             </div>
 
-            {!enabled && (
+            {!error && !loading && !enabled && (
                 <Alert
                     type="info"
                     showIcon
@@ -102,28 +116,30 @@ export function LogPanel() {
                 />
             )}
 
-            <Spin spinning={loading}>
-                {records.length === 0 ? (
-                    <Empty description="暂无日志" image={Empty.PRESENTED_IMAGE_SIMPLE} />
-                ) : (
-                    <div className="log-panel-list">
-                        {records.map((rec, idx) => {
-                            const extra = extraFields(rec);
-                            return (
-                                <div key={`${rec.ts}-${idx}`} className="log-panel-item">
-                                    <span className="log-panel-time">{formatLogTime(rec.ts)}</span>
-                                    <Tag color={LEVEL_COLOR[rec.level] ?? 'default'}>{rec.level}</Tag>
-                                    {rec.module && <span className="log-panel-module">[{rec.module}]</span>}
-                                    <span className="log-panel-msg">
-                                        {rec.msg}
-                                        {extra && <span className="log-panel-fields"> {extra}</span>}
-                                    </span>
-                                </div>
-                            );
-                        })}
-                    </div>
-                )}
-            </Spin>
+            {error ? (
+                <LoadFailure title="日志加载失败" retry={refresh} loading={loading} />
+            ) : loading ? (
+                <LoadingState />
+            ) : records.length === 0 ? (
+                <EmptyState title="暂无日志" />
+            ) : (
+                <div className="log-panel-list">
+                    {records.map((rec, idx) => {
+                        const extra = extraFields(rec);
+                        return (
+                            <div key={`${rec.ts}-${idx}`} className="log-panel-item">
+                                <span className="log-panel-time">{formatLogTime(rec.ts)}</span>
+                                <Tag color={LEVEL_COLOR[rec.level] ?? 'default'}>{rec.level}</Tag>
+                                {rec.module && <span className="log-panel-module">[{rec.module}]</span>}
+                                <span className="log-panel-msg">
+                                    {rec.msg}
+                                    {extra && <span className="log-panel-fields"> {extra}</span>}
+                                </span>
+                            </div>
+                        );
+                    })}
+                </div>
+            )}
         </div>
     );
 }

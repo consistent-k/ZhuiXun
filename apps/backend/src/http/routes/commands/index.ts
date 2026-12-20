@@ -38,8 +38,10 @@ export function createCommandsRouter() {
         const parsed = upsertSchema.safeParse(await c.req.json().catch(() => null));
         if (!parsed.success) return fail(c, 400, '请求参数不合法');
         try {
-            return ok(c, await getCommandStore().save(c.req.param('name'), parsed.data));
+            const createOnly = c.req.query('createOnly') === 'true';
+            return ok(c, await getCommandStore().save(c.req.param('name'), parsed.data, createOnly));
         } catch (error) {
+            if ((error as NodeJS.ErrnoException)?.code === 'EEXIST') return fail(c, 409, '命令已存在，请刷新后编辑');
             if (error instanceof CommandError) return fail(c, error.status, error.message);
             throw error;
         }

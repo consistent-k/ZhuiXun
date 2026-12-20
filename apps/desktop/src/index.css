@@ -29,23 +29,40 @@ body {
     min-height: 100dvh;
 }
 
-/* Scrollbar Styling */
+/* 开关的关闭态与开启态需要不同的文字和滑块颜色，组件 token 只提供一组。 */
+.zhuixun-switch:not(.zhuixun-switch-checked) {
+    box-shadow: inset 0 0 0 1px var(--color-hairline);
+}
+.zhuixun-switch:not(.zhuixun-switch-checked) .zhuixun-switch-handle::before {
+    background: var(--color-muted);
+}
+.zhuixun-switch:not(.zhuixun-switch-checked) .zhuixun-switch-inner-unchecked {
+    color: var(--color-body);
+}
+.zhuixun-segmented .zhuixun-segmented-item-selected {
+    box-shadow: inset 0 0 0 1px var(--color-hairline);
+}
+
 ::-webkit-scrollbar {
     width: 8px;
     height: 8px;
 }
-
-::-webkit-scrollbar-track {
-    background: var(--color-surface-soft);
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
+    background: transparent;
 }
-
 ::-webkit-scrollbar-thumb {
     background: var(--color-hairline);
-    border-radius: var(--radius-sm);
+    border: 2px solid transparent;
+    background-clip: padding-box;
+    border-radius: 8px;
 }
-
+:hover::-webkit-scrollbar-thumb,
+:focus-within::-webkit-scrollbar-thumb {
+    background-color: var(--color-surface-cream-strong);
+}
 ::-webkit-scrollbar-thumb:hover {
-    background: var(--color-muted-soft);
+    background-color: var(--color-muted-soft);
 }
 
 /* Selection */
@@ -54,8 +71,71 @@ body {
     color: var(--color-on-primary);
 }
 
-/* Focus Styles */
-:focus-visible {
+/* 统一原生控件与组件库按钮的键盘焦点，保留输入控件内部的焦点样式。 */
+:focus-visible,
+button.zhuixun-btn:not(:disabled):focus-visible,
+a.zhuixun-btn:focus-visible {
     outline: 2px solid var(--color-primary);
     outline-offset: 2px;
+}
+
+/* 侧栏滚动容器和紧凑列表会裁掉外侧轮廓，焦点改为内描边。 */
+:is(
+    .sidebar-conv-meta,
+    .dir-picker-item,
+    .sidebar-groups .zhuixun-collapse-header,
+    .sidebar-groups [class*='-conversations-item']
+):focus-visible {
+    outline: 2px solid var(--color-primary);
+    outline-offset: -2px;
+}
+
+/* 日期时间浮层挂在 body，窄窗并排显示会把日历左半边挤出视口。 */
+@media (max-width: 620px) {
+    /* 浮层比输入框宽，切换窗口尺寸后仍需完整露出确认栏。 */
+    .zhuixun-picker-dropdown:has(.zhuixun-picker-datetime-panel-container) {
+        position: fixed;
+        inset: 0 !important;
+        margin: auto;
+        width: fit-content;
+        height: fit-content;
+        min-width: 0 !important;
+    }
+
+    .zhuixun-picker-dropdown .zhuixun-picker-datetime-panel-container {
+        width: min(312px, calc(100vw - 32px));
+    }
+
+    .zhuixun-picker-dropdown .zhuixun-picker-datetime-panel-container .zhuixun-picker-panel {
+        display: block;
+        max-height: calc(100dvh - 112px);
+        overflow-y: auto;
+    }
+
+    .zhuixun-picker-dropdown .zhuixun-picker-datetime-panel {
+        flex-direction: column;
+    }
+
+    .zhuixun-picker-dropdown .zhuixun-picker-datetime-panel .zhuixun-picker-date-panel,
+    .zhuixun-picker-dropdown .zhuixun-picker-datetime-panel .zhuixun-picker-time-panel {
+        width: 100%;
+    }
+
+    .zhuixun-picker-dropdown .zhuixun-picker-datetime-panel .zhuixun-picker-time-panel {
+        border-inline-start: 0;
+        border-top: 1px solid var(--color-hairline);
+    }
+
+    .zhuixun-picker-dropdown .zhuixun-picker-datetime-panel .zhuixun-picker-time-panel .zhuixun-picker-content {
+        height: 140px;
+    }
+
+    .zhuixun-picker-dropdown .zhuixun-picker-datetime-panel .zhuixun-picker-time-panel-column {
+        flex: 1;
+    }
+}
+
+::highlight(chat-result) {
+    background-color: var(--color-primary);
+    color: var(--color-on-primary);
 }

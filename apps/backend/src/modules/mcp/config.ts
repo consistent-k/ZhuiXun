@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 
 import { readJson, writeFileAtomic } from '@/config/atomic-json';
+import { isDefaultMcpConfigPath } from '@/config/paths';
 import { createLogger } from '@/platform/logging/index';
 
 import type { MCPServerConfig } from './manager';
@@ -96,7 +97,10 @@ export async function loadMCPConfig(configPath: string): Promise<MCPConfigFile> 
         log.info('已加载配置', { count: Object.keys(servers).length, configPath });
         return { servers };
     } catch (error) {
-        log.error('加载配置失败', { configPath, err: error });
+        // 首次启动尚未创建可选配置，仅忽略默认文件缺失，显式路径和解析错误仍需排查。
+        if ((error as NodeJS.ErrnoException)?.code !== 'ENOENT' || !isDefaultMcpConfigPath(configPath)) {
+            log.error('加载配置失败', { configPath, err: error });
+        }
         return { servers: {} };
     }
 }

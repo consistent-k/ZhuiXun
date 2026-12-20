@@ -18,7 +18,9 @@ import {
     type MenuItemConstructorOptions
 } from 'electron';
 
+import { startWithInstanceRetry } from './start-backend.ts';
 import { initUpdater } from './updater.ts';
+import { bindWorkspaceDownloads } from './workspace-download.ts';
 
 /**
  * 追寻 Electron 主进程入口。
@@ -29,7 +31,7 @@ import { initUpdater } from './updater.ts';
  * 生命周期：
  * - app.whenReady → startServer() 进程内起后端，再建窗
  * - macOS 关窗隐藏到 Dock，Windows 关窗隐藏到托盘，Dock / 托盘 / 再次启动可恢复同一窗口
- * - before-quit → backend.close()（无子进程，优雅关 HTTP 即可）
+ * - will-quit → 渲染窗口确认关闭后再停后端
  */
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -74,7 +76,9 @@ type RunningBackend = {
 let backend: RunningBackend | undefined;
 let mainWindow: BrowserWindow | undefined;
 let tray: Tray | undefined;
+let quitRequested = false;
 let shuttingDown = false;
+let installAfterClose: (() => void) | undefined;
 
 const primaryInstance = app.requestSingleInstanceLock();
 if (!primaryInstance) app.quit();
@@ -189,7 +193,10 @@ async function startBackend(): Promise<void> {
     try {
         // 动态 import 后端 ESM 产物（路径为运行时计算，esbuild 不会把它打进来，保持外部）。
         const mod: { startServer: () => Promise<RunningBackend> } = await import(pathToFileURL(entry).href);
-        backend = await mod.startServer();
+        backend = await startWithInstanceRetry(
+            () => mod.startServer(),
+            (options) => dialog.showMessageBox(options)
+        );
     } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         dialog.showErrorBox('追寻 后端启动失败', `${message}\n\n后端入口：${entry}`);
@@ -260,9 +267,22 @@ function createWindow(): void {
         }
     });
 
+    const downloadWorkspace = bindWorkspaceDownloads(
+        mainWindow.webContents,
+        backend?.port ?? DEFAULT_BACKEND_PORT,
+        () => {
+            if (mainWindow)
+                void dialog.showMessageBox(mainWindow, {
+                    type: 'error',
+                    message: '文件下载失败',
+                    detail: '请刷新文件预览后重新下载。'
+                });
+        }
+    );
+
     // 外链不在应用内打开，交给系统浏览器。
     mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-        void shell.openExternal(url);
+        if (!downloadWorkspace(url)) void shell.openExternal(url);
         return { action: 'deny' };
     });
 
@@ -272,7 +292,7 @@ function createWindow(): void {
     mainWindow.webContents.on('will-navigate', (event, url) => {
         if (url.startsWith(APP_ORIGIN) || url.startsWith(DEV_SERVER_URL)) return;
         event.preventDefault();
-        void shell.openExternal(url);
+        if (!downloadWorkspace(url)) void shell.openExternal(url);
     });
 
     if (isDev) {
@@ -301,8 +321,33 @@ function createWindow(): void {
     mainWindow.webContents.on('did-start-navigation', (details) => {
         if (details.isMainFrame && !details.isSameDocument) backend?.approvalGrants.clear();
     });
+    // beforeunload 可以否决退出。确认前保留托盘、后端和运行中的会话，避免取消后只剩空壳。
+    mainWindow.webContents.on('will-prevent-unload', (event) => {
+        if (!mainWindow) return;
+        const leaving = quitRequested || (process.platform !== 'darwin' && !tray);
+        const choice = dialog.showMessageBoxSync(mainWindow, {
+            type: 'warning',
+            title: '追寻',
+            message: leaving ? '仍要退出追寻吗？' : '仍要重新加载吗？',
+            detail: leaving
+                ? '未保存的更改和草稿可能丢失，正在运行的任务也可能中断。'
+                : '重新加载会丢失未保存的更改和草稿。',
+            buttons: ['继续使用', leaving ? '仍要退出' : '仍要重新加载'],
+            defaultId: 0,
+            cancelId: 0,
+            noLink: true
+        });
+        if (choice === 1) {
+            // Electron 此事件的 preventDefault 表示忽略页面阻止，允许本次关闭。
+            event.preventDefault();
+            return;
+        }
+        quitRequested = false;
+        installAfterClose = undefined;
+        showMainWindow();
+    });
     mainWindow.on('close', (event) => {
-        if (shuttingDown || (process.platform !== 'darwin' && !tray)) return;
+        if (quitRequested || shuttingDown || (process.platform !== 'darwin' && !tray)) return;
         event.preventDefault();
         // 隐藏而非销毁渲染进程，避免中断活跃会话或丢失输入框草稿。
         mainWindow?.hide();
@@ -329,11 +374,21 @@ app.whenReady()
         }
         ipcMain.handle('app:getVersion', () => app.getVersion());
         await startBackend();
+        if (!backend) {
+            app.quit();
+            return;
+        }
         if (!isDev) registerAppProtocol();
         showMainWindow();
         if (process.platform === 'win32') setupWindowsTray();
         // 应用更新：注册 IPC + 绑定事件；打包态下启动自动检查一次（dev 为 no-op）。
-        initUpdater(() => mainWindow);
+        initUpdater(
+            () => mainWindow,
+            (install) => {
+                installAfterClose = install;
+                app.quit();
+            }
+        );
     })
     .catch((error) => {
         // startBackend 已自行弹窗并 exit；这里兜底记录。
@@ -426,8 +481,12 @@ app.on('window-all-closed', () => {
     if (process.platform !== 'darwin' && !tray) app.quit();
 });
 
-// 退出前优雅关闭进程内后端（无子进程可 kill）。
-app.on('before-quit', (event) => {
+// 普通关窗继续隐藏。主动退出先允许窗口走 beforeunload，只有全部窗口同意后才会进入 will-quit。
+app.on('before-quit', () => {
+    quitRequested = true;
+});
+
+app.on('will-quit', (event) => {
     // 退出前释放 keep-awake，避免 blocker 残留在系统电源状态里。
     if (keepAwakeId !== null) {
         powerSaveBlocker.stop(keepAwakeId);
@@ -444,7 +503,12 @@ app.on('before-quit', (event) => {
         .catch((error: unknown) => console.error('[main] 关闭后端失败', error))
         .finally(() => {
             backend = undefined;
-            // 走 Electron 的正常退出事件，Windows 的更新器依赖 quit 触发安装。
-            app.quit();
+            // 安装器只能在确认退出后启动，取消退出时不得残留待安装请求。
+            try {
+                installAfterClose?.();
+            } finally {
+                installAfterClose = undefined;
+                app.quit();
+            }
         });
 });

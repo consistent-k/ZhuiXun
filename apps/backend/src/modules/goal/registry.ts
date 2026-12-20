@@ -16,3 +16,8 @@ export function getGoalService(): GoalService {
     if (!service) throw new Error('GoalService 尚未初始化');
     return service;
 }
+
+/** 会话接口也可在没有配置目标服务的独立环境下运行。 */
+export function forgetSessionGoals(sessionId?: string): void {
+    service?.forget(sessionId);
+}

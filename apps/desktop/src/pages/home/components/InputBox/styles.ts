@@ -1,7 +1,7 @@
-import { colors, rounded, spacing, typography } from '@/theme/tokens';
+import { colors, rounded, shadows, spacing, typography } from '@/theme/tokens';
 import createStyles from '@/utils/createStyles';
 
-const attachmentSize = 28;
+const attachmentSize = 32;
 const primaryActionSize = 34;
 
 const useStyles = createStyles(({ css }) => {
@@ -11,56 +11,90 @@ const useStyles = createStyles(({ css }) => {
             flexDirection: 'column',
             gap: spacing.xxs,
             width: '100%',
-            '@media (max-width: 560px)': { '& .input-box-shortcuts': { display: 'none' } },
+            // 文件分栏会压缩输入区，按实际可用宽度隐藏提示，避免快捷键折成多行。
+            containerType: 'inline-size',
+            '@container (max-width: 400px)': { '& .input-box-shortcuts': { display: 'none' } },
             maxWidth: 'calc(var(--chat-column-width) + 2 * var(--chat-gutter))',
             marginInline: 'auto',
             padding: `${spacing.sm}px var(--chat-gutter) ${spacing.sm}px`,
 
             '& .input-box-composer': {
-                background: colors.canvas,
-                border: `1px solid ${colors['surface-cream-strong']}`,
-                borderRadius: rounded.xl,
-                boxShadow: '0 2px 8px rgba(0, 0, 0, 0.04)',
+                background: colors['surface-elevated'],
+                border: `1px solid ${colors.hairline}`,
+                borderRadius: 20,
+                boxShadow: shadows.subtle,
+                transition:
+                    'border-color var(--motion-fast) var(--motion-ease), box-shadow var(--motion-fast) var(--motion-ease)',
                 '&:focus-within': {
-                    borderColor: colors.primary
+                    borderColor: `color-mix(in srgb, ${colors.primary} 34%, ${colors.hairline})`,
+                    boxShadow: `0 0 0 3px color-mix(in srgb, ${colors.primary} 6%, transparent), ${shadows.subtle}`
                 }
             },
 
-            '& .input-box-editor': {
-                padding: `${spacing.sm}px ${spacing.sm}px ${spacing.xxs}px`
+            '& .input-box-composer .input-box-editor': {
+                padding: '8px 17px 6px',
+                '& textarea': {
+                    fontSize: 15,
+                    caretColor: colors.primary,
+                    '&::placeholder': { color: colors.muted }
+                }
             },
 
-            // Sender 的 footer 自带内边距，统一在这一层设置，避免和工具栏叠加。
             '& .input-box-composer .input-box-footer': {
-                padding: `0 ${spacing.xs}px ${spacing.xs}px ${spacing.xxs}px`
+                padding: '0 10px 10px'
             },
 
             '& .input-box-toolbar': {
                 display: 'flex',
-                alignItems: 'flex-end',
+                alignItems: 'center',
                 gap: spacing.xs,
 
                 '& .input-box-toolbar-leading': {
                     display: 'flex',
                     alignItems: 'center',
-                    gap: spacing.xs
+                    gap: spacing.xxs,
+                    '& button': {
+                        borderRadius: 16,
+                        fontSize: 13,
+                        fontWeight: 500,
+                        gap: 6,
+                        '& .anticon-down': { fontSize: 10 },
+                        '& .anticon-safety-certificate': { fontSize: 15 }
+                    }
                 },
 
                 '& .input-box-attach-button': {
                     width: attachmentSize,
                     minWidth: attachmentSize,
                     height: attachmentSize,
-                    padding: 0
+                    padding: 0,
+                    background: colors['surface-soft'],
+                    '& .anticon': { fontSize: 17 },
+                    '&:enabled:hover': { background: colors.hairline }
                 },
 
                 '& .input-box-primary-actions': {
                     display: 'flex',
+                    alignItems: 'center',
+                    gap: spacing.sm,
                     marginInlineStart: 'auto',
-                    '& button': { width: primaryActionSize, minWidth: primaryActionSize, height: primaryActionSize }
+                    '& button': {
+                        width: primaryActionSize,
+                        minWidth: primaryActionSize,
+                        height: primaryActionSize,
+                        borderRadius: '50%',
+                        border: 0,
+                        boxShadow: 'none',
+                        background: colors.ink,
+                        color: colors.canvas,
+                        '&:enabled:hover': { background: colors.body, color: colors.canvas },
+                        '&:disabled': { background: colors['surface-soft'], color: colors.muted }
+                    }
                 }
             },
 
             '& .input-box-shortcuts': {
+                whiteSpace: 'nowrap',
                 color: colors.muted,
                 fontSize: 12
             },
@@ -74,6 +108,8 @@ const useStyles = createStyles(({ css }) => {
             '& .input-box-attachments': {
                 display: 'flex',
                 flexWrap: 'wrap',
+                maxHeight: 'min(24vh, 160px)',
+                overflowY: 'auto',
                 gap: spacing.xs
             },
 
@@ -81,7 +117,7 @@ const useStyles = createStyles(({ css }) => {
                 display: 'flex',
                 alignItems: 'center',
                 gap: spacing.xs,
-                maxWidth: 220,
+                maxWidth: 'min(100%, 268px)',
                 padding: `${spacing.xxs}px ${spacing.xs}px`,
                 border: `1px solid ${colors.hairline}`,
                 borderRadius: rounded.md,
@@ -90,10 +126,23 @@ const useStyles = createStyles(({ css }) => {
                 color: colors.body,
 
                 '&.is-error': {
+                    maxWidth: 'min(100%, 320px)',
                     borderColor: colors.error,
                     color: colors.error
                 },
 
+                '& .input-box-upload-error, & button': {
+                    flexShrink: 0,
+                    whiteSpace: 'nowrap'
+                },
+
+                '& .input-box-file-size': {
+                    color: colors.muted,
+                    flexShrink: 0,
+                    fontSize: 11,
+                    fontVariantNumeric: 'tabular-nums'
+                },
+                '& .zhuixun-image': { flexShrink: 0, cursor: 'zoom-in' },
                 '& .input-box-attachment-icon': {
                     color: colors.muted
                 },

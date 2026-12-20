@@ -1,9 +1,10 @@
 import { DeleteOutlined, EditOutlined, PlusOutlined } from '@ant-design/icons';
 import { clearCache, useRequest } from 'ahooks';
-import { App, Button, Empty, Form, Input, Popconfirm, Spin, Table, Tag } from 'antd';
+import { App, Button, Form, Input, Popconfirm, Table, Tag } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { useRef, useState } from 'react';
 
+import { EmptyState, LoadFailure, LoadingState } from '@/components/ContentState';
 import { Modal } from '@/components/Modal';
 import { SUCCESS_CODE } from '@/constant/code';
 import { deleteCommandApi, fetchCommandApi, fetchCommandsApi, saveCommandApi } from '@/services';
@@ -34,21 +35,33 @@ export function CommandPanel() {
     const [editing, setEditing] = useState<{ mode: 'create' | 'edit'; name?: string } | null>(null);
     const [saving, setSaving] = useState(false);
 
-    const { data, loading, refresh } = useRequest(async () => {
+    const { data, loading, refresh, error } = useRequest(async () => {
         const res = await fetchCommandsApi();
-        return res.code === SUCCESS_CODE ? res.data : undefined;
+        if (res.code !== SUCCESS_CODE || !res.data) throw new Error('命令加载失败');
+        return res.data;
     });
 
+    // 后点击的命令优先，避免慢响应覆盖当前表单；新建时也要取消未完成的读取。
+    const detail = useRequest(
+        async (name: string) => {
+            const res = await fetchCommandApi(name);
+            if (res.code !== SUCCESS_CODE || res.data?.name !== name || typeof res.data.body !== 'string')
+                throw new Error('命令正文加载失败');
+            return res.data;
+        },
+        {
+            manual: true,
+            onSuccess: (command) => {
+                form.resetFields();
+                form.setFieldsValue(command);
+                setEditing({ mode: 'edit', name: command.name });
+            }
+        }
+    );
     const openCreate = () => {
+        detail.cancel();
         form.resetFields();
         setEditing({ mode: 'create' });
-    };
-
-    const openEdit = async (name: string) => {
-        const res = await fetchCommandApi(name);
-        if (res.code !== SUCCESS_CODE || !res.data) return;
-        form.setFieldsValue(res.data);
-        setEditing({ mode: 'edit', name });
     };
 
     const afterChange = () => {
@@ -61,11 +74,15 @@ export function CommandPanel() {
         submitInFlight.current = true;
         setSaving(true);
         try {
-            const res = await saveCommandApi(values.name, {
-                description: values.description,
-                argumentHint: values.argumentHint,
-                body: values.body
-            });
+            const res = await saveCommandApi(
+                values.name,
+                {
+                    description: values.description,
+                    argumentHint: values.argumentHint,
+                    body: values.body
+                },
+                editing?.mode === 'create'
+            );
             if (res.code !== SUCCESS_CODE) return;
             message.success(editing?.mode === 'edit' ? '命令已更新' : '命令已创建');
             setEditing(null);
@@ -77,6 +94,7 @@ export function CommandPanel() {
     };
 
     const handleDelete = async (name: string) => {
+        if (detail.params[0] === name) detail.cancel();
         const res = await deleteCommandApi(name);
         if (res.code === SUCCESS_CODE) {
             message.success('命令已删除');
@@ -110,7 +128,8 @@ export function CommandPanel() {
                         size="small"
                         icon={<EditOutlined />}
                         aria-label="编辑命令"
-                        onClick={() => void openEdit(row.name)}
+                        loading={detail.loading && detail.params[0] === row.name}
+                        onClick={() => detail.run(row.name)}
                     />
                     <Popconfirm
                         title={`删除 /${row.name}？`}
@@ -126,8 +145,10 @@ export function CommandPanel() {
         }
     ];
 
+    if (error) return <LoadFailure title="命令加载失败" retry={refresh} loading={loading} />;
+    if (!data) return <LoadingState />;
     return (
-        <Spin spinning={loading} className={cx('command-panel', styles.toString())}>
+        <div className={cx('command-panel', styles.toString())}>
             <div className="command-panel-toolbar">
                 <span className="command-panel-hint">
                     在输入框输入 <code>/命令名 参数</code>{' '}
@@ -137,13 +158,17 @@ export function CommandPanel() {
                     新建命令
                 </Button>
             </div>
+            {detail.error && !editing && (
+                <LoadFailure title="命令正文加载失败" retry={detail.refresh} loading={detail.loading} />
+            )}
             <Table
+                loading={loading}
                 size="small"
                 rowKey="name"
                 columns={userColumns}
                 dataSource={data?.user ?? []}
                 pagination={false}
-                locale={{ emptyText: <Empty description="暂无自定义命令" image={Empty.PRESENTED_IMAGE_SIMPLE} /> }}
+                locale={{ emptyText: <EmptyState title="暂无自定义命令" /> }}
             />
 
             <div className="command-panel-section">
@@ -163,15 +188,26 @@ export function CommandPanel() {
                 open={!!editing}
                 confirmLoading={saving}
                 onOk={() => form.submit()}
-                onCancel={() => setEditing(null)}
+                onCancel={() => {
+                    if (!submitInFlight.current) setEditing(null);
+                }}
             >
-                <Form<CommandFormValues> onFinish={handleSubmit} form={form} layout="vertical">
+                <Form<CommandFormValues> disabled={saving} onFinish={handleSubmit} form={form} layout="vertical">
                     <Form.Item
                         name="name"
                         label="命令名"
                         extra="小写字母、数字与连字符，1–32 位；不能与内置命令 new / help / compact 重名"
                         rules={[
                             { required: true, message: '请输入命令名' },
+                            {
+                                validator: async (_, name) => {
+                                    if (editing?.mode !== 'create') return;
+                                    if (data.user.some((item) => item.name === name))
+                                        throw new Error('该命令已存在，请从列表编辑');
+                                    if (data.builtin.some((item) => item.name === name))
+                                        throw new Error('不能使用内置命令名');
+                                }
+                            },
                             {
                                 pattern: /^[a-z0-9][a-z0-9-]{0,31}$/,
                                 message: '只能包含小写字母、数字与连字符，且以字母或数字开头'
@@ -201,7 +237,7 @@ export function CommandPanel() {
                     </Form.Item>
                 </Form>
             </Modal>
-        </Spin>
+        </div>
     );
 }
 

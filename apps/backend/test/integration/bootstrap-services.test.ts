@@ -21,6 +21,7 @@ const deps = vi.hoisted(() => {
     return {
         manager,
         registry,
+        disposeStreams: vi.fn<() => Promise<void>>(),
         managerConstructor: vi.fn(),
         registryConstructor: vi.fn(),
         config: { mcpServers: {} },
@@ -62,6 +63,7 @@ vi.mock('@/modules/channels', () => ({
 
 vi.mock('@/modules/conversations', () => ({ getConversationStore: vi.fn(() => ({})) }));
 vi.mock('@/modules/chat', () => ({
+    getResumableStreamStore: () => ({ dispose: deps.disposeStreams }),
     createChannelRunAgent: deps.createRunAgent,
     createAutomationRunAgent: vi.fn(() => vi.fn()),
     configureBackgroundTurns: vi.fn(),
@@ -130,6 +132,7 @@ beforeEach(() => {
         ...Object.values(deps.manager),
         ...Object.values(deps.registry),
         ...Object.values(deps.log),
+        deps.disposeStreams,
         deps.managerConstructor,
         deps.registryConstructor,
         deps.loadConfig,
@@ -146,6 +149,7 @@ beforeEach(() => {
         mock.mockReset();
     }
     deps.manager.connectAll.mockResolvedValue(undefined);
+    deps.disposeStreams.mockResolvedValue(undefined);
     deps.manager.disconnectAll.mockResolvedValue(undefined);
     deps.manager.getStatus.mockReturnValue('ok');
     deps.manager.getResults.mockReturnValue([]);
@@ -313,6 +317,23 @@ describe('bootstrap services composition', () => {
 });
 
 describe('bootstrap service shutdown', () => {
+    it('waits for replay handles once across concurrent shutdowns', async () => {
+        const pending = deferred();
+        deps.disposeStreams.mockReturnValue(pending.promise);
+        const { initializeServices, shutdownServices } = await import('@/bootstrap/services');
+        await initializeServices();
+        let closed = false;
+        const done = Promise.all([shutdownServices(), shutdownServices()]).then(() => {
+            closed = true;
+        });
+        expect(deps.disposeStreams).toHaveBeenCalledOnce();
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        expect(closed).toBe(false);
+        pending.resolve();
+        await done;
+        expect(closed).toBe(true);
+    });
+
     it('can stop before initialization and shares a single pending cleanup across concurrent/repeated calls', async () => {
         const stopping = deferred();
         deps.stopChannels.mockReturnValue(stopping.promise);

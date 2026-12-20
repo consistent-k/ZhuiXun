@@ -1,17 +1,20 @@
 import { PlusOutlined, SearchOutlined, UploadOutlined } from '@ant-design/icons';
-import { Button, Input, Space, Spin, Upload } from 'antd';
-import { useMemo, useState } from 'react';
+import { Alert, Button, Input, Segmented, Upload } from 'antd';
+import { useMemo, useRef, useState } from 'react';
 
-import { spacing } from '@/theme/tokens';
+import { EmptyState, LoadFailure, LoadingState } from '@/components/ContentState';
 import type { SkillListItem, SkillSource } from '@/types/skill';
 
+import { filterSkills } from '../../skill-data';
 import { SkillCard } from '../SkillCard';
 
 import useStyles from './styles';
 
 interface SkillPanelProps {
     skills: SkillListItem[];
-    loading?: boolean;
+    loading: boolean;
+    failed: boolean;
+    onRetry: () => void;
     onShowDetail?: (skill: SkillListItem) => void;
     onCreate?: () => void;
     onEdit?: (skill: SkillListItem) => void;
@@ -32,6 +35,8 @@ const SOURCE_FILTERS: Array<{ id: SourceFilter; label: string }> = [
 export function SkillPanel({
     skills,
     loading,
+    failed,
+    onRetry,
     onShowDetail,
     onCreate,
     onEdit,
@@ -41,33 +46,32 @@ export function SkillPanel({
     onUpload
 }: SkillPanelProps) {
     const { styles, cx } = useStyles();
+    const content = useRef<HTMLDivElement>(null);
     const [searchText, setSearchText] = useState('');
     const [activeSource, setActiveSource] = useState<SourceFilter>('all');
 
-    const filteredSkills = useMemo(() => {
-        const list = skills.filter((skill) => {
-            const matchesSearch = skill.name.includes(searchText) || skill.description.includes(searchText);
-            const matchesSource = activeSource === 'all' || skill.source === activeSource;
-            return matchesSearch && matchesSource;
-        });
-        // 用户技能优先展示，其次共享技能；同来源保持原顺序（稳定排序）
-        const sourceWeight = (s: SkillListItem) => (s.source === 'user' ? 0 : 1);
-        return list.sort((a, b) => sourceWeight(a) - sourceWeight(b));
-    }, [skills, searchText, activeSource]);
+    const filteredSkills = useMemo(
+        () => filterSkills(skills, searchText, activeSource),
+        [skills, searchText, activeSource]
+    );
+    const filtering = !!searchText.trim() || activeSource !== 'all';
 
     return (
         <div className={cx('skill-panel', styles.toString())}>
             <div className="skill-panel-toolbar">
-                <span className="skill-panel-count">共 {skills.length} 个技能</span>
-                <Space size={spacing.xs} wrap>
-                    <Input
-                        className="skill-panel-search-input"
-                        placeholder="搜索技能..."
-                        allowClear
-                        prefix={<SearchOutlined />}
-                        value={searchText}
-                        onChange={(e) => setSearchText(e.target.value)}
-                    />
+                <div className="skill-panel-title">
+                    <h2>我的技能</h2>
+                    <span className="skill-panel-count" role="status">
+                        {loading
+                            ? '正在加载技能…'
+                            : failed
+                              ? '技能列表未更新'
+                              : filtering
+                                ? `匹配 ${filteredSkills.length} / ${skills.length} 个技能`
+                                : `共 ${skills.length} 个技能`}
+                    </span>
+                </div>
+                <div className="skill-panel-actions">
                     <Upload
                         accept=".md,.zip"
                         showUploadList={false}
@@ -81,26 +85,51 @@ export function SkillPanel({
                     <Button type="primary" icon={<PlusOutlined />} onClick={onCreate}>
                         新增
                     </Button>
-                </Space>
+                </div>
             </div>
 
-            <div className="skill-panel-category-bar">
-                {SOURCE_FILTERS.map((item) => (
-                    <button
-                        type="button"
-                        key={item.id}
-                        aria-pressed={activeSource === item.id}
-                        className={cx('skill-panel-category-item', activeSource === item.id && 'active')}
-                        onClick={() => setActiveSource(item.id)}
-                    >
-                        {item.label}
-                    </button>
-                ))}
+            <div className="skill-panel-filters">
+                <Input
+                    className="skill-panel-search-input"
+                    aria-label="搜索技能"
+                    placeholder="搜索技能名称、ID 或描述"
+                    allowClear
+                    prefix={<SearchOutlined />}
+                    value={searchText}
+                    onChange={(e) => {
+                        setSearchText(e.target.value);
+                        content.current?.scrollTo(0, 0);
+                    }}
+                />
+                <Segmented<SourceFilter>
+                    aria-label="技能来源"
+                    options={SOURCE_FILTERS.map(({ id, label }) => ({ value: id, label }))}
+                    value={activeSource}
+                    onChange={(value) => {
+                        setActiveSource(value);
+                        content.current?.scrollTo(0, 0);
+                    }}
+                />
             </div>
 
-            <div className="skill-panel-content">
-                {loading ? (
-                    <Spin />
+            <div className="skill-panel-content" ref={content}>
+                {failed &&
+                    (skills.length ? (
+                        <Alert
+                            type="warning"
+                            showIcon
+                            title="刷新失败，当前显示上次加载的技能"
+                            action={
+                                <Button size="small" loading={loading} onClick={onRetry}>
+                                    重试
+                                </Button>
+                            }
+                        />
+                    ) : (
+                        <LoadFailure title="技能列表加载失败" retry={onRetry} loading={loading} />
+                    ))}
+                {loading && !skills.length && !failed ? (
+                    <LoadingState title="正在加载技能" />
                 ) : filteredSkills.length > 0 ? (
                     <div className="skill-panel-grid">
                         {filteredSkills.map((skill) => (
@@ -116,7 +145,23 @@ export function SkillPanel({
                         ))}
                     </div>
                 ) : (
-                    <div className="skill-panel-empty">没有找到匹配的技能</div>
+                    !failed && (
+                        <EmptyState
+                            title={skills.length ? '没有匹配的技能' : '还没有技能'}
+                            hint={skills.length ? undefined : '从技能广场安装，或自行添加技能。'}
+                        >
+                            {skills.length > 0 && (
+                                <Button
+                                    onClick={() => {
+                                        setSearchText('');
+                                        setActiveSource('all');
+                                    }}
+                                >
+                                    清除筛选
+                                </Button>
+                            )}
+                        </EmptyState>
+                    )
                 )}
             </div>
         </div>

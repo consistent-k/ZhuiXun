@@ -1,4 +1,4 @@
-import { colors, rounded, spacing, typography } from '@/theme/tokens';
+import { colors, listPageInset, rounded, spacing, typography } from '@/theme/tokens';
 import createStyles from '@/utils/createStyles';
 
 const useStyles = createStyles(({ css }) => {
@@ -10,17 +10,7 @@ const useStyles = createStyles(({ css }) => {
             flexDirection: 'column',
             height: '100dvh',
             background: colors.canvas,
-
-            '& .skill-detail-crumb': {
-                fontSize: typography['body-sm'].fontSize,
-                color: colors.muted
-            },
-
-            '& .skill-detail-loading': {
-                display: 'flex',
-                justifyContent: 'center',
-                padding: spacing.xxl
-            },
+            containerType: 'inline-size',
 
             // 两栏：主内容 + 安装侧栏。整体不滚动，滚动只收敛到 Tab 内容区
             '& .skill-detail-body': {
@@ -29,10 +19,9 @@ const useStyles = createStyles(({ css }) => {
                 overflow: 'hidden',
                 display: 'flex',
                 gap: spacing.xl,
-                maxWidth: 1120,
                 width: '100%',
                 margin: '0 auto',
-                padding: `${spacing.xl}px ${spacing.lg}px ${spacing.xxl}px`,
+                padding: `var(--page-block-inset) ${listPageInset('100cqi')}`,
                 alignItems: 'stretch'
             },
             '& .skill-detail-main': {
@@ -66,7 +55,8 @@ const useStyles = createStyles(({ css }) => {
             '& .skill-detail-name': {
                 margin: 0,
                 fontFamily: typography['display-sm'].fontFamily,
-                fontSize: typography['display-sm'].fontSize,
+                fontSize: 21,
+                lineHeight: '36px',
                 fontWeight: 600,
                 color: colors.ink
             },
@@ -128,6 +118,11 @@ const useStyles = createStyles(({ css }) => {
                 gap: spacing.md,
                 fontSize: typography.caption.fontSize,
                 color: colors.muted
+            },
+            '@container (max-width: 720px)': {
+                '& .skill-detail-body': { flexDirection: 'column', overflowY: 'auto', overflowWrap: 'anywhere' },
+                '& .skill-detail-main, & .skill-detail-tabs': { flex: 'none' },
+                '& .skill-detail-aside': { width: '100%' }
             }
         }
     });

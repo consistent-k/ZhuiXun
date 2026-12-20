@@ -13,7 +13,7 @@ interface SettingsActions {
     updateTheme: (theme: ThemeId) => void;
     /** 标记引导完成（走到引导最后一步时调用） */
     completeOnboarding: () => void;
-    /** 清除引导完成标记，用于「恢复初始化配置」重新进入引导 */
+    /** 清除引导完成标记，用于「重新进入引导」重新进入引导 */
     resetOnboarding: () => void;
 }
 

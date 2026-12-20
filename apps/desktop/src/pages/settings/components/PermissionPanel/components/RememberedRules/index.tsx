@@ -1,7 +1,8 @@
 import { DeleteOutlined } from '@ant-design/icons';
 import { useRequest } from 'ahooks';
-import { App, Button, Empty, Popconfirm, Spin, Switch, Tag } from 'antd';
+import { App, Button, Popconfirm, Spin, Switch, Tag } from 'antd';
 
+import { EmptyState, LoadFailure, LoadingState } from '@/components/ContentState';
 import { SUCCESS_CODE } from '@/constant/code';
 import { deletePermissionApi, fetchPermissionsApi, setAutoApprovalApi } from '@/services';
 import dayjs from '@/utils/dayjs';
@@ -13,57 +14,52 @@ export function RememberedRules() {
     const { styles, cx } = useStyles();
     const { message } = App.useApp();
 
-    // 挂载即拉取权限数据；loading / data 交给 useRequest，删除与开关走 mutate 乐观更新
-    const { data, loading, mutate, refresh } = useRequest(async () => {
+    // 读取失败时不猜测授权状态，写入确认后再显示新值。
+    const { data, loading, mutate, refresh, error } = useRequest(async () => {
         const res = await fetchPermissionsApi();
-        return res.code === SUCCESS_CODE ? res.data : undefined;
+        if (res.code !== SUCCESS_CODE || !res.data) throw new Error('授权加载失败');
+        return res.data;
     });
 
-    const enabled = data?.autoApprovalEnabled ?? true;
-    const bashRules = data?.bash.allow ?? [];
-    const writeRules = data?.write.allow ?? [];
-
-    const handleToggle = async (checked: boolean) => {
-        mutate((prev) => (prev ? { ...prev, autoApprovalEnabled: checked } : prev));
-        const res = await setAutoApprovalApi(checked);
-        if (res.code === SUCCESS_CODE && res.data) {
-            mutate(res.data);
-            message.success(checked ? '已开启自动放行' : '已关闭自动放行');
-        } else {
-            // 失败回滚（错误提示已由 request 拦截器统一弹出）
-            refresh();
-        }
-    };
-
-    const handleDelete = async (id: string) => {
-        mutate((prev) =>
-            prev
-                ? {
-                      ...prev,
-                      bash: { allow: prev.bash.allow.filter((r) => r.id !== id) },
-                      write: { allow: prev.write.allow.filter((r) => r.id !== id) }
-                  }
-                : prev
-        );
-        const res = await deletePermissionApi(id);
-        if (res.code === SUCCESS_CODE) {
-            message.success('已删除规则');
-        } else {
-            refresh();
-        }
-    };
+    const { run: change, loading: saving } = useRequest(
+        async (action: { enabled: boolean } | { id: string }) => {
+            if ('enabled' in action) {
+                const res = await setAutoApprovalApi(action.enabled);
+                if (res.code !== SUCCESS_CODE || !res.data) {
+                    refresh();
+                    return;
+                }
+                mutate(res.data);
+                message.success(res.data.autoApprovalEnabled ? '已开启自动放行' : '已关闭自动放行');
+            } else {
+                const res = await deletePermissionApi(action.id);
+                if (res.code === SUCCESS_CODE) message.success('已删除规则');
+                refresh();
+            }
+        },
+        { manual: true }
+    );
+    if (error) return <LoadFailure title="已记住的授权加载失败" retry={refresh} loading={loading} />;
+    if (!data) return <LoadingState />;
+    const enabled = data.autoApprovalEnabled;
+    const bashRules = data.bash.allow;
+    const writeRules = data.write.allow;
 
     return (
-        <Spin spinning={loading} className={cx('remembered-rules', styles.toString())}>
+        <Spin spinning={loading || saving} className={cx('remembered-rules', styles.toString())}>
             <div className="remembered-rules-row">
                 <div>
                     <div className="remembered-rules-title">自动放行</div>
                     <div className="remembered-rules-hint">
-                        开启后，命中「已记住」命令头的 Bash
-                        命令将自动执行、不再弹确认；关闭则所有命令都需确认（不删除规则）。
+                        开启后，已记住的命令和写入目录可自动放行。关闭后保留记录，策略规则和项目信任仍独立生效。
                     </div>
                 </div>
-                <Switch checked={enabled} onChange={handleToggle} />
+                <Switch
+                    aria-label="自动放行"
+                    disabled={loading || saving}
+                    checked={enabled}
+                    onChange={(value) => change({ enabled: value })}
+                />
             </div>
 
             <div className="remembered-rules-list-header">
@@ -74,7 +70,7 @@ export function RememberedRules() {
             </div>
 
             {bashRules.length === 0 ? (
-                <Empty description="暂无已记住的命令" image={Empty.PRESENTED_IMAGE_SIMPLE} />
+                <EmptyState title="暂无已记住的命令" />
             ) : (
                 <div className="remembered-rules-list">
                     {bashRules.map((rule) => (
@@ -89,13 +85,19 @@ export function RememberedRules() {
                                 </span>
                                 <Popconfirm
                                     title="删除此规则？"
-                                    description="删除后该命令将恢复每次确认"
-                                    onConfirm={() => handleDelete(rule.id)}
+                                    description="删除后不再依据此记录自动放行"
+                                    onConfirm={() => change({ id: rule.id })}
                                     okText="删除"
                                     cancelText="取消"
                                     okButtonProps={{ danger: true }}
                                 >
-                                    <Button type="text" size="small" danger icon={<DeleteOutlined />}>
+                                    <Button
+                                        disabled={loading || saving}
+                                        type="text"
+                                        size="small"
+                                        danger
+                                        icon={<DeleteOutlined />}
+                                    >
                                         删除
                                     </Button>
                                 </Popconfirm>
@@ -113,7 +115,7 @@ export function RememberedRules() {
             </div>
 
             {writeRules.length === 0 ? (
-                <Empty description="暂无已记住的写入目录" image={Empty.PRESENTED_IMAGE_SIMPLE} />
+                <EmptyState title="暂无已记住的写入目录" />
             ) : (
                 <div className="remembered-rules-list">
                     {writeRules.map((rule) => (
@@ -128,13 +130,19 @@ export function RememberedRules() {
                                 </span>
                                 <Popconfirm
                                     title="删除此规则？"
-                                    description="删除后写入该目录将恢复每次确认"
-                                    onConfirm={() => handleDelete(rule.id)}
+                                    description="删除后不再依据此记录自动放行"
+                                    onConfirm={() => change({ id: rule.id })}
                                     okText="删除"
                                     cancelText="取消"
                                     okButtonProps={{ danger: true }}
                                 >
-                                    <Button type="text" size="small" danger icon={<DeleteOutlined />}>
+                                    <Button
+                                        disabled={loading || saving}
+                                        type="text"
+                                        size="small"
+                                        danger
+                                        icon={<DeleteOutlined />}
+                                    >
                                         删除
                                     </Button>
                                 </Popconfirm>

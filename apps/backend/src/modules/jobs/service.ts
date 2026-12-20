@@ -117,9 +117,11 @@ export class JobService {
         const controller = new AbortController();
         this.controllers.set(job.id, controller);
 
+        const trigger = textMessage('user', framed);
+        const reply = { title: job.title, replyToUserId: trigger.id };
         // 先落用户侧计划消息：即使执行失败，会话里也能看到这次触发。
         await this.deps.conversations
-            .appendMessages(conversationId, [textMessage('user', framed)], { title: job.title })
+            .appendMessages(conversationId, [trigger], { title: job.title, requireExisting: !!job.ownerSessionId })
             .catch((err) => log.warn('写入后台任务触发消息失败（继续执行）', { id: job.id, err }));
 
         try {
@@ -128,8 +130,8 @@ export class JobService {
                 abortSignal: controller.signal
             });
             const text = result.text?.trim() || '（后台任务没有产生文本输出）';
-            await this.deps.conversations
-                .appendMessages(conversationId, [textMessage('assistant', text)], { title: job.title })
+            const saved = await this.deps.conversations
+                .appendMessages(conversationId, [textMessage('assistant', text)], reply)
                 .catch((err) => log.warn('写入后台任务结果失败', { id: job.id, err }));
             const settled = await this.store.settle(job.id, {
                 status: 'succeeded',
@@ -138,7 +140,7 @@ export class JobService {
             });
             if (settled) {
                 this.deps.emit(toJobView(settled));
-                this.notify(job, true);
+                if (saved) this.notify(job, true);
             }
             log.info('JobSucceeded', { id: job.id, conversationId, steps: result.steps });
         } catch (error) {
@@ -149,16 +151,16 @@ export class JobService {
                 status: cancelled ? 'cancelled' : 'failed',
                 error: cancelled ? '用户取消' : message
             });
-            await this.deps.conversations
+            const saved = await this.deps.conversations
                 .appendMessages(
                     conversationId,
                     [textMessage('assistant', cancelled ? '后台任务已取消。' : `后台任务执行失败：${message}`)],
-                    { title: job.title }
+                    reply
                 )
                 .catch(() => undefined);
             if (settled) {
                 this.deps.emit(toJobView(settled));
-                if (!cancelled) this.notify({ ...job, error: message }, false);
+                if (saved && !cancelled) this.notify({ ...job, error: message }, false);
             }
             log.error('JobFailed', { id: job.id, cancelled, err: error });
         }

@@ -50,6 +50,7 @@ function statusView(item: ToolItem): StatusView {
 }
 
 export interface ToolCardShellProps {
+    streaming: boolean;
     item: ToolItem;
     presentation: ToolPresentation;
 }
@@ -61,7 +62,7 @@ export interface ToolCardShellProps {
  * - `Body` 存在才可展开；错误/拒绝态由 `autoOpen=attention` 自动展开一次；
  * - 卡片整体 memo，流式中非活动工具卡不随 token 重渲染。
  */
-export const ToolCardShell = memo(function ToolCardShell({ item, presentation }: ToolCardShellProps) {
+export const ToolCardShell = memo(function ToolCardShell({ item, presentation, streaming }: ToolCardShellProps) {
     const { styles, cx } = useStyles();
     const [expanded, setExpanded] = useState(false);
     const canToggle = Boolean(presentation.Body);
@@ -71,7 +72,11 @@ export const ToolCardShell = memo(function ToolCardShell({ item, presentation }:
         if (presentation.autoOpen === 'attention' && attention) setExpanded(true);
     }, [attention, presentation.autoOpen]);
 
-    const status = statusView(item);
+    // 停止或断流时可能没有工具结果，不把历史记录当成仍在执行的任务。
+    const status =
+        !streaming && (item.status === 'preparing' || item.status === 'running')
+            ? { icon: <StopOutlined />, text: '未收到结果' }
+            : statusView(item);
     const Body = presentation.Body;
 
     return (

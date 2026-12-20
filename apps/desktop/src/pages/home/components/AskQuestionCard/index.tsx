@@ -396,6 +396,9 @@ export const AskQuestionCard = memo(function AskQuestionCard({
         <div
             className={cx('ask-question-card', styles.toString())}
             data-question-anchor={toolCallId}
+            tabIndex={-1}
+            role="group"
+            aria-label="对话提问"
             aria-busy={saving}
         >
             <div className="ask-question-card-header">

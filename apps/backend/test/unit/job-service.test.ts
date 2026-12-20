@@ -117,3 +117,13 @@ describe('JobService', () => {
         expect(job.error).toContain('中断');
     });
 });
+
+it('结果无法写回已删除会话时保留任务结果，不唤醒原会话', async () => {
+    const { service, deliveries, appendMessages } = makeService(async () => ({ text: '已完成', steps: 1 }));
+    appendMessages.mockResolvedValueOnce({}).mockRejectedValueOnce(new Error('任务所属消息已不存在'));
+    const job = await service.start({ title: '测试', prompt: '测试', ownerSessionId: 's' });
+    const settled = await waitForStatus(service, job.id, ['succeeded']);
+    expect(settled?.result).toBe('已完成');
+    expect(appendMessages).toHaveBeenCalledTimes(2);
+    expect(deliveries).toHaveLength(0);
+});

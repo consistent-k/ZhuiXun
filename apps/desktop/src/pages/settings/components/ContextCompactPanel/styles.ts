@@ -1,4 +1,4 @@
-import { colors, spacing, typography } from '@/theme/tokens';
+import { colors, rounded, spacing, typography } from '@/theme/tokens';
 import createStyles from '@/utils/createStyles';
 
 const useStyles = createStyles(({ css }) => {
@@ -7,7 +7,7 @@ const useStyles = createStyles(({ css }) => {
             '& .context-compact-panel-row': {
                 padding: spacing.md,
                 background: colors['surface-soft'],
-                borderRadius: 8,
+                borderRadius: rounded.lg,
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'space-between',
@@ -16,7 +16,7 @@ const useStyles = createStyles(({ css }) => {
 
             '& .context-compact-panel-title': {
                 fontFamily: typography['title-sm'].fontFamily,
-                fontSize: typography['title-sm'].fontSize,
+                fontSize: 15,
                 fontWeight: typography['title-sm'].fontWeight,
                 color: colors.ink
             },
@@ -32,7 +32,7 @@ const useStyles = createStyles(({ css }) => {
                 marginTop: spacing.md,
                 padding: spacing.md,
                 border: `1px solid ${colors.hairline}`,
-                borderRadius: 8
+                borderRadius: rounded.lg
             },
 
             '& .context-compact-panel-field-label': {
@@ -40,7 +40,7 @@ const useStyles = createStyles(({ css }) => {
                 alignItems: 'baseline',
                 justifyContent: 'space-between',
                 fontFamily: typography['title-sm'].fontFamily,
-                fontSize: typography['title-sm'].fontSize,
+                fontSize: 15,
                 fontWeight: typography['title-sm'].fontWeight,
                 color: colors.ink
             },

@@ -16,6 +16,15 @@ const useStyles = createStyles(({ css }) => {
             color: colors.muted,
             fontSize: typography['body-sm'].fontSize,
 
+            '& .approval-inline-path': {
+                flex: '1 1 64px',
+                minWidth: 0,
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                whiteSpace: 'nowrap',
+                fontFamily: typography.code.fontFamily,
+                fontSize: 12
+            },
             '& > .anticon': {
                 color: colors.warning
             },

@@ -96,8 +96,8 @@ const useStyles = createStyles(({ css }) => {
 
                 // 终端使用独立深色表面；纯文本直接渲染，避免高亮器解析长输出。
                 '& pre': {
-                    background: '#1e1e22 !important',
-                    color: '#d4d4d4 !important'
+                    background: `${colors['surface-dark']} !important`,
+                    color: `${colors['on-dark']} !important`
                 },
 
                 '& pre, & code': {

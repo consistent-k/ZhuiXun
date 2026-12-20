@@ -1,26 +1,27 @@
-import { colors, spacing } from '@/theme/tokens';
+import { colors, spacing, typography } from '@/theme/tokens';
 import createStyles from '@/utils/createStyles';
 
 const useStyles = createStyles(({ css }) =>
     css({
-        '& [class$="-form-item"]': {
+        // antd 会追加布局与状态类，需按独立类名匹配，不能依赖 class 字符串结尾。
+        '& .zhuixun-form-item': {
             marginBottom: spacing.md
         },
 
-        '& form > [class$="-form-item"]:last-child': {
+        '& form > .zhuixun-form-item:last-child': {
             marginBottom: 0
         },
 
-        '& [class$="-form-item-label"] > label': {
-            fontSize: 14,
+        '& .zhuixun-form-item-label > label': {
+            fontSize: typography['body-sm'].fontSize,
             fontWeight: 500
         },
 
-        '& [class$="-form-item-extra"]': {
+        '& .zhuixun-form-item-extra': {
             minHeight: 0,
             marginTop: spacing.xxs,
             color: colors.muted,
-            fontSize: 12
+            fontSize: typography.caption.fontSize
         },
 
         '& .modal-form-grid': {
@@ -35,10 +36,10 @@ const useStyles = createStyles(({ css }) =>
             '& > h3': {
                 marginBottom: spacing.sm,
                 color: colors.ink,
-                fontSize: 14,
+                fontSize: typography['body-sm'].fontSize,
                 fontWeight: 600
             },
-            '& > [class$="-form-item"]:last-child': {
+            '& > .zhuixun-form-item:last-child': {
                 marginBottom: 0
             }
         }

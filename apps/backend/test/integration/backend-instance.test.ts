@@ -21,7 +21,7 @@ it('recovers a dead backend claim without removing an active owner', async () =>
         try {
             await owner.publish(31001, 'first');
             await expect(fs.stat(deadClaim)).rejects.toMatchObject({ code: 'ENOENT' });
-            await expect(claimBackendInstance()).rejects.toThrow('已有 追寻 后端');
+            await expect(claimBackendInstance()).rejects.toMatchObject({ code: 'ZHUIXUN_BACKEND_BUSY' });
             expect(await fs.readdir(claims)).toHaveLength(1);
             expect(JSON.parse(await fs.readFile(path.join(directory, 'backend.json'), 'utf8'))).toMatchObject({
                 instanceId: 'first'
@@ -34,5 +34,26 @@ it('recovers a dead backend claim without removing an active owner', async () =>
         expect(await fs.readdir(claims)).toEqual([]);
     } finally {
         kill.mockRestore();
+    }
+});
+
+it('并发冷启动恰有一个实例成功，旧实例重复退出不影响后继实例', async () => {
+    const attempts = await Promise.allSettled(Array.from({ length: 8 }, () => claimBackendInstance()));
+    const owners = attempts.filter((result) => result.status === 'fulfilled');
+    expect(owners).toHaveLength(1);
+    for (const result of attempts) {
+        if (result.status === 'rejected') expect(result.reason).toMatchObject({ code: 'ZHUIXUN_BACKEND_BUSY' });
+    }
+    const first = owners[0].value;
+    await first.release();
+    const next = await claimBackendInstance();
+    try {
+        await next.publish(31002, 'second');
+        await first.release();
+        const file = path.join(ZHUIXUN_HOME, 'runtime', 'backend.json');
+        expect(JSON.parse(await fs.readFile(file, 'utf8')).instanceId).toBe('second');
+        await expect(claimBackendInstance()).rejects.toMatchObject({ code: 'ZHUIXUN_BACKEND_BUSY' });
+    } finally {
+        await next.release();
     }
 });

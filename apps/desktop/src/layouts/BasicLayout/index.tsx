@@ -20,43 +20,58 @@ const BasicLayout = () => {
     const { message, notification } = App.useApp();
     const { conversations, currentConversationId, deleteConversation, clearAll, moveConversation, renameConversation } =
         useChatStore();
+    const listLoaded = useChatStore((state) => state.listLoaded);
     const projects = useProjectStore((s) => s.projects);
-    const { pathname } = useLocation();
+    const { pathname, key } = useLocation();
     const [createProjectOpen, setCreateProjectOpen] = useState(false);
     const compact = useMediaQuery('(max-width: 760px)');
     const [navigationOpen, setNavigationOpen] = useState(false);
-    const [navigationLocation, setNavigationLocation] = useState(pathname);
-    if (navigationLocation !== pathname) {
-        setNavigationLocation(pathname);
+    // 同一路由再次导航和切回宽窗都应收起抽屉，防止下次缩窄时重新弹出。
+    const [navigationLocation, setNavigationLocation] = useState(key);
+    if (navigationLocation !== key || (!compact && navigationOpen)) {
+        setNavigationLocation(key);
         setNavigationOpen(false);
     }
 
-    // 启动时从后端加载会话列表 + 项目列表（会话含一次性 localStorage 迁移）；
-    // 列表就绪后对后端仍在进行的会话恢复流式（刷新可恢复）
     useEffect(() => {
-        void useChatStore
-            .getState()
-            .hydrate()
-            .then(() => chatRegistry.resumeActive());
-        useProjectStore.getState().hydrate();
+        void useChatStore.getState().hydrate();
+        void useProjectStore.getState().hydrate();
     }, []);
+
+    // 首次读取失败时等待重试成功，否则恢复流可能先于历史元信息到达。
+    useEffect(() => {
+        if (listLoaded) void chatRegistry.resumeActive();
+    }, [listLoaded]);
+
+    const refreshHistory = useCallback(
+        (id: string) => {
+            void chatRegistry.reloadConversation(id).catch(() => {
+                if (useChatStore.getState().currentConversationId === id)
+                    message.warning({ key: 'history-refresh', content: '会话同步失败，当前显示的是上次加载的消息。' });
+            });
+        },
+        [message]
+    );
 
     // 渠道消息事件（SSE）：收到 inbound/reply/error 即刷新会话列表，让侧栏「渠道」分区实时上浮/出现。
     // 列表刷新节流 800ms；若事件属于当前打开的会话，另外重载其消息（含新用户气泡与 AI 回复），
     // 让正打开该会话的桌面端无需刷新即可看到更新。
     const lastRefreshRef = useRef(0);
     useChannelEvents(
-        useCallback((event) => {
-            const now = Date.now();
-            if (now - lastRefreshRef.current >= 800) {
-                lastRefreshRef.current = now;
-                void useChatStore.getState().refreshList();
-            }
-            const curId = useChatStore.getState().currentConversationId;
-            if (event.sessionId && event.sessionId === curId) {
-                void chatRegistry.reloadConversation(event.sessionId);
-            }
-        }, [])
+        useCallback(
+            (event) => {
+                const now = Date.now();
+                if (now - lastRefreshRef.current >= 800) {
+                    lastRefreshRef.current = now;
+                    void useChatStore.getState().refreshList();
+                }
+                const curId = useChatStore.getState().currentConversationId;
+                if (event.sessionId && event.sessionId === curId) {
+                    refreshHistory(event.sessionId);
+                }
+            },
+            [refreshHistory]
+        )
     );
 
     // 通知分流：桌面端且窗口不在前台 → 系统桌面通知；否则（浏览器 / 桌面端在前台）→ 应用内 notification。
@@ -105,10 +120,17 @@ const BasicLayout = () => {
             pendingNoticesRef.current = [];
             pending.forEach((item) => showInAppNotice(item.level, item.title, item.detail));
         };
-        window.addEventListener('focus', flush);
+        // 回到窗口时重新读取其他客户端已提交的会话属性，保留正在编辑的表单。
+        const onFocus = () => {
+            flush();
+            if (document.visibilityState !== 'visible') return;
+            void useProjectStore.getState().refresh();
+            if (useChatStore.getState().listLoaded) void useChatStore.getState().refreshList();
+        };
+        window.addEventListener('focus', onFocus);
         document.addEventListener('visibilitychange', flush);
         return () => {
-            window.removeEventListener('focus', flush);
+            window.removeEventListener('focus', onFocus);
             document.removeEventListener('visibilitychange', flush);
         };
     }, [showInAppNotice]);
@@ -129,7 +151,7 @@ const BasicLayout = () => {
                 }
                 const curId = useChatStore.getState().currentConversationId;
                 if (event.conversationId && event.conversationId === curId) {
-                    void chatRegistry.reloadConversation(event.conversationId);
+                    refreshHistory(event.conversationId);
                 }
 
                 // 正在管理页时列表/抽屉已经实时反映，不再累加角标/弹通知，避免重复打扰。
@@ -144,7 +166,7 @@ const BasicLayout = () => {
                     }
                 }
             },
-            [pathname, notifyUser]
+            [pathname, notifyUser, refreshHistory]
         )
     );
 
@@ -159,7 +181,7 @@ const BasicLayout = () => {
                     setTimeout(() => {
                         void useChatStore.getState().refreshList();
                         if (useChatStore.getState().currentConversationId === sessionId) {
-                            void chatRegistry.reloadConversation(sessionId);
+                            refreshHistory(sessionId);
                         }
                     }, 500);
                     return;
@@ -185,7 +207,7 @@ const BasicLayout = () => {
                     useSessionRuntimeStore.getState().setGoal(event.goal);
                 }
             },
-            [notifyUser]
+            [notifyUser, refreshHistory]
         )
     );
 
@@ -227,15 +249,23 @@ const BasicLayout = () => {
 
     const handleDeleteConversation = useCallback(
         async (convId: string) => {
+            if (chatRegistry.getStreamingIds().has(convId)) {
+                message.warning('请先停止生成，再删除会话');
+                return;
+            }
             const wasCurrent = useChatStore.getState().currentConversationId === convId;
             if (!(await deleteConversation(convId))) return;
-            if (wasCurrent) navigate('/');
+            if (wasCurrent && !useChatStore.getState().currentConversationId) navigate('/');
             message.success('会话已删除');
         },
         [deleteConversation, navigate, message]
     );
 
     const handleClearAll = useCallback(async () => {
+        if (chatRegistry.getStreamingIds().size) {
+            message.warning('仍有会话正在生成，请结束后再清空');
+            return;
+        }
         if (!(await clearAll())) return;
         navigate('/');
         message.success('所有会话已清空');
@@ -253,9 +283,10 @@ const BasicLayout = () => {
     );
 
     const handleRenameConversation = useCallback(
-        async (convId: string, title: string) => {
-            if (!(await renameConversation(convId, title))) return;
+        async (convId: string, title: string, expected: string) => {
+            if (!(await renameConversation(convId, title, expected))) return false;
             message.success('会话已重命名');
+            return true;
         },
         [renameConversation, message]
     );

@@ -6,6 +6,8 @@ import { isValidElement, useMemo, useState, type ReactNode } from 'react';
 
 import useStyles from './styles';
 
+const chatHighlight = { useInlineStyles: false };
+
 /** 把 code 子节点还原成纯文本：块级代码通常已是 string，这里容错数组 / 元素（实体已由解析器解码） */
 function extractText(node: ReactNode): string {
     if (node == null || typeof node === 'boolean') return '';
@@ -37,13 +39,14 @@ function isCompleteSvg(lang: string, text: string): boolean {
  * - 其余块级代码走官方 `CodeHighlighter`（自带语言标签 + 复制 + Prism 高亮）。
  * 配合 `CodePre` 去掉外层默认 <pre>，由本组件完全接管块级代码的呈现。
  */
-export function CodeBlock(props: ComponentProps) {
+export function CodeBlock(props: ComponentProps & { chat?: boolean }) {
     const { styles, cx } = useStyles();
     const { message } = App.useApp();
     const { block, children, className } = props;
     const lang = resolveLang(props);
     const text = useMemo(() => extractText(children), [children]);
     const [showSource, setShowSource] = useState(false);
+    const [wrap, setWrap] = useState(false);
 
     // 行内 code：保持原生 <code>，不套高亮块
     if (!block) {
@@ -102,7 +105,40 @@ export function CodeBlock(props: ComponentProps) {
         );
     }
 
-    return <CodeHighlighter lang={lang}>{text}</CodeHighlighter>;
+    // 默认 oneLight 会把浅色语法色写进行内样式，聊天区交给主题变量控制。
+    return (
+        <CodeHighlighter
+            lang={lang}
+            className={props.chat ? cx('chat-code', wrap && 'chat-code-wrap', styles.toString()) : undefined}
+            header={
+                props.chat ? (
+                    <div className="chat-code-toolbar">
+                        <span title={lang}>{lang || '代码'}</span>
+                        <Button size="small" type="text" aria-pressed={wrap} onClick={() => setWrap(!wrap)}>
+                            {wrap ? '取消换行' : '自动换行'}
+                        </Button>
+                        <Button
+                            size="small"
+                            type="text"
+                            icon={<CopyOutlined />}
+                            aria-label="复制代码"
+                            onClick={async () => {
+                                try {
+                                    await navigator.clipboard.writeText(text);
+                                    message.success('已复制代码');
+                                } catch {
+                                    message.error('复制失败，请手动选择');
+                                }
+                            }}
+                        />
+                    </div>
+                ) : undefined
+            }
+            highlightProps={props.chat ? chatHighlight : undefined}
+        >
+            {text}
+        </CodeHighlighter>
+    );
 }
 
 /** 去掉块级代码默认的外层 <pre>：CodeHighlighter / SVG 预览自带容器，避免双层边框与非法嵌套 */

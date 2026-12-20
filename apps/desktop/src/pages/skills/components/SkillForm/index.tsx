@@ -1,6 +1,6 @@
 import { MinusCircleOutlined, PlusOutlined } from '@ant-design/icons';
 import { useRequest } from 'ahooks';
-import { App, Button, Form, Input, Select } from 'antd';
+import { Alert, App, Button, Form, Input, Select } from 'antd';
 import { useEffect, useRef, useState } from 'react';
 
 import Modal from '@/components/Modal';
@@ -12,7 +12,8 @@ import {
     fetchSkillDetailApi,
     updateSkillApi
 } from '@/services';
-import type { SkillUpsertBody } from '@/types/skill';
+
+import { skillPayload } from '../../skill-data';
 
 import useStyles from './styles';
 
@@ -76,11 +77,17 @@ export function SkillForm({ open, editingSkillId, onClose, onSubmitted }: SkillF
     }, [open, editingSkillId, form]);
 
     // 编辑：列表项不含 systemPrompt，需拉详情回填；detailLoading 用于禁用表单
-    const { loading: detailLoading } = useRequest(
+    const {
+        loading: detailLoading,
+        data: detail,
+        error: detailError,
+        refresh: reloadDetail
+    } = useRequest(
         async () => {
             if (!editingSkillId) return null;
             const res = await fetchSkillDetailApi(editingSkillId);
-            return res.code === SUCCESS_CODE ? res.data : null;
+            if (res.code !== SUCCESS_CODE || res.data?.id !== editingSkillId) throw new Error('技能详情加载失败');
+            return res.data;
         },
         {
             ready: open && !!editingSkillId,
@@ -99,16 +106,11 @@ export function SkillForm({ open, editingSkillId, onClose, onSubmitted }: SkillF
         }
     );
 
+    // 读取失败或切换目标时不可提交空表单，也不能使用上次编辑的数据。
+    const unavailable = isEdit && (detailLoading || !!detailError || detail?.id !== editingSkillId);
     const handleSubmit = async (values: FormValues) => {
-        if (submitInFlight.current) return;
-        const body: SkillUpsertBody = {
-            name: values.name,
-            displayName: values.displayName?.trim() || undefined,
-            description: values.description.trim(),
-            triggers: values.triggers?.map((t) => t?.trim()).filter(Boolean) as string[] | undefined,
-            allowedTools: values.allowedTools?.length ? values.allowedTools : undefined,
-            systemPrompt: values.systemPrompt
-        };
+        if (submitInFlight.current || unavailable) return;
+        const body = skillPayload(values, isEdit ? (detail ?? undefined) : undefined);
 
         submitInFlight.current = true;
         setSubmitting(true);
@@ -132,14 +134,30 @@ export function SkillForm({ open, editingSkillId, onClose, onSubmitted }: SkillF
             onCancel={onClose}
             onOk={() => form.submit()}
             confirmLoading={submitting}
+            okButtonProps={{ disabled: unavailable }}
         >
+            {isEdit && detailLoading && <span role="status">正在加载技能详情…</span>}
+            {isEdit && detailError && (
+                <Alert
+                    type="error"
+                    showIcon
+                    title="无法加载技能详情"
+                    action={
+                        <Button size="small" loading={detailLoading} onClick={reloadDetail}>
+                            重试
+                        </Button>
+                    }
+                />
+            )}
             <Form<FormValues>
+                hidden={unavailable}
+                scrollToFirstError={{ focus: true, block: 'center' }}
                 onFinish={handleSubmit}
                 className={cx('skill-form', styles.toString())}
                 form={form}
                 layout="vertical"
                 autoComplete="off"
-                disabled={detailLoading}
+                disabled={unavailable || submitting}
             >
                 <div className="modal-form-grid">
                     <Form.Item
@@ -166,7 +184,7 @@ export function SkillForm({ open, editingSkillId, onClose, onSubmitted }: SkillF
                     name="description"
                     label="描述"
                     tooltip="用于模型判断何时触发该技能，尽量写清适用场景"
-                    rules={[{ required: true, message: '请输入描述' }]}
+                    rules={[{ required: true, whitespace: true, message: '请输入描述' }]}
                 >
                     <Input.TextArea rows={2} placeholder="帮助用户……。当用户提到「……」时使用。" />
                 </Form.Item>
@@ -180,7 +198,12 @@ export function SkillForm({ open, editingSkillId, onClose, onSubmitted }: SkillF
                                         <Form.Item {...field} noStyle>
                                             <Input className="skill-form-trigger-input" placeholder="写周报" />
                                         </Form.Item>
-                                        <MinusCircleOutlined onClick={() => remove(field.name)} />
+                                        <Button
+                                            type="text"
+                                            aria-label={`移除第 ${field.name + 1} 个触发词`}
+                                            icon={<MinusCircleOutlined />}
+                                            onClick={() => remove(field.name)}
+                                        />
                                     </div>
                                 ))}
                                 <Button type="dashed" onClick={() => add()} block icon={<PlusOutlined />}>
@@ -207,9 +230,9 @@ export function SkillForm({ open, editingSkillId, onClose, onSubmitted }: SkillF
 
                 <Form.Item
                     name="systemPrompt"
-                    label="技能指令（System Prompt）"
-                    tooltip="技能被加载时作为模型的系统提示词"
-                    rules={[{ required: true, message: '请输入技能指令' }]}
+                    label="技能指令"
+                    tooltip="加载技能后，模型会收到这些操作说明"
+                    rules={[{ required: true, whitespace: true, message: '请输入技能指令' }]}
                 >
                     <Input.TextArea rows={10} placeholder="你是一个专业的……助手，你的职责是……" />
                 </Form.Item>

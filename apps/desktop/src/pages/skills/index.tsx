@@ -31,11 +31,14 @@ export function SkillsPage() {
     const {
         data: skills = [],
         loading,
+        error,
         refresh
     } = useRequest(
         async () => {
             const res = await fetchSkillsApi();
-            return res.code === SUCCESS_CODE ? (res.data ?? []) : [];
+            // 请求失败不能当成空列表发布，否则会清掉已选详情和可用数据。
+            if (res.code !== SUCCESS_CODE || !res.data) throw new Error('技能列表加载失败');
+            return res.data;
         },
         {
             // 详情面板同步：选中项若已被删除则清空，否则刷新引用
@@ -103,21 +106,24 @@ export function SkillsPage() {
 
     return (
         <div className={cx('skills-page', styles.toString())}>
-            <PageHeader className="skills-page-header">
-                <span className="skills-page-title">技能与连接器</span>
-                {activeTab === 'skills' && (
-                    <Button
-                        size="small"
-                        icon={<AppstoreAddOutlined />}
-                        style={{ marginLeft: 'auto' }}
-                        onClick={() => navigate('/skill-market')}
-                    >
-                        技能广场
-                    </Button>
-                )}
-            </PageHeader>
             <Tabs
                 className="skills-page-tabs"
+                tabBarGutter={4}
+                renderTabBar={(props, TabBar) => (
+                    <PageHeader className="skills-page-header" gap={8}>
+                        <TabBar {...props} />
+                        <Button
+                            className="skills-market-link"
+                            type="text"
+                            icon={<AppstoreAddOutlined />}
+                            aria-label="技能广场"
+                            title="技能广场"
+                            onClick={() => navigate('/skill-market')}
+                        >
+                            <span className="skills-market-label">技能广场</span>
+                        </Button>
+                    </PageHeader>
+                )}
                 classNames={{ body: 'skills-page-tab-body', content: 'skills-page-tab-content' }}
                 activeKey={activeTab}
                 destroyOnHidden
@@ -130,6 +136,8 @@ export function SkillsPage() {
                             <SkillPanel
                                 skills={skills}
                                 loading={loading}
+                                failed={!!error}
+                                onRetry={refresh}
                                 onShowDetail={handleShowDetail}
                                 onCreate={handleCreate}
                                 onEdit={handleEdit}

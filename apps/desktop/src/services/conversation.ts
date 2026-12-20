@@ -1,7 +1,7 @@
-import type { ConversationMeta } from '@zhuixun/shared';
+import type { ConversationExportPackage, ConversationMeta, ConversationSaveResult } from '@zhuixun/shared';
 
 import type { Message } from '@/types/chat';
-import request, { type BaseResponse } from '@/utils/request';
+import request, { API_BASE_URL, authHeaders, type BaseResponse } from '@/utils/request';
 
 export type { ConversationMeta, ConversationOrigin } from '@zhuixun/shared';
 
@@ -13,6 +13,7 @@ export interface SavedConversation extends ConversationMeta {
 
 /** upsert 入参（updatedAt 由后端赋值，不传） */
 export interface ConversationUpsertInput {
+    baseMessageIds?: string[];
     title: string;
     projectId?: string;
     personaId?: string;
@@ -22,7 +23,7 @@ export interface ConversationUpsertInput {
 
 /** 拉取会话列表（仅元信息） */
 export function fetchConversationsApi(): Promise<BaseResponse<ConversationMeta[]>> {
-    return request.get('/api/conversations');
+    return request.get('/api/conversations', { hideError: true });
 }
 
 /**
@@ -30,8 +31,14 @@ export function fetchConversationsApi(): Promise<BaseResponse<ConversationMeta[]
  * @param id 会话 id
  * @param hideError 隐藏全局错误提示（用于探测性拉取，如失效深链的兜底，避免误弹 toast）
  */
-export function fetchConversationApi(id: string, hideError?: boolean): Promise<BaseResponse<SavedConversation>> {
-    return request.get(`/api/conversations/${id}`, { hideError });
+export function fetchConversationApi(
+    id: string,
+    hideError?: boolean,
+    signal?: AbortSignal
+): Promise<BaseResponse<SavedConversation>> {
+    // 旧数据可能与历史或全量导出路径同名，单条导出接口返回相同的会话正文。
+    const suffix = id === 'history' || id === 'export' ? '/export' : '';
+    return request.get(`/api/conversations/${id}${suffix}`, { hideError, signal });
 }
 
 /**
@@ -42,7 +49,7 @@ export function saveConversationApi(
     id: string,
     input: ConversationUpsertInput,
     hideError?: boolean
-): Promise<BaseResponse<ConversationMeta>> {
+): Promise<BaseResponse<ConversationSaveResult<Message>>> {
     return request.put(`/api/conversations/${id}`, { data: input, hideError });
 }
 
@@ -52,16 +59,21 @@ export function deleteConversationApi(id: string): Promise<BaseResponse<{ id: st
 }
 
 /** 重命名会话（轻量 PATCH：仅改标题，不传 messages；后端置标题锁，不被整单写穿或 AI 标题覆盖） */
-export function renameConversationApi(id: string, title: string): Promise<BaseResponse<ConversationMeta>> {
-    return request.patch(`/api/conversations/${id}/title`, { data: { title } });
+export function renameConversationApi(
+    id: string,
+    title: string,
+    expected?: string
+): Promise<BaseResponse<ConversationMeta>> {
+    return request.patch(`/api/conversations/${id}/title`, { data: { title, expected } });
 }
 
 /** 设置/清除会话级风格覆盖；personaId 为 null 表示跟随全局默认 */
 export function setConversationPersonaApi(
     id: string,
-    personaId: string | null
+    personaId: string | null,
+    expected?: string | null
 ): Promise<BaseResponse<ConversationMeta>> {
-    return request.patch(`/api/conversations/${id}/persona`, { data: { personaId } });
+    return request.patch(`/api/conversations/${id}/persona`, { data: { personaId, expected } });
 }
 
 /** 清空全部会话 */
@@ -86,20 +98,22 @@ export function fetchActiveStreamsApi(): Promise<BaseResponse<{ ids: string[] }>
 }
 
 /** 会话导出包（全部会话全量快照） */
-export interface ConversationExport {
-    version: number;
-    exportedAt: number;
-    conversations: SavedConversation[];
-}
+export type ConversationExport = ConversationExportPackage<SavedConversation>;
 
-/** 导出全部会话（返回 JSON 包，前端存为文件） */
-export function exportConversationsApi(): Promise<BaseResponse<ConversationExport>> {
-    return request.get('/api/conversations/export');
+// 从响应头读取统计信息，正文直接交给下载链接，不在主线程解析备份内容。
+export async function exportConversationsApi() {
+    const response = await fetch(`${API_BASE_URL}/api/conversations/export?download=1`, { headers: authHeaders() });
+    const count = response.headers.get('X-Conversation-Count');
+    const skipped = response.headers.get('X-Conversation-Skipped');
+    if (!response.ok || !count || !skipped || !/^\d+$/.test(count) || !/^\d+$/.test(skipped)) {
+        throw new Error('未取得有效的会话备份');
+    }
+    return { blob: await response.blob(), count: Number(count), skipped: Number(skipped) };
 }
 
 /** 导入会话（JSON 包或会话数组）；id 冲突由后端重映射为新 uuid */
 export function importConversationsApi(
-    conversations: SavedConversation[]
+    conversations: unknown[]
 ): Promise<BaseResponse<{ imported: number; remapped: Record<string, string> }>> {
-    return request.post('/api/conversations/import', { data: { conversations } });
+    return request.post('/api/conversations/import', { data: { conversations }, hideError: true });
 }

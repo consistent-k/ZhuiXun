@@ -1,5 +1,5 @@
 import { DeleteOutlined, DownloadOutlined, EditOutlined } from '@ant-design/icons';
-import { Button, Popconfirm, Switch, Tag } from 'antd';
+import { Button, Popconfirm, Switch } from 'antd';
 import type { MouseEvent } from 'react';
 
 import type { SkillListItem } from '@/types/skill';
@@ -54,8 +54,8 @@ export function SkillCard({ skill, onShowDetail, onEdit, onDelete, onToggle, onE
 
             <div className="skill-card-footer">
                 <div className="skill-card-meta">
-                    {skill.source === 'builtin' ? <Tag color="default">共享</Tag> : <Tag color="blue">用户</Tag>}
-                    <span className="skill-card-tool-count">{skill.tools.length} 个工具</span>
+                    <span>{skill.source === 'builtin' ? '共享技能' : '用户技能'}</span>
+                    {skill.tools.length > 0 && <span>· {skill.tools.length} 个工具</span>}
                 </div>
                 <div className="skill-card-actions" onClick={stop}>
                     <Button

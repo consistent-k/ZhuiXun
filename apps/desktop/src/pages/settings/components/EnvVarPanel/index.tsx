@@ -1,8 +1,9 @@
 import { DeleteOutlined, EditOutlined, PlusOutlined } from '@ant-design/icons';
 import { useRequest } from 'ahooks';
-import { App, Button, Empty, Form, Input, Popconfirm, Spin, Tag } from 'antd';
-import { useState } from 'react';
+import { App, Button, Form, Input, Popconfirm, Spin, Tag } from 'antd';
+import { useRef, useState } from 'react';
 
+import { EmptyState, LoadFailure, LoadingState } from '@/components/ContentState';
 import Modal from '@/components/Modal';
 import { SUCCESS_CODE } from '@/constant/code';
 import { listEnvApi, removeEnvVarApi, setEnvVarApi } from '@/services';
@@ -28,9 +29,11 @@ export function EnvVarPanel() {
     // editingKey: null=未开弹窗；''=新增；非空=修改该键的值（键名锁定）
     const [editingKey, setEditingKey] = useState<string | null>(null);
 
-    const { data, loading, refresh } = useRequest(async () => {
+    const submitting = useRef(false);
+    const { data, loading, refresh, error } = useRequest(async () => {
         const res = await listEnvApi();
-        return res.code === SUCCESS_CODE ? res.data : undefined;
+        if (res.code !== SUCCESS_CODE || !res.data) throw new Error('环境变量加载失败');
+        return res.data;
     });
     const keys = data?.keys ?? [];
 
@@ -43,22 +46,27 @@ export function EnvVarPanel() {
         form.setFieldsValue({ key, value: '' });
     };
 
-    const { loading: saving, run: runSave } = useRequest(
-        async (values: EnvFormValues) => {
-            const res = await setEnvVarApi(values.key.trim(), values.value);
-            if (res.code !== SUCCESS_CODE) throw new Error(res.message || '保存失败');
-            return res.data;
-        },
-        {
-            manual: true,
-            onSuccess: () => {
-                message.success('已保存，新对话即可使用');
-                setEditingKey(null);
-                refresh();
-            },
-            onError: (e) => message.error(e.message)
+    const closeEditor = () => {
+        // 表单实例独立于弹窗，关闭后显式移除输入值，避免下次编辑带入旧内容。
+        form.resetFields();
+        setEditingKey(null);
+    };
+    const [saving, setSaving] = useState(false);
+    const runSave = async (values: EnvFormValues) => {
+        if (submitting.current || editingKey === null) return;
+        submitting.current = true;
+        setSaving(true);
+        try {
+            const res = await setEnvVarApi(editingKey || values.key, values.value, editingKey === '');
+            if (res.code !== SUCCESS_CODE) return;
+            message.success('已保存，新对话即可使用');
+            closeEditor();
+            refresh();
+        } finally {
+            submitting.current = false;
+            setSaving(false);
         }
-    );
+    };
 
     const handleDelete = async (key: string) => {
         const res = await removeEnvVarApi(key);
@@ -68,13 +76,15 @@ export function EnvVarPanel() {
         }
     };
 
+    if (error) return <LoadFailure title="环境变量加载失败" retry={refresh} loading={loading} />;
+    if (!data) return <LoadingState />;
     return (
         <Spin spinning={loading} className={cx('env-panel', styles.toString())}>
             <div className="env-panel-row">
                 <div>
                     <div className="env-panel-hint">
-                        供技能、脚本与 MCP 服务经 process.env 读取（如技能所需的 API Key / Token）。保存后新对话即生效；
-                        若变量被已连接的 MCP 服务以 ${'${VAR}'} 方式引用，需重连该服务或重启后端才会读到新值。
+                        技能、脚本和 MCP 服务可读取这些变量。保存后新对话即可使用。 已连接的 MCP 服务若以 {'${VAR}'}{' '}
+                        引用变量，请重连该服务以读取新值。
                     </div>
                 </div>
                 <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>
@@ -85,14 +95,14 @@ export function EnvVarPanel() {
             <div className="env-panel-list-header">已配置的变量（{keys.length}）</div>
 
             {keys.length === 0 ? (
-                <Empty description="暂无环境变量" image={Empty.PRESENTED_IMAGE_SIMPLE} />
+                <EmptyState title="暂无环境变量" />
             ) : (
                 <div className="env-panel-list">
                     {keys.map((key) => (
                         <div key={key} className="env-panel-item">
                             <div className="env-panel-item-main">
                                 <code className="env-panel-item-key">{key}</code>
-                                <Tag className="env-panel-item-tag" color="green">
+                                <Tag className="env-panel-item-tag" color="success">
                                     已配置
                                 </Tag>
                             </div>
@@ -120,27 +130,51 @@ export function EnvVarPanel() {
 
             <Modal
                 open={editingKey !== null}
-                title={editingKey ? `修改 ${editingKey}` : '新增环境变量'}
+                title={editingKey ? '修改环境变量' : '新增环境变量'}
                 confirmLoading={saving}
-                onCancel={() => setEditingKey(null)}
+                cancelButtonProps={{ disabled: saving }}
+                onCancel={() => {
+                    if (!submitting.current) closeEditor();
+                }}
                 onOk={() => form.submit()}
             >
-                <Form form={form} layout="vertical" onFinish={runSave} requiredMark={false}>
+                <Form
+                    disabled={saving}
+                    scrollToFirstError={{ focus: true }}
+                    form={form}
+                    layout="vertical"
+                    onFinish={runSave}
+                    requiredMark={false}
+                >
                     <Form.Item
                         name="key"
                         label="变量名"
                         rules={[
                             { required: true, message: '请输入变量名' },
+                            { max: 64, message: '变量名不能超过 64 个字符' },
+                            {
+                                validator: async (_, key) => {
+                                    if (editingKey === '' && keys.includes(key))
+                                        throw new Error('该变量已存在，请从列表修改值');
+                                }
+                            },
                             {
                                 pattern: ENV_KEY_PATTERN,
                                 message: '大写字母开头，仅支持大写字母、数字、下划线'
                             }
                         ]}
                     >
-                        <Input placeholder="如 TENCENT_DOCS_TOKEN" disabled={!!editingKey} autoComplete="off" />
+                        {editingKey ? (
+                            <Input.TextArea readOnly autoSize />
+                        ) : (
+                            <Input placeholder="如 TENCENT_DOCS_TOKEN" autoComplete="off" />
+                        )}
                     </Form.Item>
                     <Form.Item name="value" label="变量值" rules={[{ required: true, message: '请输入变量值' }]}>
-                        <Input.Password placeholder="粘贴 API Key / Token" autoComplete="off" />
+                        <Input.Password
+                            placeholder={editingKey ? '输入新值，保存后替换原值' : '粘贴 API Key / Token'}
+                            autoComplete="new-password"
+                        />
                     </Form.Item>
                 </Form>
             </Modal>

@@ -29,9 +29,9 @@ export function MarketSkillCard({ skill, installing, onShowDetail, onInstall }: 
                 <Avatar className="market-grid-icon" shape="square" size={36} src={skill.iconUrl}>
                     {skill.name.slice(0, 1)}
                 </Avatar>
-                <span className="market-grid-name" title={skill.name}>
+                <button type="button" className="market-grid-name" title={skill.name}>
                     {skill.name}
-                </span>
+                </button>
             </div>
             <div className="market-grid-tags">
                 {skill.categoryLabel && <Tag>{skill.categoryLabel}</Tag>}

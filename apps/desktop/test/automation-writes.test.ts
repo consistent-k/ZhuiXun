@@ -114,3 +114,13 @@ it('does not read or change the mirror after rejected mutations', async () => {
     expect(api.fetchAutomationsApi).not.toHaveBeenCalled();
     expect(useAutomationStore.getState().automations).toEqual([row]);
 });
+
+it('创建成功后重读断网仍返回成功，保留同筛选旧列表并提示重试', async () => {
+    api.createAutomationApi.mockResolvedValue({ code: 0, data: row });
+    api.fetchAutomationsApi.mockRejectedValue(new Error('offline'));
+    const { useAutomationStore: store } = await import('../src/stores/automationStore');
+    store.setState({ automations: [row] });
+    expect(await store.getState().create({ title: 'New', prompt: 'Test', schedule: row.schedule })).toBe(true);
+    expect(store.getState()).toMatchObject({ loadFailed: true, automations: [row], loading: false });
+    expect(api.createAutomationApi).toHaveBeenCalledTimes(1);
+});

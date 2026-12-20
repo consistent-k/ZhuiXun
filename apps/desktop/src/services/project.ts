@@ -9,7 +9,7 @@ export function fetchProjectsApi(includeDeleted = false): Promise<BaseResponse<P
 
 /** 拉取单个项目全量（含指令/技能集） */
 export function fetchProjectApi(id: string): Promise<BaseResponse<ProjectDetail>> {
-    return request.get(`/api/projects/${encodeURIComponent(id)}`);
+    return request.get(`/api/projects/${encodeURIComponent(id)}`, { hideError: true });
 }
 
 /** 创建项目（id 由后端生成） */
@@ -52,9 +52,12 @@ export function restoreProjectApi(id: string): Promise<BaseResponse<ProjectMeta>
  */
 export function moveConversationApi(
     conversationId: string,
-    projectId: string | null
+    projectId: string | null,
+    expected?: string | null
 ): Promise<BaseResponse<ConversationMeta>> {
-    return request.patch(`/api/conversations/${encodeURIComponent(conversationId)}/project`, { data: { projectId } });
+    return request.patch(`/api/conversations/${encodeURIComponent(conversationId)}/project`, {
+        data: { projectId, expected }
+    });
 }
 
 /** 校验工作目录路径是否为一个可访问的目录（绝对路径） */

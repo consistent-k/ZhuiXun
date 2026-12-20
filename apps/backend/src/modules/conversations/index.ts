@@ -17,7 +17,13 @@ export type {
     StoredMessage,
     TurnMeta
 } from './store';
-export { createConversationStore, deriveTitleFromMessages, getConversationStore, isValidConversationId } from './store';
+export {
+    ConversationConflictError,
+    createConversationStore,
+    deriveTitleFromMessages,
+    getConversationStore,
+    isValidConversationId
+} from './store';
 export type { CheckpointRecorder, RewindResult } from './checkpoint-store';
 export { createCheckpointStore, getCheckpointStore } from './checkpoint-store';
 export { generateConversationTitle } from './title-generator';

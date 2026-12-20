@@ -5,11 +5,16 @@ import type {
     AskUserQuestionOption,
     AskUserQuestionOutput
 } from '@zhuixun/shared';
-import { getToolName, isToolUIPart, type UIMessage } from 'ai';
+import { getToolName, isToolUIPart, type ChatStatus, type UIMessage } from 'ai';
 
 /** 工具消息形态与交互工具名属于聊天协议，不依赖页面渲染模型。 */
 export type AnyToolPart = Extract<UIMessage['parts'][number], { toolCallId: string }>;
 export const ASK_USER_QUESTION_TOOL = 'askUserQuestion';
+
+// 完整提问可能先于流结束帧到达。断流后仍要允许回答，否则待处理项会同时阻塞重试和普通发送。
+export function canAnswerQuestion(status: ChatStatus) {
+    return status === 'ready' || status === 'error';
+}
 
 export interface QuestionAnswerValues {
     selectedOptionIndexes: number[];

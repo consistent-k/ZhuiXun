@@ -316,6 +316,10 @@ settings.post('/api/settings/env', async (c) => {
         return fail(c, 400, `环境变量 ${parsed.data.key} 受保护，不可经此设置`);
     }
     try {
+        // 新增与修改共用接口。提交前在同一同步调用栈内复查键名，避免旧列表覆盖其他窗口刚保存的值。
+        if (c.req.query('createOnly') === 'true' && listEnvKeys().includes(parsed.data.key)) {
+            return fail(c, 409, '变量已存在，请从列表修改值');
+        }
         setEnvVar(parsed.data.key, parsed.data.value);
         return ok(c, { configured: true });
     } catch (error) {

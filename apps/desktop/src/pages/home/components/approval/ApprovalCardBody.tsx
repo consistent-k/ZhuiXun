@@ -18,7 +18,7 @@ import { DiffView } from '../activity/presenters/DiffView';
 import { toolDisplayLabel } from '../activity/registry';
 import { ToolLabelContext } from '../tool-label-context';
 
-import { assessApproval, RISK_LABEL, type ApprovalRiskLevel } from './risk';
+import { approvalFileTarget, assessApproval, RISK_LABEL, type ApprovalRiskLevel } from './risk';
 import useStyles from './styles';
 
 const { Text, Title } = Typography;
@@ -107,6 +107,7 @@ export function ApprovalCardBody({
 
     const displayName = toolDisplayLabel(toolName, labels);
     const record = useMemo(() => asRecord(input), [input]);
+    const fileTarget = approvalFileTarget(toolName, record);
     const command = useMemo(() => (toolName === 'Bash' ? readString(record, ['command']) : ''), [record, toolName]);
     const filePath = useMemo(
         () => (toolName === 'Write' || toolName === 'Edit' ? readString(record, ['file_path', 'path']) : ''),
@@ -133,9 +134,14 @@ export function ApprovalCardBody({
             <div className={cx('approval-inline', styles.toString())} data-approval-id={approvalId}>
                 <SafetyOutlined />
                 <span>{actionable ? `${displayName} 待确认` : `${displayName} · 该轮已结束`}</span>
+                {fileTarget && (
+                    <bdi className="approval-inline-path" title={fileTarget}>
+                        {fileTarget}
+                    </bdi>
+                )}
                 {actionable && (
                     <Button type="link" size="small" onClick={onLocate}>
-                        查看待确认操作
+                        去确认
                     </Button>
                 )}
             </div>
@@ -171,7 +177,7 @@ export function ApprovalCardBody({
     };
 
     if (actions === 'full' && status === 'pending' && !isAutomatic) {
-        const target = command || filePath || readString(record, ['url', 'name']) || assessment.scope;
+        const target = command || fileTarget || readString(record, ['url', 'name']) || assessment.scope;
         const detail = detailOpen ? renderDetail() : null;
         const rememberLabel = toolName === 'Bash' ? '记住此命令' : '记住此目录';
 

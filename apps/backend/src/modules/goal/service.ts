@@ -114,6 +114,12 @@ export class GoalService {
         return toGoalView(record);
     }
 
+    /** 删除会话时移除目标，防止已开始的异步检查完成后继续唤醒。 */
+    forget(sessionId?: string): void {
+        if (sessionId === undefined) this.goals.clear();
+        else this.goals.delete(sessionId);
+    }
+
     disarm(sessionId: string): GoalView | null {
         const record = this.goals.get(sessionId);
         if (!record) return null;
@@ -147,7 +153,7 @@ export class GoalService {
                 // onEnd 里 assistant 消息落库是异步的：稍等一拍再读，否则可能读到上一轮内容。
                 await new Promise((resolve) => setTimeout(resolve, 100));
                 const text = await this.deps.readLastAssistantText(event.sessionId).catch(() => undefined);
-                if (text?.includes(GOAL_DONE_MARK)) {
+                if (this.goals.get(event.sessionId) === record && text?.includes(GOAL_DONE_MARK)) {
                     this.block(record, '目标已完成');
                 }
             } finally {

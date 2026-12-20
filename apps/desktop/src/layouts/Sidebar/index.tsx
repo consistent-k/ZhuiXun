@@ -7,6 +7,7 @@ import {
     ClockCircleOutlined,
     ClearOutlined,
     FolderOutlined,
+    FormOutlined,
     FolderAddOutlined,
     EditOutlined,
     InboxOutlined,
@@ -25,35 +26,81 @@ import { Conversations } from '@ant-design/x';
 import { App, Button, Collapse, Dropdown, Form, Input, Popconfirm, Tooltip } from 'antd';
 import type { MenuProps } from 'antd';
 import type { ReactNode } from 'react';
-import { useMemo, useRef, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router';
+import { useShallow } from 'zustand/react/shallow';
 
-import { collectPendingInteractions } from '@/chat/interactions';
 import Modal from '@/components/Modal';
 import { SUCCESS_CODE } from '@/constant/code';
 import { useStreamingConversations } from '@/hooks';
-import {
-    exportConversationsApi,
-    fetchConversationApi,
-    importConversationsApi,
-    type ConversationMeta,
-    type SavedConversation
-} from '@/services';
+import { exportConversationsApi, fetchConversationApi, importConversationsApi } from '@/services';
 import { useAutomationStore, useChatStore } from '@/stores';
+import { hasComposerDraft, useComposerDraftStore } from '@/stores/composerDraftStore';
 import { colors } from '@/theme/tokens';
 import dayjs from '@/utils/dayjs';
 
+import { groupConversations, UNGROUPED, type ConversationLite, type ProjectLite } from './conversation-groups';
+import { parseConversationImport } from './conversation-import';
+import { blockHeight, blockSize, rowGap } from './conversation-layout';
+import { formatConversationTime } from './conversation-time';
 import useStyles from './styles';
 
-type ConversationLite = Pick<ConversationMeta, 'id' | 'title' | 'updatedAt' | 'projectId' | 'origin'>;
-
-interface ProjectLite {
-    id: string;
-    name: string;
+interface ConversationListProps {
+    items: ConversationLite[];
+    selected: string;
+    onSelect: (id: string) => void;
+    renderLabel: (item: ConversationLite) => ReactNode;
 }
 
-/** 未分组桶的固定 key（不与真实项目 id 冲突：id 是 uuid） */
-const UNGROUPED = '__ungrouped__';
+function ConversationRows({ items, selected, onSelect, renderLabel }: ConversationListProps) {
+    return (
+        <Conversations
+            items={items.map((item) => ({ key: item.id, label: renderLabel(item) }))}
+            activeKey={selected}
+            onActiveChange={(key) => onSelect(key as string)}
+        />
+    );
+}
+
+function ConversationBlock(props: ConversationListProps) {
+    const ref = useRef<HTMLDivElement>(null);
+    const [near, setNear] = useState(false);
+    const [focused, setFocused] = useState(false);
+    useLayoutEffect(() => {
+        const node = ref.current;
+        if (!node) return;
+        const root = node.closest('.sidebar-conversations');
+        // 提前挂载上下各一段，分组折叠、搜索和窗口缩放时由浏览器重新计算交集。
+        const observer = new IntersectionObserver(([entry]) => setNear(entry.isIntersecting), {
+            root,
+            rootMargin: blockHeight(blockSize) + 'px 0px'
+        });
+        observer.observe(node);
+        return () => observer.disconnect();
+    }, []);
+    const mounted = near || focused || props.items.some((item) => item.id === props.selected);
+    return (
+        <div
+            ref={ref}
+            style={{ height: blockHeight(props.items.length) }}
+            onFocusCapture={() => setFocused(true)}
+            onBlurCapture={(event) => {
+                if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false);
+            }}
+        >
+            {mounted && <ConversationRows {...props} />}
+        </div>
+    );
+}
+
+function ConversationList({ virtualize, ...props }: ConversationListProps & { virtualize: boolean }) {
+    if (!virtualize) return <ConversationRows {...props} />;
+    const blocks = [];
+    for (let index = 0; index < props.items.length; index += blockSize) {
+        blocks.push(<ConversationBlock key={index} {...props} items={props.items.slice(index, index + blockSize)} />);
+    }
+    return <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: rowGap }}>{blocks}</div>;
+}
 
 interface SidebarProps {
     conversations: ConversationLite[];
@@ -68,7 +115,7 @@ interface SidebarProps {
     onDeleteProject: (projectId: string) => void;
     onMoveConversation: (convId: string, projectId: string | null) => void;
     /** 重命名会话 */
-    onRenameConversation?: (convId: string, title: string) => void;
+    onRenameConversation: (convId: string, title: string, expected: string) => Promise<boolean>;
     onDeleteConversation?: (convId: string) => void;
     onClearAll?: () => void;
     /** 导入会话成功后触发（刷新列表） */
@@ -77,7 +124,7 @@ interface SidebarProps {
 
 /** 触发浏览器下载一个 JSON 文件 */
 function downloadJson(filename: string, data: unknown): void {
-    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+    const blob = data instanceof Blob ? data : new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
@@ -86,11 +133,10 @@ function downloadJson(filename: string, data: unknown): void {
     URL.revokeObjectURL(url);
 }
 
-function formatTime(timestamp: number): string {
-    const d = dayjs(timestamp);
-    // 一周内用相对时间（刚刚 / x 分钟前 …），更久则落到绝对日期
-    if (dayjs().diff(d, 'day') >= 7) return d.format('YYYY/MM/DD');
-    return d.locale('zh-cn').fromNow();
+// 仅订阅对应会话是否有未发送内容，避免输入时重绘整个侧栏。
+function DraftLabel({ id }: { id: string }) {
+    const pending = useComposerDraftStore((state) => hasComposerDraft(state.drafts[id]));
+    return pending ? <span className="sidebar-conv-draft">草稿</span> : null;
 }
 
 function BrandMark() {
@@ -105,7 +151,6 @@ function NavRow({
     tag,
     hint,
     badge,
-    accent,
     active
 }: {
     icon: ReactNode;
@@ -115,11 +160,9 @@ function NavRow({
     hint?: string;
     /** 未读计数角标（如定时任务完成数） */
     badge?: number;
-    accent?: boolean;
     active?: boolean;
 }) {
     const cls = ['sidebar-nav-row'];
-    if (accent) cls.push('sidebar-nav-row--accent');
     if (active) cls.push('sidebar-nav-row--active');
     return (
         <button type="button" className={cls.join(' ')} aria-current={active ? 'page' : undefined} onClick={onClick}>
@@ -171,26 +214,9 @@ export function Sidebar({
     const isMac = window.zhuixun?.platform === 'darwin';
     // 生成中的会话：给对应会话项标注 loading，切走后仍能看出它在后台运行
     const streamingIds = useStreamingConversations();
-    const messagesById = useChatStore((state) => state.messagesById);
-    const attentionById = useMemo(() => {
-        const states = new Map<string, 'waiting' | 'failed' | 'stopped'>();
-        for (const [id, messages] of Object.entries(messagesById)) {
-            if (collectPendingInteractions(messages).length) {
-                states.set(id, 'waiting');
-                continue;
-            }
-            const last = messages.at(-1);
-            if (
-                last?.role === 'assistant' &&
-                last.metadata &&
-                typeof last.metadata === 'object' &&
-                'stopReason' in last.metadata
-            ) {
-                states.set(id, last.metadata.stopReason === 'error' ? 'failed' : 'stopped');
-            }
-        }
-        return states;
-    }, [messagesById]);
+    const listStatus = useChatStore((state) => state.listStatus);
+    const listLoaded = useChatStore((state) => state.listLoaded);
+    const attentionById = useChatStore((state) => state.attentionById);
 
     const renderConversationLabel = (conv: ConversationLite, canMove: boolean) => {
         const targets = canMove ? moveTargets(conv) : [];
@@ -206,6 +232,7 @@ export function Sidebar({
             items.push({
                 key: 'move',
                 label: '移动到项目',
+                popupClassName: cx('sidebar-move-menu', styles.toString()),
                 icon: <SwapOutlined />,
                 disabled: targets.length === 0,
                 children: targets
@@ -225,7 +252,12 @@ export function Sidebar({
                 onClick: () =>
                     modal.confirm({
                         title: '删除这个会话？',
-                        content: '会话记录和附件将永久删除，无法恢复。',
+                        centered: true,
+                        content: (
+                            <span style={{ overflowWrap: 'anywhere' }}>
+                                「{conv.title || '未命名会话'}」的记录和附件将永久删除，无法恢复。
+                            </span>
+                        ),
                         okText: '删除会话',
                         cancelText: '保留会话',
                         okButtonProps: { danger: true },
@@ -238,6 +270,7 @@ export function Sidebar({
             status === 'running' ? '运行中' : status === 'waiting' ? '待确认' : status === 'failed' ? '失败' : '已停止';
         return (
             <span className="sidebar-conv-label" aria-current={conv.id === selectedConversationId ? 'true' : undefined}>
+                {conv.id !== selectedConversationId && <DraftLabel id={conv.id} />}
                 <span className="sidebar-conv-title" title={conv.title}>
                     {conv.title}
                 </span>
@@ -262,11 +295,13 @@ export function Sidebar({
                     <button
                         type="button"
                         className="sidebar-conv-meta"
-                        aria-label="会话操作"
+                        aria-label={`会话操作：${conv.title}`}
                         aria-haspopup="menu"
                         onClick={(event) => event.stopPropagation()}
                     >
-                        <span className="sidebar-conv-time">{formatTime(conv.updatedAt)}</span>
+                        <time className="sidebar-conv-time" dateTime={dayjs(conv.updatedAt).toISOString()}>
+                            {formatConversationTime(conv.updatedAt)}
+                        </time>
                         <EllipsisOutlined className="sidebar-conv-menu-icon" />
                     </button>
                 </Dropdown>
@@ -281,33 +316,30 @@ export function Sidebar({
         setRenameTarget({ id: conv.id, title: conv.title });
         renameForm.setFieldsValue({ title: conv.title });
     };
-    const handleRenameConfirm = (values: { title: string }) => {
+    const [renaming, setRenaming] = useState(false);
+    const currentTitle = renameTarget && conversations.find((item) => item.id === renameTarget.id)?.title;
+    const changedTitle = renameTarget && currentTitle !== renameTarget.title;
+    const handleRenameConfirm = async (values: { title: string }) => {
         const next = values.title.trim();
-        if (!renameTarget || !next) return;
-        if (next !== renameTarget.title) onRenameConversation?.(renameTarget.id, next);
-        setRenameTarget(null);
+        if (!renameTarget || currentTitle == null || !next || renaming) return;
+        setRenaming(true);
+        try {
+            if (next === currentTitle || (await onRenameConversation(renameTarget.id, next, currentTitle)))
+                setRenameTarget(null);
+        } finally {
+            setRenaming(false);
+        }
     };
 
-    // 按项目分桶：真实项目按列表顺序，未分组桶置底。渠道会话不进项目分桶，单独走「渠道」分区。
-    const groups = useMemo(() => {
-        const byProject = new Map<string, ConversationLite[]>();
-        for (const conv of conversations) {
-            if (conv.origin?.kind === 'channel') continue;
-            const key = conv.projectId || UNGROUPED;
-            const bucket = byProject.get(key);
-            if (bucket) bucket.push(conv);
-            else byProject.set(key, [conv]);
-        }
-        for (const list of byProject.values()) {
-            list.sort((a, b) => b.updatedAt - a.updatedAt);
-        }
-        const ordered: { key: string; name: string; isProject: boolean; items: ConversationLite[] }[] = [];
-        for (const p of projects) {
-            ordered.push({ key: p.id, name: p.name, isProject: true, items: byProject.get(p.id) ?? [] });
-        }
-        ordered.push({ key: UNGROUPED, name: '未分组', isProject: false, items: byProject.get(UNGROUPED) ?? [] });
-        return ordered;
-    }, [conversations, projects]);
+    // 只有首条消息发送后才会出现在后端列表。为切走的本地草稿提供入口，不展示输入内容。
+    const savedIds = useMemo(() => new Set(conversations.map((row) => row.id)), [conversations]);
+    const newDrafts = useComposerDraftStore(
+        useShallow(({ drafts }) =>
+            Object.keys(drafts).filter((id) => id && !savedIds.has(id) && hasComposerDraft(drafts[id]))
+        )
+    );
+
+    const groups = useMemo(() => groupConversations(conversations, projects), [conversations, projects]);
 
     // 「渠道」分区：按 渠道(channelId) → IM 联系人会话 两级分桶。
     const channelGroups = useMemo(() => {
@@ -329,10 +361,10 @@ export function Sidebar({
 
     // 「移动到项目」子菜单项：其余项目 + 未分组（排除会话当前所在分组）
     const moveTargets = (conv: ConversationLite) => {
-        const targets: { key: string; label: string; onClick: () => void }[] = [];
+        const targets: { key: string; label: string; title?: string; onClick: () => void }[] = [];
         for (const p of projects) {
             if (p.id === conv.projectId) continue;
-            targets.push({ key: p.id, label: p.name, onClick: () => onMoveConversation(conv.id, p.id) });
+            targets.push({ key: p.id, label: p.name, title: p.name, onClick: () => onMoveConversation(conv.id, p.id) });
         }
         if (conv.projectId) {
             targets.push({ key: UNGROUPED, label: '未分组', onClick: () => onMoveConversation(conv.id, null) });
@@ -357,6 +389,8 @@ export function Sidebar({
               }))
               .filter((group) => group.items.length > 0)
         : groups;
+    // 侧栏共用一个滚动容器。大量小项目也会超过可视范围，按整栏会话数决定是否分段。
+    const virtualize = conversations.length > blockSize * 2;
     const collapseItems = visibleGroups.map((group) => {
         return {
             key: group.key,
@@ -369,14 +403,32 @@ export function Sidebar({
                 </div>
             ),
             extra: (
-                <div className="sidebar-group-actions" onClick={(e) => e.stopPropagation()}>
+                <div
+                    className="sidebar-group-actions"
+                    onClick={(e) => e.stopPropagation()}
+                    onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') e.stopPropagation();
+                    }}
+                >
                     <Tooltip title="在此新建对话">
-                        <PlusOutlined onClick={() => onNewConversationInProject(group.isProject ? group.key : null)} />
+                        <Button
+                            type="text"
+                            size="small"
+                            aria-label={`在${group.name}新建对话`}
+                            icon={<PlusOutlined />}
+                            onClick={() => onNewConversationInProject(group.isProject ? group.key : null)}
+                        />
                     </Tooltip>
                     {group.isProject && (
                         <>
                             <Tooltip title="项目设置">
-                                <EditOutlined onClick={() => onOpenProjectSettings(group.key)} />
+                                <Button
+                                    type="text"
+                                    size="small"
+                                    aria-label={`项目设置：${group.name}`}
+                                    icon={<EditOutlined />}
+                                    onClick={() => onOpenProjectSettings(group.key)}
+                                />
                             </Tooltip>
                             <Popconfirm
                                 title="删除项目"
@@ -387,7 +439,13 @@ export function Sidebar({
                                 okButtonProps={{ danger: true }}
                             >
                                 <Tooltip title="删除项目">
-                                    <DeleteOutlined style={{ color: colors.error }} />
+                                    <Button
+                                        danger
+                                        type="text"
+                                        size="small"
+                                        aria-label={`删除项目：${group.name}`}
+                                        icon={<DeleteOutlined />}
+                                    />
                                 </Tooltip>
                             </Popconfirm>
                         </>
@@ -396,16 +454,15 @@ export function Sidebar({
             ),
             children:
                 group.items.length > 0 ? (
-                    <Conversations
-                        items={group.items.map((conv) => ({
-                            key: conv.id,
-                            label: renderConversationLabel(conv, true)
-                        }))}
-                        activeKey={selectedConversationId}
-                        onActiveChange={(key) => onSelectConversation(key as string)}
+                    <ConversationList
+                        virtualize={virtualize}
+                        items={group.items}
+                        selected={selectedConversationId}
+                        onSelect={onSelectConversation}
+                        renderLabel={(conv) => renderConversationLabel(conv, true)}
                     />
                 ) : (
-                    <div className="sidebar-group-empty">暂无会话</div>
+                    listStatus === 'ready' && <div className="sidebar-group-empty">暂无会话</div>
                 )
         };
     });
@@ -430,16 +487,15 @@ export function Sidebar({
         ),
         children:
             group.items.length > 0 ? (
-                <Conversations
-                    items={group.items.map((conv) => ({
-                        key: conv.id,
-                        label: renderConversationLabel(conv, false)
-                    }))}
-                    activeKey={selectedConversationId}
-                    onActiveChange={(key) => onSelectConversation(key as string)}
+                <ConversationList
+                    virtualize={virtualize}
+                    items={group.items}
+                    selected={selectedConversationId}
+                    onSelect={onSelectConversation}
+                    renderLabel={(conv) => renderConversationLabel(conv, false)}
                 />
             ) : (
-                <div className="sidebar-group-empty">暂无会话</div>
+                listStatus === 'ready' && <div className="sidebar-group-empty">暂无会话</div>
             )
     }));
 
@@ -452,37 +508,73 @@ export function Sidebar({
         const res = await fetchConversationApi(convId);
         if (res.code === SUCCESS_CODE && res.data) {
             downloadJson(`conversation-${convId}.json`, res.data);
+            message.info('正在导出会话记录，附件原文件不包含在 JSON 中');
         }
     };
 
-    // 导出全部会话
-    const handleExportAll = async () => {
-        const res = await exportConversationsApi();
-        if (res.code === SUCCESS_CODE && res.data) {
-            const stamp = dayjs().format('YYYY-MM-DD');
-            downloadJson(`追寻-conversations-${stamp}.json`, res.data);
-            message.info(`正在导出 ${res.data.conversations.length} 个会话，请在下载中查看文件`);
-        }
-    };
+    const transferPending = useRef(false);
+    const [transfer, setTransfer] = useState<'import' | 'export' | null>(null);
 
-    // 导入：读取 JSON 文件（导出包或会话数组），提交后端，刷新列表
-    const handleImportFile = async (file: File) => {
+    const runTransfer = async (kind: 'import' | 'export', operation: () => Promise<void>) => {
+        // 同一轮事件可能在 React 刷新菜单前重复触发，重复导入还会因后端重映射而生成多份会话。
+        if (transferPending.current) return;
+        transferPending.current = true;
+        setTransfer(kind);
+        const close = message.loading(kind === 'import' ? '正在导入会话…' : '正在准备会话备份…', 0);
         try {
-            const text = await file.text();
-            const parsed = JSON.parse(text) as { conversations?: SavedConversation[] } | SavedConversation[];
-            const conversations = Array.isArray(parsed) ? parsed : (parsed.conversations ?? []);
-            if (!Array.isArray(conversations) || conversations.length === 0) {
-                message.warning('文件中没有可导入的会话');
-                return;
-            }
-            const res = await importConversationsApi(conversations);
-            if (res.code === SUCCESS_CODE && res.data) {
-                message.success(`已导入 ${res.data.imported} 个会话`);
-                onConversationsChanged?.();
-            }
+            await operation();
         } catch {
-            message.error('导入失败：文件格式不正确');
+            message.error(
+                kind === 'import' ? '导入中断，请先检查会话列表再重试' : '会话导出失败，请检查本地服务后重试'
+            );
+        } finally {
+            transferPending.current = false;
+            close();
+            setTransfer(null);
         }
+    };
+
+    const handleExportAll = async () => {
+        const { blob, count, skipped } = await exportConversationsApi();
+        if (!count) {
+            message.warning(skipped ? `${skipped} 个会话文件缺失，未生成备份` : '暂无可导出的会话');
+            return;
+        }
+        const stamp = dayjs().format('YYYY-MM-DD');
+        downloadJson(`追寻-conversations-${stamp}.json`, blob);
+        const summary = `正在导出 ${count} 个会话，不含附件原文件`;
+        if (skipped) message.warning(`${summary}。另有 ${skipped} 个会话文件缺失，备份不完整`, 8);
+        else message.info(summary);
+    };
+
+    const handleImportFile = async (file: File) => {
+        let conversations: unknown[];
+        try {
+            conversations = parseConversationImport(await file.text());
+        } catch (error) {
+            message.error(error instanceof SyntaxError ? '文件不是有效的 JSON' : '无法读取文件，请检查访问权限');
+            return;
+        }
+        if (!conversations.length) {
+            message.warning('文件中没有可导入的会话');
+            return;
+        }
+        const res = await importConversationsApi(conversations);
+        if (res.code !== SUCCESS_CODE || !res.data) {
+            message.error(
+                res.code === -1 ? '与本地服务的连接中断，请先检查会话列表再重试' : res.message || '会话导入失败'
+            );
+            return;
+        }
+        const { imported } = res.data;
+        if (!imported) {
+            message.warning('没有导入任何会话，请检查文件中的会话格式');
+            return;
+        }
+        const skipped = conversations.length - imported;
+        if (skipped) message.warning(`已导入 ${imported} 个会话，跳过 ${skipped} 条格式不正确的记录`);
+        else message.success(`已导入 ${imported} 个会话`);
+        onConversationsChanged?.();
     };
 
     return (
@@ -495,7 +587,7 @@ export function Sidebar({
             </div>
 
             <nav className="sidebar-nav">
-                <NavRow icon={<PlusOutlined />} label="新建对话" onClick={onNewConversation} accent />
+                <NavRow icon={<FormOutlined />} label="新建对话" onClick={onNewConversation} />
                 <NavRow
                     icon={<ApiOutlined />}
                     label="技能 + 连接器"
@@ -515,20 +607,20 @@ export function Sidebar({
                 <div className="sidebar-section-header">
                     <span className="sidebar-section-title">项目与会话</span>
                     <div className="sidebar-section-actions">
-                        <Tooltip title="搜索会话">
-                            <Button
-                                ref={searchButton}
-                                type="text"
-                                size="small"
-                                aria-label="搜索会话"
-                                aria-expanded={searchOpen}
-                                icon={<SearchOutlined />}
-                                onClick={() => {
-                                    if (searchOpen) closeSearch();
-                                    else setSearchOpen(true);
-                                }}
-                            />
-                        </Tooltip>
+                        {/* 悬停浮层会占据 Esc 栈顶，导致退出搜索后第二次 Esc 只关闭提示。 */}
+                        <Button
+                            ref={searchButton}
+                            title="搜索会话"
+                            type="text"
+                            size="small"
+                            aria-label="搜索会话"
+                            aria-expanded={searchOpen}
+                            icon={<SearchOutlined />}
+                            onClick={() => {
+                                if (searchOpen) closeSearch();
+                                else setSearchOpen(true);
+                            }}
+                        />
                         <Tooltip title="新建项目">
                             <Button
                                 type="text"
@@ -545,15 +637,17 @@ export function Sidebar({
                                 items: [
                                     {
                                         key: 'import',
-                                        label: '导入会话…',
+                                        label: transfer === 'import' ? '正在导入…' : '导入会话…',
+                                        disabled: !!transfer,
                                         icon: <ImportOutlined />,
                                         onClick: () => importInput.current?.click()
                                     },
                                     {
                                         key: 'export',
-                                        label: '导出全部会话',
+                                        label: transfer === 'export' ? '正在导出…' : '导出全部会话',
+                                        disabled: !!transfer,
                                         icon: <ExportOutlined />,
-                                        onClick: () => void handleExportAll()
+                                        onClick: () => void runTransfer('export', handleExportAll)
                                     },
                                     { type: 'divider' },
                                     {
@@ -561,11 +655,12 @@ export function Sidebar({
                                         label: '清空所有会话…',
                                         icon: <ClearOutlined />,
                                         danger: true,
-                                        disabled: !conversations.length || !onClearAll,
+                                        disabled: !!transfer || !conversations.length || !onClearAll,
                                         onClick: () => {
                                             modal.confirm({
                                                 title: '清空所有会话',
-                                                content: '会话记录将被永久删除，项目会保留。',
+                                                centered: true,
+                                                content: `将永久删除全部 ${conversations.length} 个会话及其附件，无法恢复。项目会保留。`,
                                                 okText: '清空会话',
                                                 cancelText: '取消',
                                                 okButtonProps: { danger: true },
@@ -586,7 +681,7 @@ export function Sidebar({
                             onChange={(event) => {
                                 const file = event.currentTarget.files?.[0];
                                 event.currentTarget.value = '';
-                                if (file) void handleImportFile(file);
+                                if (file) void runTransfer('import', () => handleImportFile(file));
                             }}
                         />
                     </div>
@@ -603,12 +698,53 @@ export function Sidebar({
                         value={searchText}
                         onChange={(event) => setSearchText(event.target.value)}
                         onKeyDown={(event) => {
-                            if (event.key === 'Escape' && !event.nativeEvent.isComposing) closeSearch();
+                            if (event.key !== 'Escape') return;
+                            // 先退出搜索，不把同一次 Escape 交给外层导航抽屉。
+                            event.stopPropagation();
+                            if (!event.nativeEvent.isComposing) closeSearch();
                         }}
                     />
                 )}
                 <div className="sidebar-conversations">
-                    {query && !collapseItems.length && !channelCollapseItems.length && (
+                    {!query &&
+                        newDrafts.map((id, index) =>
+                            id === selectedConversationId ? null : (
+                                <Button
+                                    key={id}
+                                    type="text"
+                                    block
+                                    className="sidebar-new-draft"
+                                    onClick={() => onSelectConversation(id)}
+                                >
+                                    <span className="sidebar-conv-draft">草稿</span>
+                                    <span className="sidebar-conv-title">
+                                        新对话{newDrafts.length > 1 ? ' ' + (index + 1) : ''}
+                                    </span>
+                                </Button>
+                            )
+                        )}
+                    {listStatus !== 'ready' && (
+                        <div className="sidebar-list-status" role="status">
+                            {listStatus === 'error' ? (
+                                <>
+                                    <span>{listLoaded ? '会话列表刷新失败' : '会话列表加载失败'}</span>
+                                    <Button
+                                        type="link"
+                                        size="small"
+                                        onClick={() => void useChatStore.getState().refreshList()}
+                                    >
+                                        重试
+                                    </Button>
+                                </>
+                            ) : (
+                                <>
+                                    <LoadingOutlined />
+                                    正在加载会话…
+                                </>
+                            )}
+                        </div>
+                    )}
+                    {listStatus === 'ready' && query && !collapseItems.length && !channelCollapseItems.length && (
                         <p className="sidebar-group-empty" role="status">
                             没有匹配的会话
                         </p>
@@ -661,12 +797,24 @@ export function Sidebar({
             <Modal
                 title="重命名会话"
                 open={!!renameTarget}
+                confirmLoading={renaming}
+                okText={changedTitle && currentTitle != null ? '使用我的标题' : '保存'}
+                okButtonProps={{ disabled: currentTitle == null }}
                 onOk={() => renameForm.submit()}
-                onCancel={() => setRenameTarget(null)}
+                onCancel={() => {
+                    if (!renaming) setRenameTarget(null);
+                }}
             >
                 <Form form={renameForm} onFinish={handleRenameConfirm}>
-                    <Form.Item name="title" rules={[{ required: true, message: '请输入会话标题' }]}>
-                        <Input placeholder="输入会话标题" maxLength={50} autoFocus />
+                    {changedTitle && (
+                        <p role="alert" style={{ overflowWrap: 'anywhere' }}>
+                            {currentTitle == null
+                                ? '会话已不在列表中，请先复制需要保留的标题。'
+                                : '标题已改为「' + currentTitle + '」。使用你的标题会覆盖这次更改。'}
+                        </p>
+                    )}
+                    <Form.Item name="title" rules={[{ required: true, whitespace: true, message: '请输入会话标题' }]}>
+                        <Input disabled={renaming} placeholder="输入会话标题" maxLength={50} autoFocus />
                     </Form.Item>
                 </Form>
             </Modal>

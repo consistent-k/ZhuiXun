@@ -4,9 +4,7 @@ import createStyles from '@/utils/createStyles';
 const useStyles = createStyles(({ css }) => {
     return css({
         '&.skill-form': {
-            display: 'flex',
-            flexDirection: 'column',
-            gap: spacing.sm,
+            '&[hidden]': { display: 'none' },
 
             '& .skill-form-trigger-row': {
                 display: 'flex',
@@ -16,7 +14,8 @@ const useStyles = createStyles(({ css }) => {
             },
 
             '& .skill-form-trigger-input': {
-                width: 400
+                minWidth: 0,
+                flex: 1
             }
         }
     });

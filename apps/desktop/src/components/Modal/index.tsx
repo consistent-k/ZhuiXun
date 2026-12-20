@@ -7,6 +7,7 @@ import useStyles from './styles';
 
 /** 全局统一弹窗标准宽度 */
 export const MODAL_WIDTH = 640;
+const gutter = `clamp(${spacing.md}px, 4vw, ${spacing.lg}px)`;
 
 export type { ModalProps };
 
@@ -46,25 +47,25 @@ export function Modal({ okText = '保存', cancelText = '取消', styles, classN
                     header: {
                         flexShrink: 0,
                         margin: 0,
-                        padding: '16px 52px 12px 24px',
+                        padding: `${spacing.md}px 52px ${spacing.sm}px ${gutter}`,
                         borderRadius: `${rounded.xl}px ${rounded.xl}px 0 0`,
-                        borderBottom: `1px solid ${colors.hairline}`,
+                        borderBottom: `1px solid ${colors['hairline-soft']}`,
                         ...overrides?.header
                     },
                     body: {
                         minHeight: 0,
                         overflowY: 'auto',
-                        padding: `${spacing.md}px ${spacing.lg}px`,
+                        padding: `${spacing.md}px ${gutter}`,
                         ...overrides?.body
                     },
                     footer: {
                         flexShrink: 0,
                         margin: 0,
-                        padding: `${spacing.sm}px ${spacing.lg}px`,
-                        borderTop: `1px solid ${colors.hairline}`,
+                        padding: `${spacing.sm}px ${gutter}`,
+                        borderTop: `1px solid ${colors['hairline-soft']}`,
                         ...overrides?.footer
                     },
-                    close: { top: 12, insetInlineEnd: 12, ...overrides?.close }
+                    close: { top: spacing.sm, insetInlineEnd: spacing.sm, ...overrides?.close }
                 };
             }}
             {...rest}

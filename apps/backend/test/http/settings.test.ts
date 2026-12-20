@@ -43,6 +43,16 @@ beforeEach(() => {
 });
 
 describe('settings real HTTP router', () => {
+    it('清空最后一个上下文上限时保留已保存的密钥和模型', async () => {
+        await request('providers', 'POST', { ...provider, modelMeta: { m: { contextWindow: 8192 } } });
+        const retained = await request('providers/demo', 'PUT', { models: ['m'] });
+        expect(retained.data).toMatchObject({ modelMeta: { m: { contextWindow: 8192 } } });
+        await request('providers/demo', 'PUT', { modelMeta: {} });
+        const { data } = await request('model');
+        expect(data).toMatchObject({ providers: [{ configured: true, models: ['m'] }] });
+        expect(JSON.stringify(data)).not.toContain('modelMeta');
+    });
+
     it('provider CRUD masks keys, keeps saved keys on edits, validates active references and maps conflicts', async () => {
         const created = await request('providers', 'POST', provider);
         expect(created.data).toMatchObject({ name: 'demo', configured: true });
@@ -172,6 +182,20 @@ describe('settings real HTTP router', () => {
             promptCaching: !before.promptCaching
         });
         expect((await request('app')).data).toEqual(settingsStore.getAppSettings());
+    });
+
+    it('新增模式不能覆盖已有环境变量，编辑仍能替换且接口只返回键名', async () => {
+        const key = 'HTTP_TEST_CREATE_ONLY';
+        try {
+            await request('env?createOnly=true', 'POST', { key, value: 'first' });
+            await request('env?createOnly=true', 'POST', { key, value: 'second' }, 409);
+            expect(process.env[key]).toBe('first');
+            await request('env', 'POST', { key, value: 'edited' });
+            expect(process.env[key]).toBe('edited');
+            expect(JSON.stringify(await request('env'))).not.toContain('edited');
+        } finally {
+            await request(`env/${key}`, 'DELETE');
+        }
     });
 
     it('app, environment and import/export preserve validation and key-only views', async () => {

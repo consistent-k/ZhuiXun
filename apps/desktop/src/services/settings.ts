@@ -114,8 +114,12 @@ export function listEnvApi(): Promise<BaseResponse<EnvKeysView>> {
 }
 
 /** 设置单个环境变量：写入 settings.json 并立即注入 process.env，新对话即生效 */
-export function setEnvVarApi(key: string, value: string): Promise<BaseResponse<{ configured: boolean }>> {
-    return request.post('/api/settings/env', { data: { key, value } });
+export function setEnvVarApi(
+    key: string,
+    value: string,
+    createOnly = false
+): Promise<BaseResponse<{ configured: boolean }>> {
+    return request.post('/api/settings/env', { data: { key, value }, params: createOnly ? { createOnly } : undefined });
 }
 
 /** 删除单个环境变量 */

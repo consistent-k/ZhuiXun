@@ -2,6 +2,7 @@ import { useChat as useAiChat } from '@ai-sdk/react';
 import type { CommandPartData } from '@zhuixun/shared';
 import { useCallback, useMemo } from 'react';
 
+import { attachmentLabel } from '@/chat/attachment-label';
 import { resolveAttachmentUrl, type UploadedAttachment } from '@/services';
 import { useChatStore, useProjectStore } from '@/stores';
 import { chatRegistry } from '@/stores/chatRegistry';
@@ -12,14 +13,6 @@ interface FileMessagePart {
     mediaType: string;
     filename?: string;
     url: string;
-}
-
-/** 仅附件（无文本）消息的标题/内容兜底标签。 */
-function attachmentLabel(attachments: UploadedAttachment[]): string {
-    const first = attachments[0];
-    if (!first) return '';
-    const prefix = first.mediaType.startsWith('image/') ? '[图片]' : '[文件]';
-    return `${prefix} ${first.filename}`;
 }
 
 /**
@@ -108,18 +101,22 @@ export function useChat() {
      * 重新生成最后一条回复（出错 / 中途断流后）。只重发、不改历史里的用户消息；
      * 生成中不重复触发（AI SDK 不支持并发流）。
      */
-    const regenerate = useCallback(async () => {
-        const convId = useChatStore.getState().currentConversationId;
-        if (!convId) return;
-        const instance = chatRegistry.acquire(convId);
-        if (instance.status === 'streaming' || instance.status === 'submitted') return;
-        instance.clearError();
-        try {
-            await instance.regenerate();
-        } catch {
-            /* 错误由 Chat 实例 error 状态承载并在聊天区展示 */
-        }
-    }, []);
+    const regenerate = useCallback(
+        async (expectedId?: string) => {
+            const convId = useChatStore.getState().currentConversationId;
+            // 弹出确认后可能切换会话或收到新回复，不允许旧按钮重生成另一条消息。
+            if (convId !== chat.id || (expectedId && chat.messages.at(-1)?.id !== expectedId)) return;
+            try {
+                await chatRegistry.retryReply(chat);
+            } catch {
+                /* 错误由 Chat 实例 error 状态承载并在聊天区展示 */
+            }
+        },
+        [chat]
+    );
+
+    // 保持动作上下文稳定，避免每次流式更新都使全部历史行的 memo 失效。
+    const stop = useCallback(() => chatRegistry.stopTurn(chat), [chat]);
 
     return {
         messages: ai.messages,
@@ -128,9 +125,8 @@ export function useChat() {
         retrying,
         status: ai.status,
         error: ai.error,
-        stop: () => chatRegistry.stopTurn(chat),
+        stop,
         isCompacting,
-        addToolApprovalResponse: ai.addToolApprovalResponse,
         addToolOutput: ai.addToolOutput
     };
 }

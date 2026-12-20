@@ -43,9 +43,10 @@ export async function dispatchAutomation(
     const conversationId = record.sessionId ?? randomUUID();
     const framed = `${FRAMING}\n\n${record.prompt}`;
 
+    const trigger = textMessage('user', framed);
     // 先落用户侧消息：即便执行失败，会话里也能看到这次触发。
     try {
-        await deps.conversations.appendMessages(conversationId, [textMessage('user', framed)], {
+        await deps.conversations.appendMessages(conversationId, [trigger], {
             title: record.title
         });
     } catch (error) {
@@ -56,7 +57,10 @@ export async function dispatchAutomation(
         const result = await deps.runAgent(framed, { sessionId: conversationId });
         const text = result.text?.trim() || '（本次自动化任务没有产生文本输出）';
         await deps.conversations
-            .appendMessages(conversationId, [textMessage('assistant', text)], { title: record.title })
+            .appendMessages(conversationId, [textMessage('assistant', text)], {
+                title: record.title,
+                replyToUserId: trigger.id
+            })
             .catch((err) => log.warn('写入执行结果失败', { id: record.id, err }));
         log.info('自动化任务执行完成', { id: record.id, conversationId, steps: result.steps });
         return { outcome: 'succeeded', conversationId, steps: result.steps };
@@ -65,7 +69,8 @@ export async function dispatchAutomation(
         log.error('自动化任务执行失败', { id: record.id, err: error });
         await deps.conversations
             .appendMessages(conversationId, [textMessage('assistant', `任务执行失败：${message}`)], {
-                title: record.title
+                title: record.title,
+                replyToUserId: trigger.id
             })
             .catch(() => undefined);
         return { outcome: 'failed', conversationId, error: message };
