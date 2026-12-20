@@ -46,11 +46,11 @@ const BaseThemeProvider = ({
             prefixCls="zhuixun"
             theme={{ ...theme.config, token: { ...theme.config.token, motion: !reducedMotion } }}
         >
-            <XProvider locale={chineseLocale}>
+            <XProvider locale={chineseLocale} wave={{ disabled: true }}>
                 <App
                     component={false}
                     message={{
-                        top: 90,
+                        top: 68,
                         duration: 3,
                         maxCount: 1
                     }}

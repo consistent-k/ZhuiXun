@@ -120,6 +120,26 @@ describe('resumable stream lifecycle', () => {
         expect(await text(store.reconnect('chat'))).toBe('replacement');
     });
 
+    it('forget removes only the previous recording even if the same id is immediately reused', async () => {
+        const first = source();
+        store.record('chat', first.stream);
+        const reader = store.reconnect('chat')!.getReader();
+        const closing = store.forget('chat');
+        expect(store.reconnect('chat')).toBeNull();
+        const next = source();
+        store.record('chat', next.stream);
+        next.controller.enqueue('new');
+        next.controller.close();
+        await closing;
+        expect((await reader.read()).done).toBe(true);
+        await finished();
+        await store.dispose();
+        expect(await text(store.reconnect('chat'))).toBe('new');
+        await store.forget('chat');
+        await store.forget('chat');
+        expect(store.reconnect('chat')).toBeNull();
+    });
+
     it('evicts completed recordings at TTL, but not while still active', async () => {
         vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
         const input = source();
@@ -157,6 +177,8 @@ describe('resumable stream lifecycle', () => {
         input.controller.close();
         await finished();
         expect(await text(store.reconnect('chat'))).toBe('memory-only');
+        await store.forget('chat');
+        expect(store.reconnect('chat')).toBeNull();
     });
 
     it('falls back on asynchronous write errors without breaking broadcast', async () => {
@@ -201,4 +223,20 @@ describe('resumable stream lifecycle', () => {
         process.env.STREAMS_USER_DIR = path.join(root, 'absent');
         await expect(cleanupStaleStreamFiles()).resolves.toBeUndefined();
     });
+});
+
+it('只对活动重连下发原轮次，落盘和完成后回放均不含轮次标识', async () => {
+    const input = source();
+    const requestId = crypto.randomUUID();
+    store.record('chat', input.stream, requestId);
+    input.controller.enqueue('data: first\n\n');
+    const reader = store.reconnect('chat')!.getReader();
+    const first = new TextDecoder().decode((await reader.read()).value);
+    expect(JSON.parse(first.slice(6))).toEqual({ type: 'data-resumed-turn', data: requestId, transient: true });
+    expect(new TextDecoder().decode((await reader.read()).value)).toBe('data: first\n\n');
+    input.controller.close();
+    await finished();
+    expect(await text(store.reconnect('chat'))).toBe('data: first\n\n');
+    await vi.waitFor(() => expect(fs.readFileSync(paths.streamFile('chat'), 'utf8')).toContain('first'));
+    expect(fs.readFileSync(paths.streamFile('chat'), 'utf8')).not.toContain(requestId);
 });

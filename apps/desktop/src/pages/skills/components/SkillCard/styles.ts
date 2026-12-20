@@ -9,14 +9,14 @@ const useStyles = createStyles(({ css }) => {
             flexDirection: 'column',
             height: '100%',
             cursor: 'pointer',
-            padding: `${spacing.sm}px ${spacing.md}px`,
+            padding: spacing.md,
             background: colors.canvas,
             border: `1px solid ${colors.hairline}`,
-            borderRadius: rounded.lg,
+            borderRadius: rounded.xl,
             transition:
                 'background-color var(--motion-fast) var(--motion-ease), border-color var(--motion-fast) var(--motion-ease), box-shadow var(--motion-fast) var(--motion-ease)',
 
-            '&:hover': {
+            '&:hover, &:focus-within': {
                 borderColor: colors['surface-cream-strong'],
                 background: colors['surface-soft']
             },
@@ -40,7 +40,7 @@ const useStyles = createStyles(({ css }) => {
                 cursor: 'pointer',
                 textAlign: 'left',
                 fontFamily: typography['title-sm'].fontFamily,
-                fontSize: typography['title-sm'].fontSize,
+                fontSize: 15,
                 fontWeight: typography['title-sm'].fontWeight,
                 color: colors.ink,
                 overflow: 'hidden',
@@ -60,7 +60,8 @@ const useStyles = createStyles(({ css }) => {
                 WebkitBoxOrient: 'vertical',
                 overflow: 'hidden',
                 fontFamily: typography['body-sm'].fontFamily,
-                fontSize: typography['body-sm'].fontSize,
+                fontSize: 13,
+                overflowWrap: 'anywhere',
                 lineHeight: typography['body-sm'].lineHeight,
                 color: colors.muted
             },
@@ -70,25 +71,26 @@ const useStyles = createStyles(({ css }) => {
                 alignItems: 'center',
                 justifyContent: 'space-between',
                 gap: spacing.xs,
-                marginTop: spacing.xs
+                marginTop: 'auto',
+                paddingTop: spacing.sm
             },
 
             '& .skill-card-meta': {
                 display: 'flex',
                 alignItems: 'center',
                 gap: spacing.xs,
-                minWidth: 0
-            },
-
-            '& .skill-card-tool-count': {
+                minWidth: 0,
+                flexWrap: 'wrap',
                 fontSize: typography.caption.fontSize,
-                color: colors['muted-soft'],
+                color: colors.muted,
                 whiteSpace: 'nowrap'
             },
 
             '& .skill-card-actions': {
                 display: 'flex',
-                gap: spacing.xxs
+                gap: 2,
+                '& button': { width: 28, height: 28, borderRadius: rounded.md, fontSize: 14 },
+                '& button:not(:hover):not(:focus-visible)': { color: colors.muted }
             }
         }
     });

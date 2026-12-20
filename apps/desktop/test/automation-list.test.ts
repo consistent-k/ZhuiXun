@@ -86,3 +86,13 @@ it('orders same-filter SSE refreshes and ignores an older success after a curren
     await first;
     expect(useAutomationStore.getState().automations).toEqual([row]);
 });
+
+it('切换筛选失败时不展示上一组任务，重试成功清除错误', async () => {
+    api.fetchAutomationsApi.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce({ code: 0, data: [] });
+    const { useAutomationStore: store } = await import('../src/stores/automationStore');
+    store.setState({ automations: [row] });
+    await store.getState().setFilter('enabled');
+    expect(store.getState()).toMatchObject({ automations: [], loadFailed: true, loading: false });
+    await store.getState().refresh();
+    expect(store.getState().loadFailed).toBe(false);
+});

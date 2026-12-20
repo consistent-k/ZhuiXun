@@ -1,4 +1,4 @@
-import { colors, spacing, typography } from '@/theme/tokens';
+import { colors, formColumn, spacing } from '@/theme/tokens';
 import createStyles from '@/utils/createStyles';
 
 const useStyles = createStyles(({ css }) => {
@@ -9,24 +9,15 @@ const useStyles = createStyles(({ css }) => {
             flex: 1,
             minWidth: 0,
             height: '100dvh',
+            containerType: 'inline-size',
             display: 'flex',
             flexDirection: 'column',
             background: colors.canvas,
             overflow: 'hidden',
 
-            '& .project-settings-title': {
-                flex: 1,
-                fontSize: typography['title-lg']?.fontSize ?? 18,
-                fontWeight: 600,
-                color: colors.ink,
-                overflow: 'hidden',
-                textOverflow: 'ellipsis',
-                whiteSpace: 'nowrap'
-            },
+            '& .project-settings-title': { flex: 1 },
 
             // 滚动容器：真正的 flex 子项，占满剩余高度并在内容超高时出现滚动条（全宽，滚动条贴窗口右缘）。
-            // 注意 Spin 会插一层 nested-loading 包裹，若把滚动放在被 Spin 包住的 body 上，flex 链会被截断，
-            // 所以滚动容器必须在 Spin 之外。
             '& .project-settings-scroll': {
                 flex: 1,
                 minHeight: 0,
@@ -35,13 +26,11 @@ const useStyles = createStyles(({ css }) => {
 
             // 内容列：定宽居中，只负责排版，不负责滚动
             '& .project-settings-body': {
-                padding: spacing.lg,
+                ...formColumn,
+                paddingBlock: 'var(--page-block-inset)',
                 display: 'flex',
                 flexDirection: 'column',
-                gap: spacing.md,
-                maxWidth: 760,
-                width: '100%',
-                margin: '0 auto'
+                gap: spacing.md
             },
 
             '& .project-field': {

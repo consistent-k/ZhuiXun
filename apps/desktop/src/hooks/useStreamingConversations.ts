@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useSyncExternalStore } from 'react';
 
 import { chatRegistry } from '@/stores/chatRegistry';
 
@@ -6,10 +6,9 @@ import { chatRegistry } from '@/stores/chatRegistry';
  * 订阅注册表的流式会话集合：返回当前处于生成中（submitted/streaming）的会话 id。
  * 供侧栏对每个会话项标注「生成中」。
  */
-export function useStreamingConversations(): Set<string> {
-    const [ids, setIds] = useState<Set<string>>(() => chatRegistry.getStreamingIds());
-    useEffect(() => chatRegistry.subscribe(() => setIds(chatRegistry.getStreamingIds())), []);
-    return ids;
+export function useStreamingConversations(): ReadonlySet<string> {
+    // 首次渲染后、effect 挂载前发生的流状态变化也要反映到侧栏和后台计数。
+    return useSyncExternalStore(chatRegistry.subscribe, chatRegistry.getStreamingIds);
 }
 
 /**
@@ -19,5 +18,5 @@ export function useStreamingConversations(): Set<string> {
  */
 export function useBackgroundStreamCount(currentConversationId: string | null): number {
     const ids = useStreamingConversations();
-    return useMemo(() => [...ids].filter((id) => id !== currentConversationId).length, [ids, currentConversationId]);
+    return ids.size - (currentConversationId !== null && ids.has(currentConversationId) ? 1 : 0);
 }

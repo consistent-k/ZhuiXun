@@ -61,6 +61,33 @@ export const sessionEvents = new SessionEventBus();
 export class SessionRuntime {
     private states = new Map<string, SessionState>();
     private starter: SessionTurnStarter | null = null;
+    private removing = new Set<string>();
+    private clearing = false;
+    private projectTurns = new Map<string, Set<symbol>>();
+    private projectRemovals = new Map<string, symbol>();
+
+    // 首条消息落盘前项目索引还查不到会话。允许多个轮次共用项目，删除期间则互斥。
+    enterProjectTurn(id: string): (() => void) | undefined {
+        if (this.projectRemovals.has(id)) return;
+        const turns = this.projectTurns.get(id) ?? new Set<symbol>();
+        const token = Symbol();
+        turns.add(token);
+        this.projectTurns.set(id, turns);
+        return () => {
+            if (turns.delete(token) && !turns.size && this.projectTurns.get(id) === turns) this.projectTurns.delete(id);
+        };
+    }
+
+    reserveProjectRemoval(id: string): (() => void) | undefined {
+        if (this.projectTurns.has(id) || this.projectRemovals.has(id)) return;
+        const token = Symbol();
+        this.projectRemovals.set(id, token);
+        return () => {
+            if (this.projectRemovals.get(id) === token) this.projectRemovals.delete(id);
+        };
+    }
+
+    private reservations = new Map<string, symbol>();
     private idleListeners = new Set<SessionIdleListener>();
 
     private stateOf(sessionId: string): SessionState {
@@ -83,8 +110,65 @@ export class SessionRuntime {
         return () => this.idleListeners.delete(listener);
     }
 
+    isRemoving(sessionId: string) {
+        return this.clearing || this.removing.has(sessionId);
+    }
+
+    /** 删除项目时按实际关联会话一次性占用，避免先删掉部分会话才发现另一个仍在生成。 */
+    async removeIdle<T>(
+        target: string | readonly string[] | undefined,
+        remove: () => Promise<T>
+    ): Promise<{ value: T } | undefined> {
+        const ids = typeof target === 'string' ? [target] : target;
+        if (ids === undefined) {
+            if (
+                this.clearing ||
+                this.removing.size ||
+                this.reservations.size ||
+                [...this.states.values()].some((state) => state.busy > 0)
+            )
+                return;
+            this.clearing = true;
+        } else {
+            if (ids.some((id) => this.isBusy(id))) return;
+            for (const id of ids) this.removing.add(id);
+        }
+        let removed = false;
+        try {
+            const value = await remove();
+            // 删除成功后丢弃该会话尚未消费的唤醒，避免释放占用时重新创建会话。
+            if (ids === undefined) this.states.clear();
+            else for (const id of ids) this.states.delete(id);
+            removed = true;
+            return { value };
+        } finally {
+            if (ids === undefined) this.clearing = false;
+            else for (const id of ids) this.removing.delete(id);
+            if (!removed) {
+                for (const key of ids ?? this.states.keys()) this.notifyIdle(key);
+            }
+        }
+    }
+
     isBusy(sessionId: string): boolean {
-        return (this.states.get(sessionId)?.busy ?? 0) > 0;
+        return (
+            this.isRemoving(sessionId) ||
+            this.reservations.has(sessionId) ||
+            (this.states.get(sessionId)?.busy ?? 0) > 0
+        );
+    }
+
+    /** 在读取会话前同步占用，避免回滚与新一轮准备同时基于旧历史执行。预占不发布虚假的轮次事件。 */
+    reserveIdle(sessionId: string): (() => void) | undefined {
+        if (this.isBusy(sessionId)) return;
+        const token = Symbol();
+        this.reservations.set(sessionId, token);
+        return () => {
+            if (this.reservations.get(sessionId) !== token) return;
+            this.reservations.delete(sessionId);
+            if (this.isBusy(sessionId)) return;
+            this.notifyIdle(sessionId);
+        };
     }
 
     /** 取连续唤醒次数（测试/排障）。 */
@@ -120,9 +204,14 @@ export class SessionRuntime {
         const state = this.stateOf(sessionId);
         state.busy = Math.max(0, state.busy - 1);
         sessionEvents.emit({ type: 'turn-end', sessionId, source, outcome });
-        if (state.busy > 0) return;
+        if (this.isBusy(sessionId)) return;
+        this.notifyIdle(sessionId);
+    }
+
+    private notifyIdle(sessionId: string) {
         // 防止在流结束回调的调用栈里同步再开一轮（会与 SDK 的 onEnd 重入）。
         queueMicrotask(() => {
+            if (this.isBusy(sessionId)) return;
             this.drainOne(sessionId);
             for (const listener of this.idleListeners) {
                 try {
@@ -149,7 +238,7 @@ export class SessionRuntime {
     ): 'started' | 'queued' {
         const state = this.stateOf(sessionId);
         const max = getAppSettings().maxConsecutiveWakes;
-        if (state.busy > 0 || !this.starter) {
+        if (this.isBusy(sessionId) || !this.starter) {
             return this.enqueue(sessionId, { text, source }, 'busy');
         }
         if (!opts?.bypassThrottle && state.spentWakes >= max) {
@@ -208,6 +297,11 @@ export class SessionRuntime {
 
     /** 测试用：清空全部运行态。 */
     reset(): void {
+        this.clearing = false;
+        this.removing.clear();
+        this.reservations.clear();
+        this.projectTurns.clear();
+        this.projectRemovals.clear();
         this.states.clear();
         this.starter = null;
         this.idleListeners.clear();

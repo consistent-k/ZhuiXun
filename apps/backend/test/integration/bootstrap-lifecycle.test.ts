@@ -37,6 +37,7 @@ vi.mock('@/modules/chat', () => ({
     createChannelRunAgent: vi.fn(),
     createAutomationRunAgent: vi.fn(() => vi.fn()),
     cleanupStaleStreamFiles: deps.cleanupStreams,
+    getResumableStreamStore: () => ({ dispose: vi.fn().mockResolvedValue(undefined) }),
     desktopApprovalGrants: { grant: vi.fn(), revoke: vi.fn(), clear: vi.fn() },
     configureBackgroundTurns: vi.fn(),
     sessionEvents: { emit: vi.fn() },

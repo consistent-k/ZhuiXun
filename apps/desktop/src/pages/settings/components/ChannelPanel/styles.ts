@@ -29,10 +29,17 @@ const useStyles = createStyles(({ css }) => {
             },
 
             '& .channel-panel-card': {
+                containerType: 'inline-size',
                 borderRadius: rounded.lg
             },
 
+            '@container (max-width: 360px)': {
+                '& .channel-actions button': { paddingInline: spacing.xs }
+            },
+
             '& .channel-panel-card-head': {
+                flexWrap: 'wrap',
+                overflowWrap: 'anywhere',
                 display: 'flex',
                 alignItems: 'center',
                 gap: spacing.xs,
@@ -47,6 +54,7 @@ const useStyles = createStyles(({ css }) => {
             },
 
             '& .channel-panel-card-info': {
+                overflowWrap: 'anywhere',
                 color: colors.muted,
                 fontSize: typography['body-sm'].fontSize,
                 marginBottom: spacing.sm,

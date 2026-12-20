@@ -43,6 +43,8 @@ export interface QrStartResult {
 /** 扫码轮询结果 */
 export interface QrStatusResult {
     connected: boolean;
+    /** 当前二维码无法再继续使用，客户端应停止轮询并提供重新获取入口。 */
+    terminal?: boolean;
     accountId?: string;
     message: string;
 }

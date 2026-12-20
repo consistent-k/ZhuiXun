@@ -6,6 +6,7 @@ import type { WorkspaceFileView } from '@zhuixun/shared';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { paths } from '@/config/paths';
+import { createConversationsRouter } from '@/http/routes/conversations';
 import { createWorkspaceRouter } from '@/http/routes/workspace';
 import { getConversationStore } from '@/modules/conversations';
 import { getPolicyEngine } from '@/modules/permission';
@@ -133,4 +134,62 @@ describe('workspace HTTP 文件边界', () => {
         const response = await router.request(`/api/conversations/${id}/workspace`);
         expect(((await response.json()) as { data: { artifacts: unknown[] }[] }).data[0].artifacts).toHaveLength(1);
     });
+});
+
+it.each(['delete', 'clear', 'rewind'])('移除会话或轮次后，同名重建不能复用旧预览和下载 %s', async (mode) => {
+    const conversations = createConversationsRouter();
+    await fs.writeFile(path.join(root, 'report.txt'), '原始报告');
+    const file = (await resolve('report.txt')).body.data;
+    const result = await router.request(`/api/conversations/${id}/files/${file.fileId}/download`, { method: 'POST' });
+    const { data: download } = (await result.json()) as { data: { url: string } };
+    const response =
+        mode === 'rewind'
+            ? await conversations.request(`/api/conversations/${id}/rewind`, {
+                  method: 'POST',
+                  headers: { 'content-type': 'application/json' },
+                  body: JSON.stringify({ toMessageId: turnId })
+              })
+            : await conversations.request('/api/conversations' + (mode === 'clear' ? '' : '/' + id), {
+                  method: 'DELETE'
+              });
+    expect(response.status).toBe(200);
+    expect((await readWorkspace(id)).turns).toEqual([]);
+    await getConversationStore().appendMessages(id, [{ id: turnId, role: 'user', content: '重新生成' }]);
+    await beginWorkspace(id, turnId, root, [], true);
+    expect((await content(file)).status).toBe(410);
+    expect((await router.request(download.url)).status).toBe(410);
+    expect(await (await content((await resolve('report.txt')).body.data)).text()).toBe('原始报告');
+});
+
+it('回滚仅清除撤销轮次的摘要和预览，保留早先文件与工作目录', async () => {
+    const conversations = createConversationsRouter();
+    await fs.writeFile(path.join(root, 'early.txt'), '原始文件');
+    const earlyId = turnId;
+    const early = (await resolve('early.txt')).body.data;
+    turnId = randomUUID();
+    await getConversationStore().appendMessages(id, [{ id: turnId, role: 'user', content: '后续操作' }]);
+    await beginWorkspace(id, turnId, root, [], true);
+    const later = (await resolve('early.txt')).body.data;
+    const rewind = (toMessageId: string) =>
+        conversations.request(`/api/conversations/${id}/rewind`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ toMessageId })
+        });
+    expect((await rewind('missing')).status).toBe(404);
+    expect((await content(later)).status).toBe(200);
+    expect((await rewind(turnId)).status).toBe(200);
+    expect((await readWorkspace(id)).turns.map((turn) => turn.summary.turnId)).toEqual([earlyId]);
+    expect((await content(later)).status).toBe(410);
+    expect(await (await content(early)).text()).toBe('原始文件');
+});
+
+it('删除后迟到的工具回调不能重建会话目录', async () => {
+    expect((await createConversationsRouter().request(`/api/conversations/${id}`, { method: 'DELETE' })).status).toBe(
+        200
+    );
+    const update = vi.fn();
+    await updateWorkspace(id, turnId, update);
+    expect(update).not.toHaveBeenCalled();
+    await expect(fs.stat(path.join(paths.sessionsDir(), id))).rejects.toMatchObject({ code: 'ENOENT' });
 });

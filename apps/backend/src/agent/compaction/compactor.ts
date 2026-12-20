@@ -206,6 +206,8 @@ export interface CompactionOutcome {
     changed: boolean;
     usageScope?: string;
     conflict?: boolean;
+    /** 手动压缩必须区分无需压缩与执行失败，否则前端会误清用户输入的保留要求。 */
+    manualFailure?: 'window' | 'summary' | 'storage';
 }
 
 export interface CompactContextParams {
@@ -391,7 +393,7 @@ async function runCompaction(params: CompactContextParams, options: CompactionRu
     if (!conv || signal?.aborted) return fallback;
     // 小窗口也要容纳滚动摘要、指令和模型输出，所以每批只使用部分输入额度。
     const batchBudget = Math.min(MAX_TRANSCRIPT_CHARS, Math.floor(policy.effectiveContextWindow / 2));
-    if (batchBudget < MIN_TRANSCRIPT_CHARS) return fallback;
+    if (batchBudget < MIN_TRANSCRIPT_CHARS) return options.manual ? { ...fallback, manualFailure: 'window' } : fallback;
     let summary = checkpoint?.summary;
     let started = false;
     for (const transcript of buildTranscripts(head, batchBudget)) {
@@ -402,7 +404,7 @@ async function runCompaction(params: CompactContextParams, options: CompactionRu
             (await generateCompactionSummary(transcript, summary, model, options.instructions, signal)) ?? undefined;
         if (!summary) {
             if (!signal?.aborted) noteCompactionFailure(sessionId);
-            return fallback;
+            return options.manual && !signal?.aborted ? { ...fallback, manualFailure: 'summary' } : fallback;
         }
     }
     if (!started || !summary || signal?.aborted) return fallback;
@@ -434,7 +436,7 @@ async function runCompaction(params: CompactContextParams, options: CompactionRu
     } catch (err) {
         noteCompactionFailure(sessionId);
         log.warn('压缩检查点落库失败，放弃本轮压缩', { sessionId, err });
-        return fallback;
+        return options.manual ? { ...fallback, manualFailure: 'storage' } : fallback;
     }
     resetCompactionFailures(sessionId);
     log.info('已压缩上下文', {

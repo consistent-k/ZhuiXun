@@ -14,6 +14,9 @@ interface Registry {
     dispose(id: string): void;
     answerQuestion(id: string, callId: string, value: AskUserQuestionOutput): Promise<void>;
     resumeActive(): Promise<void>;
+    respondApproval(id: string, approvalId: string, approved: boolean): Promise<boolean>;
+    retryReply(chat: AbstractChat<UIMessage>): Promise<void>;
+    stopTurn(chat: AbstractChat<UIMessage>): Promise<'stopped' | 'unconfirmed' | undefined>;
 }
 interface TestState {
     conversations: Array<{ id: string; title: string; createdAt: number; updatedAt: number }>;
@@ -120,7 +123,7 @@ async function harness(seed = messages()) {
                                       .map((name) => `export const ${name} = (...args) => services.${name}(...args);`)
                                       .join('\n')
                                 : args.path === './workspacePanelStore'
-                                  ? `export const useWorkspacePanelStore = { getState: () => ({ receive: () => {}, forget: () => {}, load: async () => {} }) };`
+                                  ? `export const useWorkspacePanelStore = { getState: () => ({ receive: () => {}, forget: () => {}, forgetAll: () => {}, release: () => {}, load: async () => {} }) };`
                                   : args.path === '@/utils/request'
                                     ? `export const API_BASE_URL = 'http://question-test.invalid'; export const authHeaders = () => ({}); export const desktopApprovalBridge = () => undefined;`
                                     : args.path === './appConfigStore'
@@ -278,5 +281,199 @@ describe('真实 question registry/store 流程', () => {
         expect(chat.error).toBeUndefined();
         // seed 已在 store 中，无需额外 GET 协调答案。
         expect(h.services.fetchConversationApi).not.toHaveBeenCalled();
+    });
+});
+
+function pendingResponse() {
+    let resolve!: (response: Response) => void;
+    const promise = new Promise<Response>((done) => {
+        resolve = done;
+    });
+    return { promise, resolve };
+}
+
+describe('流式会话停止', () => {
+    it('重复停止只发一次取消，旧轮次的延迟响应不能停止新回复', async () => {
+        const h = await harness([]);
+        const chat = h.registry.acquire('a');
+        const first = pendingResponse();
+        const cancel = pendingResponse();
+        const second = pendingResponse();
+        h.fetchFake
+            .mockReturnValueOnce(first.promise)
+            .mockReturnValueOnce(cancel.promise)
+            .mockReturnValueOnce(second.promise);
+        const sending = chat.sendMessage({ text: '第一轮' });
+        await vi.waitFor(() => expect(h.fetchFake).toHaveBeenCalledTimes(1));
+        const request = JSON.parse(String(h.fetchFake.mock.calls[0]![1]?.body));
+        const stopping = h.registry.stopTurn(chat);
+        await h.registry.stopTurn(chat);
+        expect(h.fetchFake).toHaveBeenCalledTimes(2);
+        expect(String(h.fetchFake.mock.calls[1]![0])).toContain('/api/chat/a/cancel?requestId=' + request.requestId);
+        first.resolve(sse([{ type: 'abort' }]));
+        await sending;
+        const next = chat.sendMessage({ text: '第二轮' });
+        await vi.waitFor(() => expect(h.fetchFake).toHaveBeenCalledTimes(3));
+        const stop = vi.spyOn(chat, 'stop');
+        cancel.resolve(Response.json({ code: 0, data: { cancelled: true } }));
+        await stopping;
+        expect(stop).not.toHaveBeenCalled();
+        second.resolve(
+            sse([
+                { type: 'start', messageId: 'second' },
+                { type: 'text-start', id: 't' },
+                { type: 'text-delta', id: 't', delta: '完成' },
+                { type: 'text-end', id: 't' },
+                { type: 'finish' }
+            ])
+        );
+        await next;
+        expect(chat.messages.at(-1)?.parts).toContainEqual(expect.objectContaining({ text: '完成' }));
+    });
+
+    it('取消接口离线时仍终止本地读取，并报告后台未确认', async () => {
+        const h = await harness([]);
+        const chat = h.registry.acquire('a');
+        h.fetchFake
+            .mockImplementationOnce(
+                (_url, init) =>
+                    new Promise<Response>((_resolve, reject) => {
+                        init?.signal?.addEventListener('abort', () => reject(new DOMException('停止', 'AbortError')));
+                    })
+            )
+            .mockRejectedValueOnce(new TypeError('offline'));
+        const sending = chat.sendMessage({ text: '测试' });
+        await vi.waitFor(() => expect(h.fetchFake).toHaveBeenCalledTimes(1));
+        await expect(h.registry.stopTurn(chat)).resolves.toBe('unconfirmed');
+        await sending;
+        expect(chat.status).toBe('ready');
+    });
+});
+
+it('刷新后停止命中重连帧的原轮次，瞬态标识不写入消息', async () => {
+    const h = await harness([]);
+    const requestId = crypto.randomUUID();
+    h.services.fetchActiveStreamsApi.mockResolvedValue({ code: 0, data: { ids: ['a'] } });
+    let controller!: ReadableStreamDefaultController<Uint8Array>;
+    const stream = new ReadableStream<Uint8Array>({
+        start(c) {
+            controller = c;
+            for (const part of [
+                { type: 'data-resumed-turn', data: requestId, transient: true },
+                { type: 'start', messageId: 'resumed' },
+                { type: 'text-start', id: 't' },
+                { type: 'text-delta', id: 't', delta: '已有文字' }
+            ])
+                c.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(part)}\n\n`));
+        }
+    });
+    h.fetchFake
+        .mockResolvedValueOnce(new Response(stream, { headers: { 'content-type': 'text/event-stream' } }))
+        .mockImplementationOnce(async () => {
+            controller.enqueue(new TextEncoder().encode('data: {"type":"abort"}\n\ndata: [DONE]\n\n'));
+            controller.close();
+            return Response.json({ code: 0, data: { cancelled: true } });
+        });
+    await h.registry.resumeActive();
+    const chat = h.registry.acquire('a');
+    await vi.waitFor(() => expect(JSON.stringify(chat.messages)).toContain('已有文字'));
+    await h.registry.stopTurn(chat);
+    await vi.waitFor(() => expect(chat.status).toBe('ready'));
+    expect(h.fetchFake.mock.calls[0]?.[1]?.method).toBe('GET');
+    expect(String(h.fetchFake.mock.calls[1]?.[0])).toContain('/api/chat/a/cancel?requestId=' + requestId);
+    expect(JSON.stringify(chat.messages)).not.toContain(requestId);
+    expect(JSON.stringify(h.store.getState().messagesById.a)).not.toContain(requestId);
+});
+
+it.each([false, true])('缺少结束帧时提示失败，保留已接收内容并允许重新生成，有正文 %s', async (partial) => {
+    const h = await harness([]);
+    const chat = h.registry.acquire('a');
+    const frames = [
+        { type: 'start', messageId: 'reply' },
+        { type: 'text-start', id: 't' },
+        { type: 'text-delta', id: 't', delta: '部分正文' }
+    ];
+    h.fetchFake
+        .mockResolvedValueOnce(sse(partial ? frames : []))
+        .mockResolvedValueOnce(
+            sse([
+                ...frames,
+                { type: 'text-delta', id: 't', delta: '补全' },
+                { type: 'text-end', id: 't' },
+                { type: 'finish' }
+            ])
+        );
+    await chat.sendMessage({ text: '问题' });
+    expect(chat.status).toBe('error');
+    expect(chat.error?.message).toContain('连接提前结束');
+    if (partial) expect(JSON.stringify(chat.messages)).toContain('部分正文');
+    expect(h.fetchFake).toHaveBeenCalledTimes(1);
+    chat.clearError();
+    await chat.regenerate();
+    expect(chat.status).toBe('ready');
+    expect(chat.messages.map((m) => m.role)).toEqual(['user', 'assistant']);
+    expect(JSON.stringify(chat.messages)).toContain('部分正文补全');
+});
+
+describe('审批和提问续跑', () => {
+    it('审批仅允许当前会话，连击只采纳一次，失败后重交批准和拒绝', async () => {
+        const seed = messages();
+        seed[0]!.parts = [
+            { type: 'step-start' },
+            ...['one', 'two'].map((id) => ({
+                type: 'tool-Bash' as const,
+                toolCallId: id,
+                state: 'approval-requested' as const,
+                input: { command: 'echo sample' },
+                approval: { id }
+            }))
+        ];
+        const h = await harness(seed);
+        const chat = h.registry.acquire('a');
+        h.registry.acquire('b');
+        const decide = h.registry.respondApproval;
+        expect(await decide('b', 'one', true)).toBe(false);
+        expect(await Promise.all([decide('a', 'one', true), decide('a', 'one', false)])).toEqual([true, false]);
+        expect(await decide('a', 'one', false)).toBe(false);
+        expect(h.fetchFake).not.toHaveBeenCalled();
+        h.fetchFake
+            .mockRejectedValueOnce(new TypeError('offline'))
+            .mockResolvedValueOnce(
+                sse([
+                    { type: 'tool-output-available', toolCallId: 'one', output: 'ok' },
+                    { type: 'tool-output-denied', toolCallId: 'two' },
+                    { type: 'finish' }
+                ])
+            );
+        expect(await decide('a', 'two', false)).toBe(true);
+        await vi.waitFor(() => expect(chat.status).toBe('error'));
+        await h.registry.retryReply(chat);
+        expect(chat.status).toBe('ready');
+        expect(h.fetchFake).toHaveBeenCalledTimes(2);
+        for (const [, init] of h.fetchFake.mock.calls) {
+            const body = JSON.parse(String(init?.body));
+            expect(body.sessionId).toBe('a');
+            expect(body.messages.at(-1).parts.slice(1)).toMatchObject([
+                { approval: { id: 'one', approved: true } },
+                { approval: { id: 'two', approved: false } }
+            ]);
+        }
+    });
+
+    it('问答续跑失败后的重试保留整组结果', async () => {
+        const seed = messages();
+        seed[0]!.parts.pop();
+        const h = await harness(seed);
+        const chat = h.registry.acquire('a');
+        h.fetchFake
+            .mockRejectedValueOnce(new TypeError('offline'))
+            .mockResolvedValueOnce(sse([{ type: 'start-step' }, { type: 'finish' }]));
+        await h.registry.answerQuestion('a', 'question-call', output);
+        await vi.waitFor(() => expect(chat.status).toBe('error'));
+        await h.registry.retryReply(chat);
+        expect(chat.status).toBe('ready');
+        expect(h.fetchFake).toHaveBeenCalledTimes(2);
+        const body = JSON.parse(String(h.fetchFake.mock.calls[1]![1]?.body));
+        expect(body.messages.at(-1).parts.at(-1)).toMatchObject({ state: 'output-available', output });
     });
 });

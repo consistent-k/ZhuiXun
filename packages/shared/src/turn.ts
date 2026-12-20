@@ -20,3 +20,9 @@ export interface RetryNotice {
     /** 简短原因（状态码 / 错误类型），不含响应体。 */
     reason?: string;
 }
+
+/** 仅记录未送达附件的显示名和原因，不在回复 metadata 中复制文件路径、URL 或正文。 */
+export interface AttachmentFailure {
+    filename: string;
+    reason: 'missing' | 'unreadable';
+}

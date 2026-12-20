@@ -161,3 +161,7 @@ export const paths = {
     /** 自动化任务审计文件：<auditDir>/automation-audit.jsonl（创建/派发/结算/misfire 各追加一行）。 */
     automationAuditFile: (): string => path.join(paths.auditDir(), 'automation-audit.jsonl')
 };
+
+export function isDefaultMcpConfigPath(file: string): boolean {
+    return !optional('MCP_CONFIG_PATH')?.trim() && file === paths.mcpConfigPath();
+}

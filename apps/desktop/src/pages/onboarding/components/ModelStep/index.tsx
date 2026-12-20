@@ -1,6 +1,6 @@
 import { useRequest } from 'ahooks';
-import { Alert, App, Button, Form, Input, Select, Space, Spin } from 'antd';
-import { useEffect, useState } from 'react';
+import { Alert, App, Button, Form, Input, Select, Spin } from 'antd';
+import { useRef, useState } from 'react';
 
 import { SUCCESS_CODE } from '@/constant/code';
 import { createProviderApi, fetchModelConfigApi, setActiveModelApi, testProviderApi } from '@/services';
@@ -8,6 +8,7 @@ import type { ProviderKind } from '@/services';
 
 interface ModelStepProps {
     /** 向父级上报模型是否就绪（已存在激活模型或本次创建并激活成功），用于控制推进闸口 */
+    onSaving: (saving: boolean) => void;
     onReady: (ready: boolean) => void;
 }
 
@@ -23,7 +24,7 @@ const KIND_OPTIONS = [
     { value: 'openai', label: 'OpenAI（原生）' },
     { value: 'anthropic', label: 'Anthropic（原生）' },
     { value: 'google', label: 'Google Gemini（原生）' },
-    { value: 'openai-compatible', label: 'OpenAI 兼容（DeepSeek / 千帆 / 本地网关等）' }
+    { value: 'openai-compatible', label: 'OpenAI 兼容接口' }
 ];
 
 /** 按接入类型预填 API 地址，减少输入；兼容类型留空由用户填网关地址 */
@@ -38,55 +39,34 @@ const BASE_URL_PRESET: Record<ProviderKind, string> = {
  * 引导第二步（必填闸口）：配置并激活一个模型 provider。
  * 挂载时探测后端已有激活模型，有则直接放行；否则需填写并保存后才放行。
  */
-export function ModelStep({ onReady }: ModelStepProps) {
+export function ModelStep({ onReady, onSaving }: ModelStepProps) {
     const { message } = App.useApp();
     const [form] = Form.useForm<ModelFormValues>();
-    // 当前激活模型引用（providerName/modelName），探测到或本次保存成功后置值
-    const [activeRef, setActiveRef] = useState<string>();
-    // 已保存的 provider 名，供「测试连接」使用（测试接口按 provider 名定位已存密钥）
-    const [savedName, setSavedName] = useState<string>();
-
-    const { loading: detecting } = useRequest(async () => {
-        const res = await fetchModelConfigApi();
-        const ref = res.code === SUCCESS_CODE ? res.data?.activeModel : undefined;
-        if (ref) {
-            setActiveRef(ref);
-            onReady(true);
+    const [active, setActive] = useState('');
+    const [selected, setSelected] = useState('');
+    const [saving, setSaving] = useState(false);
+    const submitting = useRef(false);
+    const { data, loading, refresh, mutate } = useRequest(fetchModelConfigApi, {
+        onSuccess: (res) => {
+            // 删除模型后可能残留失效引用，只有仍在列表中的模型才允许继续。
+            const config = res.code === SUCCESS_CODE ? res.data : undefined;
+            const ref =
+                config?.activeModel &&
+                config.providers.some((provider) =>
+                    provider.models.some((model) => `${provider.name}/${model}` === config.activeModel)
+                )
+                    ? config.activeModel
+                    : '';
+            setActive(ref);
+            setSelected(ref);
+            onReady(!!ref);
         }
     });
 
-    useEffect(() => {
-        form.setFieldsValue({ kind: 'openai', name: 'default', baseURL: BASE_URL_PRESET.openai });
-    }, [form]);
-
-    const { loading: saving, run: runSave } = useRequest(
-        async (values: ModelFormValues) => {
-            const createRes = await createProviderApi({
-                name: values.name,
-                kind: values.kind,
-                baseURL: values.baseURL,
-                apiKey: values.apiKey,
-                models: [values.model]
-            });
-            if (createRes.code !== SUCCESS_CODE) return;
-            const ref = `${values.name}/${values.model}`;
-            const activeRes = await setActiveModelApi(ref);
-            if (activeRes.code !== SUCCESS_CODE) {
-                message.warning('已创建 provider，但未能设为激活模型，请重试');
-                return;
-            }
-            setSavedName(values.name);
-            setActiveRef(ref);
-            onReady(true);
-            message.success('模型已配置并设为激活');
-        },
-        { manual: true }
-    );
-
     const { loading: testing, run: runTest } = useRequest(
-        async () => {
-            if (!savedName) return;
-            const res = await testProviderApi(savedName);
+        async (ref: string) => {
+            const slash = ref.indexOf('/');
+            const res = await testProviderApi(ref.slice(0, slash), { model: ref.slice(slash + 1) });
             if (res.code !== SUCCESS_CODE) return;
             if (res.data?.ok) message.success('连接成功');
             else message.error(`连接失败：${res.data?.error || '未知错误'}`);
@@ -94,72 +74,162 @@ export function ModelStep({ onReady }: ModelStepProps) {
         { manual: true }
     );
 
-    const handleSave = async () => {
-        let values: ModelFormValues;
-        try {
-            values = await form.validateFields();
-        } catch {
-            return;
-        }
-        runSave(values);
+    if (loading)
+        return (
+            <div role="status">
+                <Spin size="small" /> 正在读取模型配置…
+            </div>
+        );
+    if (data?.code !== SUCCESS_CODE || !data.data) {
+        return (
+            <Alert type="error" showIcon title="无法读取模型配置" action={<Button onClick={refresh}>重试</Button>} />
+        );
+    }
+
+    const providers = data.data.providers;
+    const options = providers.flatMap((p) => p.models.map((model) => `${p.name}/${model}`));
+
+    const selectModel = (ref: string) => {
+        setSelected(ref);
+        onReady(!!ref && ref === active);
     };
 
-    const handleKindChange = (kind: ProviderKind) => form.setFieldValue('baseURL', BASE_URL_PRESET[kind]);
+    const save = async (values?: ModelFormValues) => {
+        if (submitting.current) return;
+        submitting.current = true;
+        setSaving(true);
+        onSaving(true);
+        try {
+            let ref = selected;
+            if (values) {
+                const model = values.model.trim();
+                const res = await createProviderApi({
+                    name: values.name,
+                    kind: values.kind,
+                    baseURL: values.baseURL.trim(),
+                    apiKey: values.apiKey.trim(),
+                    models: [model]
+                });
+                if (res.code !== SUCCESS_CODE || !res.data) return;
+                // 新建与激活是两次写入。创建后立即切换到已保存项，激活失败只重试第二步。
+                ref = `${values.name}/${model}`;
+                mutate({ ...data, data: { ...data.data, providers: [...providers, res.data] } });
+                setSelected(ref);
+                form.resetFields();
+            }
+            const result = await setActiveModelApi(ref);
+            if (result.code !== SUCCESS_CODE) return;
+            setActive(ref);
+            onReady(true);
+            message.success('已激活模型');
+        } finally {
+            submitting.current = false;
+            setSaving(false);
+            onSaving(false);
+        }
+    };
 
     return (
-        <Spin spinning={detecting}>
-            <div className="onboarding-step onboarding-model">
-                <h2 className="onboarding-step-title">配置 AI 模型</h2>
-                <p className="onboarding-step-desc">
-                    至少配置一个模型并设为激活，才能开始对话。更多 provider、多模态能力等可稍后在「设置 →
-                    模型配置」中补充。
-                </p>
+        <div className="onboarding-step onboarding-model">
+            <h2 className="onboarding-step-title">配置 AI 模型</h2>
+            {options.length > 0 ? (
+                <Select
+                    autoFocus
+                    aria-label="选择模型"
+                    style={{ width: '100%' }}
+                    disabled={saving || testing}
+                    value={selected}
+                    onChange={selectModel}
+                    options={[
+                        ...options.map((ref) => ({ label: ref, value: ref })),
+                        { label: '添加新服务商', value: '' }
+                    ]}
+                />
+            ) : (
+                <p className="onboarding-step-desc">保存并激活模型后，就能使用它开始对话。</p>
+            )}
 
-                {activeRef && (
-                    <Alert
-                        type="success"
-                        showIcon
-                        className="onboarding-model-active"
-                        title={`当前激活模型：${activeRef}`}
-                        description="已就绪，可直接下一步；也可在下方重新配置并覆盖。"
-                    />
-                )}
-
-                <Form form={form} layout="vertical" autoComplete="off">
-                    <Form.Item
-                        name="name"
-                        label="名称"
-                        extra="唯一标识，激活模型以「名称/模型名」引用"
-                        rules={[
-                            { required: true, message: '请输入名称' },
-                            { pattern: /^[a-zA-Z0-9_-]+$/, message: '仅支持字母、数字、下划线、连字符' }
-                        ]}
-                    >
-                        <Input placeholder="default" />
-                    </Form.Item>
-                    <Form.Item name="kind" label="接入类型" rules={[{ required: true }]}>
-                        <Select options={KIND_OPTIONS} onChange={handleKindChange} />
-                    </Form.Item>
-                    <Form.Item name="baseURL" label="API 地址" rules={[{ required: true, message: '请输入 API 地址' }]}>
-                        <Input placeholder="https://api.openai.com/v1" autoComplete="url" />
-                    </Form.Item>
-                    <Form.Item name="apiKey" label="API Key" rules={[{ required: true, message: '请输入 API Key' }]}>
-                        <Input.Password placeholder="sk-xxx" autoComplete="new-password" />
-                    </Form.Item>
-                    <Form.Item name="model" label="模型名" rules={[{ required: true, message: '请输入模型名' }]}>
-                        <Input placeholder="gpt-4o、claude-sonnet-5-5、gemini-2.5-pro …" />
-                    </Form.Item>
-                    <Space>
-                        <Button type="primary" loading={saving} onClick={handleSave}>
-                            保存并激活
-                        </Button>
-                        <Button loading={testing} disabled={!savedName} onClick={runTest}>
+            {selected ? (
+                <>
+                    <div className="onboarding-model-actions">
+                        {selected !== active && (
+                            <Button type="primary" loading={saving} disabled={testing} onClick={() => void save()}>
+                                激活模型
+                            </Button>
+                        )}
+                        <Button loading={testing} disabled={saving} onClick={() => runTest(selected)}>
                             测试连接
                         </Button>
-                    </Space>
+                    </div>
+                    <Alert
+                        showIcon
+                        type={selected === active ? 'success' : 'info'}
+                        title={selected === active ? '模型已激活，可以继续' : '模型已保存，请激活后继续'}
+                    />
+                </>
+            ) : (
+                <Form
+                    form={form}
+                    layout="vertical"
+                    autoComplete="off"
+                    disabled={saving}
+                    initialValues={{
+                        kind: 'openai',
+                        name: providers.length ? '' : 'default',
+                        baseURL: BASE_URL_PRESET.openai
+                    }}
+                    scrollToFirstError={{ focus: true, block: 'center' }}
+                    onFinish={save}
+                >
+                    <Form.Item
+                        name="name"
+                        label="服务商名称"
+                        rules={[
+                            { required: true, message: '请输入服务商名称' },
+                            { pattern: /^[a-zA-Z0-9_-]+$/, message: '仅支持字母、数字、下划线和连字符' },
+                            {
+                                validator: (_, name) =>
+                                    providers.some((p) => p.name === name)
+                                        ? Promise.reject(new Error('该名称已使用，请选择已有模型或更换名称'))
+                                        : Promise.resolve()
+                            }
+                        ]}
+                    >
+                        <Input autoFocus placeholder="例如 default" />
+                    </Form.Item>
+                    <Form.Item name="kind" label="接入类型" rules={[{ required: true }]}>
+                        <Select
+                            options={KIND_OPTIONS}
+                            onChange={(kind: ProviderKind) => form.setFieldValue('baseURL', BASE_URL_PRESET[kind])}
+                        />
+                    </Form.Item>
+                    <Form.Item
+                        name="baseURL"
+                        label="API 地址"
+                        rules={[{ required: true, whitespace: true, message: '请输入 API 地址' }]}
+                    >
+                        <Input placeholder="https://api.openai.com/v1" autoComplete="url" />
+                    </Form.Item>
+                    <Form.Item
+                        name="apiKey"
+                        label="API Key"
+                        rules={[{ required: true, whitespace: true, message: '请输入 API Key' }]}
+                    >
+                        <Input.Password placeholder="输入服务商提供的密钥" autoComplete="new-password" />
+                    </Form.Item>
+                    <Form.Item
+                        name="model"
+                        label="模型名称"
+                        rules={[{ required: true, whitespace: true, message: '请输入模型名称' }]}
+                    >
+                        <Input placeholder="输入服务商提供的模型名称" />
+                    </Form.Item>
+                    <Button type="primary" htmlType="submit" loading={saving}>
+                        保存并激活
+                    </Button>
                 </Form>
-            </div>
-        </Spin>
+            )}
+        </div>
     );
 }
 

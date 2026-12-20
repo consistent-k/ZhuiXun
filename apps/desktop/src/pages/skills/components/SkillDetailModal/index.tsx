@@ -92,7 +92,9 @@ export function SkillDetailModal({
                     </div>
                     <div className="skill-detail-modal-info-row">
                         <span className="skill-detail-modal-info-label">来源</span>
-                        {skill.source === 'builtin' ? <Tag color="default">共享</Tag> : <Tag color="blue">用户</Tag>}
+                        <span className="skill-detail-modal-info-value">
+                            {skill.source === 'builtin' ? '共享技能' : '用户技能'}
+                        </span>
                     </div>
                     <div className="skill-detail-modal-info-row">
                         <span className="skill-detail-modal-info-label">状态</span>

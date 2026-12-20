@@ -1,15 +1,39 @@
-import { LoadingOutlined } from '@ant-design/icons';
-import { App, Tag } from 'antd';
-import { useCallback, useEffect, useMemo } from 'react';
+import { App } from 'antd';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import { useParams } from 'react-router';
 
-import { useBackgroundStreamCount } from '@/hooks';
+import { LoadFailure, LoadingState } from '@/components/ContentState';
+import PageHeader, { PageTitle } from '@/components/PageHeader';
 import { useChatStore, usePersonaStore, useProjectStore } from '@/stores';
+import { useComposerDraftStore } from '@/stores/composerDraftStore';
 
 import { ChatArea } from './components/ChatArea';
 import { ChatSession } from './components/ChatSession';
 import { ChatWorkspace } from './components/WorkspacePanel';
 import useStyles from './styles';
+
+function HistoryStatus({ id }: { id: string }) {
+    const [failed, setFailed] = useState(false);
+    useEffect(() => {
+        if (failed) return;
+        const controller = new AbortController();
+        void useChatStore
+            .getState()
+            .loadMessages(id, controller.signal)
+            .then((messages) => {
+                if (!controller.signal.aborted && messages === null) setFailed(true);
+            });
+        return () => {
+            controller.abort();
+        };
+    }, [id, failed]);
+
+    return failed ? (
+        <LoadFailure title="无法加载历史消息" hint="请检查服务连接后重试。" retry={() => setFailed(false)} />
+    ) : (
+        <LoadingState title="正在加载历史消息" />
+    );
+}
 
 const HomePage = () => {
     const { styles, cx } = useStyles();
@@ -27,41 +51,26 @@ const HomePage = () => {
 
     const { conversationId } = useParams();
 
-    // 本页不再调用 useChat：流式状态与动作由 ChatSession 经 Context 下发，
-    // 否则每次 token 提交都会重渲染整页（标题栏 Select、输入框等）。
-    const backgroundStreamCount = useBackgroundStreamCount(currentConversationId);
-
-    // 当前会话在列表中但消息尚未拉进缓存时，展示历史加载态（派生，不用 effect + setState）
-    const messagesLoading =
-        !!conversationId &&
-        listLoaded &&
-        conversations.some((c) => c.id === conversationId) &&
-        !messagesById[conversationId];
-
-    // URL 是「当前会话」的唯一事实源：路由变化时同步到 store。
-    // 门闩：列表未从后端加载完成前不判定，否则合法深链会因「列表还空」被误判为新会话。
-    // URL 恒带会话 id（根路径 / 已重定向到 /chat/<uuid>）。id 不在列表中 =
-    // 未落库的新建草稿 / 失效深链 → 一律当空白新会话（不拉消息、不重定向，见技术方案 §8）。
-    // 已落库会话：激活前先把消息拉进缓存，保证 useChat 建 Chat 实例时初始消息已就绪。
-    useEffect(() => {
+    // 地址切换后立即更新选中项。历史未就绪前不挂载 ChatSession，
+    // 避免在新地址下操作上一个会话，或用空历史创建常驻 Chat 实例。
+    const target = conversations.find((item) => item.id === conversationId);
+    const rewinding = useChatStore((state) => !!conversationId && state.rewindingIds.has(conversationId));
+    const removing = useChatStore(
+        (state) => !!state.removal && (!state.removal.id || state.removal.id === conversationId)
+    );
+    const needsHistory = target && !messagesById[target.id];
+    useLayoutEffect(() => {
         if (!listLoaded) return;
-        const store = useChatStore.getState();
-        if (!conversationId) {
-            store.setCurrentConversation(null);
-            return;
+        const chat = useChatStore.getState();
+        // 切换到其他会话会改变当前项目。恢复未落库草稿时不能把其他项目的上下文带入首轮。
+        if (conversationId && !chat.conversations.some((row) => row.id === conversationId)) {
+            const draft = useComposerDraftStore.getState().drafts[conversationId];
+            if (draft && draft.projectId !== undefined) {
+                const store = useProjectStore.getState();
+                store.setCurrentProject(store.projects.find((item) => item.id === draft.projectId)?.id ?? null);
+            }
         }
-        const known = store.conversations.some((c) => c.id === conversationId);
-        if (!known || store.messagesById[conversationId]) {
-            store.setCurrentConversation(conversationId);
-            return;
-        }
-        let cancelled = false;
-        void store.loadMessages(conversationId).then(() => {
-            if (!cancelled) store.setCurrentConversation(conversationId);
-        });
-        return () => {
-            cancelled = true;
-        };
+        chat.setCurrentConversation(conversationId ?? null);
     }, [conversationId, listLoaded]);
 
     // 归属条数据：已落库会话取其 projectId；未落库草稿取运行时态 currentProjectId。
@@ -88,9 +97,14 @@ const HomePage = () => {
                 message.success(`已移动到「${name ?? '项目'}」`);
             } else {
                 useProjectStore.getState().setCurrentProject(projectId);
+                if (currentConversationId) {
+                    useComposerDraftStore
+                        .getState()
+                        .update(currentConversationId, (draft) => ({ ...draft, projectId }));
+                }
             }
         },
-        [currentConv, moveConversation, projects, message]
+        [currentConv, currentConversationId, moveConversation, projects, message]
     );
 
     const handleChangePersona = useCallback(
@@ -113,12 +127,38 @@ const HomePage = () => {
         [personaItems]
     );
 
+    // 窄窗默认收起侧栏，首屏必须保留导航和直接重试入口。
+    const listStatus = useChatStore((s) => s.listStatus);
+    if (!listLoaded || rewinding || needsHistory || (conversationId ?? null) !== currentConversationId) {
+        return (
+            <div className={cx('home-page', 'home-page-pending', styles.toString())}>
+                <PageHeader>
+                    <PageTitle>{target?.title ?? '对话'}</PageTitle>
+                </PageHeader>
+                <div className="home-page-list-status">
+                    {rewinding ? (
+                        <LoadingState title="正在回滚会话" />
+                    ) : needsHistory ? (
+                        <HistoryStatus key={target.id} id={target.id} />
+                    ) : !listLoaded && listStatus === 'error' ? (
+                        <LoadFailure
+                            title="无法加载会话列表"
+                            hint="请检查服务连接后重试。"
+                            retry={() => void useChatStore.getState().refreshList()}
+                        />
+                    ) : (
+                        <LoadingState title="正在加载会话" />
+                    )}
+                </div>
+            </div>
+        );
+    }
+
     return (
-        <div className={cx('home-page', styles.toString())}>
+        <div className={cx('home-page', styles.toString())} inert={removing} aria-busy={removing}>
             <ChatSession>
                 <ChatWorkspace>
                     <ChatArea
-                        messagesLoading={messagesLoading}
                         conversationKey={currentConversationId ?? 'draft'}
                         title={currentConv?.title ?? '新对话'}
                         showProjectSelect={!isChannelConv}
@@ -133,13 +173,6 @@ const HomePage = () => {
                     />
                 </ChatWorkspace>
             </ChatSession>
-            {backgroundStreamCount > 0 && (
-                <div className="home-page-background-streams">
-                    <Tag icon={<LoadingOutlined />} color="processing">
-                        另有 {backgroundStreamCount} 个会话正在生成回复
-                    </Tag>
-                </div>
-            )}
         </div>
     );
 };

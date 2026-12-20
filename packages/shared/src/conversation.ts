@@ -20,3 +20,16 @@ export interface ConversationMeta {
     createdAt: number;
     updatedAt: number;
 }
+
+/** 整单保存遇到并发追加时，将服务端合并后的消息一并返回，普通保存仍只返回元信息。 */
+export interface ConversationSaveResult<T> extends ConversationMeta {
+    mergedMessages?: T[];
+}
+
+/** 导出包仅包含会话 JSON。旧版未记录索引中缺失的文件数。 */
+export interface ConversationExportPackage<T> {
+    version: number;
+    exportedAt: number;
+    conversations: T[];
+    skipped?: number;
+}

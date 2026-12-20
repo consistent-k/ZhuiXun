@@ -3,7 +3,14 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 
-import type { ApprovalMode, CompactionMarker, ConversationMeta, ConversationOrigin } from '@zhuixun/shared';
+import type {
+    ApprovalMode,
+    CompactionMarker,
+    ConversationExportPackage,
+    ConversationMeta,
+    ConversationOrigin,
+    ConversationSaveResult
+} from '@zhuixun/shared';
 import dayjs from 'dayjs';
 
 import { validateQuestionMessages } from '@/agent/tools/question-validation';
@@ -82,19 +89,17 @@ export interface SavedConversation {
 }
 
 /** 导出包：全部会话的全量快照，供下载/导入 */
-export interface ConversationExport {
-    version: number;
-    exportedAt: number;
-    conversations: SavedConversation[];
-}
+export type ConversationExport = ConversationExportPackage<SavedConversation>;
 
 /** upsert 入参；`updatedAt` 由服务端赋值，`createdAt` 缺省时沿用已存在值或取当前时间 */
 export interface ConversationUpsert {
+    /** 客户端上一次读取的消息顺序。缺省兼容既有导入和内部整单写入。 */
+    baseMessageIds?: string[];
     title: string;
     /** 自动标题标记；缺省时 upsert 沿用已存值，不会把已置位的标记清掉。 */
     titleAuto?: boolean;
+    /** 初始项目和表达风格仅在建档时写入，后续通过各自的元数据接口更新。 */
     projectId?: string;
-    /** 会话级表达风格覆盖；缺省时沿用已存值。 */
     personaId?: string;
     origin?: ConversationOrigin;
     createdAt?: number;
@@ -113,6 +118,13 @@ export interface ApprovalTurn {
 }
 
 export interface TurnMeta {
+    historyGuard?: { baseMessageIds?: string[]; expectedReplyId?: string; finishing?: boolean };
+    /** 对话轮次携带的是启动时的快照，仅建档时采用，避免迟到的结果还原已清空的归属或风格。 */
+    initialSettingsOnly?: boolean;
+    /** 后台任务结果仅能追加到仍有原始触发消息的会话。 */
+    replyToUserId?: string;
+    /** 已绑定的后台任务可能在排队期间失去所属会话。 */
+    requireExisting?: boolean;
     approvalTurn?: ApprovalTurn;
     /** 非 AI 命名（titleAuto 未置位）时可用于更新标题。 */
     title?: string;
@@ -123,6 +135,12 @@ export interface TurnMeta {
     roots?: ProjectRoot[];
 }
 
+export class ConversationConflictError extends Error {
+    constructor(message = '这项设置已在其他位置更改，请核对最新内容后重试') {
+        super(message);
+    }
+}
+
 /**
  * 会话模块对外契约（模块外只经此接口使用）。
  * 实现是 ConversationStore；接口刻意不含私有队列/缓存细节。
@@ -131,12 +149,20 @@ export interface IConversationService {
     readHistory(): Promise<ConversationHistoryEvent[]>;
     list(projectId?: string | null): Promise<ConversationMeta[]>;
     get(id: string): Promise<SavedConversation | null>;
-    upsert(id: string, input: ConversationUpsert): Promise<ConversationMeta>;
+    upsert(id: string, input: ConversationUpsert): Promise<ConversationSaveResult<StoredMessage>>;
     appendMessages(id: string, incoming: StoredMessage[], meta?: TurnMeta): Promise<ConversationMeta>;
-    updateProjectId(id: string, projectId: string | null): Promise<ConversationMeta | null>;
-    updatePersonaId(id: string, personaId: string | null): Promise<ConversationMeta | null>;
-    updateTitle(id: string, title: string, opts?: { auto?: boolean }): Promise<ConversationMeta | null>;
-    truncateFrom(id: string, messageId: string): Promise<ConversationMeta | null>;
+    updateProjectId(id: string, projectId: string | null, expected?: string | null): Promise<ConversationMeta | null>;
+    updatePersonaId(id: string, personaId: string | null, expected?: string | null): Promise<ConversationMeta | null>;
+    updateTitle(
+        id: string,
+        title: string,
+        opts?: { auto?: boolean; onlyIfUnlocked?: boolean; expected?: string }
+    ): Promise<ConversationMeta | null>;
+    truncateFrom(
+        id: string,
+        messageId: string,
+        restoreFiles?: (turnIds: string[]) => Promise<void>
+    ): Promise<ConversationMeta | null>;
     updateCompaction(
         id: string,
         checkpoint: CompactionCheckpoint,
@@ -145,9 +171,13 @@ export interface IConversationService {
             manualMarker?: CompactionMarker;
         }
     ): Promise<boolean>;
-    handleProjectRemoval(projectId: string, cascade: boolean): Promise<string[]>;
+    handleProjectRemoval(
+        projectId: string,
+        cascade: boolean,
+        guard?: (ids: readonly string[], remove: () => Promise<void>) => Promise<void>
+    ): Promise<string[]>;
     delete(id: string): Promise<void>;
-    clear(): Promise<number>;
+    clear(beforeRemove?: (ids: readonly string[]) => Promise<void>): Promise<number>;
     exportOne(id: string): Promise<SavedConversation | null>;
     exportAll(): Promise<ConversationExport>;
     importMany(conversations: unknown): Promise<{ imported: number; remapped: Record<string, string> }>;
@@ -172,7 +202,8 @@ export interface ConversationHistoryEvent {
  * 前端用 `crypto.randomUUID()` 生成，形如 uuid；这里放宽到字母数字下划线连字符。
  */
 export function isValidConversationId(id: string): boolean {
-    return isValidId(id);
+    // 会话文件与 index.json 同目录，大小写不敏感的文件系统也不能让写入覆盖索引。
+    return isValidId(id) && id.toLowerCase() !== 'index';
 }
 
 /**
@@ -242,6 +273,11 @@ function preserveMessageTimestamps(
         if (typeof m.timestamp === 'number') known.set(m.id, m.timestamp);
     }
     return incoming.map((m) => ({ ...m, timestamp: known.get(m.id) ?? m.timestamp ?? now }));
+}
+
+function isToolOrFile(part: unknown) {
+    const type = (part as { type?: unknown } | null)?.type;
+    return typeof type === 'string' && (type.startsWith('tool-') || type === 'dynamic-tool' || type === 'file');
 }
 
 /**
@@ -408,16 +444,74 @@ export class ConversationStore {
     }
 
     /** 幂等 upsert 整个会话（建/存均走这里），返回最新元信息 */
-    async upsert(id: string, input: ConversationUpsert): Promise<ConversationMeta> {
+    async upsert(id: string, input: ConversationUpsert): Promise<ConversationSaveResult<StoredMessage>> {
         if (!isValidConversationId(id)) throw new Error('非法会话 id');
         // 排队前捕获数据，避免后续消息/来源/目录修改改变已提交的保存。
-        input = snapshotPersistedData(input);
+        return this.saveQueued(id, snapshotPersistedData(input), 'upsert');
+    }
+
+    private saveQueued(
+        id: string,
+        input: ConversationUpsert,
+        mode: 'upsert' | 'import'
+    ): Promise<ConversationSaveResult<StoredMessage>> {
         return this.queue.run(async () => {
             validateQuestionMessages(input.messages);
             const index = await this.loadIndex();
+            // 两个窗口可能同时导入相同 id。冲突检查与落盘必须在同一次排队中完成，避免后写覆盖先写。
+            if (mode === 'import') {
+                // history 和 export 与单会话 GET 同级，导入时避开这两个固定路径。
+                while (
+                    id === 'history' ||
+                    id === 'export' ||
+                    !isValidConversationId(id) ||
+                    index.some((entry) => entry.id === id) ||
+                    (await this.get(id))
+                ) {
+                    id = crypto.randomUUID();
+                }
+            }
             const existing = index.find((m) => m.id === id);
             // 读已存全量会话，沿用创建时间、压缩检查点等不应被整单写入清掉的状态。
-            const existingConv = await this.get(id);
+            const existingConv = mode === 'import' ? null : await this.get(id);
+            const base = input.baseMessageIds;
+            const stored = existingConv?.messages ?? [];
+            let merged = false;
+            if (base) {
+                // 回滚或删除后的旧快照不能复活已移除的消息。已知历史内的重新生成仍可按原路径替换末条回复。
+                // 流结束时后端已原子替换末条回复；随后桌面写穿仍带着替换前的快照。
+                const alreadyReplaced =
+                    base.length === input.messages.length &&
+                    input.messages.at(-1)?.role === 'assistant' &&
+                    input.messages.every((m, i) => stored[i]?.id === m.id && stored[i]?.role === m.role);
+                if (base.some((key, i) => stored[i]?.id !== key && !(alreadyReplaced && i === base.length - 1))) {
+                    throw new ConversationConflictError('会话历史已变更，本次未保存。请复制需要保留的内容后重新加载');
+                }
+                // 正常整单写入只追加或续写。只有重新生成允许替换已知历史的最后一条助手回复。
+                const changedAt = base.findIndex((key, i) => input.messages[i]?.id !== key);
+                if (
+                    changedAt !== -1 &&
+                    (changedAt !== base.length - 1 ||
+                        stored[changedAt]?.role !== 'assistant' ||
+                        input.messages[changedAt]?.role !== 'assistant')
+                ) {
+                    throw new ConversationConflictError('保存内容缺少原有消息，已保留服务端历史，请核对后重新加载');
+                }
+                const incomingIds = new Set(input.messages.map((m) => m.id));
+                if (stored.slice(base.length).some((m) => !incomingIds.has(m.id))) {
+                    // 建档空请求可能晚于首轮追加，不允许空历史覆盖已开始的会话。
+                    if (!base.length && !input.messages.length && existingConv) return toMeta(existingConv);
+                    if (changedAt !== -1) {
+                        throw new ConversationConflictError(
+                            '其他窗口有新消息，本次替换未保存。请复制需要保留的内容后重新加载'
+                        );
+                    }
+                    // 独立追加保留服务端已有顺序；本轮可能也已由流式服务落库，按 id 去重。
+                    input.messages = mergeMessages(stored, input.messages.slice(base.length), Date.now());
+                    validateQuestionMessages(input.messages);
+                    merged = true;
+                }
+            }
             // 标题锁：会话一旦被 AI 自动命名（titleAuto），后续整单 upsert（含前端乐观写穿）不再覆盖标题，
             // 保证自动标题稳定；仅服务端 updateTitle 可改。titleAuto 标记缺省沿用已存值，避免被清掉。
             const titleLocked = existing?.titleAuto === true;
@@ -427,8 +521,9 @@ export class ConversationStore {
                 id,
                 title: titleLocked && existing ? existing.title : input.title,
                 titleAuto: input.titleAuto ?? existing?.titleAuto,
-                projectId: input.projectId,
-                personaId: input.personaId ?? existingConv?.personaId,
+                // 移动与风格切换通过独立 PATCH 写入。整单消息可能在操作前生成，排队后须尊重最新值，包括显式清空。
+                projectId: existingConv ? existingConv.projectId : input.projectId,
+                personaId: existingConv ? existingConv.personaId : input.personaId,
                 origin: input.origin ?? existing?.origin,
                 createdAt: input.createdAt || existingConv?.createdAt || existing?.createdAt || now,
                 updatedAt: now,
@@ -450,7 +545,7 @@ export class ConversationStore {
                 updatedAt: conv.updatedAt,
                 messageCount: conv.messages.length
             });
-            return structuredClone(meta);
+            return structuredClone(merged ? { ...meta, mergedMessages: conv.messages } : meta);
         });
     }
 
@@ -471,6 +566,10 @@ export class ConversationStore {
             const index = await this.loadIndex();
             const existing = await this.get(id);
             const now = Date.now();
+            // 检查与追加共用写队列，避免会话在查询后被删除或回滚，又被迟到的结果重建。
+            if (meta.requireExisting && !existing) throw new Error('任务所属会话已不存在');
+            if (meta.replyToUserId && !existing?.messages.some((m) => m.role === 'user' && m.id === meta.replyToUserId))
+                throw new Error('任务所属消息已不存在');
             const base: SavedConversation = existing ?? {
                 version: CURRENT_VERSION,
                 id,
@@ -483,17 +582,59 @@ export class ConversationStore {
                 roots: meta.roots
             };
 
+            // 在同一写队列内复核客户端快照，避免旧窗口的流式追加复活已回滚的历史。
+            const guard = meta.historyGuard;
+            const expected = guard?.expectedReplyId;
+            const history = base.messages;
+            const conflict = () => new ConversationConflictError('会话历史已变更，请重新加载后重试');
+            const alreadyReplaced =
+                expected &&
+                guard?.finishing &&
+                incoming.at(-1)?.role === 'assistant' &&
+                history.length === incoming.length &&
+                history.every((m, i) => m.id === incoming[i].id);
+            if (
+                guard?.baseMessageIds?.some(
+                    (key, i) => history[i]?.id !== key && !(alreadyReplaced && i === history.length - 1)
+                )
+            )
+                throw conflict();
+            let previous = history;
+            if (expected) {
+                // 重发期间不提前覆盖原问题。仅在拿到有效回复后，一次写入新问答，断线也无需前端补写。
+                const oldReply = history.at(-1);
+                const question = history.at(-2);
+                if (
+                    (!alreadyReplaced && oldReply?.id !== expected) ||
+                    oldReply?.role !== 'assistant' ||
+                    question?.role !== 'user' ||
+                    incoming[history.length - 2]?.role !== 'user' ||
+                    history.slice(0, -1).some((m, i) => incoming[i]?.id !== m.id)
+                )
+                    throw conflict();
+                // 手工构造重发也不能借替换末条回复移除审批、工具执行记录或附件。
+                if (!alreadyReplaced && oldReply.parts?.some(isToolOrFile)) throw conflict();
+                if (incoming.length === history.length - 1) return toMeta(base);
+                if (!guard?.finishing || incoming.length !== history.length || incoming.at(-1)?.role !== 'assistant')
+                    throw conflict();
+                // 与桌面 hasReply 一致，只有空白的中断回复不能挤掉上一个有效版本。
+                const reply = incoming.at(-1)!;
+                if (!reply.content.trim() && !reply.parts?.some(isToolOrFile)) return toMeta(base);
+                previous = history.slice(0, -1);
+                incoming = incoming.slice(-2);
+            }
+
             const conv: SavedConversation = {
                 ...base,
                 // 标题锁：AI 已命名（titleAuto）则任何追加都不覆盖；否则允许用 meta.title 更新。
                 title: base.titleAuto ? base.title : (meta.title ?? base.title),
-                projectId: base.projectId ?? meta.projectId,
-                personaId: base.personaId ?? meta.personaId,
+                projectId: meta.initialSettingsOnly ? base.projectId : (base.projectId ?? meta.projectId),
+                personaId: meta.initialSettingsOnly ? base.personaId : (base.personaId ?? meta.personaId),
                 // 目录快照只写一次（首轮），后续不覆盖。
                 roots: base.roots ?? meta.roots,
                 approvalTurn: meta.approvalTurn ?? base.approvalTurn,
                 updatedAt: now,
-                messages: mergeMessages(base.messages, incoming, now)
+                messages: mergeMessages(previous, incoming, now)
             };
 
             validateQuestionMessages(conv.messages);
@@ -516,12 +657,21 @@ export class ConversationStore {
     /** 元信息编辑在同一队列内读最新记录，并在文件写入成功后发布索引。 */
     private async updateMetadata(
         id: string,
-        patch: Partial<Pick<SavedConversation, 'projectId' | 'personaId' | 'title' | 'titleAuto'>>
+        patch: Partial<Pick<SavedConversation, 'projectId' | 'personaId' | 'title' | 'titleAuto'>>,
+        onlyIfUnlocked = false,
+        guard?: { field: 'title' | 'projectId' | 'personaId'; expected?: string | null }
     ): Promise<ConversationMeta | null> {
         if (!isValidConversationId(id)) return null;
         return this.queue.run(async () => {
             const conv = await this.get(id);
-            if (!conv) return null;
+            // 首轮标题生成期间用户可能已改名，必须在同一写队列中复查锁，不能只在调用模型前检查。
+            if (!conv || (onlyIfUnlocked && conv.titleAuto)) return null;
+            // 比较与写入共用同一队列。仅核对本次编辑的字段，不让其他字段或消息的更新造成误报。
+            if (guard && guard.expected !== undefined) {
+                const current = conv[guard.field] ?? null;
+                if (current !== guard.expected && current !== (patch[guard.field] ?? null))
+                    throw new ConversationConflictError();
+            }
             Object.assign(conv, patch, { updatedAt: Date.now() });
             await writeFileAtomic(this.conversationPath(id), JSON.stringify(conv, null, 2));
             const meta = toMeta(conv);
@@ -532,34 +682,71 @@ export class ConversationStore {
     }
 
     /** 移动会话到项目，传 null 表示移出到「未分组」。 */
-    async updateProjectId(id: string, projectId: string | null): Promise<ConversationMeta | null> {
-        return this.updateMetadata(id, { projectId: projectId || undefined });
+    async updateProjectId(
+        id: string,
+        projectId: string | null,
+        expected?: string | null
+    ): Promise<ConversationMeta | null> {
+        return this.updateMetadata(id, { projectId: projectId || undefined }, false, { field: 'projectId', expected });
     }
 
     /** 设置会话级风格覆盖，传 null 表示跟随全局默认。 */
-    async updatePersonaId(id: string, personaId: string | null): Promise<ConversationMeta | null> {
-        return this.updateMetadata(id, { personaId: personaId || undefined });
+    async updatePersonaId(
+        id: string,
+        personaId: string | null,
+        expected?: string | null
+    ): Promise<ConversationMeta | null> {
+        return this.updateMetadata(id, { personaId: personaId || undefined }, false, { field: 'personaId', expected });
     }
 
     /** 改名并可启用标题锁。会话不存在或标题为空时返回 null。 */
-    async updateTitle(id: string, title: string, opts?: { auto?: boolean }): Promise<ConversationMeta | null> {
+    async updateTitle(
+        id: string,
+        title: string,
+        opts?: { auto?: boolean; onlyIfUnlocked?: boolean; expected?: string }
+    ): Promise<ConversationMeta | null> {
         const next = title.trim();
         if (!next) return null;
-        return this.updateMetadata(id, opts?.auto ? { title: next, titleAuto: true } : { title: next });
+        return this.updateMetadata(
+            id,
+            opts?.auto ? { title: next, titleAuto: true } : { title: next },
+            opts?.onlyIfUnlocked,
+            { field: 'title', expected: opts?.expected }
+        );
     }
 
     /**
      * 回滚：删除指定消息（含该条）及其后的全部消息，返回截断后的元信息（轻量，只改单文件 + 索引）。
-     * 会话不存在或 messageId 不在会话中返回 null。供 rewind 路由在文件还原后截断对话历史。
+     * 文件回滚时只允许用户消息。先在同一写队列内校验目标，再还原文件，避免重复请求使用失效快照。
      */
-    async truncateFrom(id: string, messageId: string): Promise<ConversationMeta | null> {
+    async truncateFrom(
+        id: string,
+        messageId: string,
+        restoreFiles?: Parameters<IConversationService['truncateFrom']>[2]
+    ): Promise<ConversationMeta | null> {
         if (!isValidConversationId(id)) return null;
         return this.queue.run(async () => {
             const conv = await this.get(id);
             if (!conv) return null;
             const idx = conv.messages.findIndex((m) => m.id === messageId);
             if (idx < 0) return null;
+            if (restoreFiles) {
+                if (conv.messages[idx].role !== 'user') return null;
+                const turns = conv.messages.filter((m) => m.role === 'user').map((m) => m.id);
+                // 重复用户标识无法唯一定位文件快照，禁止跨轮误还原。
+                if (new Set(turns).size !== turns.length) return null;
+                await restoreFiles(turns.slice(turns.indexOf(messageId)));
+            }
             conv.messages = conv.messages.slice(0, idx);
+            // 保留边界已被回滚时，不能再让下一轮复用原摘要。
+            if (conv.compaction && !conv.messages.some((m) => m.id === conv.compaction?.boundaryMessageId))
+                delete conv.compaction;
+            // 已撤销轮次的审批上下文不能遗留在会话或导出包中。
+            if (
+                conv.approvalTurn &&
+                !conv.messages.some((m) => m.role === 'user' && m.id === conv.approvalTurn?.turnId)
+            )
+                delete conv.approvalTurn;
             conv.updatedAt = Date.now();
             await writeFileAtomic(this.conversationPath(id), JSON.stringify(conv, null, 2));
             const meta = toMeta(conv);
@@ -623,22 +810,29 @@ export class ConversationStore {
      * 项目删除时的批量处置：把该项目下所有会话复位为「未分组」（reassign）或整批删除（cascade）。
      * 返回受影响的会话 id 列表。
      */
-    async handleProjectRemoval(projectId: string, cascade: boolean): Promise<string[]> {
+    async handleProjectRemoval(
+        projectId: string,
+        cascade: boolean,
+        guard?: Parameters<IConversationService['handleProjectRemoval']>[2]
+    ): Promise<string[]> {
         if (!projectId) return [];
         return this.queue.run(async () => {
             const index = await this.loadIndex();
             const affected = index.filter((m) => m.projectId === projectId).map((m) => m.id);
             if (affected.length === 0) return [];
-            if (cascade) {
-                await Promise.all(
-                    affected.flatMap((id) => [
-                        fs.rm(this.conversationPath(id), { force: true }),
-                        fs.rm(this.uploadsPath(id), { recursive: true, force: true }),
-                        getTaskStore().delete(id)
-                    ])
-                );
-                await this.persistIndex(index.filter((m) => m.projectId !== projectId));
-            } else {
+            // 移出项目和级联删除共用写队列内的成员快照，防止运行中的会话被部分改写。
+            const apply = async () => {
+                if (cascade) {
+                    await Promise.all(
+                        affected.flatMap((id) => [
+                            fs.rm(this.conversationPath(id), { force: true }),
+                            fs.rm(this.uploadsPath(id), { recursive: true, force: true }),
+                            getTaskStore().delete(id)
+                        ])
+                    );
+                    await this.persistIndex(index.filter((m) => m.projectId !== projectId));
+                    return;
+                }
                 for (const id of affected) {
                     const conv = await this.get(id);
                     if (!conv) continue;
@@ -647,7 +841,9 @@ export class ConversationStore {
                 }
                 const next = index.map((m) => (m.projectId === projectId ? { ...m, projectId: undefined } : m));
                 await this.persistIndex(next);
-            }
+            };
+            if (guard) await guard(affected, apply);
+            else await apply();
             return affected;
         });
     }
@@ -666,10 +862,12 @@ export class ConversationStore {
     }
 
     /** 清空全部会话，返回清除数量 */
-    async clear(): Promise<number> {
+    async clear(beforeRemove?: (ids: readonly string[]) => Promise<void>): Promise<number> {
         return this.queue.run(async () => {
             const index = await this.loadIndex();
             const count = index.length;
+            // 使用写队列内的同一份索引，任一回放清理失败时保留全部历史。
+            await beforeRemove?.(index.map(({ id }) => id));
             await Promise.all(
                 index.flatMap((m) => [
                     fs.rm(this.conversationPath(m.id), { force: true }),
@@ -690,48 +888,46 @@ export class ConversationStore {
 
     /** 导出全部会话为一个数组（按最近更新倒序）。供「导出全部」下载。 */
     async exportAll(): Promise<ConversationExport> {
-        const metas = sortMetas(await this.loadIndex());
-        const conversations: SavedConversation[] = [];
-        for (const m of metas) {
-            const conv = await this.get(m.id);
-            if (conv) conversations.push(conv);
-        }
-        return { version: CURRENT_VERSION, exportedAt: Date.now(), conversations };
+        // 在同一写队列中读取索引和正文，避免并发删除导致备份缺项。磁盘上已缺失的文件单独计数。
+        return this.queue.run(async () => {
+            const metas = sortMetas(await this.loadIndex());
+            const conversations: SavedConversation[] = [];
+            // 逐个读取会长时间阻塞后续保存。限制同时打开的文件数，按索引顺序收集，失败也等本批读完再释放队列。
+            const batchSize = 8;
+            for (let offset = 0; offset < metas.length; offset += batchSize) {
+                const batch = metas.slice(offset, offset + batchSize);
+                const results = await Promise.allSettled(batch.map(({ id }) => this.get(id)));
+                for (const result of results) {
+                    if (result.status === 'rejected') throw result.reason;
+                    if (result.value) conversations.push(result.value);
+                }
+            }
+            return {
+                version: CURRENT_VERSION,
+                exportedAt: Date.now(),
+                conversations,
+                skipped: metas.length - conversations.length
+            };
+        });
     }
 
     /**
-     * 导入会话：对每条做形状校验，id 与现有冲突（或非法）则重新生成 uuid，逐条 upsert。
+     * 导入会话：对每条做形状校验，id 与现有冲突（或非法）则重新生成 uuid，逐条写入。
      * 返回导入成功数与 id 重映射（旧 id → 新 id，仅冲突时出现）。
      */
     async importMany(conversations: unknown): Promise<{ imported: number; remapped: Record<string, string> }> {
         const list = Array.isArray(conversations) ? conversations : [];
-        // 先检查整批新版问题，再走既有 upsert；避免坏配对导致部分导入，不增加专用保存通道。
+        // 先检查整批新版问题，再走共用写队列；避免坏配对导致部分导入，不增加专用保存通道。
         const validated = list
             .map(normalizeImported)
             .filter((conv) => conv !== null)
             .map((conv) => snapshotPersistedData(conv));
         for (const conv of validated) validateQuestionMessages(conv.messages);
-        const remapped: Record<string, string> = {};
+        const remapped: Record<string, string> = Object.create(null);
         let imported = 0;
         for (const conv of validated) {
-            let targetId = conv.id;
-            const exists = (await this.get(targetId)) !== null;
-            if (!isValidConversationId(targetId) || exists) {
-                const newId = crypto.randomUUID();
-                remapped[conv.id] = newId;
-                targetId = newId;
-            }
-            await this.upsert(targetId, {
-                title: conv.title,
-                titleAuto: conv.titleAuto,
-                projectId: conv.projectId,
-                personaId: conv.personaId,
-                origin: conv.origin,
-                createdAt: conv.createdAt || Date.now(),
-                messages: conv.messages,
-                compaction: conv.compaction,
-                roots: conv.roots
-            });
+            const saved = await this.saveQueued(conv.id, conv, 'import');
+            if (saved.id !== conv.id) remapped[conv.id] = saved.id;
             imported++;
         }
         return { imported, remapped };

@@ -1,3 +1,4 @@
+import type { AttachmentFailure } from '@zhuixun/shared';
 import type { UIMessage } from 'ai';
 
 import { extractAttachmentText, isExtractable } from './extract';
@@ -32,13 +33,17 @@ function toBase64DataUrl(data: Uint8Array, mediaType: string): string {
  * @param messages 前端传入的 UIMessage 列表
  * @returns 归一化后的 UIMessage 列表
  */
-export async function normalizeAttachments(messages: UIMessage[]): Promise<UIMessage[]> {
+export async function normalizeAttachments(
+    messages: UIMessage[],
+    sessionId: string,
+    onDropped?: (message: UIMessage, failures: AttachmentFailure[]) => void
+): Promise<UIMessage[]> {
     return Promise.all(
         messages.map(async (msg) => {
             if (msg.role !== 'user' || !Array.isArray(msg.parts)) return msg;
 
             const nextParts: unknown[] = [];
-            const dropped: string[] = [];
+            const dropped: AttachmentFailure[] = [];
             let changed = false;
 
             for (const raw of msg.parts as FilePartLike[]) {
@@ -47,20 +52,22 @@ export async function normalizeAttachments(messages: UIMessage[]): Promise<UIMes
                     continue;
                 }
                 const ref = parseAttachmentRef(raw.url);
-                if (!ref) {
+                if (!ref && !raw.url.includes('/api/chat/files/')) {
                     // 非本地引用（外部 URL / data URL）：交给 SDK 处理
                     nextParts.push(raw);
                     continue;
                 }
                 changed = true;
-                const label = raw.filename || '附件';
-                const file = await readAttachment(ref.sid, ref.id);
+                // 导入的消息可能携带完整路径，提示与模型副本只需要文件名。
+                const label = typeof raw.filename === 'string' ? raw.filename.split(/[/\\]/).pop() : undefined;
+                // 导入会话可能保留原会话的链接，只读取当前会话自己的上传目录。
+                const file = ref?.sid === sessionId ? await readAttachment(sessionId, ref.id) : null;
                 if (!file) {
-                    dropped.push(`${label}（已失效）`);
+                    dropped.push({ filename: label || '附件', reason: 'missing' });
                     continue;
                 }
                 const mediaType = raw.mediaType || file.meta.mediaType;
-                const filename = raw.filename || file.meta.filename;
+                const filename = label || file.meta.filename.split(/[/\\]/).pop() || '附件';
 
                 // CSV / Excel / docx / 纯文本·代码：服务端提取为文本，作为 text part 注入
                 if (isExtractable(mediaType, filename)) {
@@ -71,7 +78,7 @@ export async function normalizeAttachments(messages: UIMessage[]): Promise<UIMes
                             text: `\n\n【附件：${filename}】\n${text}\n`
                         });
                     } else {
-                        dropped.push(label);
+                        dropped.push({ filename, reason: 'unreadable' });
                     }
                     continue;
                 }
@@ -87,9 +94,13 @@ export async function normalizeAttachments(messages: UIMessage[]): Promise<UIMes
 
             if (!changed) return msg;
             if (dropped.length > 0) {
+                onDropped?.(msg, dropped);
+                const labels = dropped.map(({ filename, reason }) =>
+                    reason === 'missing' ? `${filename}（已失效）` : filename
+                );
                 nextParts.push({
                     type: 'text',
-                    text: `\n\n（已忽略 ${dropped.length} 个已失效或无法解析的附件：${dropped.join('、')}）`
+                    text: `\n\n（已忽略 ${dropped.length} 个已失效或无法解析的附件：${labels.join('、')}）`
                 });
             }
             return { ...msg, parts: nextParts } as UIMessage;

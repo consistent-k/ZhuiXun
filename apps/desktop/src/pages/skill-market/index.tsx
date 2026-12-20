@@ -1,10 +1,11 @@
 import { AppstoreOutlined, BarsOutlined, LeftOutlined } from '@ant-design/icons';
 import { useMount, useRequest } from 'ahooks';
-import { App, Button, Empty, Input, Segmented, Select, Spin } from 'antd';
+import { App, Button, Input, Segmented, Select } from 'antd';
 import { useCallback, useState } from 'react';
 import { useNavigate } from 'react-router';
 
-import PageHeader from '@/components/PageHeader';
+import { EmptyState, LoadFailure, LoadingState } from '@/components/ContentState';
+import PageHeader, { PageTitle } from '@/components/PageHeader';
 import { SUCCESS_CODE } from '@/constant/code';
 import { installSkillHubApi, searchSkillHubApi, type SkillHubSearchParams } from '@/services';
 import type { MarketSkillCard as CardType } from '@/types/skillhub';
@@ -25,7 +26,7 @@ const SORT_OPTIONS = [
 
 // 场景分类（key→中文，与后端 CATEGORY_LABELS 一致）；空 value 表示全部。
 const CATEGORY_OPTIONS = [
-    { value: '', label: '所有场景分类' },
+    { value: '', label: '全部分类' },
     { value: 'office-efficiency', label: '办公效率' },
     { value: 'content-creation', label: '内容创作' },
     { value: 'dev-programming', label: '开发编程' },
@@ -74,7 +75,13 @@ export function SkillMarketPage() {
     const [installingSlug, setInstallingSlug] = useState<string | null>(null);
 
     // 搜索：append=false 为新搜索（重置列表），append=true 为「加载更多」
-    const { loading, run: runSearch } = useRequest(
+    const {
+        loading,
+        error,
+        refresh,
+        params,
+        run: runSearch
+    } = useRequest(
         async (params: SkillHubSearchParams, append: boolean) => {
             const res = await searchSkillHubApi(params);
             if (res.code !== SUCCESS_CODE || !res.data) throw new Error(res.message || '搜索失败');
@@ -98,14 +105,11 @@ export function SkillMarketPage() {
     // 统一出口：合并当前筛选态 + 覆盖项发起搜索。关键词/排序/分类/来源任一变化走此函数，
     // 把变化项作为 override 传入（避免读到旧的 state 闭包值），其余从当前 state 取。
     const buildAndRun = useCallback(
-        (over: {
-            q?: string;
-            sort?: string;
-            category?: string;
-            source?: string;
-            offset?: number;
-            append?: boolean;
-        }) => {
+        (over: { q?: string; sort?: string; category?: string; source?: string }) => {
+            // 新筛选不能沿用旧结果及分页位置，否则请求失败后会把两组技能拼在一起。
+            setItems([]);
+            setTotal(0);
+            setHasMore(false);
             runSearch(
                 {
                     q: ((over.q ?? query).trim() || undefined) as string | undefined,
@@ -113,40 +117,41 @@ export function SkillMarketPage() {
                     category: (over.category ?? category) || undefined,
                     source: (over.source ?? source) || undefined,
                     limit: 12,
-                    offset: over.offset ?? 0
+                    offset: 0
                 },
-                over.append ?? false
+                false
             );
         },
         [runSearch, query, sort, category, source]
     );
 
-    const doSearch = useCallback((q: string) => buildAndRun({ q, offset: 0 }), [buildAndRun]);
+    const doSearch = useCallback((q: string) => buildAndRun({ q }), [buildAndRun]);
 
     // 切换排序 / 分类 / 来源即时按当前筛选重拉，不必再点一次搜索。
     const handleSortChange = useCallback(
         (v: string) => {
             setSort(v);
-            buildAndRun({ sort: v, offset: 0 });
+            buildAndRun({ sort: v });
         },
         [buildAndRun]
     );
     const handleCategoryChange = useCallback(
         (v: string) => {
             setCategory(v);
-            buildAndRun({ category: v, offset: 0 });
+            buildAndRun({ category: v });
         },
         [buildAndRun]
     );
     const handleSourceChange = useCallback(
         (v: string) => {
             setSource(v);
-            buildAndRun({ source: v, offset: 0 });
+            buildAndRun({ source: v });
         },
         [buildAndRun]
     );
 
-    const loadMore = useCallback(() => buildAndRun({ offset, append: true }), [buildAndRun, offset]);
+    // 输入框可有未提交的草稿，翻页始终沿用已提交的查询。
+    const loadMore = () => runSearch({ ...params[0], offset }, true);
 
     // 进入广场即拉一份推荐列表（空关键词 = 浏览热门，按 score 排序），不必等用户先搜索。
     useMount(() => buildAndRun({}));
@@ -214,7 +219,7 @@ export function SkillMarketPage() {
                 <Button type="text" icon={<LeftOutlined />} onClick={() => navigate('/skills')}>
                     返回
                 </Button>
-                <span className="skill-market-topbar-title">技能广场</span>
+                <PageTitle>技能广场</PageTitle>
             </PageHeader>
 
             <div className="skill-market-body">
@@ -231,18 +236,21 @@ export function SkillMarketPage() {
                         <Segmented value={sort} onChange={(v) => handleSortChange(String(v))} options={SORT_OPTIONS} />
                         <div className="skill-market-filters">
                             <Select
+                                className="market-filter-select"
                                 value={source}
                                 onChange={handleSourceChange}
                                 options={SOURCE_OPTIONS}
                                 style={{ width: 128 }}
                             />
                             <Select
+                                className="market-filter-select"
                                 value={category}
                                 onChange={handleCategoryChange}
                                 options={CATEGORY_OPTIONS}
                                 style={{ width: 148 }}
                             />
                             <Segmented
+                                className="market-view"
                                 value={view}
                                 onChange={(v) => setView(v as 'list' | 'grid')}
                                 options={VIEW_OPTIONS}
@@ -265,11 +273,11 @@ export function SkillMarketPage() {
                 <div className="skill-market-scroll">
                     <div className="skill-market-content">
                         {loading && items.length === 0 ? (
-                            <div className="skill-market-loading">
-                                <Spin />
-                            </div>
+                            <LoadingState title="正在加载技能广场" />
+                        ) : error && items.length === 0 ? (
+                            <LoadFailure title="技能广场加载失败" retry={refresh} />
                         ) : items.length === 0 ? (
-                            <Empty description="没有找到相关技能，换个关键词试试" />
+                            <EmptyState title="没有找到相关技能" hint="换个关键词试试。" />
                         ) : (
                             <>
                                 <div className={view === 'grid' ? 'skill-market-grid' : 'skill-market-list'}>
@@ -295,8 +303,8 @@ export function SkillMarketPage() {
                                 </div>
                                 {hasMore && (
                                     <div className="skill-market-more">
-                                        <Button loading={loading} onClick={loadMore}>
-                                            加载更多
+                                        <Button loading={loading} onClick={error ? refresh : loadMore}>
+                                            {error && !loading ? '加载失败，点击重试' : '加载更多'}
                                         </Button>
                                     </div>
                                 )}

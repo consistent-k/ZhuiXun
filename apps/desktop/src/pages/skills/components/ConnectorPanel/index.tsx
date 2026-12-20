@@ -10,9 +10,10 @@ import {
     ToolOutlined
 } from '@ant-design/icons';
 import { useRequest } from 'ahooks';
-import { App, Button, Card, Empty, Popconfirm, Space, Spin, Switch, Tag } from 'antd';
+import { App, Button, Card, Popconfirm, Space, Spin, Switch, Tag } from 'antd';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { EmptyState, LoadFailure, LoadingState } from '@/components/ContentState';
 import { SUCCESS_CODE } from '@/constant/code';
 import {
     addMCPServerApi,
@@ -68,10 +69,12 @@ export function ConnectorPanel() {
     const {
         data: servers = [],
         loading,
+        error,
         refresh: loadServers
     } = useRequest(async () => {
         const res = await fetchMCPServersApi();
-        return res.code === SUCCESS_CODE ? (res.data ?? []) : [];
+        if (res.code !== SUCCESS_CODE || !res.data) throw new Error('自定义 MCP 加载失败');
+        return res.data;
     });
 
     const customServers = servers.filter((server) => !server.connectorId);
@@ -159,10 +162,7 @@ export function ConnectorPanel() {
     return (
         <div className={cx('connector-panel', styles.toString())}>
             <div className="connector-panel-toolbar">
-                <div>
-                    <h2 className="connector-panel-heading">连接你的应用</h2>
-                    <span className="connector-panel-hint">让追寻访问常用服务，在对话中完成更多工作。</span>
-                </div>
+                <h2 className="connector-panel-heading">应用连接器</h2>
                 <Button type="primary" icon={<PlusOutlined />} onClick={handleAdd}>
                     自定义 MCP
                 </Button>
@@ -170,11 +170,18 @@ export function ConnectorPanel() {
             <AppCatalog refresh={loadServers} />
             <div className="connector-panel-section">
                 <h3>自定义 MCP</h3>
-                <span className="connector-panel-hint">连接其他服务 · {customServers.length} 个</span>
+                <span className="connector-panel-hint">
+                    {error ? '列表未更新' : loading ? '加载中…' : `共 ${customServers.length} 个`}
+                </span>
             </div>
-            <Spin spinning={loading}>
-                {customServers.length === 0 && !loading ? (
-                    <Empty description="还没有自定义 MCP，点击右上角添加" image={Empty.PRESENTED_IMAGE_SIMPLE} />
+            {error && <LoadFailure title="自定义 MCP 加载失败" retry={loadServers} loading={loading} />}
+            <Spin spinning={loading && !!customServers.length}>
+                {customServers.length === 0 ? (
+                    error ? null : loading ? (
+                        <LoadingState title="正在加载服务" />
+                    ) : (
+                        <EmptyState title="还没有自定义 MCP 服务" />
+                    )
                 ) : (
                     customServers.map((server) => (
                         <Card
@@ -193,7 +200,7 @@ export function ConnectorPanel() {
                                         <Tag color={statusColorMap[server.status]}>{statusLabelMap[server.status]}</Tag>
                                     )}
                                 </div>
-                                <Space>
+                                <Space wrap>
                                     {server.authType === 'oauth' && (
                                         <Button
                                             type="text"
@@ -210,6 +217,7 @@ export function ConnectorPanel() {
                                         </Button>
                                     )}
                                     <Switch
+                                        aria-label={`启用 ${server.name}`}
                                         size="small"
                                         checked={!server.disabled}
                                         onChange={() => handleToggle(server.name)}

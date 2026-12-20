@@ -29,10 +29,16 @@ export function UpdateNotifier() {
         });
 
         return subscribeUpdaterEvents((payload) => {
+            const previous = useUpdaterStore.getState().status;
             applyEvent(payload);
+            // 同一个通知只保留当前渠道可执行的操作。
+            const key = 'app-update';
+            if (payload.type !== 'available' && payload.type !== 'downloaded') {
+                if (payload.type !== 'progress' || previous !== 'downloading') notification.destroy(key);
+                return;
+            }
 
             if (payload.type === 'available') {
-                const key = `update-available-${payload.version}`;
                 notification.open({
                     key,
                     title: `发现新版本 v${payload.version}`,
@@ -57,7 +63,6 @@ export function UpdateNotifier() {
             }
 
             if (payload.type === 'downloaded') {
-                const key = `update-downloaded-${payload.version}`;
                 notification.success({
                     key,
                     title: `v${payload.version} 已下载完成`,

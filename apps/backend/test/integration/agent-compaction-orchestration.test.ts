@@ -480,6 +480,24 @@ describe('cross-turn compaction orchestration', () => {
         expect((await maybeCompactContext(third.params)).modelInput[0].id).toBe('m3');
     });
 
+    it('distinguishes manual failures from a short history and never commits a partial summary', async () => {
+        const f = fixture();
+        const tiny = fixture(messages(2), undefined, []);
+        expect((await forceCompactContext(tiny.params)).manualFailure).toBeUndefined();
+        expect(
+            (await forceCompactContext({ ...f.params, model: { ...model, contextWindow: 1024 } })).manualFailure
+        ).toBe('window');
+        sdkModel.doGenerate = async () => generated('  ');
+        expect((await forceCompactContext(f.params)).manualFailure).toBe('summary');
+        expect(f.updateCompaction).not.toHaveBeenCalled();
+        sdkModel.doGenerate = async () => generated();
+        f.updateCompaction.mockRejectedValue(new Error('disk full'));
+        const outcome = await forceCompactContext(f.params);
+        expect(outcome.manualFailure).toBe('storage');
+        expect(outcome.marker).toBeUndefined();
+        expect(outcome.modelInput).toEqual(f.params.messages);
+    });
+
     it('falls back to the existing input on summary or checkpoint persistence failure', async () => {
         const f = fixture();
         sdkModel.doGenerate = async () => generated('  ');

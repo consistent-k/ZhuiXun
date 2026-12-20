@@ -1,0 +1,83 @@
+import type { UIMessage } from 'ai';
+
+type Row = Pick<UIMessage, 'id' | 'role'>;
+interface Position {
+    firstId: string;
+    endId?: string;
+    anchorId: string;
+    offset: number;
+}
+
+// 仅保存消息标识和视口偏移，不在缓存中持有会话正文。
+const positions = new Map<string, Position>();
+
+export function savePosition(key: string, position?: Position) {
+    positions.delete(key);
+    if (position) positions.set(key, position);
+    if (positions.size > 50) positions.delete(positions.keys().next().value!);
+}
+
+/** 每批约 40 条，向前找到本轮用户请求，不能把问题、审批或文件引用和原始请求拆开。 */
+export function earlierStart(messages: readonly Row[], end = messages.length) {
+    let start = Math.max(0, end - 40);
+    while (start > 0 && messages[start].role !== 'user') start--;
+    return start;
+}
+
+export function initialHistory(key: string, messages: readonly Row[]) {
+    const saved = positions.get(key);
+    if (saved) {
+        const start = messages.findIndex((m) => m.id === saved.firstId);
+        // 回滚后原阅读行可能已经消失，此时直接展示最新历史。
+        if (start >= 0 && messages.some((m, i) => i >= start && m.id === saved.anchorId)) {
+            const end = saved.endId ? messages.findIndex((m) => m.id === saved.endId) : -1;
+            return { start, saved, end: end > start ? end : undefined };
+        }
+    }
+    return { start: earlierStart(messages), saved: undefined };
+}
+
+/** 只遍历可见区一次，流式消息也能关联本轮请求，无需逐条查找持久化历史。 */
+export function visibleRows<T extends Row>(messages: readonly T[], start: number, limit = messages.length) {
+    const rows = [];
+    let turnId: string | undefined;
+    for (let i = start; i < Math.min(messages.length, limit); i++) {
+        const message = messages[i];
+        if (message.role === 'user') turnId = message.id;
+        rows.push({
+            message,
+            turnId,
+            isLast: i === messages.length - 1,
+            request: message.role === 'assistant' && messages[i - 1]?.role === 'user' ? messages[i - 1] : undefined,
+            lastReply: message.role === 'user' && i === messages.length - 2 ? messages[i + 1] : undefined
+        });
+    }
+    return rows;
+}
+
+/** 只在历史被截短时重新寻找批次起点，正常流式追加不需要逐 token 向前扫描。 */
+export function historyStart(messages: readonly Row[], first: number) {
+    return first === 0 || (first < messages.length && messages[first].role === 'user') ? first : earlierStart(messages);
+}
+
+export function waitingForOutput(last?: Pick<UIMessage, 'role' | 'parts'>) {
+    if (last?.role !== 'assistant') return true;
+    return !last.parts.some((p) => {
+        if (p.type === 'text' || p.type === 'reasoning') return p.text.length > 0;
+        return p.type === 'file' || 'toolCallId' in p;
+    });
+}
+
+/** 固定在原消息下标上分组。向前翻页时已有行的 React 父节点不变，滚动锚点和展开状态都能保留。 */
+export function rowGroups<T extends Row>(messages: readonly T[], start: number, limit = messages.length) {
+    const groups = [];
+    const rows = visibleRows(messages, start, limit);
+    const size = 32;
+    for (let i = 0; i < rows.length;) {
+        const key = Math.floor((start + i) / size);
+        const end = (key + 1) * size - start;
+        groups.push({ key, rows: rows.slice(i, end) });
+        i = end;
+    }
+    return groups;
+}

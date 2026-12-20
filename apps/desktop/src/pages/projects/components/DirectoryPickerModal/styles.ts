@@ -32,6 +32,11 @@ const useStyles = createStyles(({ css }) => {
             },
 
             '& .dir-picker-item': {
+                width: '100%',
+                background: 'transparent',
+                border: 0,
+                textAlign: 'left',
+                font: 'inherit',
                 display: 'flex',
                 alignItems: 'center',
                 gap: spacing.xs,
@@ -40,7 +45,7 @@ const useStyles = createStyles(({ css }) => {
                 cursor: 'pointer',
                 color: colors.body,
 
-                '&:hover': {
+                '&:hover, &:focus-visible': {
                     background: colors['surface-soft']
                 }
             },

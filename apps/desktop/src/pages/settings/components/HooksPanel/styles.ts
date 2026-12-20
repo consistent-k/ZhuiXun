@@ -52,6 +52,7 @@ const useStyles = createStyles(({ css }) => {
             },
 
             '& .hooks-panel-section': {
+                flexWrap: 'wrap',
                 display: 'flex',
                 alignItems: 'baseline',
                 gap: spacing.sm,
@@ -71,7 +72,7 @@ const useStyles = createStyles(({ css }) => {
             },
 
             '& .hooks-panel-content': {
-                margin: 0,
+                margin: `0 0 ${spacing.sm}px`,
                 maxHeight: 320,
                 overflow: 'auto',
                 padding: spacing.sm,

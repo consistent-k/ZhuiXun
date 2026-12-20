@@ -123,14 +123,14 @@ export class CommandStore {
         }
     }
 
-    async save(name: string, input: CommandUpsertInput): Promise<CommandDetail> {
+    async save(name: string, input: CommandUpsertInput, createOnly = false): Promise<CommandDetail> {
         assertCommandName(name);
         if (!input.body.trim()) throw new CommandError(400, '模板正文不能为空');
         if (input.body.length > MAX_COMMAND_BODY_CHARS) {
             throw new CommandError(400, `模板正文过长（上限 ${MAX_COMMAND_BODY_CHARS} 字符）`);
         }
         // 临时文件与失败清理统一由原子写原语负责，避免清理异常覆盖实际写入错误。
-        await writeFileAtomic(this.file(name), serializeCommandMarkdown(input));
+        await writeFileAtomic(this.file(name), serializeCommandMarkdown(input), { createOnly });
         return (await this.get(name))!;
     }
 

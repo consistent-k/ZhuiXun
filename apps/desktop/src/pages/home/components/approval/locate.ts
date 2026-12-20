@@ -10,3 +10,5 @@ export function locateApproval(approvalId: string): void {
 export function locateQuestion(toolCallId: string): void {
     window.dispatchEvent(new CustomEvent(LOCATE_QUESTION_EVENT, { detail: { toolCallId } }));
 }
+
+export const REVEAL_PENDING_EVENT = 'zhuixun:reveal-pending';

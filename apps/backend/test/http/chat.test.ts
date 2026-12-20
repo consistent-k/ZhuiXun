@@ -160,10 +160,11 @@ describe('chat HTTP boundary with fake chat use case, real SDK SSE response', ()
                 reader.releaseLock();
             }
         });
-        const response = await post(input);
+        const requestId = crypto.randomUUID();
+        const response = await post({ ...input, requestId });
         expect(await response.text()).toContain('[DONE]');
         await vi.waitFor(() => expect(recorded).toContain('[DONE]'));
-        expect(chat.record).toHaveBeenCalledWith('conv', expect.any(ReadableStream));
+        expect(chat.record).toHaveBeenCalledWith('conv', expect.any(ReadableStream), requestId);
         expect((await app.request('/api/chat/stream/bad%21/stream')).status).toBe(204);
         expect(chat.reconnect).not.toHaveBeenCalled();
         expect((await app.request('/api/chat/stream/conv/stream')).status).toBe(204);

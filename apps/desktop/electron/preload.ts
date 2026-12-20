@@ -64,6 +64,7 @@ contextBridge.exposeInMainWorld('zhuixun', {
         onEvent: (cb: (payload: UpdaterEventPayload) => void): (() => void) => {
             const listener = (_e: IpcRendererEvent, payload: UpdaterEventPayload): void => cb(payload);
             ipcRenderer.on('updater:event', listener);
+            ipcRenderer.send('updater:subscribe');
             return () => ipcRenderer.removeListener('updater:event', listener);
         }
     }

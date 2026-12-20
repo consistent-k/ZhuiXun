@@ -43,6 +43,15 @@ beforeEach(async () => {
 });
 
 describe('commands HTTP boundary', () => {
+    it('并发新建同名命令只能成功一次，已有正文不会被覆盖', async () => {
+        const create = (body: string) => call('commands/example?createOnly=true', 'PUT', { body });
+        const results = await Promise.all([create('first'), create('second')]);
+        expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
+        const saved = results.find((r) => r.status === 200)!.json.data!.body;
+        expect((await create('third')).status).toBe(409);
+        expect((await call('commands/example')).json.data?.body).toBe(saved);
+    });
+
     it('lists builtin + user commands, saves, reads, expands and deletes', async () => {
         expect((await call('commands')).json.data).toMatchObject({
             builtin: expect.arrayContaining([expect.objectContaining({ name: 'compact' })]),

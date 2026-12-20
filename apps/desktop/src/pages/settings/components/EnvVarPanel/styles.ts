@@ -56,7 +56,7 @@ const useStyles = createStyles(({ css }) => {
             },
 
             '& .env-panel-item-key': {
-                fontFamily: "Menlo, Monaco, Consolas, 'Courier New', monospace",
+                fontFamily: typography.code.fontFamily,
                 fontSize: typography['body-sm'].fontSize,
                 color: colors['body-strong'],
                 wordBreak: 'break-all'

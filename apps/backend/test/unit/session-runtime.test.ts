@@ -116,3 +116,34 @@ describe('SessionRuntime', () => {
         expect(runtime.isBusy('s5')).toBe(false);
     });
 });
+
+it('回滚期间后台投递排队，释放后只启动一次，旧释放函数不会清掉新占用', async () => {
+    const started: string[] = [];
+    runtime.setStarter(({ text }) => started.push(text));
+    const release = runtime.reserveIdle('s')!;
+    expect(runtime.reserveIdle('s')).toBeUndefined();
+    expect(runtime.deliver('s', 'queued', 'job')).toBe('queued');
+    expect(started).toEqual([]);
+    release();
+    await flushMicrotasks();
+    expect(started).toEqual(['queued']);
+    const next = runtime.reserveIdle('s')!;
+    release();
+    expect(runtime.isBusy('s')).toBe(true);
+    next();
+});
+
+it('同项目轮次可并行，全部退出后才能删除，删除期间仅阻止本项目启动', () => {
+    const first = runtime.enterProjectTurn('p')!;
+    const second = runtime.enterProjectTurn('p')!;
+    first();
+    first();
+    expect(runtime.reserveProjectRemoval('p')).toBeUndefined();
+    second();
+    const release = runtime.reserveProjectRemoval('p')!;
+    expect(runtime.enterProjectTurn('p')).toBeUndefined();
+    expect(runtime.reserveProjectRemoval('p')).toBeUndefined();
+    expect(runtime.enterProjectTurn('other')).toBeTypeOf('function');
+    release();
+    expect(runtime.enterProjectTurn('p')).toBeTypeOf('function');
+});

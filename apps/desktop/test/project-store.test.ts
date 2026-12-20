@@ -176,3 +176,14 @@ it('does not publish an older update response over the current backend list', as
     await earlier;
     expect(useProjectStore.getState().projects).toEqual([current, added]);
 });
+
+it('焦点刷新失败保留当前项目，成功后移除其他窗口已删除的项目', async () => {
+    const { useProjectStore } = await import('../src/stores/projectStore');
+    useProjectStore.setState({ currentProjectId: existing.id, projects: [existing] });
+    api.fetchProjectsApi.mockResolvedValueOnce({ code: 500 }).mockResolvedValueOnce({ code: 0, data: [added] });
+    await useProjectStore.getState().refresh();
+    expect(useProjectStore.getState().currentProjectId).toBe(existing.id);
+    await useProjectStore.getState().refresh();
+    expect(useProjectStore.getState().currentProjectId).toBeNull();
+    expect(useProjectStore.getState().projects).toEqual([added]);
+});

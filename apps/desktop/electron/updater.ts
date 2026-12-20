@@ -39,8 +39,32 @@ type CheckResult = { status: 'checking' | 'not-available' | 'error'; note?: stri
 
 let getWindow: (() => BrowserWindow | undefined) | undefined;
 let wired = false;
+let latest: UpdaterEvent | undefined;
+let checking = false;
+
+function busy(): boolean {
+    return checking || latest?.type === 'progress';
+}
+
+async function checkFeed(): Promise<CheckResult> {
+    checking = true;
+    send({ type: 'checking' });
+    try {
+        applyCurrentFeed();
+        const result = await autoUpdater.checkForUpdates();
+        if (!result && latest?.type === 'checking') send({ type: 'not-available' });
+        return { status: 'checking' };
+    } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        send({ type: 'error', message });
+        return { status: 'error', note: message };
+    } finally {
+        checking = false;
+    }
+}
 
 function send(event: UpdaterEvent): void {
+    latest = event;
     const win = getWindow?.();
     if (win && !win.isDestroyed()) win.webContents.send('updater:event', event);
 }
@@ -63,7 +87,6 @@ function wireAutoUpdaterEvents(): void {
     autoUpdater.autoDownload = false;
     autoUpdater.autoInstallOnAppQuit = false;
 
-    autoUpdater.on('checking-for-update', () => send({ type: 'checking' }));
     autoUpdater.on('update-available', (info: UpdateInfo) =>
         send({
             type: 'available',
@@ -83,7 +106,14 @@ function wireAutoUpdaterEvents(): void {
     autoUpdater.on('error', (err: Error) => send({ type: 'error', message: err.message }));
 }
 
-function registerIpcHandlers(): void {
+type RequestInstall = (install: () => void) => void;
+
+function registerIpcHandlers(requestInstall: RequestInstall): void {
+    // 启动检查可能早于 React 挂载，重载后也需恢复最近一次状态。回放和实时事件走同一通道。
+    ipcMain.on('updater:subscribe', (event) => {
+        if (latest && event.sender === getWindow?.()?.webContents) event.sender.send('updater:event', latest);
+    });
+
     // 渠道清单（脱敏，仅 id + 显示名，不含地址）；dev 也可用，供设置页渲染单选。
     ipcMain.handle('updater:listChannels', (): UpdateChannelView[] => listChannelViews());
 
@@ -92,41 +122,29 @@ function registerIpcHandlers(): void {
 
     // 切换渠道：白名单校验 + 持久化，成功后按新渠道立即检查一次（打包态）。
     ipcMain.handle('updater:setChannel', async (_e: IpcMainInvokeEvent, id: string): Promise<{ id: string }> => {
+        // electron-updater 会复用在途检查，切源会让旧渠道结果被误认成新渠道。
+        if (busy()) return { id: getSelectedChannelId() };
         try {
             setSelectedChannelId(id);
         } catch (error) {
             send({ type: 'error', message: error instanceof Error ? error.message : String(error) });
             return { id: getSelectedChannelId() };
         }
-        if (app.isPackaged) {
-            try {
-                applyCurrentFeed();
-                send({ type: 'checking' });
-                await autoUpdater.checkForUpdates();
-            } catch (error) {
-                send({ type: 'error', message: error instanceof Error ? error.message : String(error) });
-            }
-        }
+        if (app.isPackaged) await checkFeed();
         return { id: getSelectedChannelId() };
     });
 
     ipcMain.handle('updater:check', async (): Promise<CheckResult> => {
         if (!app.isPackaged) return { status: 'not-available', note: 'dev 环境不检查更新' };
-        try {
-            applyCurrentFeed();
-            send({ type: 'checking' });
-            await autoUpdater.checkForUpdates();
-            return { status: 'checking' };
-        } catch (error) {
-            const message = error instanceof Error ? error.message : String(error);
-            send({ type: 'error', message });
-            return { status: 'error', note: message };
-        }
+        if (busy()) return { status: 'checking' };
+        return checkFeed();
     });
 
     // 仅 Windows：mac 无签名下不能应用内安装，渲染侧不会触发此通道（双保险这里也拦）。
     ipcMain.handle('updater:download', async (): Promise<void> => {
-        if (!app.isPackaged || isMac) return;
+        if (!app.isPackaged || isMac || latest?.type !== 'available') return;
+        // 首个进度事件可能很晚才到，立即收起旧通知并防止重复下载。
+        send({ type: 'progress', percent: 0, transferred: 0, total: 0 });
         try {
             await autoUpdater.downloadUpdate();
         } catch (error) {
@@ -135,9 +153,10 @@ function registerIpcHandlers(): void {
     });
 
     ipcMain.handle('updater:quitAndInstall', (): void => {
-        if (!app.isPackaged || isMac) return;
+        if (!app.isPackaged || isMac || latest?.type !== 'downloaded') return;
         // isSilent=false（显示安装器）, isForceRunAfter=true（装完自动重开）
-        autoUpdater.quitAndInstall(false, true);
+        // electron-updater 会先拉起安装器再调用 app.quit，必须先经过应用的退出确认。
+        requestInstall(() => autoUpdater.quitAndInstall(false, true));
     });
 
     ipcMain.handle('updater:openReleasePage', async (_e: IpcMainInvokeEvent, url?: string): Promise<void> => {
@@ -146,16 +165,12 @@ function registerIpcHandlers(): void {
 }
 
 /** 主进程启动时调用：注册 IPC、绑定事件、打包态下按当前渠道启动自动检查一次。 */
-export function initUpdater(windowGetter: () => BrowserWindow | undefined): void {
+export function initUpdater(windowGetter: () => BrowserWindow | undefined, requestInstall: RequestInstall): void {
     getWindow = windowGetter;
-    registerIpcHandlers();
+    registerIpcHandlers(requestInstall);
 
     if (!app.isPackaged) return; // dev：不检查更新（IPC 已注册，渲染侧 invoke 正常返回）
 
     wireAutoUpdaterEvents();
-    applyCurrentFeed();
-    // 启动自动检查一次（autoDownload=false，命中后由渲染侧确认再下载/跳转）
-    void autoUpdater.checkForUpdates().catch((error: unknown) => {
-        send({ type: 'error', message: error instanceof Error ? error.message : String(error) });
-    });
+    void checkFeed();
 }

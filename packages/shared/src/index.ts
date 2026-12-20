@@ -35,7 +35,7 @@ export type { JobCreateRequest, JobStatus, JobView } from './job';
 export type { GoalArmRequest, GoalStatus, GoalView } from './goal';
 export type { DeliveryDeferReason, SessionEvent, SessionEventSource, SessionTurnOutcome } from './session';
 export type { ToolLabelItem } from './tool';
-export type { RetryNotice, TurnStopReason } from './turn';
+export type { AttachmentFailure, RetryNotice, TurnStopReason } from './turn';
 export type { HookAuditEntry, HookEventName, HooksStatus, HooksView } from './hooks';
 export type {
     MemoryManifestItem,
@@ -98,7 +98,12 @@ export type {
 } from './mcp';
 
 export type { ProjectDetail, ProjectMeta, ProjectRoot, ProjectUpsertInput } from './project';
-export type { ConversationMeta, ConversationOrigin } from './conversation';
+export type {
+    ConversationExportPackage,
+    ConversationMeta,
+    ConversationOrigin,
+    ConversationSaveResult
+} from './conversation';
 export type {
     ChannelItem,
     ChannelMessageEvent,

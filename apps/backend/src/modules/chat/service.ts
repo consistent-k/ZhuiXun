@@ -1,7 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 
-import type { AgentMode, ApprovalMode, SessionEventSource, SessionTurnOutcome } from '@zhuixun/shared';
+import type {
+    AgentMode,
+    ApprovalMode,
+    AttachmentFailure,
+    SessionEventSource,
+    SessionTurnOutcome
+} from '@zhuixun/shared';
 import {
     convertToModelMessages,
     createAgentUIStream,
@@ -30,8 +36,13 @@ import type { ResolvedModel } from '@/config/types';
 import { normalizeAttachments } from '@/modules/chat/attachments/normalize';
 import { expandCommandParts } from '@/modules/chat/commands';
 import { withStreamObserver } from '@/modules/chat/stream-observer';
-import type { ApprovalTurn, IConversationService, StoredMessage } from '@/modules/conversations';
-import { generateConversationTitle, getConversationStore, isValidConversationId } from '@/modules/conversations';
+import type { ApprovalTurn, IConversationService, StoredMessage, TurnMeta } from '@/modules/conversations';
+import {
+    ConversationConflictError,
+    generateConversationTitle,
+    getConversationStore,
+    isValidConversationId
+} from '@/modules/conversations';
 import { createHookRunner } from '@/modules/hooks';
 import type { TranscriptMessage } from '@/modules/memory';
 import { runMemoryMaintenance } from '@/modules/memory';
@@ -73,6 +84,8 @@ function assertValidQuestionMessages(messages: UIMessage[]): void {
 
 /** 一轮对话的输入（已完成 HTTP 层 zod 校验）。 */
 export interface ChatTurnInput {
+    baseMessageIds?: string[];
+    expectedReplyId?: string;
     messages: UIMessage[];
     /** 单次覆盖：`providerName/modelName`；缺省用激活模型。 */
     model?: string;
@@ -244,19 +257,23 @@ async function persistTurn(
     chatId: string,
     messages: UIMessage[],
     ctx: { projectId?: string; roots?: ProjectRoot[]; personaId?: string; approvalTurn?: ApprovalTurn },
-    requireSave = false
+    requireSave = false,
+    guard?: TurnMeta['historyGuard']
 ): Promise<void> {
     if (!isValidConversationId(chatId)) return;
     const stored = toStoredMessages(messages);
     if (stored.length === 0) return;
     try {
         await store.appendMessages(chatId, stored, {
+            initialSettingsOnly: true,
+            historyGuard: guard,
             projectId: ctx.projectId,
             roots: ctx.roots,
             personaId: ctx.personaId,
             approvalTurn: ctx.approvalTurn
         });
     } catch (err) {
+        if (err instanceof ConversationConflictError) throw new ChatTurnError(409, err.message);
         if (requireSave) throw err;
         log.warn('服务端落库失败（忽略，前端仍会落库）', { chatId, err });
     }
@@ -283,8 +300,9 @@ async function maybeGenerateFirstTurnTitle(
         if (existing?.titleAuto || hasAssistant) return; // 已 AI 命名或非首轮
         const title = await generateConversationTitle(firstUser, model);
         if (!title) return;
-        onTitle(title);
-        await store.updateTitle(chatId, title, { auto: true });
+        // 只有已落库的标题才能下发，避免手动改名或保存失败后前端显示过期结果。
+        const saved = await store.updateTitle(chatId, title, { auto: true, onlyIfUnlocked: true });
+        if (saved) onTitle(saved.title);
     } catch (err) {
         log.warn('首轮标题生成失败（忽略）', { chatId, err });
     }
@@ -328,13 +346,23 @@ export async function runChatTurn(
     if (!registry) throw new ChatTurnError(503, '服务尚未就绪（技能注册表未初始化）');
 
     const machine = new TurnMachine();
-    const { agentMode, sessionId, projectId } = input;
+    const { agentMode, sessionId, projectId: requestedProjectId } = input;
     let { messages } = input;
     const store = getConversationStore();
+    // 后台轮次在投递时已登记。前台必须在首个 await 之前占用，以免准备期间会话被回滚。
+    const prepare = !!sessionId && isValidConversationId(sessionId) && input.manageSession !== false;
+    const release = prepare ? sessionRuntime.reserveIdle(sessionId) : undefined;
+    if (prepare && !release) throw new ChatTurnError(409, '会话正在处理其他操作，请稍后重试');
     // 会话忙闲收尾（try 内按 chatId 赋值；catch 也要能调用）。
+    let leaveProject: (() => void) | undefined;
     let endSession: (outcome: SessionTurnOutcome) => void = () => {};
 
     try {
+        // 在首次异步读取前登记，避免项目删除后仍按旧项目的目录和信任状态启动。
+        if (requestedProjectId) {
+            leaveProject = sessionRuntime.enterProjectTurn(requestedProjectId);
+            if (!leaveProject) throw new ChatTurnError(409, '项目正在删除，请刷新后重试');
+        }
         // ---------- preparing ----------
         assertValidQuestionMessages(messages);
         const sessionConv = sessionId && isValidConversationId(sessionId) ? await store.get(sessionId) : null;
@@ -433,7 +461,10 @@ export async function runChatTurn(
         }
         const approvalTurn: ApprovalTurn | undefined = turnId ? { turnId, mode: approvalMode ?? 'ask' } : undefined;
         const config = resolveModel(input.model);
-        const project = projectId ? await getProjectStore().get(projectId) : null;
+        // 回收站仍可读取项目文件。旧窗口带来的失效标识不能重新启用其信任、目录、记忆和技能。
+        const savedProject = requestedProjectId ? await getProjectStore().get(requestedProjectId) : null;
+        const project = savedProject?.deleted ? null : savedProject;
+        const projectId = project ? requestedProjectId : undefined;
         // slash 命令展开只作用于喂模型的副本，落库保留用户原文。
         const expandedMessages = await expandCommandParts(messages);
         const latestUserText = extractLatestUserText(expandedMessages);
@@ -483,8 +514,16 @@ export async function runChatTurn(
         machine.start(chatId);
 
         // 附件归一化：远端 provider 取不到 localhost，调模型前展开为内联字节；原始消息仍用于落库。
-        const modelMessages = await normalizeAttachments(expandedMessages);
+        let dropped: AttachmentFailure[] = [];
+        const modelMessages = await normalizeAttachments(expandedMessages, chatId, (message, failures) => {
+            // 历史附件在每轮都会重新解析，只提示本次发送，避免审批续跑和追问重复弹窗。
+            if (message === expandedMessages.at(-1)) dropped = failures;
+        });
 
+        const guard =
+            input.baseMessageIds || input.expectedReplyId
+                ? { baseMessageIds: input.baseMessageIds, expectedReplyId: input.expectedReplyId }
+                : undefined;
         // 请求起始先落一次（含本轮 user 消息），刷新时能看到用户气泡。
         // 普通消息的起始写入由会话存储队列排序。交互续跑先消费待处理状态，再执行工具。
         if (canResume) {
@@ -494,7 +533,8 @@ export async function runChatTurn(
                 chatId,
                 uiMessages,
                 { projectId, roots: sourceRoots, personaId, approvalTurn },
-                continuing
+                continuing || !!guard,
+                guard
             );
         }
 
@@ -728,6 +768,9 @@ export async function runChatTurn(
                         // 请求中止必须传至模型流；仅接收 signal 而不转交会让断开后的生成继续消耗资源。
                         abortSignal: signal,
                         messageMetadata: ({ part }) => {
+                            // 瞬态通知在切换会话后会丢失，随回复首块下发并由 SDK 合并到落库消息。
+                            if (part.type === 'start' && dropped.length)
+                                return { droppedAttachmentCount: dropped.length, attachmentFailures: dropped };
                             if (part.type === 'finish-step') {
                                 lastStepUsage = part.usage;
                                 return undefined;
@@ -770,12 +813,19 @@ export async function runChatTurn(
                                       )
                                           ? { id: lastMessage.id, parts: lastMessage.parts }
                                           : undefined;
-                                  await persistTurn(store, chatId, merged, {
-                                      projectId,
-                                      roots: sourceRoots,
-                                      personaId,
-                                      approvalTurn: approvalTurn ? { ...approvalTurn, pending } : undefined
-                                  });
+                                  await persistTurn(
+                                      store,
+                                      chatId,
+                                      merged,
+                                      {
+                                          projectId,
+                                          roots: sourceRoots,
+                                          personaId,
+                                          approvalTurn: approvalTurn ? { ...approvalTurn, pending } : undefined
+                                      },
+                                      false,
+                                      guard && { ...guard, finishing: true }
+                                  );
                                   await workspaceUpdates;
                                   if (turnId)
                                       await updateWorkspace(chatId, turnId, (turn) => {
@@ -832,6 +882,7 @@ export async function runChatTurn(
                         });
                     throw error;
                 } finally {
+                    leaveProject?.();
                     unsubscribeWorkspace();
                 }
             },
@@ -844,9 +895,12 @@ export async function runChatTurn(
 
         return { stream, chatId, canResume };
     } catch (error) {
+        leaveProject?.();
         machine.fail(error);
         endSession('failed');
         throw error;
+    } finally {
+        release?.();
     }
 }
 

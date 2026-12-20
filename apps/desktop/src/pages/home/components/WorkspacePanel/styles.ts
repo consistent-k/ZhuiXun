@@ -40,7 +40,7 @@ export default createStyles(({ css, token, prefixCls }) =>
                 minHeight: 0,
                 background: token.colorBgContainer
             },
-            '@media (max-width: 760px)': {
+            '&.chat-workspace-compact': {
                 '&.chat-workspace-preview-open': { overflow: 'hidden', '& > .chat-workspace-chat': { minWidth: 0 } },
                 '& .workspace-panel': { position: 'absolute', inset: 0, width: '100% !important', zIndex: 5 },
                 '& .workspace-divider': { display: 'none' }
@@ -56,6 +56,13 @@ export default createStyles(({ css, token, prefixCls }) =>
             '& .workspace-close': { position: 'absolute', right: 0, top: 2, zIndex: 1 },
             [`& .${prefixCls}-tabs`]: { flex: '0 0 auto', paddingRight: 28 },
             [`& .${prefixCls}-tabs-nav`]: { marginBottom: 0 },
+            '& .workspace-tab-label': {
+                display: 'block',
+                maxWidth: 160,
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                whiteSpace: 'nowrap'
+            },
             '& .workspace-active-content': { display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 },
             '& .workspace-summary': {
                 overflow: 'auto',
@@ -84,6 +91,7 @@ export default createStyles(({ css, token, prefixCls }) =>
             '& .workspace-muted, & .workspace-empty': { color: token.colorTextSecondary, fontSize: 13 },
             '& .workspace-empty': { padding: 24 },
             '& .workspace-file-preview': { display: 'flex', flexDirection: 'column', minHeight: 0, flex: 1 },
+            '& .workspace-file-size': { color: token.colorTextSecondary, fontVariantNumeric: 'tabular-nums' },
             '& .workspace-preview-actions': {
                 display: 'flex',
                 gap: 8,
@@ -110,18 +118,49 @@ export default createStyles(({ css, token, prefixCls }) =>
                 lineHeight: '22px',
                 margin: 0,
                 whiteSpace: 'pre',
+                width: 'max-content',
+                minWidth: '100%',
+                '& > div': { display: 'flex' },
                 fontFamily: token.fontFamilyCode
             },
             '& .workspace-line-number': {
                 display: 'inline-block',
-                width: 48,
-                color: token.colorTextQuaternary,
+                flex: '0 0 calc(7ch + 12px)',
+                color: token.colorTextSecondary,
                 userSelect: 'none',
                 textAlign: 'right',
                 paddingRight: 12
             },
-            '& .workspace-code-selected': { background: token.colorPrimaryBg },
-            '& .workspace-pdf canvas': { display: 'block', margin: '12px auto', maxWidth: '100%' },
+            '& .workspace-code-selected': {
+                background: token.colorPrimaryBg,
+                boxShadow: `inset 3px 0 ${token.colorPrimary}`
+            },
+            '& .workspace-pdf, & .workspace-image': {
+                display: 'flex',
+                flexDirection: 'column',
+                minHeight: 0,
+                flex: 1,
+                '& .workspace-preview-actions': {
+                    justifyContent: 'center',
+                    flexWrap: 'wrap',
+                    padding: '8px 4px',
+                    fontSize: 12
+                },
+                '& .workspace-preview-content': { scrollbarGutter: 'stable' }
+            },
+            '& .workspace-pdf-controls': {
+                display: 'flex',
+                alignItems: 'center',
+                gap: 6,
+                whiteSpace: 'nowrap',
+                fontVariantNumeric: 'tabular-nums'
+            },
+            '& .workspace-pdf canvas': {
+                display: 'block',
+                margin: '12px auto',
+                maxWidth: 'none',
+                boxShadow: `0 0 0 1px ${token.colorBorderSecondary}`
+            },
             '& .workspace-image img': { display: 'block', objectFit: 'contain' }
         }
     })

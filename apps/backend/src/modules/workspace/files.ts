@@ -133,10 +133,29 @@ interface FileTicket {
     approved: boolean;
 }
 const tickets = new Map<string, FileTicket>();
+const pending = new Set<{ id: string; ref: WorkspaceFileReference }>();
+
+/** 会话或轮次被移除后，旧预览、审批和下载不能随相同 id 的重新导入而恢复。 */
+export function revokeWorkspaceAccess(id: string, removed?: ReadonlySet<string>) {
+    const matches = (entry: { id: string; ref: WorkspaceFileReference }) =>
+        entry.id === id && (!removed || !entry.ref.turnId || removed.has(entry.ref.turnId));
+    for (const request of pending) if (matches(request)) pending.delete(request);
+    for (const [key, ticket] of tickets) if (matches(ticket)) tickets.delete(key);
+    for (const [key, download] of downloads)
+        if (download.id === id && !tickets.has(download.fileId)) downloads.delete(key);
+}
 
 /** 只生成会话绑定、限时的描述符，不在 resolve 阶段读取正文。 */
 export async function resolveFile(id: string, reference: WorkspaceFileReference): Promise<WorkspaceFileView> {
-    const info = await inspectFile(id, reference);
+    const request = { id, ref: reference };
+    pending.add(request);
+    let info;
+    try {
+        info = await inspectFile(id, reference);
+        if (!pending.has(request)) throw new WorkspaceError(410, '文件访问已过期，请刷新');
+    } finally {
+        pending.delete(request);
+    }
     for (const [key, ticket] of tickets) if (ticket.expires < Date.now()) tickets.delete(key);
     if (tickets.size >= 1000) tickets.delete(tickets.keys().next().value!);
     const fileId = randomUUID();
@@ -173,7 +192,7 @@ export async function approveFile(id: string, fileId: string) {
     const ticket = ticketFor(id, fileId);
     const info = await inspectFile(id, ticket.ref);
     if (info.version !== ticket.version) throw new WorkspaceError(409, '文件已变化，请重新预览并确认');
-    ticket.approved = true;
+    ticketFor(id, fileId).approved = true;
 }
 
 /** 使用同一文件句柄校验身份并有界读取，拒绝符号链接替换和增长后的超限。 */
@@ -205,6 +224,7 @@ export async function readFileContent(id: string, fileId: string) {
             if (data.includes(0)) throw new WorkspaceError(415, '文件包含二进制内容，不能按文本预览');
         } else if (info.preview === 'pdf' && !data.subarray(0, 5).equals(Buffer.from('%PDF-')))
             throw new WorkspaceError(415, '不是有效的 PDF 文件');
+        ticketFor(id, fileId);
         return { data, info };
     } finally {
         await handle.close();
@@ -221,6 +241,7 @@ export async function createFileDownload(id: string, fileId: string) {
     if (info.approvalRequired && !ticket.approved) throw new WorkspaceError(428, '请先确认读取该文件');
     for (const [key, value] of downloads) if (value.expires < Date.now()) downloads.delete(key);
     if (downloads.size >= 100) throw new WorkspaceError(429, '下载请求过多，请稍后重试');
+    ticketFor(id, fileId);
     const token = randomUUID() + randomUUID();
     downloads.set(token, { id, fileId, expires: Date.now() + 30_000 });
     return { url: `/workspace-download/${token}` };
@@ -244,6 +265,7 @@ export async function consumeFileDownload(token: string) {
             fingerprint(await handle.stat()) !== info.version
         )
             throw new WorkspaceError(409, '文件已变化');
+        ticketFor(download.id, download.fileId);
         const stream = handle.createReadStream({
             autoClose: true,
             ...(info.stat.size ? { end: info.stat.size - 1 } : {})

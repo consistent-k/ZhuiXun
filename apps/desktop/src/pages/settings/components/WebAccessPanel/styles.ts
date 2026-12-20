@@ -1,9 +1,14 @@
-import { colors, spacing, typography } from '@/theme/tokens';
+import { colors, rounded, spacing, typography } from '@/theme/tokens';
 import createStyles from '@/utils/createStyles';
 
 const useStyles = createStyles(({ css }) => {
     return css({
         '&.web-access-panel': {
+            containerType: 'inline-size',
+            '& .zhuixun-radio-group': { flexShrink: 0 },
+            '@container (max-width: 540px)': {
+                '& .web-access-row:last-child': { flexDirection: 'column', alignItems: 'flex-start', gap: spacing.sm }
+            },
             '& .web-access-rows': {
                 display: 'flex',
                 flexDirection: 'column'
@@ -29,7 +34,7 @@ const useStyles = createStyles(({ css }) => {
 
             '& .web-access-title': {
                 fontFamily: typography['title-sm'].fontFamily,
-                fontSize: typography['title-sm'].fontSize,
+                fontSize: 15,
                 fontWeight: typography['title-sm'].fontWeight,
                 color: colors.ink
             },
@@ -60,6 +65,8 @@ const useStyles = createStyles(({ css }) => {
             },
 
             '& .web-access-field': {
+                minWidth: 0,
+                '& .zhuixun-input-number': { width: '100%' },
                 display: 'flex',
                 flexDirection: 'column',
                 gap: spacing.xs
@@ -78,10 +85,11 @@ const useStyles = createStyles(({ css }) => {
                 marginTop: spacing.xxl,
                 padding: spacing.md,
                 background: colors['surface-soft'],
-                borderRadius: 8
+                borderRadius: rounded.lg
             },
 
             '& .web-access-test-row': {
+                '& input': { flex: 1, minWidth: 0 },
                 display: 'flex',
                 gap: spacing.sm,
                 flexWrap: 'wrap',
@@ -89,6 +97,7 @@ const useStyles = createStyles(({ css }) => {
             },
 
             '& .web-access-test-result': {
+                overflowWrap: 'anywhere',
                 marginTop: spacing.sm,
                 fontSize: typography['body-sm'].fontSize,
 

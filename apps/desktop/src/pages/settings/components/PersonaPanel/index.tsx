@@ -1,8 +1,9 @@
 import { CopyOutlined, DeleteOutlined, EditOutlined, PlusOutlined } from '@ant-design/icons';
 import { useRequest } from 'ahooks';
-import { App, Button, Empty, Select, Space, Spin, Tag, Typography } from 'antd';
+import { App, Button, Select, Space, Tag, Typography } from 'antd';
 import { useState } from 'react';
 
+import { EmptyState, LoadFailure, LoadingState } from '@/components/ContentState';
 import { SUCCESS_CODE } from '@/constant/code';
 import { deletePersonaApi, setDefaultPersonaApi, type PersonaConfigView, type PersonaView } from '@/services';
 import { usePersonaStore } from '@/stores';
@@ -21,7 +22,8 @@ export function PersonaPanel() {
     const [editorMode, setEditorMode] = useState<'create' | 'edit' | 'copy'>('create');
 
     const refresh = usePersonaStore((s) => s.refresh);
-    const { loading } = useRequest(refresh);
+    const loadFailed = usePersonaStore((s) => s.loadFailed);
+    const { loading, error, refresh: retry } = useRequest(refresh);
 
     const { loading: savingDefault, run: saveDefault } = useRequest(
         async (nextId: string) => {
@@ -87,8 +89,10 @@ export function PersonaPanel() {
         }
     ].filter((group) => group.options.length > 0);
 
+    if (loadFailed || error) return <LoadFailure title="智能体风格加载失败" retry={retry} loading={loading} />;
+    if (loading) return <LoadingState />;
     return (
-        <Spin spinning={loading} className={cx('persona-panel', styles.toString())}>
+        <div className={cx('persona-panel', styles.toString())}>
             <div className="persona-panel-header">
                 <div>
                     <div className="persona-panel-hint">
@@ -113,7 +117,7 @@ export function PersonaPanel() {
             </div>
 
             {items.length === 0 ? (
-                <Empty description="暂无可用风格" />
+                <EmptyState title="暂无可用风格" />
             ) : (
                 <div className="persona-panel-grid">
                     {items.map((persona) => (
@@ -125,12 +129,16 @@ export function PersonaPanel() {
                                     {persona.id === defaultId && <Tag color="gold">默认</Tag>}
                                 </Space>
                             </div>
-                            <div className="persona-panel-card-desc">{persona.description || '未填写简介'}</div>
+                            {persona.instruction &&
+                                persona.description &&
+                                persona.description !== persona.instruction && (
+                                    <div className="persona-panel-card-desc">{persona.description}</div>
+                                )}
                             <Typography.Paragraph
                                 className="persona-panel-card-instruction"
                                 ellipsis={{ rows: 3, expandable: true, symbol: '展开' }}
                             >
-                                {persona.instruction || '保持 追寻 现有的回答方式。'}
+                                {persona.instruction || persona.description || '保持追寻现有的回答方式。'}
                             </Typography.Paragraph>
                             <Space wrap size={4} className="persona-panel-card-actions">
                                 {persona.id !== defaultId && (
@@ -180,7 +188,7 @@ export function PersonaPanel() {
                 onCancel={() => setEditorOpen(false)}
                 onSaved={handleSaved}
             />
-        </Spin>
+        </div>
     );
 }
 

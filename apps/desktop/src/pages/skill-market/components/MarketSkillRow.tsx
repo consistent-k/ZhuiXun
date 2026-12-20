@@ -32,9 +32,9 @@ export function MarketSkillRow({ skill, installing, onShowDetail, onInstall }: P
 
             <div className="market-row-main">
                 <div className="market-row-title">
-                    <span className="market-row-name" title={skill.name}>
+                    <button type="button" className="market-row-name" title={skill.name}>
                         {skill.name}
-                    </span>
+                    </button>
                     {skill.categoryLabel && <Tag>{skill.categoryLabel}</Tag>}
                     {skill.verified && <Tag color="blue">认证</Tag>}
                     {skill.requiresApiKey && (

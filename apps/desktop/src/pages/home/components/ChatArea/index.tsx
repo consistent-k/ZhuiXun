@@ -1,9 +1,9 @@
-import { FolderOutlined, SlidersOutlined } from '@ant-design/icons';
-import { App, Select } from 'antd';
-import { useMemo } from 'react';
+import { FolderOutlined, SearchOutlined, LoadingOutlined, SlidersOutlined } from '@ant-design/icons';
+import { Button, Select } from 'antd';
+import { useMemo, useState, useEffect } from 'react';
 
-import PageHeader from '@/components/PageHeader';
-import { useSlashCommand } from '@/hooks';
+import PageHeader, { PageTitle } from '@/components/PageHeader';
+import { useBackgroundStreamCount, useSlashCommand } from '@/hooks';
 
 import { ApprovalDock } from '../approval/ApprovalDock';
 import { useChatActions, useChatRun } from '../chat-context';
@@ -21,8 +21,6 @@ const DEFAULT_PERSONA_VALUE = '__default__';
 
 interface ChatAreaProps {
     disabled?: boolean;
-    /** 切换会话时异步拉取历史消息中的 loading 态 */
-    messagesLoading?: boolean;
     /** 会话切换时用于重置滚动锁定状态，让新会话总是从底部展示 */
     conversationKey?: string;
     /** 当前会话标题（草稿为「新对话」） */
@@ -55,7 +53,6 @@ interface ChatAreaProps {
  */
 export function ChatArea({
     disabled,
-    messagesLoading,
     conversationKey,
     title,
     showProjectSelect,
@@ -69,19 +66,36 @@ export function ChatArea({
     onChangePersona
 }: ChatAreaProps) {
     const { styles, cx } = useStyles();
+    const [findIn, setFindIn] = useState<string | null>(null);
+    const searching = findIn === (conversationKey ?? 'draft');
+    useEffect(() => {
+        const handle = (e: KeyboardEvent) => {
+            if (
+                (e.ctrlKey || e.metaKey) &&
+                !e.altKey &&
+                !e.shiftKey &&
+                e.key.toLowerCase() === 'f' &&
+                !e.isComposing &&
+                !document.querySelector('[role="dialog"][aria-modal="true"]')
+            ) {
+                e.preventDefault();
+                setFindIn(conversationKey ?? 'draft');
+                document.querySelector<HTMLInputElement>('#chat-find')?.select();
+            }
+        };
+        window.addEventListener('keydown', handle);
+        return () => window.removeEventListener('keydown', handle);
+    }, [conversationKey]);
+    const backgroundStreamCount = useBackgroundStreamCount(conversationKey ?? null);
     const { labels: toolLabels } = useToolLabels();
-    const { message } = App.useApp();
     const { loading, pendingInteractionCount } = useChatRun();
     const actions = useChatActions();
     // 输入框发送入口：待确认操作未处理完时拦住发送，避免旧 run 未结算就开新一轮；
     // 其余情况识别 slash 命令（内置命令本地处理、用户命令先展开），再原样发送。
-    const handleSend = useSlashCommand(async (content, attachments, command) => {
-        if (pendingInteractionCount > 0) {
-            message.warning('请先处理输入框上方的待确认操作');
-            return;
-        }
-        await actions.send(content, attachments, command);
-    });
+    const { handleSend, expanding } = useSlashCommand(
+        actions.send,
+        !!disabled || loading || pendingInteractionCount > 0
+    );
 
     const defaultPersonaName = personaOptions.find((persona) => persona.id === defaultPersonaId)?.name;
     const personaGroups = useMemo(
@@ -105,11 +119,31 @@ export function ChatArea({
 
     return (
         <div className={cx('chat-area', styles.toString())}>
-            <PageHeader>
-                <span className="chat-area-title" title={title}>
-                    {title}
-                </span>
+            <PageHeader className="chat-area-header">
+                <div className="chat-area-heading">
+                    <PageTitle className="chat-area-title">{title ?? '新对话'}</PageTitle>
+                    {backgroundStreamCount > 0 && (
+                        <span
+                            className="home-page-background-streams"
+                            role="status"
+                            aria-label={`另有 ${backgroundStreamCount} 个会话正在生成回复`}
+                        >
+                            <LoadingOutlined aria-hidden />
+                            后台生成 {backgroundStreamCount}
+                        </span>
+                    )}
+                </div>
                 <div className="chat-area-actions">
+                    <Button
+                        type="text"
+                        size="small"
+                        className="chat-find-btn"
+                        title="查找对话 (⌘/Ctrl + F)"
+                        aria-label="查找对话"
+                        aria-expanded={searching}
+                        icon={<SearchOutlined />}
+                        onClick={() => setFindIn(searching ? null : (conversationKey ?? 'draft'))}
+                    />
                     {showPersonaSelect && (
                         <div className="chat-area-persona">
                             <SlidersOutlined aria-hidden />
@@ -152,12 +186,21 @@ export function ChatArea({
 
             <ToolLabelContext.Provider value={toolLabels}>
                 <div className="chat-area-workspace">
-                    <ChatTranscript conversationKey={conversationKey} messagesLoading={messagesLoading} />
+                    <ChatTranscript
+                        searching={searching}
+                        closeSearch={() => {
+                            setFindIn(null);
+                            document.querySelector<HTMLButtonElement>('.chat-find-btn')?.focus();
+                        }}
+                        key={conversationKey}
+                        conversationKey={conversationKey}
+                    />
                     <ApprovalDock />
                     <div className="chat-area-composer">
                         <GoalBanner />
                         <InputBox
                             onSend={handleSend}
+                            expanding={expanding}
                             onStop={actions.stop}
                             disabled={disabled}
                             loading={loading}

@@ -1,11 +1,11 @@
 import { theme as antdTheme, type ThemeConfig } from 'antd';
 
 import { motion } from './motion';
-import { airbnbPalette, claudePalette, darkPalette, zhuixunPalette, vercelPalette, type Palette } from './palettes';
-import { rounded, spacing, typography } from './tokens';
+import { darkPalette, zhuixunPalette, type Palette } from './palettes';
+import { controlHeights, rounded, spacing, typography } from './tokens';
 
 /** 主题标识。新增主题在此扩展联合类型并在 {@link themes} 注册即可。 */
-export type ThemeId = 'zhuixun' | 'claude' | 'vercel' | 'airbnb' | 'dark';
+export type ThemeId = 'zhuixun' | 'dark';
 
 /** 主题选择器预览色样 */
 export interface ThemePreview {
@@ -44,169 +44,274 @@ export interface ThemeDefinition {
  * @param radius 当前主题基础圆角
  * @returns antd ThemeConfig
  */
-export const buildAntdConfig = (palette: Palette, radius: number): ThemeConfig => ({
-    token: {
-        // 与自定义组件共用时长与曲线，避免弹层和页面各走一套节奏。
-        motionDurationFast: `${motion.fast / 1000}s`,
-        motionDurationMid: `${motion.normal / 1000}s`,
-        motionDurationSlow: `${motion.slow / 1000}s`,
-        motionEaseInOut: motion.easing,
-        motionEaseOut: motion.easing,
-        // Colors
-        colorTextLightSolid: palette['on-primary'],
-        colorPrimary: palette.primary,
-        colorPrimaryActive: palette['primary-active'],
-        colorPrimaryHover: palette['primary-active'],
-        colorPrimaryBg: palette.canvas,
-        colorPrimaryBgHover: palette['surface-soft'],
-        colorPrimaryBorder: palette.primary,
-        colorPrimaryBorderHover: palette['primary-active'],
-        colorText: palette.ink,
-        colorTextSecondary: palette.muted,
-        colorTextTertiary: palette['muted-soft'],
-        colorTextQuaternary: palette['muted-soft'],
-        colorBgLayout: palette.canvas,
-        colorBgContainer: palette.canvas,
-        colorBgElevated: palette['surface-card'],
-        colorBgSpotlight: palette['surface-dark'],
-        colorBorder: palette.hairline,
-        colorBorderSecondary: palette['hairline-soft'],
-        colorSuccess: palette.success,
-        colorWarning: palette.warning,
-        colorError: palette.error,
-
-        // Typography
-        fontFamily: typography['body-md'].fontFamily,
-        fontSize: typography['body-md'].fontSize,
-        fontSizeHeading1: typography['display-xl'].fontSize,
-        fontSizeHeading2: typography['display-lg'].fontSize,
-        fontSizeHeading3: typography['display-md'].fontSize,
-        fontSizeHeading4: typography['display-sm'].fontSize,
-        fontSizeHeading5: typography['title-lg'].fontSize,
-        lineHeight: typography['body-md'].lineHeight,
-        lineHeightHeading1: typography['display-xl'].lineHeight,
-        lineHeightHeading2: typography['display-lg'].lineHeight,
-        lineHeightHeading3: typography['display-md'].lineHeight,
-        lineHeightHeading4: typography['display-sm'].lineHeight,
-        lineHeightHeading5: typography['title-lg'].lineHeight,
-
-        // Spacing
-        padding: spacing.md,
-        paddingXS: spacing.xs,
-        paddingSM: spacing.sm,
-        paddingMD: spacing.md,
-        paddingLG: spacing.lg,
-        paddingXL: spacing.xl,
-        margin: spacing.md,
-        marginXS: spacing.xs,
-        marginSM: spacing.sm,
-        marginMD: spacing.md,
-        marginLG: spacing.lg,
-        marginXL: spacing.xl,
-
-        // Border Radius
-        borderRadius: radius,
-        borderRadiusXS: rounded.xs,
-        borderRadiusSM: rounded.sm,
-        borderRadiusLG: rounded.lg,
-
-        // Control Height
-        controlHeight: 40,
-        controlHeightSM: 32,
-        controlHeightLG: 48
-    },
-    components: {
-        Button: {
+export const buildAntdConfig = (palette: Palette, radius: number): ThemeConfig => {
+    const control = { fontSize: 14, fontSizeSM: 13, borderRadius: rounded.lg, borderRadiusSM: radius };
+    // 深色主题的卡片和浮层同色，选中项需要单独提高亮度。
+    const selectedBg =
+        palette['surface-card'] === palette['surface-elevated']
+            ? palette['surface-cream-strong']
+            : palette['surface-card'];
+    const focusRing = `0 0 0 3px ${palette.primary}14`;
+    const popupShadow = `0 0 0 1px ${palette.hairline}, 0 8px 24px rgb(0 0 0 / 10%)`;
+    const field = {
+        ...control,
+        inputFontSize: 14,
+        inputFontSizeSM: 13,
+        hoverBorderColor: palette['surface-cream-strong'],
+        activeBorderColor: palette.primary,
+        activeShadow: focusRing,
+        errorActiveShadow: `0 0 0 3px ${palette.error}14`,
+        warningActiveShadow: `0 0 0 3px ${palette.warning}14`
+    };
+    return {
+        token: {
+            // 与自定义组件共用时长与曲线，避免弹层和页面各走一套节奏。
+            motionDurationFast: `${motion.fast / 1000}s`,
+            motionDurationMid: `${motion.normal / 1000}s`,
+            motionDurationSlow: `${motion.slow / 1000}s`,
+            motionEaseInOut: motion.easing,
+            motionEaseOut: motion.easing,
+            // Colors
+            colorTextLightSolid: palette['on-primary'],
+            // 链接色独立于 colorPrimary，深色算法的默认蓝色在卡片上对比度不足。
+            colorLink: palette.primary,
+            colorLinkHover: palette['primary-active'],
+            colorLinkActive: palette['primary-active'],
             colorPrimary: palette.primary,
-            colorPrimaryHover: palette['primary-active'],
             colorPrimaryActive: palette['primary-active'],
+            colorPrimaryHover: palette['primary-active'],
             colorPrimaryBg: palette.canvas,
             colorPrimaryBgHover: palette['surface-soft'],
+            lineWidthFocus: 2,
             colorPrimaryBorder: palette.primary,
             colorPrimaryBorderHover: palette['primary-active'],
-            defaultBg: palette.canvas,
-            defaultBorderColor: palette.hairline,
-            defaultColor: palette.ink,
-            defaultHoverBg: palette['surface-soft'],
-            defaultHoverBorderColor: palette['primary-active'],
-            defaultHoverColor: palette.ink,
-            defaultActiveBg: palette['surface-card'],
-            defaultActiveBorderColor: palette.primary,
-            defaultActiveColor: palette.ink,
-            borderRadius: radius,
-            controlHeight: 40,
-            controlHeightSM: 32,
-            controlHeightLG: 48,
-            fontWeight: 500,
-            primaryShadow: 'none',
-            defaultShadow: 'none'
-        },
-        Input: {
-            colorBgContainer: palette.canvas,
-            colorBorder: palette.hairline,
-            colorPrimary: palette.primary,
-            colorPrimaryHover: palette['primary-active'],
-            activeBorderColor: palette.primary,
-            hoverBorderColor: palette['primary-active'],
-            activeShadow: `0 0 0 3px ${palette.primary}26`,
-            borderRadius: radius,
-            controlHeight: 40,
-            controlHeightSM: 32,
-            controlHeightLG: 48
-        },
-        Card: {
-            colorBgContainer: palette.canvas,
-            colorBorderSecondary: palette['hairline-soft'],
-            borderRadiusLG: rounded.lg,
-            paddingLG: spacing.xl
-        },
-        List: {
-            colorBgContainer: palette.canvas,
-            colorBorderSecondary: palette['hairline-soft']
-        },
-        Menu: {
-            // 全局 colorPrimaryBg 被覆写成 canvas，导致 Menu 选中项背景与底色同色、选中态不可见。
-            // 这里显式给出菜单项的 hover / 选中态配色，让选中项有明显高亮。
-            itemBg: 'transparent',
-            itemColor: palette.body,
-            itemHoverBg: palette['surface-soft'],
-            itemHoverColor: palette.ink,
-            itemSelectedBg: palette['surface-card'],
-            itemSelectedColor: palette.primary,
-            itemActiveBg: palette['surface-card']
-        },
-        Modal: {
-            contentBg: palette.canvas,
-            headerBg: palette.canvas,
-            titleColor: palette.ink,
-            colorIcon: palette.muted,
-            colorIconHover: palette.ink,
-            borderRadiusLG: rounded.lg
-        },
-        Tooltip: {
-            colorBgSpotlight: palette['surface-dark'],
-            colorTextLightSolid: palette['on-dark']
-        },
-        Typography: {
             colorText: palette.ink,
-            colorTextDescription: palette.body,
             colorTextSecondary: palette.muted,
             colorTextTertiary: palette['muted-soft'],
+            colorTextQuaternary: palette['muted-soft'],
+            colorBgLayout: palette.canvas,
+            colorBgContainer: palette.canvas,
+            colorBgElevated: palette['surface-elevated'],
+            colorBgSpotlight: palette['surface-dark'],
+            colorBgMask: 'rgb(12 15 24 / 38%)',
+            colorTextPlaceholder: palette['muted-soft'],
+            colorFillTertiary: palette['surface-soft'],
+            colorFillSecondary: palette['surface-card'],
+            boxShadowSecondary: popupShadow,
+            boxShadowTertiary: popupShadow,
+            colorBorder: palette.hairline,
+            colorBorderSecondary: palette['hairline-soft'],
+            // 默认算法按深色语义色派生的浅色标签背景过暗，状态文字与底色统一采用已校验的组合。
+            colorSuccessBg: palette['surface-soft'],
+            colorWarningBg: palette['surface-soft'],
+            colorErrorBg: palette['surface-soft'],
+            colorInfoBg: palette['surface-soft'],
+            colorInfo: palette.primary,
+            colorSuccess: palette.success,
+            colorWarning: palette.warning,
+            colorError: palette.error,
+
+            // Typography
             fontFamily: typography['body-md'].fontFamily,
-            fontWeightStrong: 500,
+            fontSize: typography['body-md'].fontSize,
             fontSizeHeading1: typography['display-xl'].fontSize,
             fontSizeHeading2: typography['display-lg'].fontSize,
             fontSizeHeading3: typography['display-md'].fontSize,
             fontSizeHeading4: typography['display-sm'].fontSize,
             fontSizeHeading5: typography['title-lg'].fontSize,
+            lineHeight: typography['body-md'].lineHeight,
             lineHeightHeading1: typography['display-xl'].lineHeight,
             lineHeightHeading2: typography['display-lg'].lineHeight,
             lineHeightHeading3: typography['display-md'].lineHeight,
             lineHeightHeading4: typography['display-sm'].lineHeight,
-            lineHeightHeading5: typography['title-lg'].lineHeight
+            lineHeightHeading5: typography['title-lg'].lineHeight,
+
+            // Spacing
+            padding: spacing.md,
+            paddingXS: spacing.xs,
+            paddingSM: spacing.sm,
+            paddingMD: spacing.md,
+            paddingLG: spacing.lg,
+            paddingXL: spacing.xl,
+            margin: spacing.md,
+            marginXS: spacing.xs,
+            marginSM: spacing.sm,
+            marginMD: spacing.md,
+            marginLG: spacing.lg,
+            marginXL: spacing.xl,
+
+            // Border Radius
+            borderRadius: radius,
+            borderRadiusXS: rounded.xs,
+            borderRadiusSM: rounded.sm,
+            borderRadiusLG: rounded.lg,
+
+            // Control Height
+            ...controlHeights
+        },
+        components: {
+            Button: {
+                ...control,
+                contentFontSize: 14,
+                contentFontSizeSM: 13,
+                contentFontSizeLG: 15,
+                colorPrimary: palette.ink,
+                colorPrimaryHover: palette.body,
+                colorPrimaryActive: palette['body-strong'],
+                primaryColor: palette.canvas,
+                dangerColor: palette.canvas,
+                dangerShadow: 'none',
+                textHoverBg: palette['surface-soft'],
+                iconGap: 6,
+                defaultBg: palette.canvas,
+                defaultBorderColor: palette.hairline,
+                defaultColor: palette.ink,
+                defaultHoverBg: palette['surface-soft'],
+                defaultHoverBorderColor: palette['surface-cream-strong'],
+                defaultHoverColor: palette.ink,
+                defaultActiveBg: palette['surface-card'],
+                defaultActiveBorderColor: palette.muted,
+                defaultActiveColor: palette.ink,
+                fontWeight: 500,
+                primaryShadow: 'none',
+                defaultShadow: 'none'
+            },
+            Select: {
+                ...control,
+                optionFontSize: 14,
+                optionHeight: 34,
+                optionPadding: '6px 10px',
+                optionActiveBg: palette['surface-soft'],
+                optionSelectedBg: selectedBg,
+                optionSelectedColor: palette.ink,
+                optionSelectedFontWeight: 600,
+                activeBorderColor: field.activeBorderColor,
+                hoverBorderColor: field.hoverBorderColor,
+                activeOutlineColor: `${palette.primary}14`
+            },
+            Input: field,
+            InputNumber: field,
+            DatePicker: { ...field, cellHoverBg: palette['surface-soft'] },
+            Form: { labelFontSize: 13, labelColor: palette.body, itemMarginBottom: spacing.md },
+            Radio: {
+                fontSize: 14,
+                colorPrimary: palette.ink,
+                colorPrimaryHover: palette.body,
+                colorWhite: palette.canvas,
+                buttonSolidCheckedColor: palette.canvas
+            },
+            Checkbox: {
+                fontSize: 14,
+                colorPrimary: palette.ink,
+                colorPrimaryHover: palette.body,
+                colorWhite: palette.canvas
+            },
+            Switch: {
+                colorPrimary: palette.ink,
+                colorPrimaryHover: palette.body,
+                colorTextQuaternary: palette['surface-card'],
+                colorTextTertiary: palette['surface-cream-strong'],
+                colorTextLightSolid: palette.canvas,
+                handleBg: palette.canvas,
+                handleShadow: 'none',
+                fontSizeSM: 12
+            },
+            Segmented: {
+                ...control,
+                fontSize: 13,
+                trackPadding: 3,
+                trackBg: palette['surface-soft'],
+                itemColor: palette.muted,
+                itemHoverColor: palette.ink,
+                itemSelectedColor: palette.ink,
+                itemSelectedBg: palette['surface-elevated'],
+                itemHoverBg: palette['surface-card'],
+                itemActiveBg: palette['surface-card']
+            },
+            Dropdown: {
+                fontSize: 14,
+                paddingBlock: 6,
+                borderRadiusLG: rounded.lg,
+                controlItemBgHover: palette['surface-soft'],
+                controlItemBgActive: selectedBg,
+                controlItemBgActiveHover: selectedBg,
+                colorPrimary: palette.ink
+            },
+            Message: {
+                fontSize: 14,
+                contentPadding: '10px 14px',
+                borderRadiusLG: rounded.lg,
+                contentBg: palette['surface-elevated']
+            },
+            Notification: { fontSize: 14, fontSizeLG: 15, borderRadiusLG: rounded.xl, paddingLG: spacing.md },
+            Spin: { colorPrimary: palette.muted, dotSize: 18, dotSizeSM: 14, dotSizeLG: 24 },
+            Alert: {
+                fontSize: 14,
+                containerBorderRadius: rounded.lg,
+                defaultPadding: '10px 14px',
+                withDescriptionPadding: spacing.md
+            },
+            Popover: { fontSize: 14, borderRadiusLG: rounded.lg },
+            Popconfirm: { fontSize: 14 },
+            Drawer: { fontSize: 14, fontSizeLG: 16, paddingLG: 20 },
+            Card: {
+                colorBgContainer: palette.canvas,
+                colorBorderSecondary: palette['hairline-soft'],
+                borderRadiusLG: rounded.lg,
+                paddingLG: spacing.xl
+            },
+            List: {
+                colorBgContainer: palette.canvas,
+                colorBorderSecondary: palette['hairline-soft']
+            },
+            Menu: {
+                // 全局 colorPrimaryBg 被覆写成 canvas，导致 Menu 选中项背景与底色同色、选中态不可见。
+                // 这里显式给出菜单项的 hover / 选中态配色，让选中项有明显高亮。
+                itemBg: 'transparent',
+                itemColor: palette.body,
+                itemHoverBg: palette['surface-soft'],
+                itemHoverColor: palette.ink,
+                itemSelectedBg: selectedBg,
+                itemSelectedColor: palette.ink,
+                itemActiveBg: palette['surface-card']
+            },
+            Modal: {
+                titleFontSize: 17,
+                fontSize: 14,
+                contentBg: palette.canvas,
+                headerBg: palette.canvas,
+                titleColor: palette.ink,
+                colorIcon: palette.muted,
+                colorIconHover: palette.ink,
+                borderRadiusLG: rounded.xl
+            },
+            Tooltip: {
+                fontSize: 13,
+                borderRadius: radius,
+                colorBgSpotlight: palette.ink,
+                colorTextLightSolid: palette.canvas
+            },
+            Typography: {
+                colorText: palette.ink,
+                colorTextDescription: palette.body,
+                colorTextSecondary: palette.muted,
+                colorTextTertiary: palette['muted-soft'],
+                fontFamily: typography['body-md'].fontFamily,
+                fontWeightStrong: 500,
+                fontSizeHeading1: typography['display-xl'].fontSize,
+                fontSizeHeading2: typography['display-lg'].fontSize,
+                fontSizeHeading3: typography['display-md'].fontSize,
+                fontSizeHeading4: typography['display-sm'].fontSize,
+                fontSizeHeading5: typography['title-lg'].fontSize,
+                lineHeightHeading1: typography['display-xl'].lineHeight,
+                lineHeightHeading2: typography['display-lg'].lineHeight,
+                lineHeightHeading3: typography['display-md'].lineHeight,
+                lineHeightHeading4: typography['display-sm'].lineHeight,
+                lineHeightHeading5: typography['title-lg'].lineHeight
+            }
         }
-    }
-});
+    };
+};
 
 /** 组装一套主题定义：预览色样取自调色板，config 由调色板 + 圆角生成 */
 const defineTheme = (
@@ -228,32 +333,17 @@ const defineTheme = (
 
 /** 主题注册表。新增主题在此追加一项即可，业务组件无需改动。 */
 export const themes: Record<ThemeId, ThemeDefinition> = {
-    dark: defineTheme(
-        { id: 'dark', name: '深色', description: '低亮度底色，适合夜间使用', isDark: true, radius: 8 },
-        darkPalette
-    ),
     zhuixun: defineTheme(
         {
             id: 'zhuixun',
             name: '追寻',
-            description: '暖白底、墨蓝字与钴蓝操作色（默认）',
+            description: '白色背景（默认）',
             isDark: false,
             radius: 8
         },
         zhuixunPalette
     ),
-    vercel: defineTheme(
-        { id: 'vercel', name: 'Vercel', description: '极简黑白，锐利克制', isDark: false, radius: 6 },
-        vercelPalette
-    ),
-    claude: defineTheme(
-        { id: 'claude', name: 'Claude', description: '温暖中性色系，陶红色强调', isDark: false, radius: 12 },
-        claudePalette
-    ),
-    airbnb: defineTheme(
-        { id: 'airbnb', name: 'Airbnb', description: 'Rausch 红强调，中性灰底', isDark: false, radius: 12 },
-        airbnbPalette
-    )
+    dark: defineTheme({ id: 'dark', name: '深色', description: '低亮度背景', isDark: true, radius: 8 }, darkPalette)
 };
 
 /** 默认主题标识，用于缺省与非法值兜底 */

@@ -1,14 +1,20 @@
 import { CloseOutlined, FileTextOutlined, LoadingOutlined, PaperClipOutlined } from '@ant-design/icons';
 import { Sender, Suggestion, type SuggestionProps } from '@ant-design/x';
 import { useRequest } from 'ahooks';
-import { App, Button, Tooltip, Upload } from 'antd';
+import { App, Button, Image, Tooltip, Upload } from 'antd';
 import { useState, type ClipboardEvent, type DragEvent } from 'react';
 
+import { formatFileSize } from '@/chat/file-size';
 import { SUCCESS_CODE } from '@/constant/code';
-import { useDangerMode } from '@/hooks';
+import { parseSlashCommand, useDangerMode } from '@/hooks';
 import { fetchCommandsApi, resolveAttachmentUrl, uploadChatFileApi, type UploadedAttachment } from '@/services';
-import { useChatStore } from '@/stores';
-import { EMPTY_DRAFT, useComposerDraftStore, type PendingAttachment } from '@/stores/composerDraftStore';
+import { useChatStore, useProjectStore } from '@/stores';
+import {
+    EMPTY_DRAFT,
+    replaceAttachment,
+    useComposerDraftStore,
+    type PendingAttachment
+} from '@/stores/composerDraftStore';
 import { compressImage } from '@/utils/image';
 
 import { TokenUsageIndicator } from '../TokenUsageIndicator';
@@ -17,6 +23,7 @@ import { ApprovalModePicker } from './ApprovalModePicker';
 import useStyles from './styles';
 
 interface InputBoxProps {
+    expanding: boolean;
     onSend: (message: string, attachments?: UploadedAttachment[]) => void;
     /** 流式进行中点击停止按钮时触发 */
     onStop?: () => void;
@@ -91,7 +98,19 @@ function extOf(name: string): string {
     return i >= 0 ? name.slice(i).toLowerCase() : '';
 }
 
-export function InputBox({ onSend, onStop, disabled, loading, blocked }: InputBoxProps) {
+async function uploadAttachment(id: string, item: PendingAttachment, file: File) {
+    const res = await uploadChatFileApi(file, id);
+    const ref = res.code === SUCCESS_CODE ? res.data : undefined;
+    replaceAttachment(
+        id,
+        item,
+        ref
+            ? { ...item, size: file.size, status: 'done', ref }
+            : { ...item, status: 'error', retryFile: file, errorMessage: res.message || '未收到附件信息，请重试' }
+    );
+}
+
+export function InputBox({ expanding, onSend, onStop, disabled, loading, blocked }: InputBoxProps) {
     const { styles, cx } = useStyles();
     const { message } = App.useApp();
     // Sender 是非受控组件时，发送后不会自动清空文本框；显式接管 value，发送成功后手动清空
@@ -105,10 +124,16 @@ export function InputBox({ onSend, onStop, disabled, loading, blocked }: InputBo
     const value = draft.text;
     const attachments = draft.attachments;
     const updateDraft = useComposerDraftStore((s) => s.update);
-    const setValue = (text: string) => updateDraft(currentConversationId ?? '', (previous) => ({ ...previous, text }));
+    const setValue = (text: string) =>
+        updateDraft(currentConversationId ?? '', (previous) => ({
+            ...previous,
+            text,
+            projectId: useProjectStore.getState().currentProjectId
+        }));
     const setAttachments = (change: PendingAttachment[] | ((previous: PendingAttachment[]) => PendingAttachment[])) =>
         updateDraft(currentConversationId ?? '', (previous) => ({
             ...previous,
+            projectId: useProjectStore.getState().currentProjectId,
             attachments: typeof change === 'function' ? change(previous.attachments) : change
         }));
 
@@ -134,7 +159,31 @@ export function InputBox({ onSend, onStop, disabled, loading, blocked }: InputBo
     const acceptTypes = [...IMAGE_MIMES, 'application/pdf', ...DOC_EXTS, ...TEXT_EXTS];
     // 只要会话就绪即启用附件按钮
     const attachEnabled = !!currentConversationId;
+    const failed = attachments.some((a) => a.status === 'error');
     const uploading = attachments.some((a) => a.status === 'uploading');
+
+    const sendTitle = blocked
+        ? '请先处理待确认操作'
+        : expanding
+          ? '正在处理命令'
+          : uploading
+            ? '附件上传中'
+            : failed
+              ? '请重试或移除失败的附件'
+              : '发送消息';
+
+    const retryAttachment = (item: PendingAttachment) => {
+        if (!currentConversationId || !item.retryFile) return;
+        const pending: PendingAttachment = {
+            ...item,
+            status: 'uploading',
+            retryFile: undefined,
+            errorMessage: undefined
+        };
+        if (replaceAttachment(currentConversationId, item, pending)) {
+            void uploadAttachment(currentConversationId, pending, item.retryFile);
+        }
+    };
 
     /** 拖拽/粘贴进来的文件无 accept 过滤，这里按与 accept 一致的规则判一次，避免无谓上传 */
     const isAcceptedFile = (file: File): boolean => {
@@ -156,6 +205,16 @@ export function InputBox({ onSend, onStop, disabled, loading, blocked }: InputBo
             message.error(`不支持的文件类型：${file.name}`);
             return;
         }
+        // 压缩也属于上传阶段，先占位才能保持选择顺序并阻止提前发送。
+        const uid = crypto.randomUUID();
+        const item: PendingAttachment = {
+            uid,
+            filename: file.name,
+            mediaType: file.type,
+            size: file.size,
+            status: 'uploading'
+        };
+        setAttachments((prev) => [...prev, item]);
         void (async () => {
             let f = file;
             // 图片上传前在本地降采样 + 重编码，减小上传与 base64 注入体积（失败回退原图）
@@ -166,27 +225,15 @@ export function InputBox({ onSend, onStop, disabled, loading, blocked }: InputBo
                     f = file;
                 }
             }
+            // 压缩期间可能已移除附件或删除会话。
+            if (!useComposerDraftStore.getState().drafts[sid]?.attachments.includes(item)) return;
             const limit = f.type.startsWith('image/') ? MAX_IMAGE_BYTES : MAX_FILE_BYTES;
             if (f.size > limit) {
+                removeAttachment(uid);
                 message.error(`「${f.name}」过大（上限 ${Math.floor(limit / 1024 / 1024)}MB）`);
                 return;
             }
-            const uid = crypto.randomUUID();
-            setAttachments((prev) => [
-                ...prev,
-                { uid, filename: f.name, mediaType: f.type, size: f.size, status: 'uploading' }
-            ]);
-            // 上传失败的 toast 由 request 拦截器统一处理，这里只更新卡片态
-            const res = await uploadChatFileApi(f, sid);
-            setAttachments((prev) =>
-                prev.map((a) =>
-                    a.uid === uid
-                        ? res.code === SUCCESS_CODE && res.data
-                            ? { ...a, status: 'done', ref: res.data }
-                            : { ...a, status: 'error' }
-                        : a
-                )
-            );
+            await uploadAttachment(sid, item, f);
         })();
     };
 
@@ -216,13 +263,14 @@ export function InputBox({ onSend, onStop, disabled, loading, blocked }: InputBo
     };
 
     const handleSubmit = (text: string) => {
+        if (disabled || loading || expanding) return;
         const trimmed = text.trim();
         if (blocked) {
             message.warning('请先处理输入框上方的待确认操作');
             return;
         }
-        if (attachments.some((attachment) => attachment.status === 'error')) {
-            message.warning('请先移除上传失败的附件，再重新添加或发送');
+        if (failed) {
+            message.warning('请重试或移除失败的附件');
             return;
         }
         if (uploading) {
@@ -231,9 +279,13 @@ export function InputBox({ onSend, onStop, disabled, loading, blocked }: InputBo
         }
         const refs = attachments.filter((a) => a.status === 'done' && a.ref).map((a) => a.ref as UploadedAttachment);
         if (!trimmed && refs.length === 0) return;
+        // 本地命令不会消费附件，直接清空草稿会丢掉已上传的文件。
+        const command = parseSlashCommand(trimmed);
+        if (refs.length && command && ['new', 'help', 'compact'].includes(command.name)) {
+            message.warning('内置命令不能携带附件，请先移除附件或改为普通消息');
+            return;
+        }
         onSend(trimmed, refs);
-        setValue('');
-        setAttachments([]);
     };
 
     const attachButton = (
@@ -263,6 +315,7 @@ export function InputBox({ onSend, onStop, disabled, loading, blocked }: InputBo
 
     return (
         <div
+            id="chat-composer"
             className={cx('input-box', dragOver && 'is-dragover', styles.toString())}
             onPaste={handlePaste}
             onDrop={handleDrop}
@@ -274,9 +327,15 @@ export function InputBox({ onSend, onStop, disabled, loading, blocked }: InputBo
                     {attachments.map((a) => (
                         <div key={a.uid} className={cx('input-box-attachment', `is-${a.status}`)}>
                             {a.status === 'uploading' ? (
-                                <LoadingOutlined className="input-box-attachment-icon" />
+                                <LoadingOutlined
+                                    className="input-box-attachment-icon"
+                                    aria-label={`正在上传 ${a.filename}`}
+                                />
                             ) : a.mediaType.startsWith('image/') && a.ref ? (
-                                <img
+                                <Image
+                                    width={28}
+                                    height={28}
+                                    preview={{ cover: false }}
                                     className="input-box-attachment-thumb"
                                     src={resolveAttachmentUrl(a.ref.url)}
                                     alt={a.filename}
@@ -285,8 +344,35 @@ export function InputBox({ onSend, onStop, disabled, loading, blocked }: InputBo
                                 <FileTextOutlined className="input-box-attachment-icon" />
                             )}
                             <span className="input-box-attachment-name" title={a.filename}>
-                                {a.status === 'error' ? `${a.filename}（上传失败）` : a.filename}
+                                {a.filename}
                             </span>
+                            {a.status === 'done' && (
+                                <span className="input-box-file-size">{formatFileSize(a.size)}</span>
+                            )}
+                            {a.status === 'error' && (
+                                <>
+                                    <Tooltip title={a.errorMessage} trigger={['hover', 'focus']}>
+                                        <span
+                                            role="status"
+                                            tabIndex={0}
+                                            aria-label={`${a.filename} 上传失败，${a.errorMessage ?? '请重试'}`}
+                                            className="input-box-upload-error"
+                                        >
+                                            上传失败
+                                        </span>
+                                    </Tooltip>
+                                    {a.retryFile && (
+                                        <Button
+                                            size="small"
+                                            type="link"
+                                            aria-label={`重试上传 ${a.filename}`}
+                                            onClick={() => retryAttachment(a)}
+                                        >
+                                            重试
+                                        </Button>
+                                    )}
+                                </>
+                            )}
                             <Button
                                 type="text"
                                 size="small"
@@ -302,6 +388,7 @@ export function InputBox({ onSend, onStop, disabled, loading, blocked }: InputBo
             <Suggestion<string> block items={(query) => commandItems(query)} onSelect={(name) => setValue(`/${name} `)}>
                 {({ onTrigger, onKeyDown, open }) => (
                     <Sender
+                        aria-label="对话输入框"
                         classNames={{
                             root: 'input-box-composer',
                             content: 'input-box-editor',
@@ -336,14 +423,26 @@ export function InputBox({ onSend, onStop, disabled, loading, blocked }: InputBo
                                         disabled={disabled || loading || blocked}
                                         dangerMode={dangerMode}
                                     />
-                                    <span className="input-box-shortcuts">Shift + Enter 换行 · / 命令</span>
                                 </div>
                                 <div className="input-box-primary-actions">
+                                    <span className="input-box-shortcuts">Shift + Enter 换行 · / 命令</span>
                                     {/* 默认发送图标没有名称，停止提示默认为英文，真实流式验收时统一补齐。 */}
                                     {loading ? (
                                         <LoadingButton aria-label="停止生成" title="停止生成" />
                                     ) : (
-                                        <SendButton aria-label="发送消息" title="发送消息" />
+                                        <SendButton
+                                            disabled={
+                                                disabled ||
+                                                blocked ||
+                                                expanding ||
+                                                failed ||
+                                                uploading ||
+                                                (!value.trim() && !attachments.length)
+                                            }
+                                            aria-label={expanding ? '正在处理命令' : '发送消息'}
+                                            {...(expanding ? { icon: <LoadingOutlined /> } : {})}
+                                            title={sendTitle}
+                                        />
                                     )}
                                 </div>
                             </div>

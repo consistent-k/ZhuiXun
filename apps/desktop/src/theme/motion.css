@@ -2,7 +2,7 @@
 @keyframes surface-enter {
     from {
         opacity: 0;
-        transform: translateY(4px);
+        transform: translateY(3px);
     }
     to {
         opacity: 1;
@@ -13,8 +13,20 @@
 .motion-disclosure {
     overflow: hidden;
 }
+/* 页面只淡入，避免 transform 临时改变内部 fixed 浮层的定位参照。 */
+@keyframes content-fade {
+    from {
+        opacity: 0;
+    }
+    to {
+        opacity: 1;
+    }
+}
 .motion-page,
-.settings-page-main-panel,
+.settings-page-main-panel {
+    animation: content-fade var(--motion-normal) var(--motion-ease);
+}
+
 .onboarding-page-body > .onboarding-step,
 .workspace-panel,
 .workspace-summary-float {
@@ -27,25 +39,32 @@ a,
     -webkit-tap-highlight-color: transparent;
 }
 
-button:not(:disabled) {
-    transition:
-        background-color var(--motion-fast) var(--motion-ease),
-        color var(--motion-fast) var(--motion-ease),
-        border-color var(--motion-fast) var(--motion-ease),
-        box-shadow var(--motion-fast) var(--motion-ease);
+/* 仅改变绘制属性，不对宽高、拖动位置或流式消息做过渡。 */
+:where(button, a[href], summary, [role='button'], .activity-group, .tool-card),
+.zhuixun-btn:not(:disabled, .zhuixun-btn-loading) {
+    transition-property: color, background-color, border-color, box-shadow, opacity, scale;
+    transition-duration: var(--motion-fast);
+    transition-timing-function: var(--motion-ease);
 }
 
-/* 仅独立操作按钮做轻微按压，行与折叠标题保持位置稳定。 */
-.zhuixun-btn:not(:disabled):not(.zhuixun-btn-loading):active {
-    scale: 0.97;
+/* 普通按钮轻压，图标按钮稍明显。整行入口、开关和加载中的按钮保持原位。 */
+.zhuixun-btn:not(
+        :disabled,
+        .zhuixun-btn-loading,
+        .zhuixun-btn-block,
+        .zhuixun-btn-link,
+        [aria-disabled='true']
+    ):active {
+    scale: 0.985;
+    transition-duration: calc(var(--motion-fast) / 2);
 }
-.zhuixun-btn {
-    transition:
-        scale var(--motion-fast) var(--motion-ease),
-        background-color var(--motion-fast) var(--motion-ease),
-        color var(--motion-fast) var(--motion-ease),
-        border-color var(--motion-fast) var(--motion-ease),
-        box-shadow var(--motion-fast) var(--motion-ease);
+.zhuixun-btn.zhuixun-btn-icon-only:not(:disabled, .zhuixun-btn-loading, [aria-disabled='true']):active {
+    scale: 0.95;
+}
+
+.dir-picker-item:enabled:active,
+.term-trigger:enabled:active {
+    background-color: var(--color-surface-card);
 }
 
 .activity-group-duration,
@@ -67,6 +86,8 @@ button:not(:disabled) {
     *,
     *::before,
     *::after {
+        animation-delay: 0s !important;
+        transition-delay: 0s !important;
         animation-duration: 0.01ms !important;
         animation-iteration-count: 1 !important;
         transition-duration: 0.01ms !important;
@@ -78,7 +99,7 @@ button:not(:disabled) {
 }
 
 .motion-status {
-    animation: surface-enter var(--motion-fast) var(--motion-ease);
+    animation: content-fade var(--motion-fast) var(--motion-ease);
 }
 @media (pointer: coarse) {
     .zhuixun-btn,

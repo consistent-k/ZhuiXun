@@ -14,7 +14,13 @@ import { ToolCardShell } from './ToolCardShell';
  * 审批相关 part 仍走 ToolApprovalCard（保留审批轨迹）；其余走统一的 ToolCardShell。
  * 放在这一层是为了让时间线单卡与分组卡片共用同一套分流逻辑。
  */
-export const TimelineToolItem = memo(function TimelineToolItem({ item }: { item: ToolItem }) {
+export const TimelineToolItem = memo(function TimelineToolItem({
+    item,
+    streaming
+}: {
+    item: ToolItem;
+    streaming: boolean;
+}) {
     const labels = useContext(ToolLabelContext);
     const actions = useChatActions();
     const pendingApprovalIds = usePendingApprovalIds();
@@ -69,7 +75,7 @@ export const TimelineToolItem = memo(function TimelineToolItem({ item }: { item:
         }
     }
 
-    return <ToolCardShell item={item} presentation={presentation} />;
+    return <ToolCardShell streaming={streaming} item={item} presentation={presentation} />;
 });
 
 export default TimelineToolItem;

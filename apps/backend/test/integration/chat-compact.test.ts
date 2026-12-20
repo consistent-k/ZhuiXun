@@ -60,6 +60,25 @@ describe('compactConversation (/compact)', () => {
         await expect(compactConversation('compact-user-only')).resolves.toEqual({ changed: true, marker });
     });
 
+    it.each([
+        ['summary', 502, '有效摘要'],
+        ['storage', 500, '保存失败'],
+        ['window', 400, '窗口过小']
+    ] as const)(
+        'reports %s failure instead of consuming a manual command as a no-op',
+        async (manualFailure, status, hint) => {
+            const id = 'compact-' + manualFailure;
+            await seed(id);
+            const original = await getConversationStore().get(id);
+            f.force.mockResolvedValue({ manualFailure, changed: false, modelInput: [] });
+            await expect(compactConversation(id)).rejects.toMatchObject({
+                status,
+                message: expect.stringContaining(hint)
+            });
+            expect(await getConversationStore().get(id)).toEqual(original);
+        }
+    );
+
     it('returns a conflict if the history changed while generating the summary', async () => {
         await seed('compact-conflict');
         f.force.mockResolvedValue({ changed: false, conflict: true, modelInput: [] });

@@ -2,6 +2,8 @@ import { CaretRightOutlined, ReloadOutlined } from '@ant-design/icons';
 import type { TurnStopReason } from '@zhuixun/shared';
 import { Alert, Button } from 'antd';
 
+import { replyErrorHint } from '@/chat/replyError';
+
 import useStyles from './styles';
 
 interface LoopGuardNoticeProps {
@@ -46,7 +48,9 @@ export function LoopGuardNotice({
         return (
             <div className={cx('reply-error', styles.toString())}>
                 <div className="reply-error-row">
-                    <span role="alert">{hasOutput ? '回复中断了。' : REASON_TEXT.error()}</span>
+                    <span role="alert">
+                        {replyErrorHint(error?.message) || (hasOutput ? '本次生成未完成。' : REASON_TEXT.error())}
+                    </span>
                     {onRetry && (
                         <Button
                             className="message-item-action-btn"

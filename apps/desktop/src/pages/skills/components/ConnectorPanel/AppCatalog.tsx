@@ -1,9 +1,10 @@
 import { CloudOutlined, LinkOutlined, SearchOutlined, VideoCameraOutlined } from '@ant-design/icons';
 import type { ConnectorApp, ConnectorStatus } from '@zhuixun/shared';
 import { useRequest } from 'ahooks';
-import { Button, Empty, Form, Input, Popconfirm, Segmented, Space, Spin, Tag } from 'antd';
+import { Button, Form, Input, Popconfirm, Segmented, Space, Tag } from 'antd';
 import { useEffect, useRef, useState } from 'react';
 
+import { EmptyState, LoadFailure, LoadingState } from '@/components/ContentState';
 import Modal from '@/components/Modal';
 import { SUCCESS_CODE } from '@/constant/code';
 import {
@@ -140,83 +141,96 @@ export function AppCatalog({ refresh }: { refresh: () => void }) {
                     onChange={(event) => setQuery(event.target.value)}
                     allowClear
                 />
-                <Segmented options={['全部', '已连接']} value={filter} onChange={setFilter} />
+                <Segmented aria-label="连接状态" options={['全部', '已连接']} value={filter} onChange={setFilter} />
             </div>
-            <Spin spinning={catalogLoading || (loading && !connections.length)}>
-                {catalogError || error ? (
-                    <Empty description="连接器加载失败">
+            {catalogError || error ? (
+                <LoadFailure
+                    title="连接器加载失败"
+                    loading={catalogLoading || loading}
+                    retry={() => {
+                        reloadCatalog();
+                        reloadConnections();
+                    }}
+                />
+            ) : catalogLoading || (loading && !connections.length) ? (
+                <LoadingState title="正在加载连接器" />
+            ) : !visible.length ? (
+                <EmptyState
+                    title={
+                        query.trim() ? '没有匹配的应用' : filter === '已连接' ? '还没有已连接的应用' : '暂无可用应用'
+                    }
+                >
+                    {(query.trim() || filter !== '全部') && (
                         <Button
                             onClick={() => {
-                                reloadCatalog();
-                                reloadConnections();
+                                setQuery('');
+                                setFilter('全部');
                             }}
                         >
-                            重新加载
+                            清除筛选
                         </Button>
-                    </Empty>
-                ) : !visible.length ? (
-                    <Empty description="没有匹配的应用" image={Empty.PRESENTED_IMAGE_SIMPLE} />
-                ) : (
-                    <div className="connector-catalog-grid">
-                        {visible.map((app) => {
-                            const state = connections.find((item) => item.id === app.id);
-                            return (
-                                <article key={app.id} className="connector-app-card">
-                                    <div className="connector-app-card-top">
-                                        <span
-                                            className={`connector-app-icon connector-app-icon-${app.id}`}
-                                            aria-hidden="true"
-                                        >
-                                            {app.id === 'baidu-netdisk' ? (
-                                                <CloudOutlined />
-                                            ) : app.kind === 'cli' ? (
-                                                <VideoCameraOutlined />
-                                            ) : (
-                                                app.name[0]
-                                            )}
-                                        </span>
-                                        <Tag>{app.category}</Tag>
-                                    </div>
+                    )}
+                </EmptyState>
+            ) : (
+                <div className="connector-catalog-grid">
+                    {visible.map((app) => {
+                        const state = connections.find((item) => item.id === app.id);
+                        return (
+                            <article key={app.id} className="connector-app-card">
+                                <div className="connector-app-card-top">
+                                    <span
+                                        className={`connector-app-icon connector-app-icon-${app.id}`}
+                                        aria-hidden="true"
+                                    >
+                                        {app.id === 'baidu-netdisk' ? (
+                                            <CloudOutlined />
+                                        ) : app.kind === 'cli' ? (
+                                            <VideoCameraOutlined />
+                                        ) : (
+                                            app.name[0]
+                                        )}
+                                    </span>
                                     <h3>{app.name}</h3>
-                                    <p>{app.description}</p>
-                                    <div className="connector-app-card-bottom">
-                                        <span
-                                            className={
-                                                state?.status === 'connected'
-                                                    ? 'connector-app-ready'
-                                                    : 'connector-panel-hint'
-                                            }
-                                        >
-                                            {state?.cleanupPending
-                                                ? cleanupLabel
-                                                : state?.configured ||
-                                                    state?.status === 'installing' ||
-                                                    state?.status === 'authorizing' ||
-                                                    state?.status === 'failed'
-                                                  ? labels[state.status]
-                                                  : app.kind === 'cli'
-                                                    ? '安装后授权'
-                                                    : app.auth === 'oauth'
-                                                      ? '浏览器授权'
-                                                      : app.auth === 'none'
-                                                        ? '直接连接'
-                                                        : '填写凭证'}
-                                        </span>
-                                        <Button icon={<LinkOutlined />} onClick={() => open(app)}>
-                                            {state?.cleanupPending ||
-                                            state?.configured ||
-                                            state?.status === 'installing' ||
-                                            state?.status === 'authorizing'
-                                                ? '管理'
-                                                : '连接'}
-                                        </Button>
-                                    </div>
-                                </article>
-                            );
-                        })}
-                    </div>
-                )}
-            </Spin>
+                                    <Tag>{app.category}</Tag>
+                                </div>
+                                <p>{app.description}</p>
+                                <div className="connector-app-card-bottom">
+                                    <span
+                                        className={
+                                            state?.status === 'connected'
+                                                ? 'connector-app-ready'
+                                                : 'connector-panel-hint'
+                                        }
+                                    >
+                                        {state?.cleanupPending
+                                            ? cleanupLabel
+                                            : state?.configured ||
+                                                state?.status === 'installing' ||
+                                                state?.status === 'authorizing' ||
+                                                state?.status === 'failed'
+                                              ? labels[state.status]
+                                              : app.kind === 'cli'
+                                                ? '安装后授权'
+                                                : app.auth === 'oauth'
+                                                  ? '浏览器授权'
+                                                  : app.auth === 'none'
+                                                    ? '直接连接'
+                                                    : '填写凭证'}
+                                    </span>
+                                    <Button icon={<LinkOutlined />} onClick={() => open(app)}>
+                                        {state?.cleanupPending ||
+                                        state?.configured ||
+                                        state?.status === 'installing' ||
+                                        state?.status === 'authorizing'
+                                            ? '管理'
+                                            : '连接'}
+                                    </Button>
+                                </div>
+                            </article>
+                        );
+                    })}
+                </div>
+            )}
             <Modal
                 title={
                     selected

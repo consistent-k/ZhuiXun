@@ -62,11 +62,11 @@ export function useChatRun(): ChatRunState {
 export interface ChatActions {
     send: ChatSend;
     stop: () => void;
-    regenerate: () => Promise<void>;
+    regenerate: (expectedId?: string) => Promise<void>;
     /** 工具审批通过（remember 存在时同时写入权限规则） */
-    approveTool: (approvalId: string, remember?: ApproveRemember) => void;
+    approveTool: (approvalId: string, remember?: ApproveRemember) => Promise<void>;
     /** 工具审批拒绝 */
-    denyTool: (approvalId: string) => void;
+    denyTool: (approvalId: string) => Promise<void>;
     /** askUserQuestion 选项回填，回填后由 sendAutomaticallyWhen 自动续跑 */
     answerQuestion: (toolCallId: string, output: AskUserQuestionOutput) => Promise<void>;
     /** 护栏截停后继续上一个任务 */
@@ -79,8 +79,8 @@ export const ChatActionsContext = createContext<ChatActions>({
     send: async () => {},
     stop: noop,
     regenerate: async () => {},
-    approveTool: noop,
-    denyTool: noop,
+    approveTool: async () => {},
+    denyTool: async () => {},
     answerQuestion: async () => {},
     continueRun: noop
 });

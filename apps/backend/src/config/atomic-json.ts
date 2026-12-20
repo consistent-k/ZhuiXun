@@ -22,13 +22,19 @@ function tmpName(file: string): string {
 export async function writeFileAtomic(
     file: string,
     data: string | Uint8Array,
-    opts: { mode?: number } = {}
+    opts: { mode?: number; createOnly?: boolean } = {}
 ): Promise<void> {
     await fsp.mkdir(path.dirname(file), { recursive: true });
     const tmp = tmpName(file);
     try {
         await fsp.writeFile(tmp, data, opts.mode === undefined ? undefined : { mode: opts.mode });
-        await fsp.rename(tmp, file);
+        if (opts.createOnly) {
+            // 新建不能先检查再 rename，另一窗口可能在两步之间创建同名文件。硬链接只在目标不存在时发布完整内容。
+            await fsp.link(tmp, file);
+            await fsp.rm(tmp, { force: true }).catch(() => undefined);
+        } else {
+            await fsp.rename(tmp, file);
+        }
     } catch (error) {
         await fsp.rm(tmp, { force: true }).catch(() => undefined);
         throw error;

@@ -1,7 +1,9 @@
 import { ReloadOutlined } from '@ant-design/icons';
 import { useRequest } from 'ahooks';
-import { App, Button, Empty, Flex, Listy, Popconfirm, Space, Spin, Typography } from 'antd';
+import { App, Button, Flex, Listy, Popconfirm, Space, Spin, Typography } from 'antd';
+import { useRef, useState } from 'react';
 
+import { EmptyState, LoadFailure, LoadingState } from '@/components/ContentState';
 import { SUCCESS_CODE } from '@/constant/code';
 import { fetchProjectsApi } from '@/services';
 import { useProjectStore } from '@/stores';
@@ -13,41 +15,47 @@ import type { ProjectMeta } from '@/types/project';
  */
 export function RecycleBinPanel() {
     const { message } = App.useApp();
-    const { data, loading, refresh } = useRequest(async () => {
+    const { data, loading, refresh, error } = useRequest(async () => {
         const res = await fetchProjectsApi(true);
-        return res.code === SUCCESS_CODE && res.data ? res.data.filter((p) => p.deleted) : [];
+        if (res.code !== SUCCESS_CODE || !res.data) throw new Error('回收站加载失败');
+        return res.data.filter((p) => p.deleted);
     });
     const deleted: ProjectMeta[] = data ?? [];
 
-    const handleRestore = async (id: string) => {
-        if (!(await useProjectStore.getState().restoreProject(id))) return;
-        message.success('项目已恢复');
-        refresh();
+    const pending = useRef(false);
+    const [acting, setActing] = useState<string>();
+    // 恢复和彻底删除是互斥操作。读回新列表前不能对同一项目再次执行操作。
+    const apply = async (id: string, action: 'restore' | 'delete') => {
+        if (pending.current || loading || error) return;
+        pending.current = true;
+        setActing(id);
+        try {
+            const store = useProjectStore.getState();
+            const ok = action === 'restore' ? await store.restoreProject(id) : await store.hardDeleteProject(id, false);
+            if (ok) message.success(action === 'restore' ? '项目已恢复' : '项目已彻底删除');
+            refresh();
+        } finally {
+            setActing(undefined);
+            pending.current = false;
+        }
     };
-
-    const handleHardDelete = async (id: string) => {
-        if (!(await useProjectStore.getState().hardDeleteProject(id, false))) return;
-        message.success('项目已彻底删除');
-        refresh();
-    };
+    if (error) return <LoadFailure title="项目回收站加载失败" retry={refresh} loading={loading} />;
+    if (!data) return <LoadingState />;
+    const busy = !!acting || loading;
 
     return (
         <div>
             <div className="settings-page-toolbar">
                 <span className="settings-page-hint">
-                    恢复或彻底删除已删除的项目（删除默认可恢复，不会清掉项目指令与记忆）
+                    恢复项目会保留项目指令与记忆。已移至未分组的会话不会自动移回。
                 </span>
-                <Button size="small" icon={<ReloadOutlined />} onClick={refresh}>
+                <Button size="small" icon={<ReloadOutlined />} disabled={busy} onClick={refresh}>
                     刷新
                 </Button>
             </div>
-            <Spin spinning={loading}>
+            <Spin spinning={busy}>
                 {deleted.length === 0 ? (
-                    <Empty
-                        className="settings-page-empty"
-                        description="回收站为空"
-                        image={Empty.PRESENTED_IMAGE_SIMPLE}
-                    />
+                    <EmptyState title="回收站为空" />
                 ) : (
                     <Listy
                         className="settings-page-recycle-list"
@@ -56,15 +64,15 @@ export function RecycleBinPanel() {
                         rowHoverable={false}
                         styles={{ item: { paddingInline: 0 } }}
                         itemRender={(p) => (
-                            <Flex justify="space-between" align="center" gap="small">
-                                <div style={{ minWidth: 0, overflowWrap: 'anywhere' }}>
+                            <Flex justify="space-between" align="center" gap="small" wrap>
+                                <div style={{ flex: '1 1 180px', minWidth: 0, overflowWrap: 'anywhere' }}>
                                     <div>{p.name}</div>
                                     <Typography.Text type="secondary">
                                         {p.roots?.length ? `${p.roots.length} 个工作目录` : '无工作目录'}
                                     </Typography.Text>
                                 </div>
                                 <Space size="small" style={{ flexShrink: 0 }}>
-                                    <Button type="link" onClick={() => handleRestore(p.id)}>
+                                    <Button type="link" disabled={busy} onClick={() => apply(p.id, 'restore')}>
                                         恢复
                                     </Button>
                                     <Popconfirm
@@ -72,9 +80,10 @@ export function RecycleBinPanel() {
                                         description="将连同项目指令与项目记忆一并永久删除，不可恢复。其会话已在删除时移到未分组、不受影响。"
                                         okText="彻底删除"
                                         okButtonProps={{ danger: true }}
-                                        onConfirm={() => handleHardDelete(p.id)}
+                                        disabled={busy}
+                                        onConfirm={() => apply(p.id, 'delete')}
                                     >
-                                        <Button type="link" danger>
+                                        <Button disabled={busy} type="link" danger>
                                             彻底删除
                                         </Button>
                                     </Popconfirm>

@@ -100,7 +100,7 @@
 ## 生产构建与进程模型
 
 - `pnpm package`：先 `@zhuixun/backend bundle`（tsup/esbuild `noExternal:[/.*/]` 把后端含全部依赖打成单文件 `apps/backend/dist/server.js`，**导出 `startServer()`、不自跑**）→ `@zhuixun/desktop package`：`vite build` 经 **vite-plugin-electron** 一次产三端（渲染进程→`dist/`、主进程→`dist-electron/main.js` ESM、preload→`dist-electron/preload.cjs` CJS，sandbox 下 preload 必须 CJS）→ electron-builder（读 `electron-builder.yml`，出 mac dmg / win nsis）。
-- **后端在主进程内跑**：`electron/main.ts` 于 `app.whenReady` 后 `await import(server.js)` 调 `startServer()`，监听 `127.0.0.1:31001`，无独立子进程、无随包 node 二进制。dev 指 `apps/backend/dist/server.js`，prod 指 `process.resourcesPath/backend/server.js`（electron-builder `extraResources` 从 `apps/backend/dist` 拷入）。`before-quit` 调 `backend.close()` 优雅关闭。prod 必须由 `electron/main.ts` 置 `NODE_ENV=production`，否则退回 dev 语义。
+- **后端在主进程内跑**：`electron/main.ts` 于 `app.whenReady` 后 `await import(server.js)` 调 `startServer()`，监听 `127.0.0.1:31001`，无独立子进程、无随包 node 二进制。dev 指 `apps/backend/dist/server.js`，prod 指 `process.resourcesPath/backend/server.js`（electron-builder `extraResources` 从 `apps/backend/dist` 拷入）。`before-quit` 允许窗口确认退出，全部窗口同意后在 `will-quit` 调 `backend.close()` 优雅关闭。prod 必须由 `electron/main.ts` 置 `NODE_ENV=production`，否则退回 dev 语义。
 - prod 经自定义 `app://local` 协议加载 SPA 并附 CSP；外链交系统浏览器（`setWindowOpenHandler`）。
 - **MCP stdio 坑**：`modules/mcp/manager.ts` 的 `resolveStdioLaunch` 把裸 `node`/`npx` 路由到 `process.execPath`（Electron 下是 Electron 可执行文件），故对这类启动注入 `ELECTRON_RUN_AS_NODE=1` 让其以纯 node 跑（纯 node 形态忽略该变量，无副作用）。随包 `npx-cli.js` 经 `ZHUIXUN_BACKEND_RESOURCES` 定位。Finder 启动 PATH 太窄会致 spawn ENOENT，manager 会补 PATH。
 

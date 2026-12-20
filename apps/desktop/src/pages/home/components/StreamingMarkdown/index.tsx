@@ -1,4 +1,4 @@
-import type { XMarkdownProps } from '@ant-design/x-markdown';
+import type { ComponentProps, XMarkdownProps } from '@ant-design/x-markdown';
 import { XMarkdown } from '@ant-design/x-markdown';
 import { memo } from 'react';
 
@@ -14,7 +14,19 @@ import '@ant-design/x-markdown/themes/light.css';
  * 模块级常量：`XMarkdown` 是 memo 的，但 `components` / `streaming` 一旦在渲染期新建对象就会让它
  * 每次重建 `Parser`/`Renderer` 并整段重解析。这里固定引用，配合下面 `MarkdownBlock` 的 memo 才有效。
  */
-const MD_COMPONENTS = { pre: CodePre, code: CodeBlock, a: FileLink };
+function MarkdownTable({ children }: ComponentProps) {
+    return (
+        <div className="markdown-table-scroll" role="region" aria-label="表格，可横向滚动" tabIndex={0}>
+            <table>{children}</table>
+        </div>
+    );
+}
+
+const MD_COMPONENTS = { table: MarkdownTable, pre: CodePre, code: CodeBlock, a: FileLink };
+const CHAT_COMPONENTS = {
+    ...MD_COMPONENTS,
+    code: (props: ComponentProps) => <CodeBlock {...props} chat />
+};
 
 /** 流式期只给「末尾一块」开：未闭合的表格 / 链接 / 强调先缓存在 XMarkdown 内部，成形后一次落地 */
 // 把本地链接编码成安全的相对引用；不关闭 DOMPurify，也不放行任意 URI 协议。
@@ -50,7 +62,7 @@ const MarkdownBlock = memo(function MarkdownBlock({ raw, streaming, safeFile }: 
             content={raw}
             config={safeFile ? SAFE_FILE_MARKDOWN : LINK_MARKDOWN}
             openLinksInNewTab
-            components={MD_COMPONENTS}
+            components={safeFile ? MD_COMPONENTS : CHAT_COMPONENTS}
             streaming={streaming ? STREAMING_OPTION : undefined}
         />
     );

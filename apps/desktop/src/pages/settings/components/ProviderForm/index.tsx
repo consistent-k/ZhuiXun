@@ -1,5 +1,5 @@
 import { Form, Input, InputNumber, Select } from 'antd';
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import Modal from '@/components/Modal';
 import type { ProviderConfig, ProviderKind, ProviderView } from '@/services';
@@ -48,6 +48,7 @@ function normalizeModels(value?: string[]): string[] {
 }
 
 export function ProviderForm({ open, editingProvider, onClose, onSubmit }: ProviderFormProps) {
+    const [saving, setSaving] = useState(false);
     const submitInFlight = useRef(false);
     const [form] = Form.useForm<FormValues>();
     const isEdit = !!editingProvider;
@@ -58,6 +59,8 @@ export function ProviderForm({ open, editingProvider, onClose, onSubmit }: Provi
 
     useEffect(() => {
         if (!open) return;
+        // setFieldsValue 深合并嵌套字段。切换提供方时先清掉上次编辑的同名模型上限。
+        form.resetFields();
         if (editingProvider) {
             form.setFieldsValue({
                 name: editingProvider.name,
@@ -68,7 +71,6 @@ export function ProviderForm({ open, editingProvider, onClose, onSubmit }: Provi
                 modelMeta: editingProvider.modelMeta ?? {}
             });
         } else {
-            form.resetFields();
             form.setFieldsValue({
                 kind: 'openai',
                 models: [],
@@ -88,18 +90,21 @@ export function ProviderForm({ open, editingProvider, onClose, onSubmit }: Provi
             if (typeof cw === 'number' && cw > 0) modelMeta[m] = { contextWindow: cw };
         }
         submitInFlight.current = true;
+        setSaving(true);
         try {
             await onSubmit({
                 name: values.name,
                 kind: values.kind,
-                baseURL: values.baseURL,
+                baseURL: values.baseURL.trim(),
                 // 留空表示保留后端已存密钥
-                apiKey: values.apiKey ? values.apiKey : undefined,
+                apiKey: values.apiKey?.trim() || undefined,
                 models: selectedModels,
-                modelMeta: Object.keys(modelMeta).length > 0 ? modelMeta : undefined
+                // 后端把缺省字段视为保留旧值，清空最后一项时也必须显式提交空对象。
+                modelMeta
             });
         } finally {
             submitInFlight.current = false;
+            setSaving(false);
         }
     };
 
@@ -107,10 +112,16 @@ export function ProviderForm({ open, editingProvider, onClose, onSubmit }: Provi
         <Modal
             title={isEdit ? '编辑模型提供方' : '添加模型提供方'}
             open={open}
-            onCancel={onClose}
+            confirmLoading={saving}
+            cancelButtonProps={{ disabled: saving }}
+            onCancel={() => {
+                if (!submitInFlight.current) onClose();
+            }}
             onOk={() => form.submit()}
         >
             <Form<FormValues>
+                disabled={saving}
+                scrollToFirstError={{ block: 'center', focus: true }}
                 onFinish={handleSubmit}
                 form={form}
                 layout="vertical"
@@ -134,13 +145,17 @@ export function ProviderForm({ open, editingProvider, onClose, onSubmit }: Provi
                     </Form.Item>
                 </div>
 
-                <Form.Item name="baseURL" label="API 地址" rules={[{ required: true, message: '请输入 API 地址' }]}>
+                <Form.Item
+                    name="baseURL"
+                    label="API 地址"
+                    rules={[{ required: true, whitespace: true, message: '请输入 API 地址' }]}
+                >
                     <Input placeholder={BASE_URL_PLACEHOLDER[kind]} autoComplete="url" />
                 </Form.Item>
                 <Form.Item
                     name="apiKey"
                     label="API Key"
-                    rules={configured ? [] : [{ required: true, message: '请输入 API Key' }]}
+                    rules={configured ? [] : [{ required: true, whitespace: true, message: '请输入 API Key' }]}
                     extra={configured ? '已配置密钥；留空表示保留原值，如需更换请重新输入' : undefined}
                 >
                     <Input.Password

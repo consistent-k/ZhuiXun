@@ -3,6 +3,7 @@ import { memo, useContext, useEffect, useMemo, useRef, useState } from 'react';
 
 import Disclosure from '@/components/Disclosure';
 
+import { usePendingApprovalIds } from '../chat-context';
 import { ChatScrollContext } from '../chat-scroll-context';
 
 import useStyles from './ActivityGroup/styles';
@@ -12,6 +13,7 @@ import { TimelineToolItem } from './TimelineToolItem';
 
 interface ActivityGroupProps {
     items: ToolItem[];
+    streaming: boolean;
 }
 
 function countsText(summary: ReturnType<typeof summarizeWork>): string {
@@ -23,7 +25,7 @@ function countsText(summary: ReturnType<typeof summarizeWork>): string {
  *
  * 默认显示组头摘要，待审批的工具在折叠时也保留操作入口。
  */
-export const ActivityGroup = memo(function ActivityGroup({ items }: ActivityGroupProps) {
+export const ActivityGroup = memo(function ActivityGroup({ items, streaming }: ActivityGroupProps) {
     const { styles, cx } = useStyles();
     const { stopScroll } = useContext(ChatScrollContext);
     const summary = useMemo(() => summarizeWork(items), [items]);
@@ -32,7 +34,8 @@ export const ActivityGroup = memo(function ActivityGroup({ items }: ActivityGrou
     const accumulatedRef = useRef(0);
     const [durationMs, setDurationMs] = useState<number | null>(null);
     // 只累计「工具真正在执行」的时间，排除等待用户审批的空档；否则用户思考 5 分钟会显示成工具跑了 5 分钟
-    const anyRunning = items.some((item) => item.status === 'preparing' || item.status === 'running');
+    // 已批准的工具可能仍在等待同组审批，续跑失败后也不应一直计时。
+    const anyRunning = streaming && !!summary.running;
 
     useEffect(() => {
         if (anyRunning) {
@@ -48,18 +51,40 @@ export const ActivityGroup = memo(function ActivityGroup({ items }: ActivityGrou
         }
     }, [anyRunning, summary.allSettled]);
 
-    const pendingItems = useMemo(() => items.filter((item) => item.status === 'waiting-approval'), [items]);
+    const pendingIds = usePendingApprovalIds();
+    // 旧轮次残留的 approval-requested 只作为历史记录，不应让折叠组一直显示等待审批。
+    const pendingItems = useMemo(
+        () =>
+            items.filter(
+                ({ status, part }) =>
+                    status === 'waiting-approval' &&
+                    'approval' in part &&
+                    part.approval &&
+                    pendingIds.has(part.approval.id)
+            ),
+        [items, pendingIds]
+    );
     const hasPending = pendingItems.length > 0;
     const visibleItems = expanded ? items : pendingItems;
     const [retainedItems, setRetainedItems] = useState<ToolItem[]>([]);
     // 收起期间保留刚才可见的行，不能因最后一个审批结束而突然塞入所有历史工具。
     if (visibleItems.length > 0 && retainedItems !== visibleItems) setRetainedItems(visibleItems);
-    const statusLabel = summary.allSettled ? '已执行' : summary.running ? '正在执行' : '等待审批';
-    const label = `${statusLabel} ${items.length} 个操作`;
+    const statusLabel = summary.allSettled ? '已结束' : '正在执行';
+    const label = hasPending
+        ? `${pendingItems.length} 项待确认`
+        : !summary.allSettled && !anyRunning
+          ? `${items.length} 个操作 · 未完成`
+          : `${statusLabel} ${items.length} 个操作`;
+    const attention = [
+        summary.errorCount ? `失败 ${summary.errorCount}` : '',
+        summary.warningCount ? `需注意 ${summary.warningCount}` : ''
+    ]
+        .filter(Boolean)
+        .join(' · ');
     const counts = countsText(summary);
 
     return (
-        <div className={cx('activity-group', summary.attention && 'has-attention', styles.toString())}>
+        <div className={cx('activity-group', (hasPending || attention) && 'has-attention', styles.toString())}>
             <button
                 type="button"
                 className="activity-group-header"
@@ -73,7 +98,7 @@ export const ActivityGroup = memo(function ActivityGroup({ items }: ActivityGrou
                 <span className="activity-group-label">{label}</span>
                 {durationMs != null && <span className="activity-group-duration">· {formatDuration(durationMs)}</span>}
                 {counts && <span className="activity-group-counts">{counts}</span>}
-                {!summary.allSettled && summary.running && (
+                {anyRunning && !hasPending && summary.running && (
                     <span className="activity-group-running" title={summary.running.detail}>
                         {summary.running.detail}
                     </span>
@@ -81,10 +106,10 @@ export const ActivityGroup = memo(function ActivityGroup({ items }: ActivityGrou
                 {summary.autoApprovedCount > 0 && (
                     <span className="activity-group-auto">自动放行 {summary.autoApprovedCount}</span>
                 )}
-                {(summary.attention || summary.warningCount > 0) && (
+                {summary.deniedCount > 0 && <span className="activity-group-auto">已拒绝 {summary.deniedCount}</span>}
+                {attention && (
                     <span className="activity-group-attention">
-                        <WarningFilled /> {summary.attention ? '需处理' : '需注意'}
-                        {summary.warningCount > 0 ? ` ${summary.warningCount}` : ''}
+                        <WarningFilled /> {attention}
                     </span>
                 )}
                 <DownOutlined className={cx('activity-group-chevron', expanded && 'is-expanded')} />
@@ -92,7 +117,7 @@ export const ActivityGroup = memo(function ActivityGroup({ items }: ActivityGrou
             <Disclosure open={expanded || hasPending}>
                 <div className="activity-group-body">
                     {(visibleItems.length > 0 ? visibleItems : retainedItems).map((item) => (
-                        <TimelineToolItem key={item.toolCallId} item={item} />
+                        <TimelineToolItem key={item.toolCallId} item={item} streaming={streaming} />
                     ))}
                 </div>
             </Disclosure>

@@ -40,10 +40,11 @@ export async function readWorkspace(id: string): Promise<WorkspaceState> {
 }
 
 /** 每会话串行读改写，rename 成功后才发布，防止旧快照覆盖新工具结果。 */
-function mutateWorkspace(id: string, mutate: (state: WorkspaceState) => void): Promise<void> {
+function mutateWorkspace(id: string, mutate: (state: WorkspaceState) => void | false): Promise<void> {
     return writes.run(id, async () => {
         const state = await readWorkspace(id);
-        mutate(state);
+        // 已删除或回滚的轮次可能还有迟到更新，不能重新创建空的会话目录。
+        if (mutate(state) === false) return;
         // 保留紧凑 JSON 与私有权限；原子替换和失败清理由同一实现保证。
         await writeFileAtomic(statePath(id), JSON.stringify(state), { mode: 0o600 });
     });
@@ -82,7 +83,7 @@ export async function updateWorkspace(id: string, turnId: string, update: (turn:
     let published: WorkspaceSummary | undefined;
     await mutateWorkspace(id, (state) => {
         const turn = state.turns.find((t) => t.summary.turnId === turnId);
-        if (!turn) return;
+        if (!turn) return false;
         update(turn);
         turn.summary.revision++;
         published = structuredClone(turn.summary);
@@ -108,9 +109,21 @@ export function subscribeWorkspace(id: string, listener: (summary: WorkspaceSumm
     };
 }
 
-/** 回滚/重新生成后移除已不存在用户轮的摘要。 */
-export async function pruneWorkspace(id: string, turnIds: string[]) {
-    await mutateWorkspace(id, (state) => {
-        state.turns = state.turns.filter((t) => turnIds.includes(t.summary.turnId));
+function filterWorkspaceTurns(id: string, keep: (turnId: string) => boolean) {
+    return mutateWorkspace(id, (state) => {
+        const retained = state.turns.filter((turn) => keep(turn.summary.turnId));
+        if (retained.length === state.turns.length) return false;
+        state.turns = retained;
     });
+}
+
+/** 新轮次开始前只保留仍在历史中的摘要。 */
+export function pruneWorkspace(id: string, turnIds: string[]) {
+    const valid = new Set(turnIds);
+    return filterWorkspaceTurns(id, (turnId) => valid.has(turnId));
+}
+
+/** 回滚已提交时立即清除撤销的轮次，不等待下次发言，也不删除用户的实际文件。 */
+export function discardWorkspaceTurns(id: string, removed: ReadonlySet<string>) {
+    return filterWorkspaceTurns(id, (turnId) => !removed.has(turnId));
 }

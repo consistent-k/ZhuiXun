@@ -1,4 +1,4 @@
-import { colors, rounded, spacing, typography } from '@/theme/tokens';
+import { colors, rounded, shadows, spacing, typography } from '@/theme/tokens';
 import createStyles from '@/utils/createStyles';
 
 const useStyles = createStyles(({ css }) => {
@@ -22,7 +22,8 @@ const useStyles = createStyles(({ css }) => {
             // 横向溢出裁掉而不是出滚动条：流式中表格撑宽时不会让垂直滚动区抖动
             overflowX: 'clip',
             // 关闭浏览器原生滚动锚定：跟随位置统一由弹簧动画管理，避免两套机制互相修正
-            overflowAnchor: 'none'
+            overflowAnchor: 'none',
+            '&:focus-visible': { outlineOffset: -2 }
         },
 
         // 内容包裹层（ref 交给 use-stick-to-bottom 的 ResizeObserver）
@@ -33,14 +34,62 @@ const useStyles = createStyles(({ css }) => {
             width: '100%',
             maxWidth: 'calc(var(--chat-column-width) + 2 * var(--chat-gutter))',
             marginInline: 'auto',
-            padding: `${spacing.sm}px var(--chat-gutter)`
+            padding: `${spacing.sm}px var(--chat-gutter)`,
+            '&:not(:has(.message-list-placeholder))': { paddingTop: 'var(--page-block-inset)' }
         },
 
-        '& .chat-transcript-loading': {
+        '& .transcript-search, & .transcript-progress': {
             display: 'flex',
             alignItems: 'center',
-            justifyContent: 'center',
-            flex: 1
+            gap: 4,
+            flexShrink: 0,
+            minWidth: 0,
+            width: '100%',
+            padding: '5px var(--chat-gutter)',
+            color: colors.muted,
+            fontSize: 12,
+            borderBottom: `1px solid ${colors['hairline-soft']}`,
+            '& > span[role=status]': { whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' },
+            '& .zhuixun-input-affix-wrapper': { minWidth: 0, flex: 1, paddingInline: 4, fontSize: 13 },
+            '& .zhuixun-btn': {
+                width: 28,
+                height: 28,
+                color: colors.body,
+                '&:disabled': { color: colors['surface-cream-strong'] }
+            },
+            '@media(max-width:520px)': { paddingInline: 8, gap: 1 }
+        },
+        '& .transcript-progress': {
+            gap: 10,
+            paddingBlock: 9,
+            '& progress': {
+                width: 72,
+                height: 5,
+                appearance: 'none',
+                border: 0,
+                borderRadius: 6,
+                overflow: 'hidden',
+                '&::-webkit-progress-bar': { background: colors['surface-card'] },
+                '&::-webkit-progress-value': { background: colors.body }
+            },
+            '& span:last-child': {
+                flex: 1,
+                overflow: 'hidden',
+                whiteSpace: 'nowrap',
+                textOverflow: 'ellipsis',
+                color: colors.body
+            }
+        },
+        '& .search-hit .message-item-bubble': {
+            outline: `1px solid ${colors.muted}`,
+            outlineOffset: 4,
+            borderRadius: rounded.md
+        },
+        '& .chat-history-newer': { paddingBottom: 48, textAlign: 'center' },
+        '& .chat-history-earlier': {
+            textAlign: 'center',
+            paddingBlock: spacing.sm,
+            marginBottom: spacing.md
         },
 
         '& .chat-transcript-notice': {
@@ -54,17 +103,19 @@ const useStyles = createStyles(({ css }) => {
             fontSize: typography['body-sm'].fontSize
         },
 
+        '& .chat-waiting': { justifyContent: 'flex-start', marginTop: spacing.xs, minHeight: 32 },
         // 回到底部：悬浮在滚动区右下角，不参与内容布局
         '& .chat-transcript-back-bottom': {
             position: 'absolute',
             right: spacing.lg,
             bottom: spacing.md,
             zIndex: 2,
-            color: colors.primary,
-            background: colors['surface-card'],
+            color: colors.body,
+            fontSize: 13,
+            background: colors['surface-elevated'],
             borderColor: colors.hairline,
             borderRadius: rounded.full,
-            boxShadow: '0 2px 8px rgba(0, 0, 0, 0.12)'
+            boxShadow: shadows.floating
         }
     });
 });

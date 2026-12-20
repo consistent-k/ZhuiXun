@@ -1,5 +1,6 @@
 interface ReadingPosition {
     scroll?: number;
+    left?: number;
     page?: number;
     scale?: number;
 }

@@ -16,7 +16,8 @@ const useStyles = createStyles(({ css }) => {
                 color: colors.muted,
                 fontSize: typography['body-sm'].fontSize,
                 marginTop: spacing.xxs,
-                maxWidth: 680
+                flex: '1 1 320px',
+                lineHeight: 1.65
             },
 
             '& .persona-panel-default': {
@@ -28,7 +29,7 @@ const useStyles = createStyles(({ css }) => {
                 marginTop: spacing.lg,
                 padding: spacing.md,
                 background: colors['surface-soft'],
-                borderRadius: rounded.md
+                borderRadius: rounded.lg
             },
 
             '& .persona-panel-default-label': {
@@ -70,7 +71,7 @@ const useStyles = createStyles(({ css }) => {
                 textOverflow: 'ellipsis',
                 whiteSpace: 'nowrap',
                 fontFamily: typography['title-sm'].fontFamily,
-                fontSize: typography['title-sm'].fontSize,
+                fontSize: 15,
                 fontWeight: typography['title-sm'].fontWeight,
                 color: colors.ink
             },

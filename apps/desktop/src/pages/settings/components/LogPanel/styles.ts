@@ -26,7 +26,7 @@ const useStyles = createStyles(({ css }) => {
                 borderRadius: rounded.md,
                 background: colors['surface-soft'],
                 // 日志沿用设置内容区滚动，避免同一列出现嵌套滚动条。
-                fontFamily: "Menlo, Monaco, Consolas, 'Courier New', monospace",
+                fontFamily: typography.code.fontFamily,
                 fontSize: typography['body-sm'].fontSize
             },
 
@@ -46,6 +46,8 @@ const useStyles = createStyles(({ css }) => {
             },
 
             '& .log-panel-module': {
+                maxWidth: '100%',
+                overflowWrap: 'anywhere',
                 color: colors.muted,
                 flex: '0 0 auto'
             },

@@ -151,5 +151,10 @@ export async function removeSessionAttachments(sessionId: string): Promise<void>
 export function parseAttachmentRef(url: string): { sid: string; id: string } | null {
     const m = /\/api\/chat\/files\/([^/?#]+)\/([^/?#]+)/.exec(url);
     if (!m) return null;
-    return { sid: decodeURIComponent(m[1]), id: decodeURIComponent(m[2]) };
+    // 导入的历史消息可能含截断的百分号编码，单个坏引用不应中断整轮对话。
+    try {
+        return { sid: decodeURIComponent(m[1]), id: decodeURIComponent(m[2]) };
+    } catch {
+        return null;
+    }
 }

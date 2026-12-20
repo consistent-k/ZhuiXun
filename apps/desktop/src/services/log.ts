@@ -1,4 +1,4 @@
-import request, { API_BASE_URL, type BaseResponse } from '@/utils/request';
+import request, { API_BASE_URL, authHeaders, type BaseResponse } from '@/utils/request';
 
 /** 日志级别 */
 export type LogLevel = 'error' | 'warn' | 'info' | 'debug';
@@ -28,7 +28,12 @@ export function fetchLogsApi(params?: {
     return request.get('/api/logs', { params });
 }
 
-/** 当天日志文件下载 URL（原始 NDJSON） */
-export function getLogExportUrl(): string {
-    return `${API_BASE_URL}/api/logs/export`;
+/** 外链会交给系统浏览器，无法携带桌面端认证头。仅在应用内请求原始 NDJSON。 */
+export async function exportLogsApi(): Promise<Blob> {
+    const response = await fetch(`${API_BASE_URL}/api/logs/export`, { headers: authHeaders() });
+    if (response.status === 404) throw new Error('当天暂无日志文件');
+    if (!response.ok || !response.headers.get('content-type')?.startsWith('application/x-ndjson')) {
+        throw new Error('日志导出失败，请稍后重试');
+    }
+    return response.blob();
 }

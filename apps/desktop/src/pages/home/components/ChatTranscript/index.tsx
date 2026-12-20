@@ -1,21 +1,26 @@
 import { DownOutlined, LoadingOutlined } from '@ant-design/icons';
-import { Button, Spin } from 'antd';
-import { useEffect, useLayoutEffect, useMemo } from 'react';
+import { Button } from 'antd';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useStickToBottom } from 'use-stick-to-bottom';
 
 import { useReducedMotion } from '@/hooks/useReducedMotion';
+import { useWorkspacePanelStore } from '@/stores/workspacePanelStore';
 
-import { useChatMessages, useChatRun } from '../chat-context';
+import { REVEAL_PENDING_EVENT } from '../approval/locate';
+import { useChatActions, useChatMessages, useChatRun } from '../chat-context';
 import { ChatScrollContext, type ChatScrollControl } from '../chat-scroll-context';
 import { MessageList } from '../MessageList';
 
+import { earlierStart, historyStart, initialHistory, savePosition, waitingForOutput } from './history';
+import { around } from './search';
+import { SearchBar } from './SearchBar';
 import useStyles from './styles';
 
 interface ChatTranscriptProps {
-    /** 会话切换时用于把视图重置到底部 */
+    /** 会话内独立保存历史阅读位置 */
     conversationKey?: string;
-    /** 切换会话时异步拉取历史消息中的 loading 态 */
-    messagesLoading?: boolean;
+    searching?: boolean;
+    closeSearch: () => void;
 }
 
 /**
@@ -31,53 +36,267 @@ interface ChatTranscriptProps {
  * 本组件消费 `ChatMessagesContext`，随 token 重渲染——贴底逻辑本来就需要感知消息变化；
  * 它渲染的子树只有消息列表与两个瞬时提示，标题栏、输入框等同级 UI 不受影响。
  */
-export function ChatTranscript({ conversationKey, messagesLoading }: ChatTranscriptProps) {
+export function ChatTranscript({ conversationKey = 'draft', searching, closeSearch }: ChatTranscriptProps) {
     const { styles, cx } = useStyles();
     const messages = useChatMessages();
     const reducedMotion = useReducedMotion();
-    const { isCompacting, retrying } = useChatRun();
+    const { loading, error, isCompacting, retrying, pendingInteractionCount } = useChatRun();
+    const actions = useChatActions();
+    const summary = useWorkspacePanelStore((s) => s.summaries[conversationKey]?.at(-1));
+
+    const [initial] = useState(() => initialHistory(conversationKey, messages));
+    const [first, setFirst] = useState(initial.start);
+    const start = historyStart(messages, first);
+    const [limit, setLimit] = useState<number | undefined>(initial.end);
+    const end = limit != null && limit < messages.length && limit > start ? limit : undefined;
+    const [location, setLocation] = useState<{ id: string; query: string } | null>(null);
+    const latest = useRef(messages);
+    useLayoutEffect(() => {
+        latest.current = messages;
+    }, [messages]);
+    const prepend = useRef<{ element: HTMLElement; top: number } | null>(null);
 
     const { scrollRef, contentRef, scrollToBottom, stopScroll, isAtBottom } = useStickToBottom({
         // 首帧直接落在最新一条，不要从顶部滑下来
-        initial: 'instant',
+        initial: initial.saved ? false : 'instant',
         // 流式增长、高度变化时平滑追底
         resize: reducedMotion ? 'instant' : 'smooth'
     });
 
-    // 切换会话：内容整体替换，直接落到底部（平滑会从旧位置缓缓滚过来）
+    const jump = useCallback(
+        (index: number, query: string) => {
+            const rows = latest.current;
+            if (!rows[index]) {
+                setLocation(null);
+                return;
+            }
+            stopScroll();
+            const range = around(rows, index);
+            setFirst(range.start);
+            setLimit(range.end < rows.length ? range.end : undefined);
+            setLocation({ id: rows[index].id, query: query.trim() });
+        },
+        [stopScroll]
+    );
     useLayoutEffect(() => {
-        void scrollToBottom('instant');
-    }, [conversationKey, scrollToBottom]);
-
-    // 发出新消息：无论当时是否在上方看历史，都回到底部开始看回复
-    const lastMessage = messages[messages.length - 1];
+        if (!location || !searching) return;
+        const row = scrollRef.current?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(location.id)}"]`);
+        if (!row) return;
+        row.classList.add('search-hit');
+        let target: Element = row;
+        // 用文本范围标记命中，不重写 Markdown DOM 或插入 HTML。
+        if (location.query && CSS.highlights) {
+            const walker = document.createTreeWalker(row, NodeFilter.SHOW_TEXT);
+            let node = walker.nextNode();
+            const term = location.query.toLowerCase();
+            const marks = new Highlight();
+            while (node) {
+                const i = node.textContent?.toLowerCase().indexOf(term) ?? -1;
+                if (i >= 0 && i + term.length <= (node.textContent?.length ?? 0)) {
+                    const range = new Range();
+                    range.setStart(node, i);
+                    range.setEnd(node, i + term.length);
+                    marks.add(range);
+                    if (target === row && node.parentElement) target = node.parentElement;
+                }
+                node = walker.nextNode();
+            }
+            CSS.highlights.set('chat-result', marks);
+        }
+        target.scrollIntoView({ block: 'center', inline: 'nearest' });
+        return () => {
+            row.classList.remove('search-hit');
+            CSS.highlights?.delete('chat-result');
+        };
+    }, [location, searching, scrollRef]);
     useEffect(() => {
-        if (lastMessage?.role === 'user') void scrollToBottom('instant');
-    }, [lastMessage?.id, lastMessage?.role, scrollToBottom]);
+        if (!end) return;
+        // 查找历史时末轮可能未挂载，定位审批前先恢复末轮所在的消息窗口。
+        const reveal = () => {
+            setLocation(null);
+            setLimit(undefined);
+            setFirst(earlierStart(latest.current));
+        };
+        window.addEventListener(REVEAL_PENDING_EVENT, reveal);
+        return () => window.removeEventListener(REVEAL_PENDING_EVENT, reveal);
+    }, [end]);
+    const [bottomRequest, setBottomRequest] = useState(0);
+    const goLatest = () => {
+        setLocation(null);
+        setLimit(undefined);
+        setFirst(earlierStart(messages));
+        setBottomRequest((n) => n + 1);
+    };
+    useLayoutEffect(() => {
+        if (bottomRequest) void scrollToBottom('instant');
+    }, [bottomRequest, scrollToBottom]);
+
+    // 切换会话时记录视口顶端对应的实际消息。切回来时按行恢复，避免窗口宽度变化造成位置偏移。
+    useLayoutEffect(() => {
+        const viewport = scrollRef.current;
+        if (!viewport) return;
+        const saved = initial.saved;
+        const anchor =
+            saved && viewport.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(saved.anchorId)}"]`);
+        if (anchor && saved) {
+            stopScroll();
+            viewport.scrollTop +=
+                anchor.getBoundingClientRect().top - viewport.getBoundingClientRect().top - saved.offset;
+        } else {
+            void scrollToBottom('instant');
+        }
+        return () => {
+            if (
+                !viewport.querySelector('.chat-history-newer') &&
+                viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight <= 4
+            ) {
+                savePosition(conversationKey);
+                return;
+            }
+            const top = viewport.getBoundingClientRect().top;
+            const rows = viewport.querySelectorAll<HTMLElement>('[data-message-id]');
+            const visible = Array.from(rows).find((row) => row.getBoundingClientRect().bottom > top);
+            const firstId = rows[0]?.dataset.messageId;
+            const anchorId = visible?.dataset.messageId;
+            if (firstId && visible && anchorId)
+                savePosition(conversationKey, {
+                    firstId,
+                    anchorId,
+                    endId: viewport.querySelector<HTMLElement>('.chat-history-newer')?.dataset.endId,
+                    offset: visible.getBoundingClientRect().top - top
+                });
+        };
+    }, [conversationKey, initial, scrollRef, scrollToBottom, stopScroll]);
+
+    const showEarlier = () => {
+        const element = scrollRef.current?.querySelector<HTMLElement>('[data-message-id]');
+        if (!element || !start) return;
+        stopScroll();
+        prepend.current = { element, top: element.getBoundingClientRect().top };
+        setFirst(earlierStart(messages, start));
+    };
+    useLayoutEffect(() => {
+        // 已关闭浏览器自动滚动锚定，插入历史后手动保持原首行的屏幕位置。
+        const pending = prepend.current;
+        prepend.current = null;
+        if (pending && scrollRef.current && pending.element.isConnected) {
+            scrollRef.current.scrollTop += pending.element.getBoundingClientRect().top - pending.top;
+        }
+    }, [start, scrollRef]);
+
+    const lastMessage = messages.at(-1);
+    const waiting = loading && !pendingInteractionCount && !isCompacting && !retrying && waitingForOutput(lastMessage);
+    // 只有后端确认当前轮停止才提供恢复入口，避免把断网、待审批或旧轮次误当作可继续。
+    const stopped =
+        !loading &&
+        !error &&
+        !pendingInteractionCount &&
+        summary?.status === 'stopped' &&
+        summary.turnId === messages.findLast((m) => m.role === 'user')?.id &&
+        !(lastMessage?.metadata as { stopReason?: string } | undefined)?.stopReason;
+    // 进度只使用当前轮实际任务，不用经过时间估算模型的完成比例。
+    const tasks =
+        summary &&
+        summary.turnId === messages.findLast((m) => m.role === 'user')?.id &&
+        (loading || pendingInteractionCount > 0)
+            ? summary.tasks
+            : [];
+    const done = tasks.filter((t) => t.status === 'completed').length;
+    const active = tasks.find((t) => t.status === 'in_progress');
+    const previousLast = useRef(lastMessage?.id);
+    useEffect(() => {
+        if (lastMessage?.role === 'user' && lastMessage.id !== previousLast.current) {
+            setLimit(undefined);
+            setLocation(null);
+            setFirst(earlierStart(messages));
+            void scrollToBottom('instant');
+        }
+        previousLast.current = lastMessage?.id;
+    }, [lastMessage?.id, lastMessage?.role, scrollToBottom, messages]);
 
     const scrollControl = useMemo<ChatScrollControl>(() => ({ stopScroll }), [stopScroll]);
 
     return (
         <div className={cx('chat-transcript', styles.toString())}>
-            <div className="chat-transcript-scroll" ref={scrollRef}>
+            {searching && (
+                <SearchBar
+                    messages={messages}
+                    jump={jump}
+                    close={() => {
+                        setLocation(null);
+                        closeSearch();
+                    }}
+                />
+            )}
+            {tasks.length > 0 && (
+                <div className="transcript-progress" role="status">
+                    <progress value={done} max={tasks.length} aria-label="本轮任务进度" />
+                    <span>
+                        {done} / {tasks.length}
+                    </span>
+                    <span title={active?.subject}>
+                        {pendingInteractionCount
+                            ? '等待确认'
+                            : active?.activeForm ||
+                              active?.subject ||
+                              (done === tasks.length ? '正在整理结果' : '正在处理任务')}
+                    </span>
+                </div>
+            )}
+            <div className="chat-transcript-scroll" ref={scrollRef} role="region" aria-label="对话记录" tabIndex={0}>
                 <div className="chat-transcript-inner" ref={contentRef}>
-                    {messagesLoading ? (
-                        <div className="chat-transcript-loading">
-                            <Spin />
+                    <ChatScrollContext.Provider value={scrollControl}>
+                        {start > 0 && (
+                            <div className="chat-history-earlier">
+                                <Button type="link" size="small" onClick={showEarlier}>
+                                    查看更早消息（还有 {start} 条）
+                                </Button>
+                            </div>
+                        )}
+                        <MessageList start={start} end={end} />
+                        {end !== undefined && (
+                            <div className="chat-history-newer" data-end-id={messages[end]?.id}>
+                                <Button
+                                    size="small"
+                                    type="link"
+                                    onClick={() =>
+                                        setLimit(around(messages, Math.min(end + 19, messages.length - 1)).end)
+                                    }
+                                >
+                                    查看后续消息（还有 {messages.length - end} 条）
+                                </Button>
+                            </div>
+                        )}
+                    </ChatScrollContext.Provider>
+                    {!end && waiting && (
+                        <div className="chat-transcript-notice chat-waiting" role="status">
+                            <LoadingOutlined spin />
+                            正在准备回复
                         </div>
-                    ) : (
-                        <ChatScrollContext.Provider value={scrollControl}>
-                            <MessageList />
-                        </ChatScrollContext.Provider>
                     )}
-                    {isCompacting && (
-                        <div className="chat-transcript-notice">
+                    {!end && stopped && (
+                        <div className="chat-transcript-notice" role="status">
+                            <span>已停止生成</span>
+                            <Button
+                                size="small"
+                                onClick={
+                                    lastMessage?.role === 'user'
+                                        ? () => void actions.regenerate(lastMessage.id)
+                                        : actions.continueRun
+                                }
+                            >
+                                {lastMessage?.role === 'user' ? '重新发送' : '继续生成'}
+                            </Button>
+                        </div>
+                    )}
+                    {!end && isCompacting && (
+                        <div className="chat-transcript-notice" role="status">
                             <LoadingOutlined spin />
                             <span>正在压缩上下文…</span>
                         </div>
                     )}
-                    {retrying && (
-                        <div className="chat-transcript-notice">
+                    {!end && retrying && (
+                        <div className="chat-transcript-notice" role="status">
                             <LoadingOutlined spin />
                             <span>
                                 模型服务繁忙，正在重试（{retrying.attempt}/{retrying.max}）…
@@ -86,16 +305,18 @@ export function ChatTranscript({ conversationKey, messagesLoading }: ChatTranscr
                     )}
                 </div>
             </div>
-            {!isAtBottom && (
+            {(end !== undefined || !isAtBottom) && (
                 <Button
                     className="chat-transcript-back-bottom"
-                    shape="circle"
+                    shape={loading || end ? 'round' : 'circle'}
                     size="small"
                     icon={<DownOutlined />}
-                    onClick={() => void scrollToBottom(reducedMotion ? 'instant' : 'smooth')}
-                    aria-label="回到底部"
+                    onClick={end ? goLatest : () => void scrollToBottom(reducedMotion ? 'instant' : 'smooth')}
+                    aria-label={loading ? '回到底部，正在生成' : '回到底部'}
                     title="回到底部"
-                />
+                >
+                    {loading ? '正在生成' : end ? '回到最新' : null}
+                </Button>
             )}
         </div>
     );

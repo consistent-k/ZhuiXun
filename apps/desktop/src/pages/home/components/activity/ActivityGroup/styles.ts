@@ -20,6 +20,7 @@ const useStyles = createStyles(({ css }) => {
 
             '& .activity-group-header': {
                 display: 'flex',
+                flexWrap: 'wrap',
                 alignItems: 'center',
                 gap: spacing.xs,
                 width: '100%',

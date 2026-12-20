@@ -1,4 +1,4 @@
-import { colors, rounded, spacing, typography } from '@/theme/tokens';
+import { colors, rounded, shadows, spacing, typography } from '@/theme/tokens';
 import createStyles from '@/utils/createStyles';
 
 const useStyles = createStyles(({ css }) => {
@@ -25,7 +25,7 @@ const useStyles = createStyles(({ css }) => {
                 background: colors.canvas,
                 border: `1px solid ${colors.hairline}`,
                 borderRadius: rounded.lg,
-                boxShadow: '0 12px 32px rgba(0, 0, 0, 0.08)'
+                boxShadow: shadows.panel
             },
 
             '& .onboarding-page-brand': {
@@ -46,6 +46,7 @@ const useStyles = createStyles(({ css }) => {
                 color: colors.muted
             },
 
+            '& .onboarding-progress': { display: 'none' },
             '& .onboarding-page-steps': {
                 marginBottom: spacing.lg
             },
@@ -53,7 +54,11 @@ const useStyles = createStyles(({ css }) => {
             '& .onboarding-page-body': {
                 flex: 1,
                 minHeight: 0,
-                overflowY: 'auto'
+                overflowY: 'auto',
+                paddingInline: spacing.xxs,
+                marginInline: -spacing.xxs,
+                overflowWrap: 'anywhere',
+                '& .zhuixun-form-item': { marginBottom: spacing.md }
             },
 
             '& .onboarding-page-footer': {
@@ -91,6 +96,13 @@ const useStyles = createStyles(({ css }) => {
                 fontSize: typography['body-md'].fontSize
             },
 
+            '& .onboarding-model-actions': {
+                display: 'flex',
+                flexWrap: 'wrap',
+                alignItems: 'center',
+                gap: spacing.xs,
+                marginBlock: spacing.sm
+            },
             '& .onboarding-model-active': {
                 marginBottom: spacing.lg
             },
@@ -114,6 +126,32 @@ const useStyles = createStyles(({ css }) => {
                     color: colors.success,
                     marginBottom: spacing.md
                 }
+            },
+
+            // Steps 在小窗口默认竖排，360×640 下只给正文留下 56px。
+            '@media (max-width: 600px), (max-height: 700px)': {
+                padding: `${spacing.xxl}px ${spacing.sm}px ${spacing.sm}px`,
+                '& .onboarding-page-card': { padding: spacing.md, maxHeight: '100%' },
+                '& .onboarding-page-brand': {
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: spacing.sm,
+                    marginBottom: spacing.sm
+                },
+                '& .onboarding-page-logo': { fontSize: typography['title-lg'].fontSize },
+                '& .onboarding-page-steps': { display: 'none' },
+                '& .onboarding-progress': {
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    gap: spacing.xs,
+                    color: colors.muted,
+                    fontSize: typography.caption.fontSize,
+                    paddingBottom: spacing.sm,
+                    marginBottom: spacing.md,
+                    borderBottom: `1px solid ${colors.hairline}`
+                },
+                '& .onboarding-step-desc, & .onboarding-model-active': { marginBottom: spacing.md },
+                '& .onboarding-page-footer': { marginTop: spacing.md, paddingTop: spacing.sm }
             }
         }
     });

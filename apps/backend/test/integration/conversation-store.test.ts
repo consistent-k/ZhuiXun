@@ -4,7 +4,13 @@ import path from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { CompactionCheckpoint, IConversationService, StoredMessage } from '@/modules/conversations';
-import { createConversationStore, deriveTitleFromMessages, isValidConversationId } from '@/modules/conversations';
+import {
+    ConversationConflictError,
+    createCheckpointStore,
+    createConversationStore,
+    deriveTitleFromMessages,
+    isValidConversationId
+} from '@/modules/conversations';
 import { createTaskStore } from '@/modules/tasks';
 
 import { setEnv } from '../helpers/env';
@@ -89,6 +95,114 @@ describe('ConversationStore persistence', () => {
         ]);
         expect((await createConversationStore(temp.sessions).list()).map((m) => m.id)).toEqual(['s']);
         expect((await store.readHistory()).map((e) => e.messageCount)).toEqual([1, 2, 3]);
+    });
+
+    it.each([
+        ['next', 'concise'],
+        [null, null]
+    ] as const)('late saves preserve project %s and persona %s after restart', async (project, persona) => {
+        const initial = { title: '测试', projectId: 'old', personaId: 'teaching', messages: [message('one')] };
+        await store.upsert('s', initial);
+        await Promise.all([
+            store.updateProjectId('s', project),
+            store.updatePersonaId('s', persona),
+            store.upsert('s', { ...initial, messages: [message('one'), message('two')] }),
+            store.appendMessages('s', [message('three')], {
+                initialSettingsOnly: true,
+                projectId: 'old',
+                personaId: 'teaching'
+            })
+        ]);
+        const reopened = createConversationStore(temp.sessions);
+        const saved = await reopened.get('s');
+        expect(saved?.messages.map((m) => m.id)).toEqual(['one', 'two', 'three']);
+        expect(saved?.projectId).toBe(project ?? undefined);
+        expect(saved?.personaId).toBe(persona ?? undefined);
+        const list = await reopened.list(project);
+        expect(list.map((m) => m.id)).toEqual(['s']);
+        expect(list[0]?.personaId).toBe(persona ?? undefined);
+        expect(await reopened.list('old')).toEqual([]);
+    });
+
+    it('首轮标题在写入队列中尊重手动命名，后续仍允许用户再次改名', async () => {
+        await save('s');
+        const [, late] = await Promise.all([
+            store.updateTitle('s', '用户指定', { auto: true }),
+            store.updateTitle('s', '迟到的候选标题', { auto: true, onlyIfUnlocked: true })
+        ]);
+        expect(late).toBeNull();
+        const reopened = createConversationStore(temp.sessions);
+        expect((await reopened.get('s'))?.title).toBe('用户指定');
+        expect((await reopened.list())[0]?.title).toBe('用户指定');
+        expect((await reopened.updateTitle('s', '再次改名', { auto: true }))?.title).toBe('再次改名');
+    });
+
+    it('只拒绝同字段的过期提交，允许独立修改与相同目标的重试', async () => {
+        await save('s');
+        const results = await Promise.allSettled([
+            store.updateProjectId('s', 'one', null),
+            store.updateProjectId('s', 'two', null),
+            store.updatePersonaId('s', 'concise', null),
+            store.updateTitle('s', '新标题', { auto: true, expected: 's' })
+        ]);
+        expect(results.map((r) => r.status)).toEqual(['fulfilled', 'rejected', 'fulfilled', 'fulfilled']);
+        await expect(store.updateProjectId('s', 'one', null)).resolves.toMatchObject({ projectId: 'one' });
+        await expect(store.updatePersonaId('s', null, 'old')).rejects.toBeInstanceOf(ConversationConflictError);
+        await expect(store.updateTitle('s', '覆盖', { auto: true, expected: 's' })).rejects.toBeInstanceOf(
+            ConversationConflictError
+        );
+        expect((await createConversationStore(temp.sessions).list())[0]).toMatchObject({
+            title: '新标题',
+            projectId: 'one',
+            personaId: 'concise'
+        });
+    });
+
+    it('并发追加按服务端顺序合并，迟到的空建档不清空记录，重复消息不重复写入', async () => {
+        await save('s');
+        const base = { title: '示例', baseMessageIds: ['m1'] };
+        await store.appendMessages('s', [message('peer'), message('local')]);
+        const saved = await store.upsert('s', {
+            ...base,
+            messages: [message('m1'), message('local'), message('answer')]
+        });
+        expect(saved.mergedMessages?.map((m) => m.id)).toEqual(['m1', 'peer', 'local', 'answer']);
+        expect(saved.mergedMessages?.[0]?.content).toBe('hello');
+        await store.upsert('s', { title: '空建档', baseMessageIds: [], messages: [] });
+        expect((await createConversationStore(temp.sessions).get('s'))?.messages).toEqual(saved.mergedMessages);
+    });
+
+    it('整单保存不能静默删除用户消息或恢复回滚后的旧历史', async () => {
+        await save('s');
+        await store.appendMessages('s', [message('m2')]);
+        const stale = { title: '旧页面', baseMessageIds: ['m1', 'm2'], messages: [message('m1'), message('m2')] };
+        await expect(store.upsert('s', { ...stale, messages: [message('m1')] })).rejects.toBeInstanceOf(
+            ConversationConflictError
+        );
+        await store.truncateFrom('s', 'm2');
+        await expect(store.upsert('s', stale)).rejects.toBeInstanceOf(ConversationConflictError);
+        expect((await store.get('s'))?.messages.map((m) => m.id)).toEqual(['m1']);
+    });
+
+    it('允许重生成末条助手消息，其他窗口追加后拒绝冲突替换', async () => {
+        await save('s');
+        const answer = (id: string) => ({ ...message(id), role: 'assistant' as const });
+        await store.appendMessages('s', [answer('first'), answer('replacement')]);
+        const result = await store.upsert('s', {
+            title: '重试',
+            baseMessageIds: ['m1', 'first'],
+            messages: [message('m1'), answer('replacement')]
+        });
+        expect(result.mergedMessages).toBeUndefined();
+        await store.appendMessages('s', [message('peer')]);
+        await expect(
+            store.upsert('s', {
+                title: '重试',
+                baseMessageIds: ['m1', 'replacement'],
+                messages: [message('m1'), answer('next')]
+            })
+        ).rejects.toBeInstanceOf(ConversationConflictError);
+        expect((await store.get('s'))?.messages.map((m) => m.id)).toEqual(['m1', 'replacement', 'peer']);
     });
 
     it('preserves timestamps, origin, compaction, frozen roots and AI title across upserts', async () => {
@@ -290,6 +404,28 @@ describe('ConversationStore import, export and removal', () => {
         await expect(store.exportOne('s')).resolves.toEqual(exported.conversations[0]);
     });
 
+    it('并发导入相同标识时两个会话都保留，并向各自窗口返回实际标识', async () => {
+        const titles = ['窗口一', '窗口二'];
+        const results = await Promise.all(
+            titles.map((title) => store.importMany([{ id: 'same', title, messages: [message('m', title)] }]))
+        );
+        const ids = results.map(({ remapped }) => remapped.same ?? 'same');
+        expect(new Set(ids).size).toBe(2);
+        expect(ids).toContain('same');
+        for (const [i, id] of ids.entries()) {
+            expect(await store.get(id)).toMatchObject({ title: titles[i], messages: [{ content: titles[i] }] });
+        }
+    });
+
+    it('导入特殊字符串标识时能通过 JSON 取得冲突映射', async () => {
+        const row = { id: '__proto__', title: '导入', messages: [] };
+        await store.importMany([row]);
+        const result = await store.importMany([row]);
+        const id = JSON.parse(JSON.stringify(result)).remapped[row.id];
+        expect(id).toEqual(expect.any(String));
+        expect(await store.get(id)).toMatchObject({ title: row.title });
+    });
+
     it('remaps conflicting and unsafe ids, ignores invalid rows and normalizes optional metadata', async () => {
         await save('s');
         const raw = {
@@ -346,13 +482,65 @@ describe('ConversationStore import, export and removal', () => {
         }
     );
 
+    it('保留索引并重映射与文件名或固定接口重名的导入记录', async () => {
+        const ids = ['index', 'INDEX', 'export', 'history'];
+        for (const id of ids.slice(0, 2)) await expect(save(id)).rejects.toThrow('非法会话 id');
+        const { remapped } = await store.importMany(ids.map((id) => ({ id, title: id, messages: [message('m')] })));
+        const reopened = createConversationStore(temp.sessions);
+        expect(await reopened.list()).toHaveLength(ids.length);
+        for (const id of ids) {
+            expect(remapped[id]).not.toBe(id);
+            expect(await reopened.get(remapped[id])).toMatchObject({ title: id, messages: [{ id: 'm' }] });
+        }
+    });
+
+    it('大批导出限制并发，保留索引顺序，读取异常后仍可再次保存和导出', async () => {
+        for (let i = 0; i < 19; i++) await save('row' + i);
+        const expected = (await store.list()).map(({ id }) => id);
+        const read = store.get.bind(store);
+        let active = 0;
+        let peak = 0;
+        const spy = vi.spyOn(store, 'get').mockImplementation(async (id) => {
+            peak = Math.max(peak, ++active);
+            try {
+                if (id === expected[0]) throw new Error('读取失败');
+                return await read(id);
+            } finally {
+                active--;
+            }
+        });
+        try {
+            await expect(store.exportAll()).rejects.toThrow('读取失败');
+            expect(active).toBe(0);
+            expect(peak).toBeGreaterThan(1);
+            expect(peak).toBeLessThanOrEqual(8);
+        } finally {
+            spy.mockRestore();
+        }
+        await save('extra');
+        const snapshot = await store.exportAll();
+        expect(snapshot.conversations.map(({ id }) => id)).toEqual((await store.list()).map(({ id }) => id));
+        expect(snapshot.conversations).toHaveLength(20);
+    });
+
+    it('导出先于删除入队时保留完整快照，并独立统计磁盘缺失项', async () => {
+        await save('first');
+        await save('second');
+        await save('missing');
+        await fs.rm(path.join(temp.sessions, 'missing.json'));
+        const [snapshot] = await Promise.all([store.exportAll(), store.delete('second')]);
+        expect(snapshot.skipped).toBe(1);
+        expect(snapshot.conversations.map((conv) => conv.id).sort()).toEqual(['first', 'second']);
+        expect((await store.exportAll()).conversations.map((conv) => conv.id)).toEqual(['first']);
+    });
+
     it('accepts checkpoints without optional token counts and skips missing export files', async () => {
         await store.importMany([
             { id: 's', title: 't', messages: [], updatedAt: 12, compaction: { ...checkpoint, tokensBefore: 'bad' } }
         ]);
         expect((await store.get('s'))?.compaction).toEqual({ ...checkpoint, tokensBefore: undefined });
         await fs.rm(path.join(temp.sessions, 's.json'));
-        await expect(store.exportAll()).resolves.toMatchObject({ conversations: [] });
+        await expect(store.exportAll()).resolves.toMatchObject({ conversations: [], skipped: 1 });
     });
 
     it('ungroups project conversations, preserving messages, then cascades attachments and tasks', async () => {
@@ -395,5 +583,84 @@ describe('ConversationStore import, export and removal', () => {
             'clear',
             'clear'
         ]);
+    });
+});
+
+it('先校验用户轮次，跳过无快照轮次并只还原当前历史中被截断的文件', async () => {
+    const snapshots = createCheckpointStore(temp.sessions);
+    const file = path.join(temp.root, 'note.txt');
+    const orphan = path.join(temp.root, 'orphan.txt');
+    await store.appendMessages('s', [
+        message('m1'),
+        { ...message('a1'), role: 'assistant' },
+        message('m2'),
+        message('m3')
+    ]);
+    await store.updateCompaction('s', checkpoint);
+    await fs.writeFile(file, 'original');
+    await snapshots.recorder('s', 'm3').record(file);
+    await fs.writeFile(file, 'changed');
+    await snapshots.recorder('s', 'other').record(orphan);
+    await fs.writeFile(orphan, 'keep');
+    const restore = vi.fn(async (ids: string[]) => {
+        await snapshots.rewind('s', ids);
+    });
+    for (const id of ['missing', 'a1']) expect(await store.truncateFrom('s', id, restore)).toBeNull();
+    expect(restore).not.toHaveBeenCalled();
+    expect(await fs.readFile(file, 'utf8')).toBe('changed');
+    const results = await Promise.all([store.truncateFrom('s', 'm2', restore), store.truncateFrom('s', 'm2', restore)]);
+    expect(results[0]?.id).toBe('s');
+    expect(results[1]).toBeNull();
+    expect(restore).toHaveBeenCalledExactlyOnceWith(['m2', 'm3']);
+    expect(await fs.readFile(file, 'utf8')).toBe('original');
+    expect(await fs.readFile(orphan, 'utf8')).toBe('keep');
+    const saved = await store.get('s');
+    expect(saved?.messages.map((m) => m.id)).toEqual(['m1', 'a1']);
+    expect(saved?.compaction).toBeUndefined();
+});
+
+describe('流式会话历史保护', () => {
+    const original = [message('q'), { ...message('a'), role: 'assistant' as const }];
+    const revised = [message('q', '修改'), { ...message('b'), role: 'assistant' as const }];
+    const historyGuard = { baseMessageIds: ['q', 'a'], expectedReplyId: 'a' };
+
+    it('首输出前保留原问答，结束即替换，客户端写穿可重复提交', async () => {
+        await store.appendMessages('s', original);
+        await store.appendMessages('s', revised.slice(0, 1), { historyGuard });
+        expect((await store.get('s'))?.messages).toMatchObject(original);
+        await store.appendMessages('s', revised.slice(0, 1), { historyGuard: { ...historyGuard, finishing: true } });
+        expect((await store.get('s'))?.messages).toMatchObject(original);
+        await store.appendMessages('s', revised, { historyGuard: { ...historyGuard, finishing: true } });
+        expect((await store.get('s'))?.messages).toMatchObject(revised);
+        await store.upsert('s', { title: 't', baseMessageIds: historyGuard.baseMessageIds, messages: revised });
+        expect((await store.get('s'))?.messages).toMatchObject(revised);
+        await expect(store.appendMessages('s', original.slice(0, 1), { historyGuard })).rejects.toBeInstanceOf(
+            ConversationConflictError
+        );
+    });
+    it('回滚后旧窗口的首写和结束写均不能复活旧消息', async () => {
+        await store.appendMessages('s', original);
+        await store.upsert('s', { title: 't', messages: [] });
+        for (const finishing of [false, true]) {
+            await expect(
+                store.appendMessages('s', [...original, message('next')], {
+                    historyGuard: { baseMessageIds: historyGuard.baseMessageIds, finishing }
+                })
+            ).rejects.toBeInstanceOf(ConversationConflictError);
+        }
+        expect((await store.get('s'))?.messages).toEqual([]);
+    });
+    it('重发仅产生空白时保留原问答', async () => {
+        await store.appendMessages('s', original);
+        await store.appendMessages('s', [revised[0], { ...revised[1], content: '  \n' }], {
+            historyGuard: { ...historyGuard, finishing: true }
+        });
+        expect((await store.get('s'))?.messages).toMatchObject(original);
+    });
+    it('工具回答不允许重发替换', async () => {
+        await store.appendMessages('s', [original[0], { ...original[1], parts: [{ type: 'tool-Read' }] }]);
+        await expect(store.appendMessages('s', revised.slice(0, 1), { historyGuard })).rejects.toBeInstanceOf(
+            ConversationConflictError
+        );
     });
 });

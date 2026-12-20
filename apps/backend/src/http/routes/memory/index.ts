@@ -85,14 +85,18 @@ export function createMemoryRouter() {
         }
         const { scope, projectId } = parseScope(body.scope, body.projectId);
         try {
-            const { record } = await storeOf(scope, projectId).write({
-                name: body.name,
-                type: body.type,
-                description: typeof body.description === 'string' ? body.description : '',
-                content: typeof body.content === 'string' ? body.content : ''
-            });
+            const { record } = await storeOf(scope, projectId).write(
+                {
+                    name: body.name,
+                    type: body.type,
+                    description: typeof body.description === 'string' ? body.description : '',
+                    content: typeof body.content === 'string' ? body.content : ''
+                },
+                c.req.query('createOnly') === 'true'
+            );
             return ok(c, record);
         } catch (err) {
+            if ((err as NodeJS.ErrnoException)?.code === 'EEXIST') return fail(c, 409, '记忆已存在，请刷新后编辑');
             return fail(c, 400, err instanceof Error ? err.message : '写入失败');
         }
     });

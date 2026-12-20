@@ -274,7 +274,8 @@ export interface WorkSummary {
     counts: { category: ToolCategory; count: number }[];
     /** 当前正在执行的工具，供组头不展开也能看到进展 */
     running?: { category: ToolCategory; detail: string };
-    attention: boolean;
+    deniedCount: number;
+    errorCount: number;
     /** 软失败 / 非零退出码：不强制展开，但组头要有可见提示 */
     warningCount: number;
     allSettled: boolean;
@@ -319,11 +320,15 @@ export function summarizeWork(items: readonly ToolItem[]): WorkSummary {
     let running: ToolItem | undefined;
     let autoApprovedCount = 0;
     let warningCount = 0;
+    let deniedCount = 0;
+    let errorCount = 0;
 
     for (const item of items) {
         counts.set(item.category, (counts.get(item.category) ?? 0) + 1);
         if (item.autoApproved) autoApprovedCount += 1;
         if (item.status === 'warning') warningCount += 1;
+        if (item.status === 'denied') deniedCount += 1;
+        if (item.status === 'error') errorCount += 1;
         if (item.status === 'running' || item.status === 'preparing') running = item;
     }
 
@@ -333,9 +338,8 @@ export function summarizeWork(items: readonly ToolItem[]): WorkSummary {
             count: counts.get(category) ?? 0
         })),
         running: running ? { category: running.category, detail: describeToolInput(running) } : undefined,
-        attention: items.some(
-            (item) => item.status === 'error' || item.status === 'denied' || item.status === 'waiting-approval'
-        ),
+        deniedCount,
+        errorCount,
         warningCount,
         allSettled: items.every((item) => !isActiveStatus(item.status)),
         autoApprovedCount

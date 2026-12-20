@@ -1,4 +1,4 @@
-import { colors, rounded, spacing, typography } from '@/theme/tokens';
+import { colors, listPageInset, rounded, spacing, typography } from '@/theme/tokens';
 import createStyles from '@/utils/createStyles';
 
 const useStyles = createStyles(({ css }) => {
@@ -10,13 +10,7 @@ const useStyles = createStyles(({ css }) => {
             flexDirection: 'column',
             height: '100dvh',
             background: colors.canvas,
-
-            '& .skill-market-topbar-title': {
-                fontFamily: typography['title-sm'].fontFamily,
-                fontSize: typography['title-sm'].fontSize,
-                fontWeight: typography['title-sm'].fontWeight,
-                color: colors.ink
-            },
+            containerType: 'inline-size',
 
             // body 作 flex 列容器本身不滚动：顶部 sticky 区固定，仅下方 scroll 区滚动
             '& .skill-market-body': {
@@ -29,19 +23,19 @@ const useStyles = createStyles(({ css }) => {
             // 固定区：标题 + 过滤条件 + 搜索框，不随列表滚动
             '& .skill-market-sticky': {
                 flexShrink: 0,
-                paddingTop: spacing.xl
+                paddingTop: 'var(--page-block-inset)'
             },
             // 滚动区：撑满剩余高度、整列表在此滚动；滚动条贴窗口右缘
             '& .skill-market-scroll': {
                 flex: 1,
                 minHeight: 0,
                 overflow: 'auto',
-                paddingBottom: spacing.xxl
+                paddingBottom: 'var(--page-block-inset)',
+                scrollbarWidth: 'thin'
             },
             '& .skill-market-heading': {
-                maxWidth: 1120,
                 margin: '0 auto',
-                padding: `0 ${spacing.lg}px`,
+                paddingInline: listPageInset('100cqi'),
                 display: 'flex',
                 alignItems: 'baseline',
                 gap: spacing.md,
@@ -50,7 +44,8 @@ const useStyles = createStyles(({ css }) => {
             '& .skill-market-h1': {
                 margin: 0,
                 fontFamily: typography['display-sm'].fontFamily,
-                fontSize: typography['display-sm'].fontSize,
+                fontSize: 21,
+                lineHeight: '36px',
                 fontWeight: 600,
                 color: colors.ink
             },
@@ -60,9 +55,8 @@ const useStyles = createStyles(({ css }) => {
             },
 
             '& .skill-market-toolbar': {
-                maxWidth: 1120,
-                margin: `${spacing.lg}px auto 0`,
-                padding: `0 ${spacing.lg}px`,
+                margin: `${spacing.md}px auto 0`,
+                paddingInline: listPageInset('100cqi'),
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'space-between',
@@ -79,20 +73,14 @@ const useStyles = createStyles(({ css }) => {
             // 外层容器负责限宽/间距；不要把 display/padding 直接压到 Input.Search 根上，
             // 否则会把它的 space-compact(inline-flex) 布局改成 block，搜索按钮被挤到下一行。
             '& .skill-market-search-wrap': {
-                maxWidth: 1120,
                 margin: `${spacing.md}px auto 0`,
-                padding: `0 ${spacing.lg}px`
+                paddingInline: listPageInset('100cqi')
             },
 
             '& .skill-market-content': {
-                maxWidth: 1120,
-                margin: `${spacing.md}px auto 0`,
-                padding: `0 ${spacing.lg}px`
-            },
-            '& .skill-market-loading': {
-                display: 'flex',
-                justifyContent: 'center',
-                padding: spacing.xl
+                marginTop: spacing.md,
+                marginInlineStart: listPageInset('100cqi'),
+                width: `calc(100cqi - 2 * ${listPageInset('100cqi')})`
             },
 
             // 竖排列表（参考页为单列列表，而非卡片网格）
@@ -104,11 +92,11 @@ const useStyles = createStyles(({ css }) => {
                 display: 'flex',
                 alignItems: 'flex-start',
                 gap: spacing.md,
-                padding: `${spacing.md}px ${spacing.xs}px`,
+                paddingBlock: spacing.md,
                 borderBottom: `1px solid ${colors['hairline-soft']}`,
                 cursor: 'pointer',
                 transition: 'background-color var(--motion-fast) var(--motion-ease)',
-                '&:hover': { background: colors['surface-soft'] }
+                '&:hover, &:focus-within': { background: colors['surface-soft'] }
             },
             '& .market-row-icon': {
                 flexShrink: 0,
@@ -126,6 +114,15 @@ const useStyles = createStyles(({ css }) => {
                 gap: spacing.xs,
                 flexWrap: 'wrap',
                 marginBottom: spacing.xxs
+            },
+            '& button.market-row-name, & button.market-grid-name': {
+                border: 0,
+                background: 'transparent',
+                cursor: 'pointer',
+                fontFamily: 'inherit',
+                fontSize: 'inherit',
+                lineHeight: 'inherit',
+                textAlign: 'start'
             },
             '& .market-row-name': {
                 fontWeight: 600,
@@ -174,10 +171,17 @@ const useStyles = createStyles(({ css }) => {
             // 网格视图
             '& .skill-market-grid': {
                 display: 'grid',
-                gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))',
+                gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 260px), 1fr))',
                 gap: spacing.md
             },
             '& .market-grid-card': {
+                transition:
+                    'border-color var(--motion-fast) var(--motion-ease), background-color var(--motion-fast) var(--motion-ease)',
+                '&:hover, &:focus-within': {
+                    background: colors['surface-soft'],
+                    borderColor: colors['surface-cream-strong'],
+                    boxShadow: 'none'
+                },
                 '& .market-grid-head': {
                     display: 'flex',
                     alignItems: 'center',
@@ -226,6 +230,26 @@ const useStyles = createStyles(({ css }) => {
                     alignItems: 'center',
                     gap: spacing.xxs
                 }
+            },
+            '@container (max-width: 760px)': {
+                '& .market-row': { flexWrap: 'wrap', gap: spacing.sm },
+                '& .market-row-meta': { width: '100%', gap: spacing.sm },
+                '& .market-row-meta button': { marginLeft: 'auto' },
+                '& .market-row-stat': { minWidth: 0, flexShrink: 0 },
+                '& .market-row-name': { maxWidth: '100%' }
+            },
+            '@container (max-width: 520px)': {
+                '& .skill-market-sticky': { position: 'relative' },
+                '& .market-view': { position: 'absolute', top: 'var(--page-block-inset)', right: spacing.md },
+                '& .skill-market-heading': { gap: spacing.xs },
+                '& .skill-market-sub': { display: 'none' },
+                '& .skill-market-toolbar': { marginTop: spacing.sm, gap: spacing.sm },
+                '& .skill-market-filters': { width: '100%' },
+                '& .skill-market-filters .market-filter-select': { flex: 1, minWidth: 0 }
+            },
+            '@media (max-height: 520px)': {
+                '& .skill-market-body': { overflowY: 'auto' },
+                '& .skill-market-scroll': { flex: 'none', overflow: 'visible' }
             }
         }
     });

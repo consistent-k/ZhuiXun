@@ -32,10 +32,12 @@ interface State {
     openFile: (id: string, reference: WorkspaceFileReference, resourceKey?: string) => void;
     closeFile: (id: string, tab: string) => void;
     setWidth: (width: number) => void;
+    release: (id: string) => void;
     forget: (id: string) => void;
+    forgetAll: () => void;
 }
 let identityPromise: Promise<void> | undefined;
-const loadVersions = new Map<string, number>();
+const loadVersions = new Map<string, symbol>();
 
 /** 业务摘要不进 UI 持久快照；标签以稳定引用恢复，不保存 fileId/Blob/临时授权。 */
 export const useWorkspacePanelStore = create<State>()(
@@ -60,12 +62,16 @@ export const useWorkspacePanelStore = create<State>()(
                 return identityPromise;
             },
             load: async (id) => {
-                const version = (loadVersions.get(id) ?? 0) + 1;
+                // 删除后同一会话标识可能重新打开，旧请求不能与新请求共用版本。
+                const version = Symbol();
                 loadVersions.set(id, version);
-                const before = get().summaries[id] ?? [];
+                const before = get().summaries[id] ?? EMPTY_SUMMARIES;
                 const result = await fetchWorkspaceApi(id);
                 if (loadVersions.get(id) !== version) return;
+                loadVersions.delete(id);
                 if (result.code !== SUCCESS_CODE || !result.data) {
+                    // 请求期间已收到实时更新，迟到的错误不能遮住新摘要。
+                    if ((get().summaries[id] ?? EMPTY_SUMMARIES) !== before) return;
                     set((state) => ({
                         summaryErrors: {
                             ...state.summaryErrors,
@@ -74,27 +80,33 @@ export const useWorkspacePanelStore = create<State>()(
                     }));
                     return;
                 }
-                const previous = get().summaries[id] ?? [];
+                const previous = get().summaries[id] ?? EMPTY_SUMMARIES;
                 // GET 可能晚于实时事件返回，按轮 revision 合并，且移除已回滚的轮次。
+                const revisions = new Map(before.map((s) => [s.turnId, s.revision]));
+                const pending = new Map(previous.map((s) => [s.turnId, s]));
                 const summaries = result.data.map((s) => {
-                    const live = previous.find((p) => p.turnId === s.turnId);
+                    const live = pending.get(s.turnId);
+                    pending.delete(s.turnId);
                     return live && live.revision > s.revision ? live : s;
                 });
-                for (const live of previous) {
-                    if (
-                        !summaries.some((s) => s.turnId === live.turnId) &&
-                        !before.some((s) => s.turnId === live.turnId && s.revision >= live.revision)
-                    )
-                        summaries.push(live);
+                for (const live of pending.values()) {
+                    const revision = revisions.get(live.turnId);
+                    if (revision === undefined || revision < live.revision) summaries.push(live);
                 }
                 set((state) => ({
                     summaries: { ...state.summaries, [id]: summaries },
                     summaryErrors: { ...state.summaryErrors, [id]: '' }
                 }));
+                const current = get();
+                if (!current.panels[`${current.instance}:${id}`]?.tabs.length) return;
                 const validTurns = new Set(summaries.map((s) => s.turnId));
                 get().change(id, (panel) => {
                     const tabs = panel.tabs.filter(
-                        (tab) => !tab.reference.turnId || validTurns.has(tab.reference.turnId)
+                        // 附件按会话上传目录解析，不依赖工作区轮次。
+                        (tab) =>
+                            tab.reference.kind === 'attachment' ||
+                            !tab.reference.turnId ||
+                            validTurns.has(tab.reference.turnId)
                     );
                     return {
                         ...panel,
@@ -112,7 +124,10 @@ export const useWorkspacePanelStore = create<State>()(
                     const next = previous.some((s) => s.turnId === summary.turnId)
                         ? previous.map((s) => (s.turnId === summary.turnId ? summary : s))
                         : [...previous, summary];
-                    return { summaries: { ...state.summaries, [summary.conversationId]: next } };
+                    return {
+                        summaryErrors: { ...state.summaryErrors, [summary.conversationId]: '' },
+                        summaries: { ...state.summaries, [summary.conversationId]: next }
+                    };
                 }),
             change: (id, update) => {
                 const instance = get().instance;
@@ -150,11 +165,36 @@ export const useWorkspacePanelStore = create<State>()(
                     };
                 }),
             setWidth: (width) => set({ width: Math.max(280, Math.min(720, width)) }),
-            forget: (id) =>
+            release: (id) => {
+                loadVersions.delete(id);
+                set((state) => {
+                    if (!(id in state.summaries) && !(id in state.summaryErrors)) return state;
+                    const summaries = { ...state.summaries };
+                    const summaryErrors = { ...state.summaryErrors };
+                    delete summaries[id];
+                    delete summaryErrors[id];
+                    return { summaries, summaryErrors };
+                });
+            },
+            forgetAll: () => {
+                // 清空时只持久化一次，并保留其他后端实例的标签。
+                loadVersions.clear();
                 set((state) => ({
-                    panels: Object.fromEntries(Object.entries(state.panels).filter(([key]) => !key.endsWith(`:${id}`))),
-                    summaries: Object.fromEntries(Object.entries(state.summaries).filter(([key]) => key !== id))
-                }))
+                    summaries: {},
+                    summaryErrors: {},
+                    panels: Object.fromEntries(
+                        Object.entries(state.panels).filter(([key]) => !key.startsWith(`${state.instance}:`))
+                    )
+                }));
+            },
+            forget: (id) => {
+                get().release(id);
+                set((state) => {
+                    const panels = { ...state.panels };
+                    delete panels[`${state.instance}:${id}`];
+                    return { panels };
+                });
+            }
         }),
         {
             name: 'zhuixun-workspace-panel',

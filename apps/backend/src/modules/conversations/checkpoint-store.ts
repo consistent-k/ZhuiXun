@@ -158,15 +158,16 @@ export class CheckpointStore {
 
     /**
      * 回滚到 toTurnId：把该轮及其后各轮首次改动过的文件恢复到 pre 状态（新建的删除）。
-     * toTurnId 不在记录中（该轮及其后无文件改动）时返回空结果。
+     * 传入用户轮次列表时精确匹配。只读轮没有快照，仍需还原后续发生改动的轮次。
      */
-    async rewind(sid: string, toTurnId: string): Promise<RewindResult> {
+    async rewind(sid: string, target: string | readonly string[]): Promise<RewindResult> {
         if (!isValidConversationId(sid)) return { restored: [], deleted: [], skipped: [] };
         return this.writes.run(sid, async () => {
             const order = await this.readOrder(sid);
-            const idx = order.indexOf(toTurnId);
-            if (idx < 0) return { restored: [], deleted: [], skipped: [] };
-            const turns = order.slice(idx);
+            const start = typeof target === 'string' ? order.indexOf(target) : -1;
+            const selected = new Set(typeof target === 'string' ? (start < 0 ? [] : order.slice(start)) : target);
+            const turns = order.filter((id) => selected.has(id));
+            if (!turns.length) return { restored: [], deleted: [], skipped: [] };
             // 按时间升序取每个文件最早一次的 pre 快照 = 回滚到 toTurn 之前的状态
             const firstByPath = new Map<string, { turnId: string; hash: string; entry: ManifestEntry }>();
             for (const turnId of turns) {
@@ -198,8 +199,8 @@ export class CheckpointStore {
             }
             // 丢弃已回滚的 turn 快照 + 截断 order
             await Promise.all(turns.map((t) => fs.rm(this.turnDir(sid, t), { recursive: true, force: true })));
-            await writeFileAtomic(this.orderPath(sid), JSON.stringify(order.slice(0, idx)));
-            log.info('文件回滚完成', { sid, toTurnId, ...result });
+            await writeFileAtomic(this.orderPath(sid), JSON.stringify(order.filter((id) => !selected.has(id))));
+            log.info('文件回滚完成', { sid, turnCount: turns.length, ...result });
             return result;
         });
     }

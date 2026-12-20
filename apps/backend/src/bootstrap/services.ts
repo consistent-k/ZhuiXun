@@ -17,6 +17,7 @@ import {
     configureBackgroundTurns,
     createAutomationRunAgent,
     createChannelRunAgent,
+    getResumableStreamStore,
     sessionEvents,
     sessionRuntime,
     startBackgroundTurn,
@@ -223,6 +224,8 @@ export async function shutdownServices(): Promise<void> {
     if (shutdownPromise) return shutdownPromise;
     shutdownPromise = (async () => {
         await Promise.allSettled([
+            // 完成的回放仍持有一分钟的过期计时器，关闭时释放内存和文件句柄，保留磁盘回放。
+            getResumableStreamStore().dispose(),
             disposeCliConnectors(),
             container?.mcp.disconnectAll() ?? Promise.resolve(),
             channelManager.stopAll(),

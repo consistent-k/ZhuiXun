@@ -1,4 +1,4 @@
-import { App, DatePicker, Form, Input, InputNumber, Select, Space, TimePicker } from 'antd';
+import { App, DatePicker, Form, Input, InputNumber, Select, Space, TimePicker, Typography } from 'antd';
 import { useId } from 'react';
 
 import Modal from '@/components/Modal';
@@ -6,9 +6,11 @@ import type { AutomationKind, AutomationSchedule, AutomationView } from '@/types
 import dayjs from '@/utils/dayjs';
 
 import { validateCron } from '../helpers';
+import useStyles from '../styles';
 
 interface AutomationEditModalProps {
     open: boolean;
+    saving: boolean;
     /** 编辑态：传入已有任务；新建态为 null */
     editing: AutomationView | null;
     onCancel: () => void;
@@ -73,7 +75,7 @@ function scheduleToForm(s: AutomationSchedule): Partial<FormValues> {
 
 /** 从表单值构造 schedule（已通过校验） */
 function formToSchedule(v: FormValues): AutomationSchedule {
-    const tz = v.timeZone?.trim() || undefined;
+    const tz = v.timeZone;
     switch (v.kind) {
         case 'after':
             return { kind: 'after', afterSeconds: v.afterSeconds ?? 0 };
@@ -97,27 +99,36 @@ function formToSchedule(v: FormValues): AutomationSchedule {
     }
 }
 
-export default function AutomationEditModal({ open, editing, onCancel, onSubmit }: AutomationEditModalProps) {
+export default function AutomationEditModal({ open, saving, editing, onCancel, onSubmit }: AutomationEditModalProps) {
     const formId = useId();
+    const { styles, cx } = useStyles();
 
     return (
         <Modal
+            className={cx('automation-editor', styles.toString())}
+            okText={editing ? '保存' : '创建任务'}
             title={editing ? '编辑自动化任务' : '新建自动化任务'}
             open={open}
             onCancel={onCancel}
+            confirmLoading={saving}
+            cancelButtonProps={{ disabled: saving }}
+            closable={!saving}
+            keyboard={!saving}
+            mask={{ closable: !saving }}
             okButtonProps={{ htmlType: 'submit', form: formId }}
             width={560}
         >
-            <AutomationForm id={formId} editing={editing} onSubmit={onSubmit} />
+            <AutomationForm saving={saving} id={formId} editing={editing} onSubmit={onSubmit} />
         </Modal>
     );
 }
 
 function AutomationForm({
     id,
+    saving,
     editing,
     onSubmit
-}: Pick<AutomationEditModalProps, 'editing' | 'onSubmit'> & { id: string }) {
+}: Pick<AutomationEditModalProps, 'saving' | 'editing' | 'onSubmit'> & { id: string }) {
     const { message } = App.useApp();
     const [form] = Form.useForm<FormValues>();
     const kind = Form.useWatch('kind', form);
@@ -149,60 +160,89 @@ function AutomationForm({
     return (
         <Form
             id={id}
+            disabled={saving}
             form={form}
             layout="vertical"
             preserve={false}
             initialValues={initialValues}
+            scrollToFirstError={{ block: 'center', focus: true }}
             onFinish={handleFinish}
         >
-            <Form.Item name="title" label="任务名称" rules={[{ required: true, message: '请输入任务名称' }]}>
+            <Form.Item
+                name="title"
+                label="任务名称"
+                rules={[{ required: true, whitespace: true, message: '请输入任务名称' }]}
+            >
                 <Input placeholder="如：每天早晨汇总今日日程" maxLength={120} />
             </Form.Item>
             <Form.Item
                 name="prompt"
-                label="执行指令（到点回灌给 AI 的 prompt）"
-                rules={[{ required: true, message: '请输入执行指令' }]}
+                label="执行指令"
+                rules={[{ required: true, whitespace: true, message: '请输入执行指令' }]}
             >
-                <Input.TextArea rows={4} placeholder="到点时自动发给 AI 的内容" />
+                <Input.TextArea rows={4} placeholder="描述任务内容和期望的输出格式" />
             </Form.Item>
-            <Form.Item name="kind" label="触发方式" rules={[{ required: true }]}>
-                <Select options={KIND_OPTIONS} />
-            </Form.Item>
+            <div className="modal-form-grid">
+                <Form.Item name="kind" label="触发方式" rules={[{ required: true }]}>
+                    <Select options={KIND_OPTIONS} />
+                </Form.Item>
 
-            {kind === 'after' && (
-                <Form.Item label="延迟秒数" name="afterSeconds" rules={[{ required: true, message: '请输入延迟秒数' }]}>
-                    <InputNumber min={1} />
-                </Form.Item>
-            )}
-            {kind === 'at' && (
-                <Form.Item name="at" label="执行时间" rules={[{ required: true, message: '请选择执行时间' }]}>
-                    <DatePicker showTime style={{ width: '100%' }} />
-                </Form.Item>
-            )}
-            {kind === 'every' && (
-                <Form.Item label="间隔" required>
-                    <Space.Compact style={{ width: '100%' }}>
-                        <Form.Item name="everyValue" noStyle rules={[{ required: true, message: '请输入间隔' }]}>
-                            <InputNumber min={1} style={{ width: '60%' }} />
-                        </Form.Item>
-                        <Form.Item name="everyUnit" noStyle initialValue="minute">
-                            <Select
-                                style={{ width: '40%' }}
-                                options={[
-                                    { value: 'second', label: '秒' },
-                                    { value: 'minute', label: '分钟' },
-                                    { value: 'hour', label: '小时' }
+                {kind === 'after' && (
+                    <Form.Item
+                        label="延迟秒数"
+                        name="afterSeconds"
+                        rules={[{ required: true, message: '请输入延迟秒数' }]}
+                    >
+                        <InputNumber min={1} />
+                    </Form.Item>
+                )}
+                {kind === 'at' && (
+                    <Form.Item name="at" label="执行时间" rules={[{ required: true, message: '请选择执行时间' }]}>
+                        <DatePicker showTime style={{ width: '100%' }} />
+                    </Form.Item>
+                )}
+                {kind === 'every' && (
+                    <Form.Item label="间隔" required>
+                        <Space.Compact style={{ width: '100%' }}>
+                            <Form.Item
+                                name="everyValue"
+                                noStyle
+                                dependencies={['everyUnit']}
+                                rules={[
+                                    { required: true, message: '请输入间隔' },
+                                    ({ getFieldValue }) => ({
+                                        validator: async (_, value) => {
+                                            const unit = getFieldValue('everyUnit');
+                                            if (
+                                                value != null &&
+                                                value * (unit === 'hour' ? 3600 : unit === 'minute' ? 60 : 1) < 60
+                                            )
+                                                throw new Error('重复间隔不能少于 60 秒');
+                                        }
+                                    })
                                 ]}
-                            />
-                        </Form.Item>
-                    </Space.Compact>
-                </Form.Item>
-            )}
-            {(kind === 'daily' || kind === 'weekly') && (
-                <Form.Item name="time" label="时间" rules={[{ required: true, message: '请选择时间' }]}>
-                    <TimePicker format="HH:mm" style={{ width: '100%' }} />
-                </Form.Item>
-            )}
+                            >
+                                <InputNumber min={1} style={{ width: '60%' }} />
+                            </Form.Item>
+                            <Form.Item name="everyUnit" noStyle initialValue="minute">
+                                <Select
+                                    style={{ width: '40%' }}
+                                    options={[
+                                        { value: 'second', label: '秒' },
+                                        { value: 'minute', label: '分钟' },
+                                        { value: 'hour', label: '小时' }
+                                    ]}
+                                />
+                            </Form.Item>
+                        </Space.Compact>
+                    </Form.Item>
+                )}
+                {(kind === 'daily' || kind === 'weekly') && (
+                    <Form.Item name="time" label="时间" rules={[{ required: true, message: '请选择时间' }]}>
+                        <TimePicker format="HH:mm" style={{ width: '100%' }} />
+                    </Form.Item>
+                )}
+            </div>
             {kind === 'weekly' && (
                 <Form.Item name="weekdays" label="星期" rules={[{ required: true, message: '请选择星期' }]}>
                     <Select mode="multiple" options={WEEKDAY_OPTIONS} placeholder="选择每周哪几天" />
@@ -226,9 +266,16 @@ function AutomationForm({
                 </Form.Item>
             )}
             {(kind === 'daily' || kind === 'weekly' || kind === 'cron') && (
-                <Form.Item name="timeZone" label="时区（可选，IANA 名，缺省用本机时区）">
-                    <Input placeholder="如 Asia/Shanghai" />
-                </Form.Item>
+                <>
+                    {/* 调度器只按本机时区计算。保留旧字段以便编辑往返，避免暗示自定义时区已经生效。 */}
+                    <Form.Item name="timeZone" hidden>
+                        <Input />
+                    </Form.Item>
+                    <Typography.Text type="secondary">
+                        按本机时区执行（{Intl.DateTimeFormat().resolvedOptions().timeZone}）
+                        {initialValues.timeZone && '，此前填写的自定义时区未生效'}
+                    </Typography.Text>
+                </>
             )}
         </Form>
     );

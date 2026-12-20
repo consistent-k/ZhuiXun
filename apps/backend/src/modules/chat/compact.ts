@@ -12,7 +12,7 @@ const log = createLogger('ContextCompaction');
 
 export class CompactError extends Error {
     constructor(
-        readonly status: 400 | 404 | 409,
+        readonly status: 400 | 404 | 409 | 500 | 502,
         message: string
     ) {
         super(message);
@@ -64,6 +64,10 @@ export async function compactConversation(id: string, instructions?: string): Pr
         snapshot: conv
     });
     if (outcome.conflict) throw new CompactError(409, '会话历史已更新，请重新压缩');
+    // 自动压缩允许降级，手动请求则需明确告诉用户摘要未生效，便于保留要求并重试。
+    if (outcome.manualFailure === 'window') throw new CompactError(400, '当前模型的上下文窗口过小，请更换模型后重试');
+    if (outcome.manualFailure === 'summary') throw new CompactError(502, '未能生成有效摘要，请重试或更换模型');
+    if (outcome.manualFailure === 'storage') throw new CompactError(500, '摘要保存失败，请检查本地存储后重试');
     if (!outcome.marker) return { changed: false };
 
     const marker: CompactionMarker = outcome.marker;

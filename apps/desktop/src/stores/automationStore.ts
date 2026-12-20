@@ -24,6 +24,7 @@ interface AutomationState {
     filter: AutomationFilter;
     /** 列表加载中 */
     loading: boolean;
+    loadFailed: boolean;
     /** 未查看的完成事件数：侧栏「自动化任务」角标 */
     unseenSettles: number;
 }
@@ -51,10 +52,16 @@ export const useAutomationStore = create<AutomationState & AutomationActions>((s
     // 写入只判定成功，不用单条响应拼装列表：旧 GET 和旧写响应都可能晚到，
     // 且编辑 enabled 会改变筛选成员。成功后重读当前筛选，复用唯一列表发布入口。
     let refreshVersion = 0;
+    // 写入已经成功后，重读失败不能让表单误以为创建失败，否则再次提交会生成重复任务。
+    const refreshMirror = () =>
+        get()
+            .refresh()
+            .catch(() => undefined);
     return {
         automations: [],
         filter: 'all',
         loading: false,
+        loadFailed: false,
         unseenSettles: 0,
 
         refresh: async () => {
@@ -62,36 +69,42 @@ export const useAutomationStore = create<AutomationState & AutomationActions>((s
             set({ loading: true });
             try {
                 const res = await fetchAutomationsApi(get().filter);
-                if (version === refreshVersion && res.code === SUCCESS_CODE && res.data) set({ automations: res.data });
+                if (version !== refreshVersion) return;
+                if (res.code === SUCCESS_CODE && res.data) set({ automations: res.data, loadFailed: false });
+                else set({ loadFailed: true });
+            } catch (error) {
+                if (version === refreshVersion) set({ loadFailed: true });
+                throw error;
             } finally {
                 if (version === refreshVersion) set({ loading: false });
             }
         },
 
         setFilter: async (filter) => {
-            set({ filter });
-            await get().refresh();
+            // 切换筛选时不能把上一组任务标成新筛选结果。
+            if (filter !== get().filter) set({ filter, automations: [], loadFailed: false });
+            await refreshMirror();
         },
 
         create: async (input) => {
             const res = await createAutomationApi(input);
             if (res.code !== SUCCESS_CODE || !res.data) return false;
             // 新建后重拉：当前筛选态可能不含新任务，交给后端按 filter 决定可见性
-            await get().refresh();
+            await refreshMirror();
             return true;
         },
 
         update: async (id, input) => {
             const res = await updateAutomationApi(id, input);
             if (res.code !== SUCCESS_CODE || !res.data) return false;
-            await get().refresh();
+            await refreshMirror();
             return true;
         },
 
         remove: async (id) => {
             const res = await deleteAutomationApi(id);
             if (res.code === SUCCESS_CODE) {
-                await get().refresh();
+                await refreshMirror();
                 return true;
             }
             return false;
@@ -100,7 +113,7 @@ export const useAutomationStore = create<AutomationState & AutomationActions>((s
         setEnabled: async (id, enabled) => {
             const res = await setAutomationEnabledApi(id, enabled);
             if (res.code === SUCCESS_CODE && res.data) {
-                await get().refresh();
+                await refreshMirror();
             }
         },
 
@@ -116,7 +129,7 @@ export const useAutomationStore = create<AutomationState & AutomationActions>((s
         subscribe: () => {
             return subscribeAutomationEvents(() => {
                 // dispatch / settle / changed 都可能改变行状态或列表构成，统一重拉保证与后端一致
-                void get().refresh();
+                void refreshMirror();
             });
         }
     };

@@ -337,10 +337,10 @@ export class WeixinChannel implements Channel {
     /** 轮询扫码结果（单次）。前端反复调用直到 connected 或过期。 */
     async pollQrLogin(sessionKey: string): Promise<QrStatusResult> {
         const login = activeLogins.get(sessionKey);
-        if (!login) return { connected: false, message: '登录会话不存在或已过期，请重新发起' };
+        if (!login) return { connected: false, terminal: true, message: '登录会话不存在或已过期，请重新发起' };
         if (Date.now() - login.startedAt >= ACTIVE_LOGIN_TTL_MS) {
             activeLogins.delete(sessionKey);
-            return { connected: false, message: '二维码已过期，请重新发起' };
+            return { connected: false, terminal: true, message: '二维码已过期，请重新发起' };
         }
         let raw: string;
         try {
@@ -366,20 +366,20 @@ export class WeixinChannel implements Channel {
                 if (status.redirect_host) login.apiBaseUrl = `https://${status.redirect_host}`;
                 return { connected: false, message: '正在连接…' };
             case 'need_verifycode':
-                return { connected: false, message: '需在手机微信输入验证码（暂不支持），请重试扫码' };
+                return { connected: false, terminal: true, message: '需在手机微信输入验证码（暂不支持），请重试扫码' };
             case 'verify_code_blocked':
                 activeLogins.delete(sessionKey);
-                return { connected: false, message: '多次验证失败，请稍后再试' };
+                return { connected: false, terminal: true, message: '多次验证失败，请稍后再试' };
             case 'expired':
                 activeLogins.delete(sessionKey);
-                return { connected: false, message: '二维码已过期，请重新发起' };
+                return { connected: false, terminal: true, message: '二维码已过期，请重新发起' };
             case 'binded_redirect':
                 activeLogins.delete(sessionKey);
-                return { connected: false, message: '该微信已绑定过，无需重复连接' };
+                return { connected: false, terminal: true, message: '该微信已绑定过，无需重复连接' };
             case 'confirmed': {
                 if (!status.ilink_bot_id || !status.bot_token) {
                     activeLogins.delete(sessionKey);
-                    return { connected: false, message: '登录失败：服务器未返回 bot 凭据' };
+                    return { connected: false, terminal: true, message: '登录失败：服务器未返回 bot 凭据' };
                 }
                 saveAccount({
                     baseUrl: status.baseurl || DEFAULT_BASE_URL,

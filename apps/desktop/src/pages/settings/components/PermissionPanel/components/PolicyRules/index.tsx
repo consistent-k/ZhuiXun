@@ -1,9 +1,10 @@
 import { DeleteOutlined, ExperimentOutlined, PlusOutlined } from '@ant-design/icons';
 import { useRequest } from 'ahooks';
-import { Alert, App, Button, Empty, Form, Input, Popconfirm, Select, Spin, Table, Tag } from 'antd';
+import { Alert, App, Button, Form, Input, Popconfirm, Select, Table, Tag } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { useMemo, useRef, useState } from 'react';
 
+import { EmptyState, LoadFailure, LoadingState } from '@/components/ContentState';
 import { Modal } from '@/components/Modal';
 import { SUCCESS_CODE } from '@/constant/code';
 import { evaluatePolicyApi, fetchPolicyRulesApi, updatePolicyRulesApi } from '@/services';
@@ -60,9 +61,10 @@ export function PolicyRules() {
     const [saving, setSaving] = useState(false);
     const [evaluating, setEvaluating] = useState(false);
 
-    const { data, loading, mutate } = useRequest(async () => {
+    const { data, loading, mutate, error, refresh } = useRequest(async () => {
         const res = await fetchPolicyRulesApi();
-        return res.code === SUCCESS_CODE ? res.data : undefined;
+        if (res.code !== SUCCESS_CODE || !res.data) throw new Error('策略规则加载失败');
+        return res.data;
     });
 
     const rows = useMemo<RuleRow[]>(() => {
@@ -157,14 +159,23 @@ export function PolicyRules() {
                         cancelText="取消"
                         okButtonProps={{ danger: true }}
                     >
-                        <Button type="text" size="small" danger icon={<DeleteOutlined />} aria-label="删除规则" />
+                        <Button
+                            type="text"
+                            size="small"
+                            danger
+                            icon={<DeleteOutlined />}
+                            disabled={saving}
+                            aria-label="删除规则"
+                        />
                     </Popconfirm>
                 )
         }
     ];
 
+    if (error) return <LoadFailure title="策略规则加载失败" retry={refresh} loading={loading} />;
+    if (!data) return <LoadingState />;
     return (
-        <Spin spinning={loading} className={cx('policy-rules', styles.toString())}>
+        <div className={cx('policy-rules', styles.toString())}>
             <div className="policy-rules-hint">
                 判定顺序：拒绝 → 需确认 → 免确认 → 原有审批（已记住的授权、信任项目）。团队基线与用户规则合并生效。
             </div>
@@ -192,18 +203,19 @@ export function PolicyRules() {
                     <Button icon={<ExperimentOutlined />} onClick={() => setEvaluating(true)}>
                         试算
                     </Button>
-                    <Button type="primary" icon={<PlusOutlined />} onClick={() => setAdding(true)} disabled={!data}>
+                    <Button type="primary" icon={<PlusOutlined />} onClick={() => setAdding(true)} disabled={saving}>
                         新增规则
                     </Button>
                 </div>
             </div>
             <Table
                 size="small"
+                scroll={{ x: 540 }}
                 rowKey="key"
                 columns={columns}
                 dataSource={rows}
                 pagination={false}
-                locale={{ emptyText: <Empty description="暂无规则" image={Empty.PRESENTED_IMAGE_SIMPLE} /> }}
+                locale={{ emptyText: <EmptyState title="暂无规则" /> }}
             />
 
             <Modal
@@ -212,7 +224,12 @@ export function PolicyRules() {
                 open={adding}
                 confirmLoading={saving}
                 onOk={() => form.submit()}
-                onCancel={() => setAdding(false)}
+                onCancel={() => {
+                    if (!saveInFlight.current) {
+                        form.resetFields();
+                        setAdding(false);
+                    }
+                }}
             >
                 <Form<RuleFormValues>
                     onFinish={handleSubmit}
@@ -242,7 +259,7 @@ export function PolicyRules() {
             </Modal>
 
             <RuleEvaluateModal open={evaluating} onClose={() => setEvaluating(false)} />
-        </Spin>
+        </div>
     );
 }
 

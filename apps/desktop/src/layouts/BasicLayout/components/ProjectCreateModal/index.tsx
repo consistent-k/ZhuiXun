@@ -55,7 +55,11 @@ export function ProjectCreateModal({ open, onClose, onCreated }: ProjectCreateMo
             confirmLoading={submitting}
         >
             <Form<FormValues> form={form} layout="vertical" autoComplete="off" onFinish={handleSubmit}>
-                <Form.Item name="name" label="项目名称" rules={[{ required: true, message: '请输入项目名称' }]}>
+                <Form.Item
+                    name="name"
+                    label="项目名称"
+                    rules={[{ required: true, whitespace: true, message: '请输入项目名称' }]}
+                >
                     <Input autoFocus placeholder="项目名称，如「产品发布」" />
                 </Form.Item>
             </Form>

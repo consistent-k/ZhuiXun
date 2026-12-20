@@ -1,6 +1,6 @@
 /**
  * zhuixun Theme Configuration
- * Based on DESIGN.md - Warm editorial interface for an AI assistant
+ * Based on DESIGN.md - Desktop assistant design tokens
  */
 
 /**
@@ -18,6 +18,7 @@ export const colors = {
     // Surface
     canvas: 'var(--color-canvas)',
     'surface-soft': 'var(--color-surface-soft)',
+    'surface-elevated': 'var(--color-surface-elevated)',
     'surface-card': 'var(--color-surface-card)',
     'surface-cream-strong': 'var(--color-surface-cream-strong)',
     'surface-dark': 'var(--color-surface-dark)',
@@ -178,4 +179,22 @@ export const rounded = {
     xl: 16,
     pill: 9999,
     full: 9999
+} as const;
+
+/** 浮层深度与控件规格由自绘组件和 Ant Design 共用。 */
+export const shadows = {
+    subtle: '0 2px 8px rgb(0 0 0 / 4%)',
+    floating: '0 2px 8px rgb(0 0 0 / 12%)',
+    panel: '0 12px 32px rgb(0 0 0 / 8%)'
+} as const;
+
+export const controlHeights = { controlHeightSM: 32, controlHeight: 36, controlHeightLG: 44 } as const;
+
+// 列表页按可用内容宽度居中，左右至少留 16px。
+export const listPageInset = (width: '100%' | '100cqi') => `max(16px, (${width} - 920px) / 2)`;
+
+// 按表单外壳宽度居中，滚动条只占用右侧留白，切换长短表单时内容不横移。
+export const formColumn = {
+    width: 'min(760px, calc(100cqi - 2 * var(--page-block-inset)))',
+    marginInlineStart: 'max(var(--page-block-inset), (100cqi - 760px) / 2)'
 } as const;
