@@ -237,9 +237,19 @@ function commitSettings(settings: AppSettings): void {
     cache = next;
 }
 
+// 导入、修改模型列表和读取旧配置时都检查激活引用；单次请求覆盖仍允许独立的模型名。
+function checkedModelSettings({ providers, activeModel }: ModelSettings): ModelSettings {
+    const valid =
+        activeModel &&
+        providers.some((provider) =>
+            provider.models.some((model) => model && provider.name + '/' + model === activeModel)
+        );
+    return { providers, activeModel: valid ? activeModel : undefined };
+}
+
 function readModelSettings(): ModelSettings {
     const model = readSettings().model;
-    return { providers: model?.providers ?? [], activeModel: model?.activeModel };
+    return checkedModelSettings({ providers: model?.providers ?? [], activeModel: model?.activeModel });
 }
 
 /** 读取模型配置快照。settings.json 是唯一真源，无历史形态迁移。 */
@@ -249,7 +259,7 @@ export function getModelSettings(): ModelSettings {
 
 /** 落盘并热更 model 段。 */
 function saveModelSettings(model: ModelSettings): void {
-    commitSettings({ ...readSettings(), model });
+    commitSettings({ ...readSettings(), model: checkedModelSettings(model) });
 }
 
 /** 把 modelMeta 收敛为仅保留仍存在于 models[] 的键（避免删模型后残留孤儿条目）；空则返回 undefined。 */
@@ -762,7 +772,10 @@ export function importSettings(incoming: AppSettings): void {
     const { proxyUrl: _proxyUrl, ...web } = incoming.web ?? {};
     const merged: AppSettings = {
         ...settings,
-        model: { providers: [...byName.values()], activeModel: incoming.model?.activeModel ?? current.activeModel },
+        model: checkedModelSettings({
+            providers: [...byName.values()],
+            activeModel: incoming.model?.activeModel ?? current.activeModel
+        }),
         env,
         app: { ...(settings.app ?? {}), ...(incoming.app ?? {}) },
         persona: incoming.persona ?? settings.persona,

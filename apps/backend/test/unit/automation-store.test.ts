@@ -65,14 +65,16 @@ describe('AutomationStore', () => {
         const record = await store.create({ title: '会失败', prompt: 'p', schedule: after(1) });
         for (let attempt = 1; attempt <= 4; attempt += 1) {
             const runId = `${record.id}:${attempt}`;
-            await store.claim(record.id, runId, Date.now());
+            const due = (await store.get(record.id))!;
+            expect(await store.claim(record.id, runId, due.retryAt ?? due.nextRunAt!)).not.toBeNull();
             const current = (await store.settle(record.id, runId, { outcome: 'failed', error: 'boom' }))!;
             expect(current.lifecycleStatus).toBe('active');
             expect(current.dispatchAttempts).toBe(attempt);
             expect(current.retryAt).toBeGreaterThan(Date.now());
         }
         const runId = `${record.id}:5`;
-        await store.claim(record.id, runId, Date.now());
+        const due = (await store.get(record.id))!;
+        expect(await store.claim(record.id, runId, due.retryAt ?? due.nextRunAt!)).not.toBeNull();
         const failed = await store.settle(record.id, runId, { outcome: 'failed', error: 'boom' });
         expect(failed?.lifecycleStatus).toBe('failed');
         expect(failed?.lastError).toBe('boom');
@@ -134,4 +136,50 @@ describe('AutomationStore', () => {
         await store.delete(record.id);
         expect(await store.get(record.id)).toBeNull();
     });
+});
+
+it('暂停后旧扫描不能再认领或跳过任务', async () => {
+    const task = await store.create({ title: '暂停', prompt: 'p', schedule: { kind: 'after', afterSeconds: 60 } });
+    await store.setEnabled(task.id, false);
+    expect(await store.claim(task.id, 'stale', task.nextRunAt!)).toBeNull();
+    expect(await store.skipMisfire(task.id)).toBeNull();
+    expect(await store.listRuns(task.id)).toHaveLength(0);
+});
+
+it.each(['succeeded', 'failed'] as const)('任务运行中暂停，结算 %s 只更新台账', async (outcome) => {
+    const task = await store.create({ title: '暂停', prompt: 'p', schedule: { kind: 'after', afterSeconds: 60 } });
+    await store.claim(task.id, 'active', task.nextRunAt!);
+    await store.setEnabled(task.id, false);
+    const saved = await store.settle(task.id, 'active', { outcome });
+    expect(saved?.lifecycleStatus).toBe('paused');
+    expect(saved?.retryAt).toBeUndefined();
+    expect(saved?.nextRunAt).toBeUndefined();
+    expect(saved?.recentRuns[0].outcome).toBe(outcome);
+});
+
+it('停用创建、改期与迟到的旧运行不得触发新计划或占用当前轮次', async () => {
+    const task = await store.create({ title: '改期', prompt: 'p', enabled: false, schedule: every(60) });
+    expect(task.lifecycleStatus).toBe('paused');
+    const old = await store.setEnabled(task.id, true);
+    const current = await store.update(task.id, { schedule: every(120) });
+    expect(await store.claim(task.id, 'old', old.nextRunAt!)).toBeNull();
+    expect(await store.skipMisfire(task.id, old.nextRunAt)).toBeNull();
+    await store.claim(task.id, 'current', current.nextRunAt!);
+    await store.settle(task.id, 'old', { outcome: 'failed' });
+    expect((await store.get(task.id))?.dispatchStatus).toBe('claimed');
+    const later = await store.update(task.id, { schedule: every(180) });
+    const settled = await store.settle(task.id, 'current', { outcome: 'failed' });
+    expect(settled?.nextRunAt).toBe(later.nextRunAt);
+    expect(settled?.retryAt).toBeUndefined();
+});
+
+it('执行中拒绝立即运行，旧结果不能结算新的运行', async () => {
+    const task = await store.create({ title: '禁止重叠', prompt: 'p', schedule: every(60) });
+    await store.claim(task.id, 'first', task.nextRunAt!);
+    await expect(store.requestRunNow(task.id)).rejects.toThrow('正在运行');
+    const next = await store.settle(task.id, 'first', { outcome: 'succeeded' });
+    await store.claim(task.id, 'second', next!.nextRunAt!);
+    const late = await store.settle(task.id, 'first', { outcome: 'failed' });
+    expect(late?.dispatchStatus).toBe('claimed');
+    expect(late?.recentRuns[0]).toMatchObject({ runId: 'second', outcome: 'running' });
 });

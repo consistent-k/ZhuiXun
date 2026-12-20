@@ -38,7 +38,7 @@ describe('automation repository ownership', () => {
         'requestRunNow'
     ] as const)('returns an isolated record from %s', async (operation) => {
         let record = await store.create({ title: 'original', prompt: 'prompt', schedule: every() });
-        await store.claim(record.id, 'seed', Date.now());
+        await store.claim(record.id, 'seed', record.nextRunAt!);
         await store.settle(record.id, 'seed', { outcome: 'succeeded' });
         let snapshot: AutomationRecord | null | undefined;
         switch (operation) {
@@ -62,7 +62,7 @@ describe('automation repository ownership', () => {
                 snapshot = (await store.findDue(Number.MAX_SAFE_INTEGER))[0];
                 break;
             case 'claim':
-                snapshot = await store.claim(record.id, 'next', Date.now());
+                snapshot = await store.claim(record.id, 'next', (await store.get(record.id))!.nextRunAt!);
                 break;
             case 'settle':
                 snapshot = await store.settle(record.id, 'seed', { outcome: 'succeeded' });
@@ -107,7 +107,7 @@ describe('automation repository ownership', () => {
 
     it('captures a settlement before the caller can change its outcome', async () => {
         const record = await store.create({ title: 'settle', prompt: 'prompt', schedule: every() });
-        await store.claim(record.id, 'run', Date.now());
+        await store.claim(record.id, 'run', record.nextRunAt!);
         const result: AutomationSettleInput = { outcome: 'succeeded', steps: 3 };
         const pending = store.settle(record.id, 'run', result);
         result.outcome = 'failed';

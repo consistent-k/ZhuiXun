@@ -183,6 +183,16 @@ describe('settings source and persistence', () => {
         expect(store.resolveActiveModel()).toBeNull();
     });
 
+    it('删除当前模型时清除失效激活引用，导入也校验模型成员', async () => {
+        const store = await load();
+        store.addProvider(provider('one'));
+        store.setActiveModel('one/workspace');
+        store.updateProvider('one', { models: ['vendor/model'] });
+        expect(store.getModelSettings().activeModel).toBeUndefined();
+        store.importSettings({ model: { providers: [], activeModel: 'one/removed' } });
+        expect(store.resolveActiveModel()).toBeNull();
+    });
+
     it('imports by name, retains local keys and metadata, filters sensitive env and exports sanitized backups', async () => {
         const store = await load();
         store.addProvider(provider('one', { modelMeta: { workspace: { contextWindow: 999 } } }));

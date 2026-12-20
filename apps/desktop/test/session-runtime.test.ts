@@ -1,0 +1,41 @@
+import { beforeEach, expect, it, vi } from 'vitest';
+
+import { useSessionRuntimeStore as store } from '@/stores/sessionRuntimeStore';
+
+const api = vi.hoisted(() => ({ fetchGoalApi: vi.fn(), disarmGoalApi: vi.fn() }));
+vi.mock('@/services', () => api);
+const active = { sessionId: 'a', goal: '测试', status: 'running' as const, roundsStarted: 2, maxRounds: 5 };
+beforeEach(() => {
+    vi.resetAllMocks();
+    store.getState().reset();
+    store.getState().setGoal(active);
+});
+
+it('停止失败不报告成功，仍显示正在执行的目标', async () => {
+    api.disarmGoalApi.mockResolvedValue({ code: 503 });
+    expect(await store.getState().disarmGoal('a')).toBe(false);
+    expect(store.getState().goals.a).toEqual(active);
+});
+it('先发出的慢查询不能把已经停止的目标恢复为运行中', async () => {
+    let release!: () => void;
+    api.fetchGoalApi.mockReturnValue(
+        new Promise((resolve) => {
+            release = () => resolve({ code: 0, data: active });
+        })
+    );
+    const read = store.getState().loadGoal('a');
+    api.disarmGoalApi.mockResolvedValue({ code: 0, data: { ...active, status: 'disarmed' } });
+    expect(await store.getState().disarmGoal('a')).toBe(true);
+    release();
+    await read;
+    expect(store.getState().goals.a.status).toBe('disarmed');
+});
+it('后端返回空目标才清除旧状态，SSE 优先于旧查询', async () => {
+    api.fetchGoalApi.mockResolvedValue({ code: 0, data: null });
+    const read = store.getState().loadGoal('a');
+    store.getState().setGoal({ ...active, roundsStarted: 3 });
+    await read;
+    expect(store.getState().goals.a.roundsStarted).toBe(3);
+    await store.getState().loadGoal('a');
+    expect(store.getState().goals.a).toBeUndefined();
+});

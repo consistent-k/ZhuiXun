@@ -194,7 +194,7 @@ it('手动压缩没有 SDK 流状态，超限时保留进行中的实例并在�
     expect(api.release).toHaveBeenCalledTimes(1);
 });
 
-it('完整提问到达后断流仍能回答，校验失败保留错误，合法回答仅续跑一次', async () => {
+it.each([true, false])('完整提问断流后合法回答仅续跑一次，跨轮复用 ID %s', async (reuse) => {
     const { chatRegistry } = await import('@/stores/chatRegistry');
     const { canAnswerQuestion, collectPendingInteractions } = await import('@/chat/interactions');
     const input = {
@@ -224,6 +224,23 @@ it('完整提问到达后断流仍能回答，校验失败保留错误，合法�
     const chat = chatRegistry.acquire('interrupted');
     expect(canAnswerQuestion('submitted')).toBe(false);
     expect(canAnswerQuestion('streaming')).toBe(false);
+    // 模拟上轮模型复用了同一个调用 ID，但提问内容不同。
+    if (reuse)
+        chat.messages = [
+            {
+                id: 'prior',
+                role: 'assistant',
+                parts: [
+                    {
+                        type: 'tool-askUserQuestion',
+                        toolCallId: 'question',
+                        state: 'output-available',
+                        input: { questions: [] },
+                        output: { answers: [] }
+                    }
+                ]
+            }
+        ];
     await chat.sendMessage({ text: '设置主题' });
     expect(chat.status).toBe('error');
     expect(canAnswerQuestion(chat.status)).toBe(true);
@@ -231,9 +248,15 @@ it('完整提问到达后断流仍能回答，校验失败保留错误，合法�
     await expect(chatRegistry.answerQuestion(chat.id, 'question', { answers: [] })).rejects.toThrow('答案不完整');
     expect(chat.status).toBe('error');
     expect(post).toHaveBeenCalledTimes(1);
-    await chatRegistry.answerQuestion(chat.id, 'question', {
-        answers: [{ questionIndex: 0, question: '选择主题', selectedOptions: ['深色'] }]
-    });
+    const respond = () =>
+        chatRegistry.answerQuestion(chat.id, 'question', {
+            answers: [{ questionIndex: 0, question: '选择主题', selectedOptions: ['深色'] }]
+        });
+    const first = respond();
+    await expect(respond()).rejects.toThrow();
+    await first;
+    if (reuse) expect(chat.messages[0].parts[0]).toMatchObject({ output: { answers: [] } });
+    await vi.waitFor(() => expect(post).toHaveBeenCalledTimes(2));
     await vi.waitFor(() => expect(chat.status).toBe('ready'));
     expect(post).toHaveBeenCalledTimes(2);
     expect(collectPendingInteractions(chat.messages)).toHaveLength(0);
@@ -310,4 +333,52 @@ it('替换后的 PUT 失败，下一轮仍使用服务端的新回答 ID', async
     expect(confirmedMessageIds(revised)).toEqual(['q', 'b']);
     await new Promise<void>((resolve) => setImmediate(resolve));
     expect(confirmedMessageIds(store.getState().messagesById.history)).toEqual(['q', 'b']);
+});
+
+it('重连 GET 返回 204 时重新读取已完成的普通回复，不把旧快照写回', async () => {
+    const { useChatStore: store } = await import('@/stores/chatStore');
+    const { chatRegistry } = await import('@/stores/chatRegistry');
+    store.setState({ conversations: [{ id: 'history', title: '会话', createdAt: 1, updatedAt: 1 }] });
+    api.fetchActiveStreamsApi.mockResolvedValue({ code: 0, data: { ids: ['history'] } });
+    api.fetchConversationApi
+        .mockResolvedValueOnce({ code: 0, data: { id: 'history', messages: original.slice(0, 1) } })
+        .mockResolvedValueOnce({ code: 0, data: { id: 'history', messages: original } });
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(null, { status: 204 })));
+    await chatRegistry.resumeActive();
+    const chat = chatRegistry.acquire('history');
+    await vi.waitFor(() => expect(chat.messages.map((m) => m.id)).toEqual(['q', 'a']));
+    expect(api.saveConversationApi).not.toHaveBeenCalled();
+});
+
+it('活动流查询失败可再试，重复挂载合并请求，成功后不重复回放', async () => {
+    const { chatRegistry } = await import('@/stores/chatRegistry');
+    api.fetchActiveStreamsApi
+        .mockRejectedValueOnce(new Error('offline'))
+        .mockResolvedValue({ code: 0, data: { ids: [] } });
+    await Promise.all([chatRegistry.resumeActive(), chatRegistry.resumeActive()]);
+    await chatRegistry.resumeActive();
+    await chatRegistry.resumeActive();
+    expect(api.fetchActiveStreamsApi).toHaveBeenCalledTimes(2);
+});
+
+it('活动查询成功但回放连接断网，恢复后只重试失败项并核对已结束的历史', async () => {
+    const store = await seed();
+    const { chatRegistry } = await import('@/stores/chatRegistry');
+    api.fetchActiveStreamsApi.mockResolvedValue({ code: 0, data: { ids: ['history'] } });
+    const fetch = vi
+        .fn()
+        .mockRejectedValueOnce(new Error('offline'))
+        .mockResolvedValueOnce(new Response(null, { status: 204 }));
+    vi.stubGlobal('fetch', fetch);
+    await chatRegistry.resumeActive();
+    const chat = chatRegistry.acquire('history');
+    await vi.waitFor(() => expect(chat.status).toBe('error'));
+    api.fetchConversationApi.mockResolvedValue({
+        code: 0,
+        data: { id: 'history', messages: [original[0], { ...original[1], id: 'updated' }] }
+    });
+    await Promise.all([chatRegistry.resumeActive(), chatRegistry.resumeActive()]);
+    await vi.waitFor(() => expect(store.getState().messagesById.history?.at(-1)?.id).toBe('updated'));
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(api.saveConversationApi).not.toHaveBeenCalled();
 });

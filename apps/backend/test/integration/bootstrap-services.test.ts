@@ -383,3 +383,18 @@ describe('bootstrap service shutdown', () => {
         expect(deps.stopChannels).toHaveBeenCalledOnce();
     });
 });
+
+it('同进程重启后每代只清理一次，旧连接晚到不重启健康检查', async () => {
+    const old = deferred();
+    deps.manager.connectAll.mockReturnValueOnce(old.promise);
+    const { initializeServices, shutdownServices } = await import('@/bootstrap/services');
+    await initializeServices();
+    await shutdownServices();
+    await initializeServices();
+    old.resolve();
+    await old.promise;
+    expect(deps.manager.startHealthCheck).toHaveBeenCalledTimes(1);
+    await Promise.all([shutdownServices(), shutdownServices()]);
+    expect(deps.manager.disconnectAll).toHaveBeenCalledTimes(2);
+    expect(deps.stopChannels).toHaveBeenCalledTimes(2);
+});

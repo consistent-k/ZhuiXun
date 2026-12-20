@@ -1,11 +1,13 @@
-const requests = new Map<string, number>();
-/** 显式打开和收起共享序号；晚到的解析结果不能覆盖用户后续操作。 */
+const requests = new Map<string, symbol>();
+/** 仅保留在途解析。Symbol 保证关闭后重开同一会话也不会复用旧标识。 */
 export function beginFileOpen(id: string) {
-    const revision = (requests.get(id) ?? 0) + 1;
+    const revision = Symbol();
     requests.set(id, revision);
     return revision;
 }
-/** 只有最新一次用户操作仍有权激活标签。 */
-export function isCurrentFileOpen(id: string, revision: number) {
+export function isCurrentFileOpen(id: string, revision: symbol) {
     return requests.get(id) === revision;
+}
+export function endFileOpen(id: string, revision?: symbol) {
+    if (revision === undefined || isCurrentFileOpen(id, revision)) requests.delete(id);
 }

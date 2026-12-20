@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 
-import { beginFileOpen, isCurrentFileOpen } from '@/pages/home/components/WorkspacePanel/file-opening';
+import { beginFileOpen, endFileOpen, isCurrentFileOpen } from '@/pages/home/components/WorkspacePanel/file-opening';
 import { pdfSize } from '@/pages/home/components/WorkspacePanel/pdf-size';
 import { readingPosition, rememberPosition } from '@/pages/home/components/WorkspacePanel/reading-state';
 import { textBlocks } from '@/pages/home/components/WorkspacePanel/text-blocks';
@@ -64,4 +64,15 @@ it('媒体阅读位置独立保留页码、缩放和双向滚动位置，缓存�
     for (let i = 0; i < 99; i++) rememberPosition('test-' + i, { page: i });
     expect(readingPosition('image')).toEqual({});
     expect(readingPosition('pdf')).toEqual({ scroll: 160, page: 2 });
+});
+
+it('离开重返同一会话，旧解析返回不能覆盖或清理新请求', () => {
+    const previous = beginFileOpen('return');
+    endFileOpen('return');
+    const current = beginFileOpen('return');
+    endFileOpen('return', previous);
+    expect(isCurrentFileOpen('return', previous)).toBe(false);
+    expect(isCurrentFileOpen('return', current)).toBe(true);
+    endFileOpen('return', current);
+    expect(isCurrentFileOpen('return', current)).toBe(false);
 });

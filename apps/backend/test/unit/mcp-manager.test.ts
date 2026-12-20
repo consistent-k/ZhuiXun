@@ -473,6 +473,55 @@ describe('MCP manager health checks, backoff and timer ownership', () => {
         expect(vi.getTimerCount()).toBe(0);
     });
 
+    it('慢探针期间重启检查，旧结果不能断开新一轮连接或派生第二个计时器', async () => {
+        const m = manager([remote('one')]);
+        await m.connectAll();
+        let rejectProbe!: (error: Error) => void;
+        clients[0].listTools.mockImplementationOnce(
+            () =>
+                new Promise((_, reject) => {
+                    rejectProbe = reject;
+                })
+        );
+        m.startHealthCheck(10);
+        await vi.advanceTimersByTimeAsync(10);
+        m.startHealthCheck(100);
+        rejectProbe(new Error('old'));
+        await vi.advanceTimersByTimeAsync(0);
+        expect(clients[0].close).not.toHaveBeenCalled();
+        expect(vi.getTimerCount()).toBe(1);
+        m.stopHealthCheck();
+    });
+
+    it('停机与探针关闭交错时不会重新安装自动连接', async () => {
+        const m = manager([remote('one')]);
+        await m.connectAll();
+        let release!: () => void;
+        let finish!: () => void;
+        clients[0].listTools.mockRejectedValueOnce(new Error('offline'));
+        clients[0].close
+            .mockImplementationOnce(
+                () =>
+                    new Promise<void>((done) => {
+                        release = done;
+                    })
+            )
+            .mockImplementationOnce(
+                () =>
+                    new Promise<void>((done) => {
+                        finish = done;
+                    })
+            );
+        m.startHealthCheck(10);
+        await vi.advanceTimersByTimeAsync(10);
+        const closing = m.disconnectAll();
+        release();
+        await vi.advanceTimersByTimeAsync(0);
+        finish();
+        await closing;
+        expect(vi.getTimerCount()).toBe(0);
+    });
+
     it('replaces an existing health timer and runs default interval probes', async () => {
         const m = manager([remote('one')]);
         await m.connectAll();

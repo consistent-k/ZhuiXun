@@ -53,7 +53,8 @@ export class MCPClientManager {
     private results: MCPConnectResult[] = [];
     private configs: MCPServerConfig[];
     private healthCheckTimer: ReturnType<typeof setTimeout> | undefined;
-    private healthCheckActive = false;
+    private connectionRound = 0;
+    private healthCheckRound?: symbol;
     /** 在途自动重连：server name → { attempts, timer }，用于指数退避与并发保护 */
     private reconnecting = new Map<string, { attempts: number; timer: ReturnType<typeof setTimeout> }>();
     /** 自动重连退避参数 */
@@ -69,8 +70,11 @@ export class MCPClientManager {
     /** 连接全部 MCP 服务，返回逐台结果（失败不抛，由调用方决定是否降级） */
     async connectAll(): Promise<MCPConnectResult[]> {
         this.results = [];
-
+        const round = ++this.connectionRound;
         for (const config of [...this.configs]) {
+            // 停机时同时取消尚未开始的后续连接，不能只清理当前在途的客户端。
+            if (round !== this.connectionRound) break;
+            if (!this.configs.includes(config)) continue;
             if (config.disabled) {
                 log.info('跳过（已禁用）', { server: config.name });
                 continue;
@@ -139,6 +143,7 @@ export class MCPClientManager {
     }
 
     async disconnectAll(): Promise<void> {
+        this.connectionRound++;
         this.stopHealthCheck();
         for (const name of [...this.reconnecting.keys()]) this.cancelReconnect(name);
         this.connectionAttempts.clear();
@@ -191,15 +196,20 @@ export class MCPClientManager {
      */
     startHealthCheck(intervalMs = 60_000): void {
         this.stopHealthCheck();
-        this.healthCheckActive = true;
+        // 停止后立即重启时，旧探针仍可能返回；布尔开关无法区分新旧轮次。
+        const round = Symbol();
+        this.healthCheckRound = round;
 
         const tick = async () => {
             // 遍历快照：await 期间可能删改 clients
             for (const [name, client] of [...this.clients]) {
+                if (this.healthCheckRound !== round) return;
+                if (this.clients.get(name) !== client) continue;
                 try {
                     // AI SDK 的轻量 MCP 客户端没有 ping；用一次 listTools 作为存活探针
                     await client.listTools();
                 } catch (error) {
+                    if (this.healthCheckRound !== round || this.clients.get(name) !== client) continue;
                     log.warn('健康检查失败，断开连接并尝试自动重连', {
                         server: name,
                         error: this.configs.find((item) => item.name === name)?.connectorId
@@ -213,7 +223,8 @@ export class MCPClientManager {
                     } catch {
                         // 忽略关闭错误
                     }
-                    if (this.clients.get(name) !== client) continue;
+                    // 关闭客户端本身可能跨越停机，此时不能再排一次重连。
+                    if (this.healthCheckRound !== round || this.clients.get(name) !== client) continue;
                     this.clients.delete(name);
                     this.stdioTransports.delete(name);
                     // 更新 results 状态
@@ -226,8 +237,8 @@ export class MCPClientManager {
                     this.scheduleReconnect(name);
                 }
             }
-            // 上一轮结束后再排下一轮（stopHealthCheck 会把 active 置 false 终止循环）
-            if (this.healthCheckActive) {
+            // 上一轮结束后再排下一轮（仅当前轮次可续排）
+            if (this.healthCheckRound === round) {
                 this.healthCheckTimer = setTimeout(tick, intervalMs);
             }
         };
@@ -237,7 +248,7 @@ export class MCPClientManager {
 
     /** 停止定期健康检查 */
     stopHealthCheck(): void {
-        this.healthCheckActive = false;
+        this.healthCheckRound = undefined;
         if (this.healthCheckTimer) {
             clearTimeout(this.healthCheckTimer);
             this.healthCheckTimer = undefined;

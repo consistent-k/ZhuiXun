@@ -15,6 +15,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { EmptyState, LoadFailure, LoadingState } from '@/components/ContentState';
 import { SUCCESS_CODE } from '@/constant/code';
+import { usePendingKeys } from '@/hooks/usePendingKeys';
 import {
     addMCPServerApi,
     deleteMCPServerApi,
@@ -50,6 +51,7 @@ const statusLabelMap: Record<MCPServerStatusType, string> = {
 export function ConnectorPanel() {
     const { styles, cx } = useStyles();
     const { message } = App.useApp();
+    const { pending, run } = usePendingKeys();
     const [formOpen, setFormOpen] = useState(false);
     const [editingServer, setEditingServer] = useState<MCPServerItem | null>(null);
     // OAuth 授权轮询定时器：存 ref 以便在授权完成 / 组件卸载时清理，
@@ -108,28 +110,34 @@ export function ConnectorPanel() {
         }
     };
 
-    const handleReconnect = async (name: string) => {
-        const res = await reconnectMCPServerApi(name);
-        if (res.code === SUCCESS_CODE) {
-            if (res.data?.status === 'connected') {
-                message.success(`${name} 重连成功`);
-            } else {
-                message.warning(`${name} 重连失败: ${res.data?.error || '未知错误'}`);
+    const handleReconnect = (name: string) =>
+        run(name, async () => {
+            const res = await reconnectMCPServerApi(name);
+            if (res.code === SUCCESS_CODE) {
+                if (res.data?.status === 'connected') {
+                    message.success(`${name} 重连成功`);
+                } else {
+                    message.warning(`${name} 重连失败: ${res.data?.error || '未知错误'}`);
+                }
+                loadServers();
             }
-            loadServers();
-        }
-    };
+        });
 
-    const handleToggle = async (name: string) => {
-        const res = await toggleMCPServerApi(name);
-        if (res.code === SUCCESS_CODE) {
-            message.success(`${name} ${res.data?.disabled ? '已禁用' : '已启用'}，需重开会话后生效`, 4);
-            loadServers();
-        }
-    };
+    const handleToggle = (name: string) =>
+        run(name, async () => {
+            const res = await toggleMCPServerApi(name);
+            if (res.code === SUCCESS_CODE) {
+                message.success(`${name} ${res.data?.disabled ? '已禁用' : '已启用'}，需重开会话后生效`, 4);
+                loadServers();
+            }
+        });
 
     const handleAuth = async (name: string, force = false) => {
+        // 离开面板或改为授权另一台服务后，旧回调不能再打开浏览器或结束新轮询。
+        clearAuthPoll();
+        const attempt = authPollRef.current;
         const res = await startMCPServerAuthApi(name, force);
+        if (authPollRef.current !== attempt) return;
         if (res.code !== SUCCESS_CODE) return;
         const result = res.data;
         if (result?.authenticated) {
@@ -140,11 +148,10 @@ export function ConnectorPanel() {
         if (result?.authorizationUrl) {
             window.open(result.authorizationUrl, '_blank');
             message.info('请在浏览器中完成授权，完成后此页面将自动更新');
-            // 复用前先清掉可能已有的一轮轮询，避免叠加多个 interval
-            clearAuthPoll();
+
             authPollRef.current.interval = setInterval(async () => {
                 const d = await fetchMCPServersApi();
-                if (d.code !== SUCCESS_CODE) return;
+                if (authPollRef.current !== attempt || d.code !== SUCCESS_CODE) return;
                 const s = d.data?.find((x) => x.name === name);
                 if (s?.status === 'connected' && !s.disabled) {
                     clearAuthPoll();
@@ -219,6 +226,7 @@ export function ConnectorPanel() {
                                     <Switch
                                         aria-label={`启用 ${server.name}`}
                                         size="small"
+                                        disabled={loading || !!error || pending.has(server.name)}
                                         checked={!server.disabled}
                                         onChange={() => handleToggle(server.name)}
                                         checkedChildren={<PlayCircleOutlined />}
@@ -229,7 +237,13 @@ export function ConnectorPanel() {
                                         size="small"
                                         icon={<ReloadOutlined />}
                                         onClick={() => handleReconnect(server.name)}
-                                        disabled={server.disabled || server.status === 'connected'}
+                                        disabled={
+                                            loading ||
+                                            !!error ||
+                                            pending.has(server.name) ||
+                                            server.disabled ||
+                                            server.status === 'connected'
+                                        }
                                     >
                                         重连
                                     </Button>

@@ -14,6 +14,7 @@ import type { ProjectMeta, ProjectUpsertInput } from '@/types/project';
 interface ProjectState {
     /** 项目列表元信息，启动时从后端 hydrate */
     projects: ProjectMeta[];
+    projectStatus: 'loading' | 'ready' | 'error' | 'retrying';
     /** 当前选中的项目 id：用于「新建会话」的默认归属目标。运行时态，不持久化 */
     currentProjectId: string | null;
 }
@@ -44,16 +45,24 @@ export const useProjectStore = create<ProjectState & ProjectActions>((set) => {
     let hydratePromise: Promise<void> | undefined;
     const refresh = async () => {
         const version = ++refreshVersion;
+        set((state) => (state.projectStatus === 'error' ? { projectStatus: 'retrying' } : state));
         try {
             const res = await fetchProjectsApi();
-            if (version !== refreshVersion || res.code !== SUCCESS_CODE || !res.data) return;
+            if (version !== refreshVersion) return;
+            // 读取失败时保留原有项目归属，并给首次启动的空列表提供明确重试入口。
+            if (res.code !== SUCCESS_CODE || !Array.isArray(res.data)) {
+                set({ projectStatus: 'error' });
+                return;
+            }
             // 其他窗口可能已经删除当前项目。只在取得最新有效列表后清除失效选择。
             const projects = res.data;
             set(({ currentProjectId }) => ({
                 projects,
+                projectStatus: 'ready',
                 currentProjectId: projects.some((project) => project.id === currentProjectId) ? currentProjectId : null
             }));
         } catch (err) {
+            if (version === refreshVersion) set({ projectStatus: 'error' });
             console.error('[projectStore] 加载项目列表失败:', err);
         }
     };
@@ -67,6 +76,7 @@ export const useProjectStore = create<ProjectState & ProjectActions>((set) => {
     };
     return {
         projects: [],
+        projectStatus: 'loading',
         currentProjectId: null,
         // React StrictMode 与重复挂载共享首次 promise；写后读取不占用首次 hydrate。
         hydrate: () => (hydratePromise ??= refresh()),

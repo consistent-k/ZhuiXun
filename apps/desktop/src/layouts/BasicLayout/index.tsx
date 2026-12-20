@@ -1,3 +1,4 @@
+import { useThrottleFn } from 'ahooks';
 import { App, Drawer } from 'antd';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Outlet, useLocation, useNavigate } from 'react-router';
@@ -57,21 +58,22 @@ const BasicLayout = () => {
     // 渠道消息事件（SSE）：收到 inbound/reply/error 即刷新会话列表，让侧栏「渠道」分区实时上浮/出现。
     // 列表刷新节流 800ms；若事件属于当前打开的会话，另外重载其消息（含新用户气泡与 AI 回复），
     // 让正打开该会话的桌面端无需刷新即可看到更新。
-    const lastRefreshRef = useRef(0);
+    // 合并高频事件但保留尾次刷新，否则第一条请求发出后紧接着完成的任务会一直缺席。
+    const { run: refreshConversations } = useThrottleFn(() => void useChatStore.getState().refreshList(), {
+        wait: 800,
+        leading: true,
+        trailing: true
+    });
     useChannelEvents(
         useCallback(
             (event) => {
-                const now = Date.now();
-                if (now - lastRefreshRef.current >= 800) {
-                    lastRefreshRef.current = now;
-                    void useChatStore.getState().refreshList();
-                }
+                refreshConversations();
                 const curId = useChatStore.getState().currentConversationId;
                 if (event.sessionId && event.sessionId === curId) {
                     refreshHistory(event.sessionId);
                 }
             },
-            [refreshHistory]
+            [refreshHistory, refreshConversations]
         )
     );
 
@@ -126,11 +128,15 @@ const BasicLayout = () => {
             flush();
             if (document.visibilityState !== 'visible') return;
             void useProjectStore.getState().refresh();
-            if (useChatStore.getState().listLoaded) void useChatStore.getState().refreshList();
+            const chat = useChatStore.getState();
+            if (chat.listLoaded || chat.listStatus === 'error') void chat.refreshList();
+            if (chat.listLoaded) void chatRegistry.resumeActive();
         };
+        window.addEventListener('online', onFocus);
         window.addEventListener('focus', onFocus);
         document.addEventListener('visibilitychange', flush);
         return () => {
+            window.removeEventListener('online', onFocus);
             window.removeEventListener('focus', onFocus);
             document.removeEventListener('visibilitychange', flush);
         };
@@ -140,16 +146,11 @@ const BasicLayout = () => {
     // 只在启动/渠道事件时刷新。这里在 settle（一次运行结束、已落库）后刷新列表，让侧栏立刻出现新会话；
     // 若正好打开着该会话，再重载其消息。节流 800ms 与渠道事件一致。
     // 同时补一个完成通知与侧栏角标：用户没打开管理页时也能知道任务跑完了。
-    const lastAutoRefreshRef = useRef(0);
     useAutomationEvents(
         useCallback(
             (event) => {
                 if (event.type !== 'settle') return;
-                const now = Date.now();
-                if (now - lastAutoRefreshRef.current >= 800) {
-                    lastAutoRefreshRef.current = now;
-                    void useChatStore.getState().refreshList();
-                }
+                refreshConversations();
                 const curId = useChatStore.getState().currentConversationId;
                 if (event.conversationId && event.conversationId === curId) {
                     refreshHistory(event.conversationId);
@@ -167,7 +168,7 @@ const BasicLayout = () => {
                     }
                 }
             },
-            [pathname, notifyUser, refreshHistory]
+            [pathname, notifyUser, refreshHistory, refreshConversations]
         )
     );
 

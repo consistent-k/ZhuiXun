@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 
 import { EmptyState, LoadFailure, LoadingState } from '@/components/ContentState';
 import PageHeader, { PageTitle } from '@/components/PageHeader';
+import { usePendingKeys } from '@/hooks/usePendingKeys';
 import { useAutomationStore } from '@/stores';
 import type { AutomationFilter, AutomationSchedule, AutomationView } from '@/types/automation';
 
@@ -38,6 +39,7 @@ const AutomationsPage = () => {
     } = useAutomationStore();
 
     const submitting = useRef(false);
+    const { pending, run } = usePendingKeys();
     const [saving, setSaving] = useState(false);
     const [editOpen, setEditOpen] = useState(false);
     const [editing, setEditing] = useState<AutomationView | null>(null);
@@ -157,9 +159,10 @@ const AutomationsPage = () => {
                     ) : (
                         <AutomationTable
                             data={automations}
+                            pending={pending}
                             loading={loading}
-                            onToggle={(row, enabled) => void setEnabled(row.id, enabled)}
-                            onRun={(row) => void handleRun(row)}
+                            onToggle={(row, enabled) => void run(row.id, () => setEnabled(row.id, enabled))}
+                            onRun={(row) => void run(row.id, () => handleRun(row))}
                             onEdit={openEdit}
                             onDelete={(row) => void handleDelete(row)}
                             onHistory={setHistoryTarget}

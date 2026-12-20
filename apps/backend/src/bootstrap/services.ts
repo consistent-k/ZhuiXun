@@ -53,6 +53,8 @@ export interface ServiceContainer {
 }
 
 let container: ServiceContainer | undefined;
+let lifecycle = 0;
+let shutdownPromise: Promise<void> | undefined;
 
 /** 服务异步初始化中时返回 undefined（路由据此返回 503）。 */
 export function getContainer(): ServiceContainer | undefined {
@@ -91,9 +93,12 @@ async function createRegistry(manager: MCPClientManager): Promise<SkillRegistry>
  * 失败只降级并把状态透出到 /health，绝不退进程。
  */
 function connectMcpInBackground(manager: MCPClientManager, runtime: RuntimeStatus): void {
+    const generation = lifecycle;
     manager
         .connectAll()
         .then(() => {
+            // 已关闭的服务不能在迟到的连接完成后重建健康检查定时器。
+            if (generation !== lifecycle) return;
             runtime.mcp = manager.getStatus();
             manager.startHealthCheck(60_000);
 
@@ -106,6 +111,7 @@ function connectMcpInBackground(manager: MCPClientManager, runtime: RuntimeStatu
             mcpLog.info('MCP 异步连接完成', { status: runtime.mcp });
         })
         .catch((error) => {
+            if (generation !== lifecycle) return;
             runtime.mcp = 'failed';
             runtime.mcpError = error instanceof Error ? error.message : String(error);
             mcpLog.error('MCP 异步连接失败', { err: error });
@@ -117,6 +123,11 @@ function connectMcpInBackground(manager: MCPClientManager, runtime: RuntimeStatu
  * /health 返回 503）。
  */
 export async function initializeServices(channelPlugins?: Readonly<Record<string, string>>): Promise<ServiceContainer> {
+    // 关闭承诺只属于一次启动，否则同进程重启后第二次关闭会跳过全部清理。
+    if (shutdownPromise) await shutdownPromise;
+    shutdownPromise = undefined;
+    container = undefined;
+    lifecycle++;
     const runtime = createRuntimeStatus();
     // 尽早解析危险跳过审批模式：内部会打一次启动告警（含来源 / uid / root 守卫），
     // 并固化进程缓存，之后 approval broker 与 /health 读取的是同一结果。
@@ -218,10 +229,9 @@ export async function initializeServices(channelPlugins?: Readonly<Record<string
  * 幂等：Electron before-quit 与 standalone 信号兜底可能同时触发，用缓存的 promise 让
  * 重复/并发调用共享同一次清理。逐项 allSettled 并发清理，任一失败不阻断其余；永不抛错。
  */
-let shutdownPromise: Promise<void> | undefined;
-
 export async function shutdownServices(): Promise<void> {
     if (shutdownPromise) return shutdownPromise;
+    lifecycle++;
     shutdownPromise = (async () => {
         await Promise.allSettled([
             // 完成的回放仍持有一分钟的过期计时器，关闭时释放内存和文件句柄，保留磁盘回放。

@@ -136,3 +136,61 @@ describe('AutomationScheduler', () => {
         expect(runs[0].outcome).toBe('stopped');
     });
 });
+
+it('旧唤醒查询比新设置晚到时不能安装第二个定时器，停止后不再唤醒', async () => {
+    vi.useFakeTimers();
+    try {
+        const read = vi.spyOn(store, 'earliestWake').mockResolvedValue(undefined);
+        scheduler = createScheduler(store, deps().deps);
+        await scheduler.start();
+        let release!: (value: number) => void;
+        read.mockReturnValueOnce(
+            new Promise((resolve) => {
+                release = resolve;
+            })
+        ).mockResolvedValueOnce(Date.now() + 5000);
+        scheduler.requestReschedule();
+        scheduler.requestReschedule();
+        release(Date.now() + 50);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(vi.getTimerCount()).toBe(1);
+        await scheduler.dispose();
+        expect(vi.getTimerCount()).toBe(0);
+    } finally {
+        vi.useRealTimers();
+    }
+});
+
+it('认领写盘期间退出不派发任务，退出后可重新调度', async () => {
+    const fake = deps();
+    const record = await store.create({
+        title: '退出边界',
+        prompt: 'p',
+        schedule: { kind: 'after', afterSeconds: 90 }
+    });
+    await store.requestRunNow(record.id);
+    const claim = store.claim.bind(store);
+    let resume!: () => void;
+    const gate = new Promise<void>((done) => {
+        resume = done;
+    });
+    let notify!: () => void;
+    const claimed = new Promise<void>((done) => {
+        notify = done;
+    });
+    vi.spyOn(store, 'claim').mockImplementationOnce(async (...args) => {
+        const result = await claim(...args);
+        notify();
+        await gate;
+        return result;
+    });
+    scheduler = createScheduler(store, fake.deps);
+    await scheduler.start();
+    await claimed;
+    const close = scheduler.dispose();
+    resume();
+    await close;
+    expect((await store.get(record.id))?.dispatchStatus).toBe('idle');
+    expect(await store.findDue(Date.now())).toHaveLength(1);
+    expect(fake.runAgent).not.toHaveBeenCalled();
+});

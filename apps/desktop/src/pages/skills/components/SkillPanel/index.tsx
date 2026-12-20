@@ -12,6 +12,7 @@ import useStyles from './styles';
 
 interface SkillPanelProps {
     skills: SkillListItem[];
+    pending: ReadonlySet<string>;
     loading: boolean;
     failed: boolean;
     onRetry: () => void;
@@ -34,6 +35,7 @@ const SOURCE_FILTERS: Array<{ id: SourceFilter; label: string }> = [
 
 export function SkillPanel({
     skills,
+    pending,
     loading,
     failed,
     onRetry,
@@ -136,6 +138,8 @@ export function SkillPanel({
                             <SkillCard
                                 key={skill.id}
                                 skill={skill}
+                                toggling={pending.has(skill.id)}
+                                toggleDisabled={loading || failed}
                                 onShowDetail={onShowDetail}
                                 onEdit={onEdit}
                                 onDelete={onDelete}

@@ -14,6 +14,7 @@ import { describeSchedule, dispatchTag, lifecycleTag } from '../helpers';
 
 interface AutomationTableProps {
     data: AutomationView[];
+    pending: ReadonlySet<string>;
     loading: boolean;
     onToggle: (row: AutomationView, enabled: boolean) => void;
     onRun: (row: AutomationView) => void;
@@ -24,6 +25,7 @@ interface AutomationTableProps {
 
 export default function AutomationTable({
     data,
+    pending,
     loading,
     onToggle,
     onRun,
@@ -72,6 +74,7 @@ export default function AutomationTable({
                             <div className="automation-actions">
                                 <Switch
                                     aria-label={`启用任务 ${row.title}`}
+                                    disabled={pending.has(row.id)}
                                     checked={row.enabled}
                                     onChange={(next) => onToggle(row, next)}
                                 />
@@ -80,6 +83,7 @@ export default function AutomationTable({
                                         type="text"
                                         aria-label={`立即运行 ${row.title}`}
                                         icon={<PlayCircleOutlined />}
+                                        disabled={!row.enabled || row.dispatchStatus !== 'idle' || pending.has(row.id)}
                                         onClick={() => onRun(row)}
                                     />
                                 </Tooltip>

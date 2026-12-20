@@ -30,6 +30,9 @@ export function createScheduler(store: AutomationStore, dispatchDeps: Automation
     let timer: ReturnType<typeof setTimeout> | null = null;
     let unsubscribe: (() => void) | null = null;
     let disposed = false;
+    let version = 0;
+    let scanning = false;
+    let scan: Promise<void> | undefined;
     const running = new Set<string>();
 
     function clearTimer(): void {
@@ -40,12 +43,16 @@ export function createScheduler(store: AutomationStore, dispatchDeps: Automation
     }
 
     async function reschedule(): Promise<void> {
-        if (disposed) return;
+        // 多次变更可同时等待读盘，只有最后一次能安装定时器。满载时由结算唤醒，避免零延迟空转。
+        const current = ++version;
         clearTimer();
+        if (disposed || scanning || running.size >= MAX_CONCURRENT) return;
         const earliest = await store.earliestWake();
-        if (earliest === undefined) return;
+        if (disposed || current !== version || earliest === undefined) return;
         const delay = Math.max(0, Math.min(earliest - Date.now(), MAX_TIMER_DELAY_MS));
-        timer = setTimeout(() => void drive(), delay);
+        timer = setTimeout(() => {
+            scan = drive();
+        }, delay);
         timer.unref?.();
     }
 
@@ -99,12 +106,13 @@ export function createScheduler(store: AutomationStore, dispatchDeps: Automation
     }
 
     async function drive(): Promise<void> {
-        if (disposed) return;
+        if (disposed || scanning) return;
+        scanning = true;
         try {
             const now = Date.now();
             const due = await store.findDue(now);
             for (const record of due) {
-                if (running.size >= MAX_CONCURRENT) break;
+                if (disposed || running.size >= MAX_CONCURRENT) break;
                 if (running.has(record.id)) continue;
                 // 错过触发窗口（misfire）：仅对计划触发点（非退避 retryAt）判定，超宽限则跳过不跑（§11 决策）。
                 if (
@@ -112,7 +120,7 @@ export function createScheduler(store: AutomationStore, dispatchDeps: Automation
                     record.nextRunAt !== undefined &&
                     now - record.nextRunAt > MISFIRE_GRACE_MS
                 ) {
-                    const skipped = await store.skipMisfire(record.id);
+                    const skipped = await store.skipMisfire(record.id, record.nextRunAt);
                     if (skipped) {
                         log.warn('任务错过触发窗口，已跳过', { id: record.id, scheduledAt: record.nextRunAt });
                         recordAutomationAudit({
@@ -131,6 +139,11 @@ export function createScheduler(store: AutomationStore, dispatchDeps: Automation
                 const runId = `${record.id}:${scheduledAt}`;
                 const claimed = await store.claim(record.id, runId, scheduledAt);
                 if (!claimed) continue; // 认领失败（并发已被别处拿走）跳过
+                // 等待认领落盘时可能已经停机，不能在关闭后触发新的模型调用。
+                if (disposed) {
+                    await store.releaseClaim(record.id, runId);
+                    break;
+                }
                 running.add(record.id);
                 recordAutomationAudit({
                     event: 'dispatch',
@@ -146,6 +159,7 @@ export function createScheduler(store: AutomationStore, dispatchDeps: Automation
         } catch (error) {
             log.error('调度扫描失败', { err: error });
         } finally {
+            scanning = false;
             await reschedule();
         }
     }
@@ -154,6 +168,7 @@ export function createScheduler(store: AutomationStore, dispatchDeps: Automation
         async start() {
             disposed = false;
             await store.recoverInterrupted().catch((err) => log.warn('恢复在途任务失败', { err }));
+            if (disposed) return;
             // 仅对定义变更重排；dispatch/settle 事件由 execute 的 finally 自行重排。
             unsubscribe = automationEvents.subscribe((event) => {
                 if (event.type === 'changed') void reschedule();
@@ -163,9 +178,11 @@ export function createScheduler(store: AutomationStore, dispatchDeps: Automation
         },
         async dispose() {
             disposed = true;
+            version++;
             clearTimer();
             unsubscribe?.();
             unsubscribe = null;
+            await scan;
         },
         requestReschedule() {
             void reschedule();
