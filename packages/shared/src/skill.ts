@@ -3,6 +3,9 @@ export type SkillSource = 'builtin' | 'user';
 
 /** GET /api/skills；工具只含展示元信息，不包含 schema 或可执行对象。 */
 export interface SkillListItem {
+    sourceVersion?: string;
+    sourceCanonical?: string;
+    serverDependencies?: Array<{ name: string; connected: boolean }>;
     id: string;
     name: string;
     description: string;

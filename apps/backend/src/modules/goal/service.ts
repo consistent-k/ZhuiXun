@@ -3,6 +3,8 @@ import type { GoalView } from '@zhuixun/shared';
 import { getAppSettings } from '@/config/settings-store';
 import { createLogger } from '@/platform/logging/index';
 
+import { GoalCheckpoints } from './checkpoints';
+
 const log = createLogger('GoalService');
 
 /** 轮数硬上限：即使请求传入更大值也截断，防止无限自驱。 */
@@ -12,15 +14,15 @@ export const MAX_GOAL_ROUNDS = 50;
 function buildGoalRoundPrompt(goal: GoalRecord): string {
     return [
         `<goal_round round="${goal.roundsStarted}" max="${goal.maxRounds}">`,
-        '你正在自驱执行同一个目标。请基于当前会话已有的进展继续推进下一步，不要重复已经完成的工作。',
-        '如果目标已经达成，请在回复中使用 <goal_done> 标记并给出结论。',
+        '你正在自驱执行同一个目标。请基于当前会话已有的进展继续推进下一步，不要重复已经完成的工作。先核对已交付文件与任务状态，遇到失败请解释原因并调整方法。对发送、写入等可能已生效的操作，无法核实时先请求确认。',
+        '请先核对目标和实际结果。仅在全部达成后给出结论，并在回复最后一行单独写 <goal_done>。',
         '',
         `目标：${goal.goal}`,
         '</goal_round>'
     ].join('\n');
 }
 
-/** 进程本地自驱状态（刻意不持久化：重启需人工重新 arm）。 */
+/** 执行状态仅在进程内有效；未完成目标可在重启后手动续跑。 */
 export interface GoalRecord {
     sessionId: string;
     goal: string;
@@ -29,16 +31,15 @@ export interface GoalRecord {
     maxRounds: number;
     lastRoundAt?: number;
     note?: string;
+    canResume?: boolean;
 }
-
-/** 完成标记：模型在最后一轮回复里写入即视为目标达成。 */
-const GOAL_DONE_MARK = '<goal_done>';
 
 /** 一轮结束事件（由装配点从 chat 的 session 事件翻译后注入）。 */
 export interface GoalTurnEndEvent {
     sessionId: string;
     source: 'user' | 'job' | 'goal';
     outcome: 'completed' | 'failed' | 'aborted';
+    goalDone?: boolean;
 }
 
 /**
@@ -59,8 +60,6 @@ export interface GoalServiceDeps {
     ) => 'started' | 'queued';
     /** 广播状态给前端（SSE）。 */
     emit: (goal: GoalView) => void;
-    /** 读会话最后一条 assistant 文本（判定 <goal_done>）。 */
-    readLastAssistantText: (sessionId: string) => Promise<string | undefined>;
 }
 
 /**
@@ -71,25 +70,40 @@ export interface GoalServiceDeps {
  */
 export class GoalService {
     private goals = new Map<string, GoalRecord>();
-    /** 正在异步检查上一轮结果：期间禁止 idle 监听器抢跑下一轮。 */
-    private checking = new Set<string>();
     private unsubscribers: Array<() => void> = [];
 
-    constructor(private readonly deps: GoalServiceDeps) {}
+    private readonly checkpoints?: GoalCheckpoints;
+    constructor(
+        private readonly deps: GoalServiceDeps,
+        persist = false
+    ) {
+        if (persist) this.checkpoints = new GoalCheckpoints();
+    }
 
-    start(): void {
+    async start(): Promise<void> {
         if (this.unsubscribers.length > 0) return;
+        if (this.checkpoints) {
+            for (const entry of await this.checkpoints.load(MAX_GOAL_ROUNDS)) {
+                const canResume = entry.roundsStarted < entry.maxRounds;
+                this.goals.set(entry.sessionId, {
+                    ...entry,
+                    status: 'blocked',
+                    canResume,
+                    note: canResume ? '重启后请先核对进度' : '已达最大轮数'
+                });
+            }
+        }
         this.unsubscribers = [
             this.deps.onIdle((sessionId) => void this.advance(sessionId)),
             this.deps.onTurnEnd((event) => this.handleTurnEnd(event))
         ];
     }
 
-    dispose(): void {
+    async dispose(): Promise<void> {
         for (const off of this.unsubscribers) off();
         this.unsubscribers = [];
         this.goals.clear();
-        this.checking.clear();
+        await this.checkpoints?.flush();
     }
 
     /** 武装（重新武装会从第 0 轮开始）。maxRounds 缺省取应用设置，硬上限 50。 */
@@ -117,13 +131,48 @@ export class GoalService {
     /** 删除会话时移除目标，防止已开始的异步检查完成后继续唤醒。 */
     forget(sessionId?: string): void {
         if (sessionId === undefined) this.goals.clear();
-        else this.goals.delete(sessionId);
+        else {
+            const record = this.goals.get(sessionId);
+            this.goals.delete(sessionId);
+            // 回滚不切换会话，前端不会重新拉取目标。同步撤下旧目标，避免留下无效的继续按钮。
+            if (record) this.deps.emit({ ...toGoalView(record), status: 'disarmed', canResume: false });
+        }
+        this.checkpoints?.save(this.list());
+    }
+
+    pause(sessionId: string) {
+        const record = this.goals.get(sessionId);
+        if (
+            !record ||
+            (record.status !== 'running' && record.status !== 'armed') ||
+            record.roundsStarted >= record.maxRounds
+        )
+            return null;
+        this.block(record, '已暂停后续轮次', true);
+        return toGoalView(record);
+    }
+
+    resume(sessionId: string) {
+        const record = this.goals.get(sessionId);
+        if (
+            !record?.canResume ||
+            record.status !== 'blocked' ||
+            this.deps.isBusy(sessionId) ||
+            record.roundsStarted >= record.maxRounds
+        )
+            return null;
+        record.status = 'armed';
+        record.canResume = undefined;
+        record.note = undefined;
+        void this.advance(sessionId);
+        return toGoalView(record);
     }
 
     disarm(sessionId: string): GoalView | null {
         const record = this.goals.get(sessionId);
         if (!record) return null;
         record.status = 'disarmed';
+        record.canResume = undefined;
         record.note = '已手动解除自驱';
         this.emit(record);
         log.info('GoalDisarmed', { sessionId, roundsStarted: record.roundsStarted });
@@ -143,28 +192,20 @@ export class GoalService {
         if (event.source !== 'goal') return;
         const record = this.goals.get(event.sessionId);
         if (!record) return;
-        this.checking.add(event.sessionId);
-        void (async () => {
-            try {
-                if (event.outcome !== 'completed') {
-                    this.block(record, event.outcome === 'aborted' ? '本轮被中断' : '本轮执行失败');
-                    return;
-                }
-                // onEnd 里 assistant 消息落库是异步的：稍等一拍再读，否则可能读到上一轮内容。
-                await new Promise((resolve) => setTimeout(resolve, 100));
-                const text = await this.deps.readLastAssistantText(event.sessionId).catch(() => undefined);
-                if (this.goals.get(event.sessionId) === record && text?.includes(GOAL_DONE_MARK)) {
-                    this.block(record, '目标已完成');
-                }
-            } finally {
-                this.checking.delete(event.sessionId);
-                // 检查完若仍未 blocked，推进下一轮（idle 监听器在检查期间被 checking 挡住）。
-                void this.advance(event.sessionId);
-            }
-        })();
+        // 暂停只阻止下一轮。当前轮已完成目标时，不再显示可继续按钮。
+        if (record.canResume && event.goalDone && event.outcome === 'completed') {
+            this.block(record, '目标已完成');
+            return;
+        }
+        if (record.status !== 'running') return;
+        // turn-end 先于 idle。直接使用本轮结果，避免延迟回读误取上一轮，续跑只由 idle 触发。
+        if (event.outcome !== 'completed')
+            this.block(record, event.outcome === 'aborted' ? '本轮被中断' : '本轮执行失败', true);
+        else if (event.goalDone) this.block(record, '目标已完成');
     }
 
-    private block(record: GoalRecord, note: string): void {
+    private block(record: GoalRecord, note: string, resumable = false): void {
+        record.canResume = resumable && record.roundsStarted < record.maxRounds;
         record.status = 'blocked';
         record.note = note;
         this.emit(record);
@@ -175,7 +216,7 @@ export class GoalService {
         const record = this.goals.get(sessionId);
         if (!record) return;
         if (record.status !== 'armed' && record.status !== 'running') return;
-        if (this.checking.has(sessionId)) return;
+
         if (this.deps.isBusy(sessionId)) return;
         if (record.roundsStarted >= record.maxRounds) {
             this.block(record, `已达最大轮数 ${record.maxRounds}`);
@@ -201,6 +242,7 @@ export class GoalService {
     }
 
     private emit(record: GoalRecord): void {
+        this.checkpoints?.save(this.list());
         this.deps.emit(toGoalView(record));
     }
 }
@@ -213,6 +255,7 @@ function toGoalView(record: GoalRecord): GoalView {
         roundsStarted: record.roundsStarted,
         maxRounds: record.maxRounds,
         lastRoundAt: record.lastRoundAt,
-        note: record.note
+        note: record.note,
+        canResume: record.canResume
     };
 }

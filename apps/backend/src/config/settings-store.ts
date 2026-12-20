@@ -271,7 +271,7 @@ function pruneModelMeta(
     const out: Record<string, ModelMeta> = {};
     for (const name of models) {
         const meta = modelMeta[name];
-        if (meta && meta.contextWindow !== undefined) out[name] = meta;
+        if (meta && (meta.contextWindow !== undefined || meta.pricing || meta.attachmentMode)) out[name] = meta;
     }
     return Object.keys(out).length > 0 ? out : undefined;
 }
@@ -300,7 +300,9 @@ function resolveRef(settings: ModelSettings, ref: string): ResolvedModel | null 
         baseURL: p.baseURL,
         apiKey: p.apiKey,
         modelName,
-        contextWindow: p.modelMeta?.[modelName]?.contextWindow
+        contextWindow: p.modelMeta?.[modelName]?.contextWindow,
+        pricing: p.modelMeta?.[modelName]?.pricing,
+        attachmentMode: p.modelMeta?.[modelName]?.attachmentMode
     };
 }
 

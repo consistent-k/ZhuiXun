@@ -6,6 +6,7 @@ import { formatPercent, formatTokenCount } from '@/utils/formatTokens';
 import { useChatMessages } from '../chat-context';
 
 import useStyles from './styles';
+import { summarizeUsage, summarizeCosts } from './summary';
 
 /**
  * 会话 token 用量 / 剩余上下文指示器。
@@ -21,6 +22,7 @@ export function TokenUsageIndicator() {
     const messages = useChatMessages();
     const {
         usedTokens,
+        turnTokens,
         inputTokens,
         outputTokens,
         cachedTokens,
@@ -48,42 +50,87 @@ export function TokenUsageIndicator() {
             : 0;
     const isOverflow = hasWindow && remainingPercent === 0;
 
-    const detail = (
-        <div className={cx('token-usage-indicator-detail', styles.toString())}>
-            <div className="token-usage-indicator-detail-row">
-                <span className="token-usage-indicator-detail-label">输入</span>
-                <span className="token-usage-indicator-detail-value">{formatTokenCount(inputTokens)}</span>
-            </div>
-            <div className="token-usage-indicator-detail-row">
-                <span className="token-usage-indicator-detail-label">输出</span>
-                <span className="token-usage-indicator-detail-value">{formatTokenCount(outputTokens)}</span>
-            </div>
-            {cachedTokens !== undefined && (
+    // 仅展开时汇总，避免每个流式片段都扫描长对话。
+    const detail = () => {
+        const summary = summarizeUsage(messages);
+        const costs = summarizeCosts(messages);
+        return (
+            <div className={cx('token-usage-indicator-detail', styles.toString())}>
                 <div className="token-usage-indicator-detail-row">
-                    <span className="token-usage-indicator-detail-label">缓存命中</span>
-                    <span className="token-usage-indicator-detail-value">{formatTokenCount(cachedTokens)}</span>
+                    <span className="token-usage-indicator-detail-label">末步输入</span>
+                    <span className="token-usage-indicator-detail-value">{formatTokenCount(inputTokens)}</span>
                 </div>
-            )}
-            {cacheWriteTokens !== undefined && cacheWriteTokens > 0 && (
                 <div className="token-usage-indicator-detail-row">
-                    <span className="token-usage-indicator-detail-label">缓存写入</span>
-                    <span className="token-usage-indicator-detail-value">{formatTokenCount(cacheWriteTokens)}</span>
+                    <span className="token-usage-indicator-detail-label">末步输出</span>
+                    <span className="token-usage-indicator-detail-value">{formatTokenCount(outputTokens)}</span>
                 </div>
-            )}
-            <div className="token-usage-indicator-detail-sep" />
-            <div className="token-usage-indicator-detail-row">
-                <span className="token-usage-indicator-detail-label">已用合计</span>
-                <span className="token-usage-indicator-detail-value">{formatTokenCount(usedTokens)}</span>
+                {turnTokens !== undefined && (
+                    <div className="token-usage-indicator-detail-row">
+                        <span className="token-usage-indicator-detail-label">本轮全部步骤</span>
+                        <span className="token-usage-indicator-detail-value">{formatTokenCount(turnTokens)}</span>
+                    </div>
+                )}
+                {cachedTokens !== undefined && (
+                    <div className="token-usage-indicator-detail-row">
+                        <span className="token-usage-indicator-detail-label">缓存命中</span>
+                        <span className="token-usage-indicator-detail-value">{formatTokenCount(cachedTokens)}</span>
+                    </div>
+                )}
+                {cacheWriteTokens !== undefined && cacheWriteTokens > 0 && (
+                    <div className="token-usage-indicator-detail-row">
+                        <span className="token-usage-indicator-detail-label">缓存写入</span>
+                        <span className="token-usage-indicator-detail-value">{formatTokenCount(cacheWriteTokens)}</span>
+                    </div>
+                )}
+                {summary.known > 0 && (
+                    <div className="token-usage-indicator-detail-row">
+                        <span className="token-usage-indicator-detail-label">
+                            会话已记录（{summary.known}/{summary.replies} 条回复）
+                        </span>
+                        <span className="token-usage-indicator-detail-value">{formatTokenCount(summary.total)}</span>
+                    </div>
+                )}
+                {costs.length ? (
+                    costs.map((cost) => (
+                        <div
+                            className="token-usage-indicator-detail-row"
+                            key={cost.currency}
+                            title="标准输入输出估算，不含缓存折扣与其他服务费用"
+                        >
+                            <span className="token-usage-indicator-detail-label">
+                                估算（{cost.count}/{summary.replies} 条回复）
+                            </span>
+                            <span className="token-usage-indicator-detail-value">
+                                {cost.currency}{' '}
+                                {cost.amount > 0 && cost.amount < 0.000001
+                                    ? '<0.000001'
+                                    : cost.amount.toLocaleString('zh-CN', { maximumFractionDigits: 6 })}
+                            </span>
+                        </div>
+                    ))
+                ) : (
+                    <div className="token-usage-indicator-detail-label">缺少单价或用量，暂无费用估算</div>
+                )}
+                <div className="token-usage-indicator-detail-sep" />
+                <div className="token-usage-indicator-detail-row">
+                    <span className="token-usage-indicator-detail-label">上下文占用</span>
+                    <span className="token-usage-indicator-detail-value">{formatTokenCount(usedTokens)}</span>
+                </div>
             </div>
-        </div>
-    );
+        );
+    };
 
     // 降级态：有用量但上限未知（未配置 contextWindow / 取数失败 / 未知模型）→ 仅显已用，隐藏进度
     const modifier = !hasWindow ? 'is-degraded' : '';
 
     return (
-        <Popover content={detail} trigger="hover" placement="bottomRight">
-            <div className={cx('token-usage-indicator', modifier, styles.toString())}>
+        <Popover content={detail} trigger={['hover', 'focus']} placement="bottomRight">
+            <div
+                tabIndex={0}
+                role="group"
+                aria-label="查看 Token 用量"
+                className={cx('token-usage-indicator', modifier, styles.toString())}
+            >
                 <span className="token-usage-indicator-text">已用 {formatTokenCount(usedTokens)}</span>
                 {hasWindow ? (
                     <>

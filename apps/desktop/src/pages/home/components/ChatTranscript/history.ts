@@ -1,5 +1,7 @@
 import type { UIMessage } from 'ai';
 
+import { around } from './search';
+
 type Row = Pick<UIMessage, 'id' | 'role'>;
 interface Position {
     firstId: string;
@@ -24,7 +26,14 @@ export function earlierStart(messages: readonly Row[], end = messages.length) {
     return start;
 }
 
-export function initialHistory(key: string, messages: readonly Row[]) {
+export function initialHistory(
+    key: string,
+    messages: readonly Row[],
+    targetId?: string
+): { start: number; end?: number; saved?: Position; locating?: boolean } {
+    // 侧栏显式跳转优先于上次阅读位置；目标失效时仍按常规历史恢复。
+    const index = targetId ? messages.findIndex((message) => message.id === targetId) : -1;
+    if (index >= 0) return { ...around(messages, index), saved: undefined, locating: true };
     const saved = positions.get(key);
     if (saved) {
         const start = messages.findIndex((m) => m.id === saved.firstId);

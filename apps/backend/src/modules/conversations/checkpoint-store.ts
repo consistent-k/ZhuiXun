@@ -160,7 +160,13 @@ export class CheckpointStore {
      * 回滚到 toTurnId：把该轮及其后各轮首次改动过的文件恢复到 pre 状态（新建的删除）。
      * 传入用户轮次列表时精确匹配。只读轮没有快照，仍需还原后续发生改动的轮次。
      */
-    async rewind(sid: string, target: string | readonly string[]): Promise<RewindResult> {
+    rewind(sid: string, target: string | readonly string[]): Promise<RewindResult> {
+        return this.apply(sid, target, false);
+    }
+    preview(sid: string, turns: readonly string[]) {
+        return this.apply(sid, turns, true);
+    }
+    private async apply(sid: string, target: string | readonly string[], preview: boolean): Promise<RewindResult> {
         if (!isValidConversationId(sid)) return { restored: [], deleted: [], skipped: [] };
         return this.writes.run(sid, async () => {
             const order = await this.readOrder(sid);
@@ -182,6 +188,11 @@ export class CheckpointStore {
                     result.skipped.push(absPath);
                     continue;
                 }
+                if (preview) {
+                    // 与真正回滚共享首触顺序，预览绝不能读写用户文件或清理快照。
+                    (entry.existedBefore ? result.restored : result.deleted).push(absPath);
+                    continue;
+                }
                 try {
                     if (entry.existedBefore) {
                         const snapshot = await fs.readFile(path.join(this.turnDir(sid, turnId), hash));
@@ -197,6 +208,7 @@ export class CheckpointStore {
                     result.skipped.push(absPath);
                 }
             }
+            if (preview) return result;
             // 丢弃已回滚的 turn 快照 + 截断 order
             await Promise.all(turns.map((t) => fs.rm(this.turnDir(sid, t), { recursive: true, force: true })));
             await writeFileAtomic(this.orderPath(sid), JSON.stringify(order.filter((id) => !selected.has(id))));

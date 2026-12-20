@@ -4,6 +4,7 @@ import { useMemo, useState, useEffect } from 'react';
 
 import PageHeader, { PageTitle } from '@/components/PageHeader';
 import { useBackgroundStreamCount, useSlashCommand } from '@/hooks';
+import { useConversationJump } from '@/stores/conversationJump';
 
 import { ApprovalDock } from '../approval/ApprovalDock';
 import { useChatActions, useChatRun } from '../chat-context';
@@ -67,7 +68,12 @@ export function ChatArea({
 }: ChatAreaProps) {
     const { styles, cx } = useStyles();
     const [findIn, setFindIn] = useState<string | null>(null);
-    const searching = findIn === (conversationKey ?? 'draft');
+    const jump = useConversationJump((s) => (s.target?.id === conversationKey ? s.target : undefined));
+    const searching = !!jump || findIn === (conversationKey ?? 'draft');
+    const dismissSearch = () => {
+        setFindIn(null);
+        useConversationJump.setState({ target: undefined });
+    };
     useEffect(() => {
         const handle = (e: KeyboardEvent) => {
             if (
@@ -142,7 +148,7 @@ export function ChatArea({
                         aria-label="查找对话"
                         aria-expanded={searching}
                         icon={<SearchOutlined />}
-                        onClick={() => setFindIn(searching ? null : (conversationKey ?? 'draft'))}
+                        onClick={() => (searching ? dismissSearch() : setFindIn(conversationKey ?? 'draft'))}
                     />
                     {showPersonaSelect && (
                         <div className="chat-area-persona">
@@ -188,8 +194,9 @@ export function ChatArea({
                 <div className="chat-area-workspace">
                     <ChatTranscript
                         searching={searching}
+                        searchTarget={jump}
                         closeSearch={() => {
-                            setFindIn(null);
+                            dismissSearch();
                             document.querySelector<HTMLButtonElement>('.chat-find-btn')?.focus();
                         }}
                         key={conversationKey}

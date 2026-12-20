@@ -24,6 +24,7 @@ export interface RecallLayer {
 }
 
 interface SelectedFile {
+    scope: MemoryScope;
     name: string;
     root: string;
     mtimeMs: number;
@@ -64,7 +65,7 @@ export async function recallMemories(input: {
     const query = input.query.trim();
     let selected: SelectedFile[];
     if (!query || tagged.length <= FAST_PATH_MAX_ITEMS) {
-        selected = tagged.map((t) => ({ name: t.name, root: t.root, mtimeMs: t.mtimeMs }));
+        selected = tagged.map((t) => ({ scope: t.scope, name: t.name, root: t.root, mtimeMs: t.mtimeMs }));
     } else {
         const ids = await selectRelevantMemories({
             query,
@@ -77,21 +78,33 @@ export async function recallMemories(input: {
         selected = ids
             .map((id) => byId.get(id))
             .filter((t): t is TaggedManifestItem & { root: string } => !!t)
-            .map((t) => ({ name: t.name, root: t.root, mtimeMs: t.mtimeMs }));
+            .map((t) => ({ scope: t.scope, name: t.name, root: t.root, mtimeMs: t.mtimeMs }));
     }
     if (selected.length === 0) return '';
 
     const blocks: string[] = [];
+    // 同名记忆在两个作用域可能表达相反偏好。保留不同正文供核对，不写回或删除源文件。
+    const prior = new Map<string, string>();
     let used = 0;
     for (const sel of selected) {
         try {
             const raw = await fs.readFile(path.join(sel.root, `${sel.name}.md`), 'utf8');
             // 只注入正文，剥掉 frontmatter（name/type/updatedAt 等元数据对模型是噪声）
-            const body = limitContent(splitFrontmatter(raw).body);
+            // 截断后前缀可能相同，去重需比较完整正文。
+            const fullBody = splitFrontmatter(raw).body.trim();
+            const body = limitContent(fullBody);
             if (!body) continue;
+            const previous = prior.get(sel.name);
+            if (previous === fullBody) continue;
+            prior.set(sel.name, fullBody);
             if (used + body.length > SESSION_RECALL_BUDGET) break;
             used += body.length;
-            blocks.push(`${staleHeader(sel.name, sel.mtimeMs, nowMs)}\n${body}`);
+            if (previous)
+                blocks.push('两层存在同名但内容不同的记忆。仅在当前项目内优先采用项目约定，冲突不明确时先询问用户。');
+            // 两层可存在同名条目，剥离 frontmatter 后仍需保留适用范围。
+            blocks.push(
+                `【${sel.scope === 'project' ? '当前项目' : '全局'}】${staleHeader(sel.name, sel.mtimeMs, nowMs)}\n${body}`
+            );
         } catch {
             // 单条读失败不影响其余
         }

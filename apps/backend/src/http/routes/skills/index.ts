@@ -88,7 +88,10 @@ type SkillsRouteRegistry = Pick<
     | 'exportSkill'
 >;
 
-export function createSkillsRouter(getRegistry: () => SkillsRouteRegistry | undefined) {
+export function createSkillsRouter(
+    getRegistry: () => SkillsRouteRegistry | undefined,
+    connectedServers: () => string[] = () => []
+) {
     const skillsRouter = new Hono();
 
     skillsRouter.get('/api/skills', async (c) => {
@@ -107,6 +110,7 @@ export function createSkillsRouter(getRegistry: () => SkillsRouteRegistry | unde
         }
         const toolInfoBySkill = new Map(registry.listLoaded().map((s) => [s.id, s.toolInfo]));
 
+        const connected = new Set(connectedServers());
         const skillList: SkillListItem[] = metadata.map((s) => ({
             id: s.id,
             name: s.name,
@@ -114,6 +118,9 @@ export function createSkillsRouter(getRegistry: () => SkillsRouteRegistry | unde
             source: s.source,
             editable: s.editable,
             disabled: s.disabled,
+            sourceVersion: s.sourceVersion,
+            sourceCanonical: s.sourceCanonical,
+            serverDependencies: s.requiredServers?.map((name) => ({ name, connected: connected.has(name) })),
             tools: (toolInfoBySkill.get(s.id) ?? []).map((t) => ({
                 name: t.name,
                 description: t.description

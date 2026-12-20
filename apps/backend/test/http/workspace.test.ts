@@ -115,6 +115,18 @@ describe('workspace HTTP 文件边界', () => {
         expect((await download.arrayBuffer()).byteLength).toBe(data.byteLength);
         expect((await router.request(ticket.url)).status).toBe(410);
     });
+    it('空产物不会出现在交付清单，写入后可重新登记', async () => {
+        const file = path.join(root, 'result.xlsx');
+        const tool = createWorkspaceTools(id, turnId).register_artifact;
+        const register = () =>
+            tool.execute!({ path: 'result.xlsx' }, { toolCallId: 'deliver', messages: [], context: {} });
+        await fs.writeFile(file, '');
+        expect(await register()).toMatchObject({ ok: false, error: expect.stringContaining('为空') });
+        expect((await readWorkspace(id)).turns[0].summary.artifacts).toHaveLength(0);
+        await fs.writeFile(file, 'content');
+        expect(await register()).toMatchObject({ ok: true });
+        expect((await readWorkspace(id)).turns[0].summary.artifacts).toHaveLength(1);
+    });
     it('并发快照串行合并，产物登记验证文件且不自动登记源码', async () => {
         await Promise.all(
             ['one', 'two'].map((name) =>

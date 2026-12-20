@@ -88,6 +88,27 @@ export function SkillDetailModal({
             }
         >
             <Paragraph className="skill-detail-modal-description">{skill.description}</Paragraph>
+            {(skill.sourceVersion || skill.sourceCanonical) && (
+                <Paragraph>
+                    安装来源 · {skill.sourceCanonical ?? 'SkillHub'}{' '}
+                    {skill.sourceVersion && ' · ' + skill.sourceVersion}
+                </Paragraph>
+            )}
+            {!!skill.serverDependencies?.length && (
+                <div className="skill-detail-modal-section">
+                    <div className="skill-detail-modal-section-title">声明的 MCP 连接</div>
+                    {skill.serverDependencies.map((dep) => (
+                        <div key={dep.name} style={{ overflowWrap: 'anywhere' }}>
+                            {dep.name} · {dep.connected ? '已连接' : '未连接'}
+                        </div>
+                    ))}
+                    {skill.serverDependencies.some((d) => !d.connected) && (
+                        <Paragraph>
+                            请在「连接器」检查服务名称和授权，重连后刷新技能列表。连接状态不代表工具已获授权。
+                        </Paragraph>
+                    )}
+                </div>
+            )}
 
             <div className="skill-detail-modal-section">
                 <div className="skill-detail-modal-section-title">基本信息</div>

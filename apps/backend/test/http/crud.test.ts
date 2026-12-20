@@ -148,6 +148,45 @@ afterAll(async () => {
 });
 
 describe('conversation HTTP boundary', () => {
+    it('正文按字面匹配最近一条消息，排除推理与工具输出，跳过损坏会话', async () => {
+        fakes.conversations.list.mockResolvedValue([
+            { id: 'a' },
+            { id: 'broken' },
+            { id: 'private' },
+            { id: 'deleted' }
+        ]);
+        fakes.conversations.get
+            .mockResolvedValueOnce({
+                messages: [
+                    { id: 'early', role: 'user', content: '[a].' },
+                    { id: 'latest', role: 'user', content: '', parts: [{ type: 'file', filename: '[A].xlsx' }] }
+                ]
+            })
+            .mockRejectedValueOnce(new Error('invalid JSON'))
+            .mockResolvedValueOnce({
+                messages: [
+                    {
+                        id: 'hidden',
+                        role: 'assistant',
+                        content: '[a].',
+                        parts: [
+                            { type: 'reasoning', text: '[a].' },
+                            { type: 'tool-Read', output: '[a].' }
+                        ]
+                    },
+                    { id: 'literal', role: 'user', content: 'abc' }
+                ]
+            })
+            .mockResolvedValueOnce(null);
+        expect(await req('conversations/search', 'POST', { query: ' [a]. ' })).toEqual({
+            hits: [{ id: 'a', messageId: 'latest', snippet: '[A].xlsx' }],
+            skipped: 1
+        });
+    });
+    it('空词和超长查询不会读取会话文件', async () => {
+        for (const query of ['  ', null, 'a'.repeat(257)]) await req('conversations/search', 'POST', { query }, 400);
+        expect(fakes.conversations.list).not.toHaveBeenCalled();
+    });
     it('lists with correct three-way filters and static paths before :id', async () => {
         for (const [query, filter] of [
             ['', undefined],

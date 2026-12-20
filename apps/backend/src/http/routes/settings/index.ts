@@ -52,9 +52,22 @@ const providerNameRule = z
     .regex(/^[a-zA-Z0-9_-]+$/, '仅支持字母、数字、下划线、连字符');
 
 // apiKey 可选：留空/缺省表示保留后端已存密钥（避免「只改配置却清空 key」）。
-// 每模型元信息映射（key=modelName），目前仅 contextWindow；正整数校验避免 NaN/负值/0 落盘。
+// 每模型元信息映射（key=modelName），零单价表示免费，未提供单价不估算。
 const modelMetaSchema = z
-    .record(z.string(), z.object({ contextWindow: z.number().int().positive().optional() }))
+    .record(
+        z.string(),
+        z.object({
+            contextWindow: z.number().int().positive().optional(),
+            attachmentMode: z.enum(['text', 'image']).optional(),
+            pricing: z
+                .object({
+                    currency: z.enum(['CNY', 'USD']),
+                    input: z.number().nonnegative().max(1e9),
+                    output: z.number().nonnegative().max(1e9)
+                })
+                .optional()
+        })
+    )
     .optional();
 const providerCreateSchema = z.object({
     name: providerNameRule,

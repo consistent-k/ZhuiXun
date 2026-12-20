@@ -166,12 +166,12 @@ describe('extractAttachmentText', () => {
         );
     });
 
-    it('selects the first sheet and fills column gaps to the widest row', async () => {
+    it('labels visible sheets and fills column gaps to the widest row', async () => {
         const wb = new ExcelJS.Workbook();
         wb.addWorksheet('Sheet1').addRow(['first', '1']);
         wb.addWorksheet('Sheet2').addRow(['second']);
         expect(await extract('multi.xlsx', Buffer.from(await wb.xlsx.writeBuffer()))).toBe(
-            '| first | 1 |\n| --- | --- |'
+            '工作表：Sheet1\n| first | 1 |\n| --- | --- |\n\n工作表：Sheet2\n| second |\n| --- |'
         );
         expect(await extract('ragged.xlsx', await makeXlsx([['a'], ['b', 'c']]))).toBe(
             '| a |  |\n| --- | --- |\n| b | c |'
@@ -446,6 +446,40 @@ describe('normalizeAttachments with the real store and extractor', () => {
         );
         expect(message).toEqual(before);
         expect(message.parts[1]).toBe(parts[0]);
+    });
+
+    it.each([499, 500, 501])('CSV %i 行时模型和用户收到一致的截断提示', async (count) => {
+        const file = await saveAttachment(sid, {
+            filename: 'rows.csv',
+            mediaType: 'text/csv',
+            data: strToU8('a\n'.repeat(count))
+        });
+        const message = user([{ type: 'file', url: file.url }]);
+        const notice = vi.fn();
+        const [normalized] = await normalizeAttachments([message], sid, undefined, notice);
+        expect(notice).toHaveBeenCalledTimes(count > 500 ? 1 : 0);
+        expect(JSON.stringify(normalized.parts).includes('仅提取前 500 行')).toBe(count > 500);
+    });
+    it('工作簿跳过隐藏数据，标出无缓存公式并跨表共用行数预算', async () => {
+        const workbook = new ExcelJS.Workbook();
+        workbook.addWorksheet('private', { state: 'veryHidden' }).addRow(['secret']);
+        const sheet = workbook.addWorksheet('first');
+        sheet.addRow([{ formula: '1+1' }]);
+        sheet.addRows(Array.from({ length: 498 }, () => [1]));
+        workbook.addWorksheet('second').addRows([['visible'], ['omitted']]);
+        const notice = vi.fn();
+        const text = await extractAttachmentText(
+            xlsxType,
+            'a.xlsx',
+            Buffer.from(await workbook.xlsx.writeBuffer()),
+            notice
+        );
+        expect(text).toContain('公式未计算');
+        expect(text).toContain('visible');
+        expect(text).not.toContain('secret');
+        expect(text).not.toContain('omitted');
+        expect(notice).toHaveBeenCalledWith('未读取隐藏工作表');
+        expect(notice).toHaveBeenCalledWith(expect.stringContaining('「second」第 2 行'));
     });
 
     it('honors per-message filename and MIME overrides instead of stored metadata', async () => {

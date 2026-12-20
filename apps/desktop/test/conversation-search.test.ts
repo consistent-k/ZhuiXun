@@ -23,3 +23,14 @@ it('粘贴超长文本时不触发正则编译错误或误选前缀', () => {
     const query = '字'.repeat(100000);
     expect(conversationPattern(query)?.test(query.slice(0, 50))).toBe(false);
 });
+
+it('正文与标题命中合并到原分组，同一会话仅出现一次', () => {
+    const items = ['周报', '会议', '其他'].map((title, i) => ({ id: String(i), title, updatedAt: i }));
+    const bodyHits = new Map([
+        ['0', true],
+        ['1', true]
+    ]);
+    expect(searchGroups([{ key: 'demo', items }], conversationPattern('会议'), bodyHits)).toEqual([
+        { key: 'demo', items: items.slice(0, 2) }
+    ]);
+});

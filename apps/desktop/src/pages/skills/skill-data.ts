@@ -6,7 +6,12 @@ export function filterSkills(skills: SkillListItem[], search: string, source: Sk
         .filter(
             (skill) =>
                 (source === 'all' || skill.source === source) &&
-                [skill.id, skill.name, skill.description].some((value) => value.toLowerCase().includes(query))
+                ([skill.id, skill.name, skill.description, ...(skill.serverDependencies ?? []).map((d) => d.name)].some(
+                    (value) => value.toLowerCase().includes(query)
+                ) ||
+                    skill.tools.some((tool) =>
+                        [tool.name, tool.description].some((value) => value.toLowerCase().includes(query))
+                    ))
         )
         .sort((a, b) => Number(a.source === 'builtin') - Number(b.source === 'builtin'));
 }

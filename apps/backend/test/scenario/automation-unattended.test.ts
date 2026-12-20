@@ -183,6 +183,21 @@ describe('scenario: job / goal tools are mounted in interactive agents', () => {
         expect(approvalOf(result, 'JobStart')).toBe('executed');
     });
 
+    it.each(['routed', 'progressive'] as const)('后台自驱不能重新开启目标并重置轮数 %s', async (agentMode) => {
+        setGoalService({ arm: vi.fn() } as unknown as GoalService);
+        const model = useScript([{ text: '已结束' }]);
+        await runScenarioTurn({
+            messages: [userMessage('继续')],
+            sessionId: crypto.randomUUID(),
+            agentMode,
+            origin: 'goal',
+            manageSession: false
+        });
+        const tools = model.doStreamCalls?.[0]?.tools?.map((t) => t.name);
+        expect(tools).toBeDefined();
+        expect(tools).not.toContain('GoalArm');
+    });
+
     it('GoalArm 挂载在交互式 agent 并写入自驱状态', async () => {
         const arm = vi.fn(() => ({
             sessionId: 's',

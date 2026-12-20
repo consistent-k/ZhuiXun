@@ -94,7 +94,7 @@ export function SkillPanel({
                 <Input
                     className="skill-panel-search-input"
                     aria-label="搜索技能"
-                    placeholder="搜索技能名称、ID 或描述"
+                    placeholder="搜索技能、ID、描述或工具"
                     allowClear
                     prefix={<SearchOutlined />}
                     value={searchText}

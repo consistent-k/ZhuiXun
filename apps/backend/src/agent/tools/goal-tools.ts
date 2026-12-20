@@ -25,7 +25,7 @@ export function createGoalTools(port: GoalToolPort, sessionId?: string) {
                 '为当前会话开启自驱循环：每轮结束后系统会自动回灌「继续推进」的提示，直到目标达成或达到轮数上限。',
                 '适合用户明确说「你自己持续做，直到完成」「不用每步问我，做完再汇报」这类诉求。',
                 '每轮都必须有明显的实际进展；目标要写成可判断是否完成的结果描述。',
-                '目标达成时在回复里写 <goal_done> 标记以结束循环。'
+                '核对目标全部达成后，在回复最后一行单独写 <goal_done> 以结束循环。'
             ].join(''),
             inputSchema: z.object({
                 goal: z.string().describe('要持续达成的目标，写成可判定完成的描述'),

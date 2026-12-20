@@ -12,6 +12,7 @@ import { chatRegistry } from '@/stores/chatRegistry';
 import { Sidebar } from '../Sidebar';
 
 import { ProjectCreateModal } from './components/ProjectCreateModal';
+import { deliverNotice } from './notification';
 import { desktopShortcut } from './shortcuts';
 import useStyles from './styles';
 
@@ -103,11 +104,12 @@ const BasicLayout = () => {
             const inForeground =
                 typeof document !== 'undefined' && document.visibilityState === 'visible' && document.hasFocus();
             if (isDesktop && !inForeground) {
-                const sent = bridge?.showNotification?.({ title, body: detail });
-                const shown = sent ? await sent.catch(() => false) : false;
-                if (shown) return;
-                pendingNoticesRef.current.push({ level, title, detail });
-                return;
+                return deliverNotice(
+                    () => bridge.showNotification({ title, body: detail }),
+                    () => document.visibilityState === 'visible' && document.hasFocus(),
+                    () => showInAppNotice(level, title, detail),
+                    () => pendingNoticesRef.current.push({ level, title, detail })
+                );
             }
             showInAppNotice(level, title, detail);
         },

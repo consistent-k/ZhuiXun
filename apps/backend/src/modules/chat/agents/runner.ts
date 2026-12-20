@@ -256,6 +256,8 @@ export function createTurnFlags(): TurnFlags {
 
 /** 单轮运行期选项：由 chat service 创建并持有，以便流结束后读取停止原因。 */
 export interface AgentRuntimeOptions {
+    /** 后台任务不能重新武装目标，否则重置轮数上限后可无限自驱。 */
+    background?: boolean;
     approvalMode?: ApprovalMode;
     approvalRequest?: string;
     signal?: AbortSignal;
@@ -480,7 +482,7 @@ export async function createRoutedAgent(
         }
     }) as ToolSet;
     const jobTools = jobToolsSafely(sessionId);
-    const goalTools = goalToolsSafely(sessionId);
+    const goalTools = runtime?.background ? {} : goalToolsSafely(sessionId);
     let mergedTools: ToolSet = {
         ...metaTools,
         ...memTools,
@@ -831,7 +833,7 @@ export async function createProgressiveAgent(
         }
     }) as ToolSet;
     const jobTools = jobToolsSafely(sessionId);
-    const goalTools = goalToolsSafely(sessionId);
+    const goalTools = runtime?.background ? {} : goalToolsSafely(sessionId);
 
     // 种子：元工具 + search + 全部 deferred MCP 工具 + 记忆/交互/任务清单/定时任务 + 只读检索类 shell 工具 + 子 Agent(Task)。
     // 技能工具与 Bash/Write/Edit 不在此 eager 挂载——由 load_skill 按需注入（非 deferred，立即 active）。

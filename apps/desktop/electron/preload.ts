@@ -35,6 +35,11 @@ function readBackendPort(): number | undefined {
 contextBridge.exposeInMainWorld('zhuixun', {
     /** 平台标识，便于前端做极少量差异化（如 win/mac 更新文案）。 */
     platform: process.platform,
+    desktopPreferences: {
+        read: () => ipcRenderer.invoke('desktop:read-preferences'),
+        change: (key: 'quickOpen' | 'login', value: boolean) =>
+            ipcRenderer.invoke('desktop:change-preference', key, value)
+    },
     /** 后端实际监听端口（主进程注入）。前端据此拼接 API 基地址，兼容端口占用自动顺延。 */
     backendPort: readBackendPort(),
     approval: {

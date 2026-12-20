@@ -23,7 +23,17 @@ export interface UpdateChannelView {
     displayName: string;
 }
 
+interface DesktopSettings {
+    enabled: boolean;
+    registered: boolean;
+    loginSupported: boolean;
+    login: boolean;
+}
 export interface ZhuixunBridge {
+    desktopPreferences?: {
+        read: () => Promise<DesktopSettings>;
+        change: (key: 'quickOpen' | 'login', value: boolean) => Promise<DesktopSettings>;
+    };
     platform: string;
     /** 后端实际监听端口（主进程注入；端口占用自动顺延后反映真实值）。 */
     backendPort?: number;

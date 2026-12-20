@@ -5,6 +5,7 @@ const useStyles = createStyles(({ css }) => {
     return css({
         '&.goal-banner': {
             display: 'flex',
+            flexWrap: 'wrap',
             alignItems: 'center',
             gap: spacing.sm,
             padding: `${spacing.xs} ${spacing.lg}`,

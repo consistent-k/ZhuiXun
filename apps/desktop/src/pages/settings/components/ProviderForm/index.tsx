@@ -1,3 +1,4 @@
+import type { ModelMeta } from '@zhuixun/shared';
 import { Form, Input, InputNumber, Select } from 'antd';
 import { useEffect, useRef, useState } from 'react';
 
@@ -20,7 +21,14 @@ interface FormValues {
     apiKey?: string;
     models: string[];
     /** 每模型上下文窗口（选填），key=模型名；空 InputNumber 取 null，提交时归一为不写入 */
-    modelMeta?: Record<string, { contextWindow?: number | null }>;
+    modelMeta?: Record<
+        string,
+        {
+            contextWindow?: number | null;
+            attachmentMode?: string;
+            pricing?: { input?: number | null; output?: number | null; currency?: 'CNY' | 'USD' };
+        }
+    >;
 }
 
 const KIND_OPTIONS = [
@@ -81,12 +89,25 @@ export function ProviderForm({ open, editingProvider, onClose, onSubmit }: Provi
     const handleSubmit = async (values: FormValues) => {
         if (submitInFlight.current) return;
         const selectedModels = values.models ?? [];
-        // 仅保留仍在 models 列表内、且填了正整数上限的条目；空 InputNumber(null) 归一为不写入
-        const rawMeta = values.modelMeta ?? {};
-        const modelMeta: Record<string, { contextWindow: number }> = {};
+        const modelMeta: Record<string, ModelMeta> = {};
         for (const m of selectedModels) {
-            const cw = rawMeta[m]?.contextWindow;
-            if (typeof cw === 'number' && cw > 0) modelMeta[m] = { contextWindow: cw };
+            const { contextWindow, pricing, attachmentMode } = values.modelMeta?.[m] ?? {};
+            const entry: ModelMeta = {};
+            if (contextWindow != null && contextWindow > 0) entry.contextWindow = contextWindow;
+            if (attachmentMode === 'text' || attachmentMode === 'image') entry.attachmentMode = attachmentMode;
+            if (pricing?.input != null || pricing?.output != null) {
+                if (pricing.input == null || pricing.output == null) {
+                    form.setFields([
+                        {
+                            name: ['modelMeta', m, 'pricing', pricing.input == null ? 'input' : 'output'],
+                            errors: ['请同时填写输入和输出单价']
+                        }
+                    ]);
+                    return;
+                }
+                entry.pricing = { input: pricing.input, output: pricing.output, currency: pricing.currency ?? 'CNY' };
+            }
+            if (Object.keys(entry).length) modelMeta[m] = entry;
         }
         submitInFlight.current = true;
         setSaving(true);
@@ -176,23 +197,80 @@ export function ProviderForm({ open, editingProvider, onClose, onSubmit }: Provi
                     </Form.Item>
                     {models.length > 0 && (
                         <Form.Item
-                            label="上下文窗口"
-                            extra="选填。填写后对话页可展示「剩余上下文」；不填则仅展示已用 token"
+                            label="模型参数（选填）"
+                            extra="单价按每百万 Token 填写，留空不估算。按标准输入和输出计价，不含缓存折扣和其他费用。"
                         >
                             {models.map((m) => (
-                                <Form.Item
-                                    key={m}
-                                    name={['modelMeta', m, 'contextWindow']}
-                                    label={m}
-                                    style={{ marginBottom: 8 }}
-                                >
-                                    <InputNumber
-                                        min={1}
-                                        precision={0}
-                                        style={{ width: '100%' }}
-                                        placeholder="上下文窗口 token 上限（选填），如 200000"
-                                    />
-                                </Form.Item>
+                                <div key={m} style={{ marginBottom: 12 }}>
+                                    <div style={{ marginBottom: 6, overflowWrap: 'anywhere' }}>{m}</div>
+                                    <div
+                                        style={{
+                                            display: 'grid',
+                                            gridTemplateColumns: 'minmax(0,1fr) minmax(0,1fr)',
+                                            gap: 8
+                                        }}
+                                    >
+                                        <Form.Item name={['modelMeta', m, 'contextWindow']} style={{ marginBottom: 8 }}>
+                                            <InputNumber
+                                                min={1}
+                                                precision={0}
+                                                style={{ width: '100%' }}
+                                                aria-label={m + ' 上下文窗口'}
+                                                placeholder="上下文窗口上限"
+                                            />
+                                        </Form.Item>
+                                        <Form.Item
+                                            name={['modelMeta', m, 'attachmentMode']}
+                                            style={{ marginBottom: 8 }}
+                                        >
+                                            <Select
+                                                allowClear
+                                                aria-label={m + ' 附件限制'}
+                                                placeholder="附件不限制"
+                                                options={[
+                                                    { label: '仅文本', value: 'text' },
+                                                    { label: '文本和图片', value: 'image' }
+                                                ]}
+                                            />
+                                        </Form.Item>
+                                    </div>
+                                    <div
+                                        style={{
+                                            display: 'grid',
+                                            gridTemplateColumns: '86px minmax(0,1fr) minmax(0,1fr)',
+                                            gap: 8
+                                        }}
+                                    >
+                                        <Form.Item
+                                            name={['modelMeta', m, 'pricing', 'currency']}
+                                            style={{ marginBottom: 0 }}
+                                        >
+                                            <Select
+                                                aria-label={m + ' 币种'}
+                                                placeholder="CNY"
+                                                options={[
+                                                    { label: 'CNY', value: 'CNY' },
+                                                    { label: 'USD', value: 'USD' }
+                                                ]}
+                                            />
+                                        </Form.Item>
+                                        {(['input', 'output'] as const).map((key) => (
+                                            <Form.Item
+                                                key={key}
+                                                name={['modelMeta', m, 'pricing', key]}
+                                                style={{ marginBottom: 0 }}
+                                            >
+                                                <InputNumber
+                                                    min={0}
+                                                    max={1e9}
+                                                    style={{ width: '100%' }}
+                                                    aria-label={m + (key === 'input' ? ' 输入单价' : ' 输出单价')}
+                                                    placeholder={key === 'input' ? '输入单价' : '输出单价'}
+                                                />
+                                            </Form.Item>
+                                        ))}
+                                    </div>
+                                </div>
                             ))}
                         </Form.Item>
                     )}

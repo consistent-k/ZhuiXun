@@ -30,7 +30,7 @@ export interface ProviderConfig {
     apiKey: string;
     /** 该 provider 下可选模型名列表。 */
     models: string[];
-    /** 每模型元信息映射，key 须等于 models[] 中的 modelName；缺省 undefined。目前仅含 contextWindow。 */
+    /** 每模型元信息映射，key 须等于 models[] 中的 modelName；缺省 undefined。含可选窗口、单价与附件限制。 */
     modelMeta?: Record<string, ModelMeta>;
 }
 
@@ -42,7 +42,7 @@ export interface ModelSettings {
 }
 
 /** 运行层已解析的扁平模型配置：createModel() 的唯一入参。 */
-export interface ResolvedModel {
+export interface ResolvedModel extends ModelMeta {
     kind: ProviderKind;
     baseURL: string;
     apiKey: string;

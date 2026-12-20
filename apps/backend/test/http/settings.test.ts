@@ -303,3 +303,16 @@ describe('settings real HTTP router', () => {
         }
     });
 });
+
+it('允许仅配置单价与附件限制，拒绝缺失或负数单价', async () => {
+    const pricing = { input: 0, output: 3, currency: 'CNY' };
+    await request('providers', 'POST', { ...provider, modelMeta: { m: { pricing, attachmentMode: 'image' } } });
+    expect((await request('providers/demo', 'PUT', { models: ['m'] })).data).toMatchObject({
+        modelMeta: { m: { pricing, attachmentMode: 'image' } }
+    });
+    for (const invalid of [
+        { ...pricing, input: -1 },
+        { output: 1, currency: 'CNY' }
+    ])
+        await request('providers/demo', 'PUT', { modelMeta: { m: { pricing: invalid } } }, 400);
+});

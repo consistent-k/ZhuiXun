@@ -25,7 +25,7 @@ export function searchMessages(messages: UIMessage[], query: string) {
 }
 
 // 命中很早的消息时只挂载相邻几轮。两端对齐用户问题，避免切开工具与审批。
-export function around(messages: Pick<UIMessage, 'role'>[], index: number) {
+export function around(messages: readonly Pick<UIMessage, 'role'>[], index: number) {
     let start = Math.max(0, index - 20);
     let end = Math.min(messages.length, index + 21);
     while (start > 0 && messages[start].role !== 'user') start--;

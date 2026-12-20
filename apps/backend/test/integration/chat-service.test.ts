@@ -146,6 +146,14 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 describe('runChatTurn real UI stream orchestration', () => {
+    it.each([
+        ['未完成，不能写 <goal_done>', false],
+        ['已完成\r\n<goal_done>  ', true]
+    ] as const)('自驱任务只依据本轮末行判定 %s', async (text, goalDone) => {
+        agent.stream.mockResolvedValueOnce({ stream: streamOf(responseParts(usage(), text)) });
+        const turn = await consume({ messages: [user()], sessionId: 'session', origin: 'goal', manageSession: false });
+        expect(turn.result).toEqual({ outcome: 'completed', goalDone });
+    });
     it('rejects unavailable registry, missing keys and invalid explicit model before side effects', async () => {
         await expect(runChatTurn({ messages: [] }, undefined)).rejects.toMatchObject({
             status: 503,
@@ -163,7 +171,13 @@ describe('runChatTurn real UI stream orchestration', () => {
 
     it.each([0, 1])('only warns about attachments dropped from the current send (index %i)', async (index) => {
         f.normalize.mockImplementationOnce(
-            async (messages: UIMessage[], sid: string, report: (message: UIMessage, failures: unknown[]) => void) => {
+            async (
+                messages: UIMessage[],
+                sid: string,
+                report: (message: UIMessage, failures: unknown[]) => void,
+                partial: (m: UIMessage, n: string) => void
+            ) => {
+                partial(messages[index], '部分内容');
                 expect(sid).toBe('session');
                 report(messages[index], [
                     { filename: 'a.pdf', reason: 'missing' },
@@ -180,6 +194,7 @@ describe('runChatTurn real UI stream orchestration', () => {
         expect(
             (start?.messageMetadata as { droppedAttachmentCount?: number } | undefined)?.droppedAttachmentCount
         ).toBe(expected);
+        expect(saved.metadata.attachmentNotices).toEqual(index === 1 ? ['部分内容'] : undefined);
         expect(saved.metadata.droppedAttachmentCount).toBe(expected);
         expect(saved.metadata.attachmentFailures).toEqual(
             index === 1
@@ -227,6 +242,7 @@ describe('runChatTurn real UI stream orchestration', () => {
             { role: 'user', content: [{ type: 'text', text: '摘要' }] }
         ]);
         expect(finishMetadata(result.chunks)).toEqual({
+            turnTokens: 1200,
             usage: { inputTokens: 20, outputTokens: 4, totalTokens: 24, cachedInputTokens: 3 },
             title: '主题标题',
             compaction: marker
@@ -315,7 +331,7 @@ describe('runChatTurn real UI stream orchestration', () => {
             '最新问题',
             'blank',
             undefined,
-            { loopGuard: f.guard, hooks: f.hooks }
+            { background: false, loopGuard: f.guard, hooks: f.hooks }
         );
         expect(f.title).not.toHaveBeenCalled();
     });
@@ -361,7 +377,7 @@ describe('runChatTurn real UI stream orchestration', () => {
             '问题',
             'user',
             undefined,
-            { loopGuard: f.guard, hooks: f.hooks }
+            { background: false, loopGuard: f.guard, hooks: f.hooks }
         );
         expect(f.routed).not.toHaveBeenCalled();
     });
@@ -380,7 +396,7 @@ describe('runChatTurn real UI stream orchestration', () => {
             '问题',
             'user',
             'teaching',
-            { loopGuard: f.guard, hooks: f.hooks }
+            { background: false, loopGuard: f.guard, hooks: f.hooks }
         );
         expect(f.append).toHaveBeenCalledWith(
             'session',
@@ -403,7 +419,7 @@ describe('runChatTurn real UI stream orchestration', () => {
             '问题',
             'user',
             'concise',
-            { loopGuard: f.guard, hooks: f.hooks }
+            { background: false, loopGuard: f.guard, hooks: f.hooks }
         );
     });
 
@@ -508,6 +524,7 @@ describe('runChatTurn real UI stream orchestration', () => {
         });
         const result = await consume({ messages: [user()] });
         expect(finishMetadata(result.chunks)).toEqual({
+            turnTokens: 1200,
             usage: { inputTokens: 1000, outputTokens: 200, totalTokens: 1200, cachedInputTokens: 3 }
         });
         agent.stream.mockResolvedValue({ stream: streamOf(responseParts(usage(undefined, 8, 77))) });
@@ -529,6 +546,7 @@ describe('runChatTurn real UI stream orchestration', () => {
             stream: streamOf([...responseParts().slice(0, 5), part({ type: 'error', error: 'model failed' })])
         });
         const result = await consume({ messages: [user()], sessionId: 'session' });
+        expect(result.result).toEqual({ outcome: 'failed', goalDone: false });
         expect(result.chunks).toContainEqual({ type: 'error', errorText: 'model failed' });
         expect(f.error).toHaveBeenCalledWith('流式执行出错', { err: 'model failed' });
         expect(f.append.mock.calls.at(-1)![1].at(-1)).toMatchObject({ content: '回答' });
@@ -542,6 +560,7 @@ describe('runChatTurn real UI stream orchestration', () => {
             return { stream: streamOf([...responseParts().slice(0, 5), part({ type: 'abort', reason: 'cancelled' })]) };
         });
         const result = await consume({ messages: [user()], sessionId: 'session' }, abort.signal);
+        expect(result.result).toEqual({ outcome: 'aborted', goalDone: false });
         expect(result.chunks).toContainEqual({ type: 'abort', reason: 'cancelled' });
         expect(f.append.mock.calls.at(-1)![1].at(-1)).toMatchObject({ content: '回答' });
     });
@@ -640,6 +659,12 @@ describe('runChatTurn real UI stream orchestration', () => {
         expect(finishMetadata(result.chunks)).toMatchObject({ stopReason: 'error' });
     });
 
+    it('护栏截停时即使标记完成也不再派发自驱任务', async () => {
+        f.guard.state = { steps: 40, stopReason: 'max-steps' };
+        agent.stream.mockResolvedValueOnce({ stream: streamOf(responseParts(usage(), '完成\n<goal_done>')) });
+        const turn = await consume({ messages: [user()], sessionId: 'session', origin: 'goal', manageSession: false });
+        expect(turn.result).toEqual({ outcome: 'aborted', goalDone: false });
+    });
     it('writes the loop guard stop reason, step count and cache write tokens into finish metadata', async () => {
         f.guard.state = { steps: 40, stopReason: 'max-steps' };
         agent.stream.mockResolvedValue({
@@ -714,4 +739,33 @@ describe('approval mode on chat turns', () => {
         f.get.mockResolvedValue({ messages: [user(), saved], approvalTurn: { ...approvalTurn, pending: undefined } });
         await expect(runChatTurn(request, registry)).rejects.toMatchObject({ status: 409 });
     });
+});
+
+it('按本轮全部步骤与实际模型单价估算，保留末步上下文口径', async () => {
+    f.activeModel.mockReturnValue({ ...model, pricing: { currency: 'CNY', input: 10, output: 30 } });
+    const result = await consume({ messages: [user()], sessionId: 'session' });
+    expect(finishMetadata(result.chunks)).toMatchObject({
+        estimatedCost: { currency: 'CNY', amount: 0.016 },
+        turnTokens: 1200,
+        usage: { totalTokens: 24 }
+    });
+});
+it('仅文本模型拒绝不支持的附件，发送前不落库也不调用模型', async () => {
+    f.activeModel.mockReturnValue({ ...model, attachmentMode: 'text' });
+    await expect(
+        runChatTurn(
+            {
+                messages: [
+                    {
+                        ...user(),
+                        parts: [{ type: 'file', url: 'data:application/pdf;base64,QQ==', mediaType: 'application/pdf' }]
+                    }
+                ],
+                sessionId: 'session'
+            },
+            registry
+        )
+    ).rejects.toMatchObject({ status: 400 });
+    expect(f.append).not.toHaveBeenCalled();
+    expect(agent.stream).not.toHaveBeenCalled();
 });

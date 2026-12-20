@@ -200,10 +200,16 @@ export class SessionRuntime {
     }
 
     /** 登记一轮结束（busy--）；归零时投递一条排队消息并通知空闲监听器（如 Goal）。 */
-    endTurn(sessionId: string, source: SessionEventSource, outcome: SessionTurnOutcome): void {
+    endTurn(sessionId: string, source: SessionEventSource, outcome: SessionTurnOutcome, goalDone = false): void {
         const state = this.stateOf(sessionId);
         state.busy = Math.max(0, state.busy - 1);
-        sessionEvents.emit({ type: 'turn-end', sessionId, source, outcome });
+        sessionEvents.emit({
+            type: 'turn-end',
+            sessionId,
+            source,
+            outcome,
+            ...(source === 'goal' && goalDone ? { goalDone: true } : {})
+        });
         if (this.isBusy(sessionId)) return;
         this.notifyIdle(sessionId);
     }

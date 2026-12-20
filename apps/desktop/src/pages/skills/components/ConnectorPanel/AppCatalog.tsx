@@ -14,6 +14,8 @@ import {
     type ConnectorAction
 } from '@/services';
 
+import { filterCatalog } from './catalog-filter';
+
 const labels: Record<ConnectorStatus, string> = {
     'not-installed': '未安装组件',
     installing: '正在安装',
@@ -124,11 +126,7 @@ export function AppCatalog({ refresh }: { refresh: () => void }) {
             setBusy(false);
         }
     };
-    const visible = apps.filter(
-        (app) =>
-            `${app.name} ${app.description} ${app.category}`.toLowerCase().includes(query.trim().toLowerCase()) &&
-            (filter === '全部' || connections.some((item) => item.id === app.id && item.status === 'connected'))
-    );
+    const visible = filterCatalog(apps, connections, query, filter);
     return (
         <>
             <div className="connector-catalog-tools">
@@ -141,7 +139,12 @@ export function AppCatalog({ refresh }: { refresh: () => void }) {
                     onChange={(event) => setQuery(event.target.value)}
                     allowClear
                 />
-                <Segmented aria-label="连接状态" options={['全部', '已连接']} value={filter} onChange={setFilter} />
+                <Segmented
+                    aria-label="连接状态"
+                    options={['全部', '已连接', '需处理']}
+                    value={filter}
+                    onChange={setFilter}
+                />
             </div>
             {catalogError || error ? (
                 <LoadFailure
@@ -157,7 +160,13 @@ export function AppCatalog({ refresh }: { refresh: () => void }) {
             ) : !visible.length ? (
                 <EmptyState
                     title={
-                        query.trim() ? '没有匹配的应用' : filter === '已连接' ? '还没有已连接的应用' : '暂无可用应用'
+                        query.trim()
+                            ? '没有匹配的应用'
+                            : filter === '已连接'
+                              ? '还没有已连接的应用'
+                              : filter === '需处理'
+                                ? '没有需要处理的连接'
+                                : '暂无可用应用'
                     }
                 >
                     {(query.trim() || filter !== '全部') && (

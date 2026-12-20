@@ -110,6 +110,13 @@ const useStyles = createStyles(({ css }) => {
                 }
             },
 
+            '& .desktop-preference-control': {
+                display: 'flex',
+                alignItems: 'center',
+                gap: 10,
+                flexWrap: 'wrap',
+                fontSize: 13
+            },
             '& .settings-page-preference': {
                 paddingBlock: 16,
                 '&:first-child': { paddingTop: 0 },

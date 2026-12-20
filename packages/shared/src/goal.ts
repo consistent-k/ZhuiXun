@@ -1,7 +1,7 @@
 /**
  * 自驱循环（Goal）跨 HTTP 契约 DTO。
  *
- * Goal 是**进程本地**状态（不持久化）：重启后需人工重新 arm，避免自动跑飞。
+ * 持久化未完成目标和轮数，重启后一律等待人工确认。
  * 它只描述「某会话当前是否在按目标自动回灌」，与定时任务/后台任务的持久化记录无关。
  */
 
@@ -22,6 +22,7 @@ export interface GoalView {
     lastRoundAt?: number;
     /** 阻断/结束原因，供前端展示。 */
     note?: string;
+    canResume?: boolean;
 }
 
 /** 武装自驱循环请求（工具/HTTP 共用语义）。 */

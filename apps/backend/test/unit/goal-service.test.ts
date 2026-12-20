@@ -1,5 +1,5 @@
 import type { GoalView } from '@zhuixun/shared';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { GoalService, type GoalServiceDeps, type GoalTurnEndEvent } from '@/modules/goal';
 
@@ -13,7 +13,6 @@ function makeService(overrides: Partial<GoalServiceDeps> = {}) {
     const emitted: GoalView[] = [];
     let busy = false;
     let deliverResult: 'started' | 'queued' = 'started';
-    let lastText: string | undefined;
 
     const deps: GoalServiceDeps = {
         onIdle: (fn) => {
@@ -31,7 +30,7 @@ function makeService(overrides: Partial<GoalServiceDeps> = {}) {
             return deliverResult;
         },
         emit: (goal) => emitted.push(goal),
-        readLastAssistantText: async () => lastText,
+
         ...overrides
     };
 
@@ -47,16 +46,16 @@ function makeService(overrides: Partial<GoalServiceDeps> = {}) {
         setDeliverResult: (value: 'started' | 'queued') => {
             deliverResult = value;
         },
-        setLastText: (value: string | undefined) => {
-            lastText = value;
-        },
         /** 模拟一轮结束并触发 idle（顺序与 SessionRuntime 一致：turn-end 先于 idle）。 */
-        finishRound: async (sessionId: string) => {
+        finishRound: async (
+            sessionId: string,
+            goalDone = false,
+            outcome: GoalTurnEndEvent['outcome'] = 'completed'
+        ) => {
             busy = false;
-            for (const fn of turnEndListeners) fn({ sessionId, source: 'goal', outcome: 'completed' });
+            for (const fn of turnEndListeners) fn({ sessionId, source: 'goal', outcome, goalDone });
+            await Promise.resolve();
             for (const fn of idleListeners) fn(sessionId);
-            // handleTurnEnd 会等 100ms 让落库完成后再检查并推进，这里留足余量。
-            await new Promise((resolve) => setTimeout(resolve, 180));
         }
     };
 }
@@ -78,6 +77,7 @@ describe('GoalService', () => {
         harness.service.forget('removed');
         await pending;
         expect(harness.service.get('removed')).toBeNull();
+        expect(harness.emitted.at(-1)).toMatchObject({ sessionId: 'removed', status: 'disarmed', canResume: false });
         expect(harness.delivered).toHaveLength(1);
     });
 
@@ -104,10 +104,21 @@ describe('GoalService', () => {
         expect(harness.service.get('s2')?.note).toContain('最大轮数');
     });
 
-    it('回复包含 <goal_done> 时视为完成并 block', async () => {
-        harness.setLastText('完成了 <goal_done>');
+    it('用户停止后忽略迟到的完成事件', async () => {
+        harness.service.arm('quoted', '目标', 5);
+        harness.service.disarm('quoted');
+        await harness.finishRound('quoted', true);
+        expect(harness.service.get('quoted')?.status).toBe('disarmed');
+    });
+    it.each(['aborted', 'failed'] as const)('轮次 %s 不继续自驱', async (outcome) => {
+        harness.service.arm('s', '任务', 3);
+        await harness.finishRound('s', false, outcome);
+        expect(harness.service.get('s')?.status).toBe('blocked');
+        expect(harness.delivered).toHaveLength(1);
+    });
+    it('本轮完成后停止', async () => {
         harness.service.arm('s3', '目标', 5);
-        await harness.finishRound('s3');
+        await harness.finishRound('s3', true);
         expect(harness.service.get('s3')).toMatchObject({ status: 'blocked', note: '目标已完成' });
     });
 
@@ -133,4 +144,50 @@ describe('GoalService', () => {
         const view = harness.service.arm('s6', '目标', 999);
         expect(view.maxRounds).toBe(50);
     });
+});
+
+it('重启后不自动执行，继续时沿用原轮数，移除后不会复活', async () => {
+    const { createTempData } = await import('../helpers/temp-data');
+    const { setEnv } = await import('../helpers/env');
+    const temp = await createTempData();
+    const reset = setEnv({ SESSIONS_USER_DIR: temp.sessions });
+    const deliver = vi.fn(() => 'started' as const);
+    const create = () =>
+        new GoalService(
+            { onIdle: () => () => {}, onTurnEnd: () => () => {}, isBusy: () => false, emit: () => {}, deliver },
+            true
+        );
+    try {
+        const first = create();
+        await first.start();
+        first.arm('task', '核对结果', 3);
+        await first.dispose();
+        const next = create();
+        await next.start();
+        expect(next.get('task')).toMatchObject({ roundsStarted: 1, status: 'blocked', canResume: true });
+        expect(deliver).toHaveBeenCalledTimes(1);
+        expect(next.resume('task')).toMatchObject({ roundsStarted: 2, status: 'running' });
+        expect(next.resume('task')).toBeNull();
+        next.forget('task');
+        await next.dispose();
+        const last = create();
+        await last.start();
+        expect(last.get('task')).toBeNull();
+        await last.dispose();
+    } finally {
+        reset();
+        await temp.cleanup();
+    }
+});
+it('暂停后保留当前轮次，活动轮未结束前不能恢复', async () => {
+    const h = makeService();
+    h.service.arm('s', '任务', 3);
+    expect(h.service.pause('s')?.canResume).toBe(true);
+    expect(h.service.resume('s')).toBeNull();
+    await h.finishRound('s');
+    expect(h.delivered).toHaveLength(1);
+    expect(h.service.resume('s')?.roundsStarted).toBe(2);
+    await h.finishRound('s', true);
+    expect(h.service.resume('s')).toBeNull();
+    await h.service.dispose();
 });
