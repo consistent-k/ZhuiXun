@@ -6,6 +6,10 @@ export function fetchGoalApi(sessionId: string): Promise<BaseResponse<GoalView |
     return request.get('/api/goal', { params: { sessionId } });
 }
 
+export function changeGoalApi(sessionId: string, action: 'pause' | 'resume'): Promise<BaseResponse<GoalView>> {
+    return request.post(`/api/goal/${encodeURIComponent(sessionId)}/${action}`);
+}
+
 /** 停止某会话的自驱循环 */
 export function disarmGoalApi(sessionId: string): Promise<BaseResponse<GoalView>> {
     return request.post(`/api/goal/${encodeURIComponent(sessionId)}/disarm`);

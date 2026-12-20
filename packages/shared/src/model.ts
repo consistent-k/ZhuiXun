@@ -3,11 +3,13 @@ export type ProviderKind = 'openai' | 'anthropic' | 'google' | 'openai-compatibl
 
 /**
  * 单模型元信息（与 provider.models[] 并行的映射，key = 模型名）。
- * 目前仅承载上下文窗口上限，供会话 token 用量展示计算「剩余上下文」。
+ * 窗口、附件限制和每百万 Token 的标准单价均为选填。
  */
 export interface ModelMeta {
     /** 该模型上下文窗口 token 上限；缺省 undefined（未知模型 / 厂内网关不填即降级）。 */
     contextWindow?: number;
+    attachmentMode?: 'text' | 'image';
+    pricing?: { currency: 'CNY' | 'USD'; input: number; output: number };
 }
 
 /** provider 脱敏视图（GET /api/settings/model 返回；无 apiKey，带 configured 标记）。 */

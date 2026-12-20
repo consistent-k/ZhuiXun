@@ -42,6 +42,8 @@ export interface SkillMetadata {
     /** 来源规范名 `@namespace/slug`（仅 SkillHub 安装的技能有，落在 metadata.source_canonical），
      *  用于技能广场「已安装」按 canonicalName 精确比对（同 slug 跨 namespace 消歧）。 */
     sourceCanonical?: string;
+    sourceVersion?: string;
+    requiredServers?: string[];
 }
 
 /** 用户技能的可编辑源字段（新增/编辑表单与详情回填共用） */
@@ -70,7 +72,7 @@ interface SkillFrontmatter {
  * 只认 Claude Code 语法，不再兼容早期的 YAML 数组写法（`- Bash`）。
  * 注意：按逗号朴素切分，工具参数模式（如 `Bash(git log:*)`）内部不应含逗号。
  */
-function parseToolRules(value: unknown): string[] | undefined {
+export function parseToolRules(value: unknown): string[] | undefined {
     if (typeof value !== 'string') return undefined;
     const rules = value
         .split(',')

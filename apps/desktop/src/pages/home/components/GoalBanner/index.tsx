@@ -3,6 +3,7 @@ import { App, Button, Tag, Tooltip } from 'antd';
 import { useEffect } from 'react';
 
 import { usePendingKeys } from '@/hooks/usePendingKeys';
+import { changeGoalApi } from '@/services/goal';
 import { useChatStore, useSessionRuntimeStore } from '@/stores';
 
 import useStyles from './styles';
@@ -10,7 +11,7 @@ import useStyles from './styles';
 /**
  * 自驱循环（Goal）状态条：显示当前会话是否在自动推进、轮次进度，并提供「停止」。
  *
- * 状态真源在后端进程内存（不持久化），这里只做镜像：打开会话时拉一次，之后靠 session SSE 更新。
+ * 状态由后端维护，重启后需明确继续，这里只做镜像：打开会话时拉一次，之后靠 session SSE 更新。
  */
 export function GoalBanner() {
     const { styles, cx } = useStyles();
@@ -31,12 +32,20 @@ export function GoalBanner() {
     const running = goal.status === 'running';
     const blocked = goal.status === 'blocked';
     const tagColor = blocked ? 'default' : running ? 'processing' : 'blue';
+    const status = goal.canResume ? '自驱已暂停' : '自驱已停止';
     const label = blocked
-        ? `自驱已停止${goal.note ? ` · ${goal.note}` : ''}`
+        ? `${status}${goal.note ? ` · ${goal.note}` : ''}`
         : running
           ? `自驱进行中 · 第 ${goal.roundsStarted}/${goal.maxRounds} 轮`
           : `自驱已开启 · ${goal.roundsStarted}/${goal.maxRounds} 轮`;
 
+    const change = async (action: 'pause' | 'resume') => {
+        try {
+            await changeGoalApi(sessionId, action);
+        } finally {
+            await loadGoal(sessionId);
+        }
+    };
     const handleStop = async () => {
         // 请求失败会返回错误信封；只有服务端确认解除才显示成功。
         const stopped = await disarmGoal(sessionId);
@@ -55,6 +64,20 @@ export function GoalBanner() {
             <Tooltip title={goal.goal}>
                 <span className="goal-banner-text">{goal.goal}</span>
             </Tooltip>
+            {(goal.canResume || (!blocked && goal.roundsStarted < goal.maxRounds)) && (
+                <Tooltip
+                    title={blocked ? '先核对已执行的操作，继续使用剩余轮数' : '本轮执行完后暂停，不会撤销已执行的操作'}
+                >
+                    <Button
+                        size="small"
+                        type="text"
+                        disabled={pending.has(sessionId)}
+                        onClick={() => void run(sessionId, () => change(blocked ? 'resume' : 'pause'))}
+                    >
+                        {blocked ? `继续 (${goal.roundsStarted}/${goal.maxRounds})` : '暂停后续'}
+                    </Button>
+                </Tooltip>
+            )}
             <Button
                 size="small"
                 type="text"
@@ -62,7 +85,7 @@ export function GoalBanner() {
                 loading={pending.has(sessionId)}
                 onClick={() => void run(sessionId, handleStop)}
             >
-                {blocked ? '关闭' : '停止'}
+                {blocked && !goal.canResume ? '关闭' : '停止'}
             </Button>
         </div>
     );

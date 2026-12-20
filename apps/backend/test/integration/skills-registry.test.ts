@@ -470,3 +470,14 @@ describe('skills registry mutations', () => {
         expect(registry.getMetadataById('sample')).toBeDefined();
     });
 });
+
+it('安装版本与显式连接依赖在扫描后可见，不把被禁用的规则计入', async () => {
+    await addSkill(temp.skills, 'report', {
+        ...input('report'),
+        extraMetadata: { source_version: '2.1.0' },
+        allowedTools: ['mcp__docs__read', 'mcp__docs__list', 'mcp__mail__send'],
+        disallowedTools: ['mcp__mail__*']
+    });
+    await registry.scan();
+    expect(registry.getMetadataById('report')).toMatchObject({ sourceVersion: '2.1.0', requiredServers: ['docs'] });
+});

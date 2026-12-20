@@ -36,6 +36,7 @@ import { useStreamingConversations } from '@/hooks';
 import { exportConversationsApi, fetchConversationApi, importConversationsApi } from '@/services';
 import { useAutomationStore, useChatStore, useProjectStore } from '@/stores';
 import { hasComposerDraft, useComposerDraftStore } from '@/stores/composerDraftStore';
+import { useConversationJump } from '@/stores/conversationJump';
 import { colors } from '@/theme/tokens';
 import dayjs from '@/utils/dayjs';
 
@@ -45,6 +46,7 @@ import { blockHeight, blockSize, rowGap } from './conversation-layout';
 import { conversationPattern, searchGroups } from './conversation-search';
 import { formatConversationTime } from './conversation-time';
 import useStyles from './styles';
+import { useBodySearch } from './useBodySearch';
 
 interface ConversationListProps {
     items: ConversationLite[];
@@ -203,6 +205,22 @@ export function Sidebar({
     const [searchOpen, setSearchOpen] = useState(false);
     const [searchText, setSearchText] = useState('');
     const query = useMemo(() => conversationPattern(searchText), [searchText]);
+    const { hits, busy: searchingBody, notice: searchNotice } = useBodySearch(searchText);
+    const selectResult = (id: string) => {
+        const hit = hits.get(id);
+        const title = conversations.find((c) => c.id === id)?.title;
+        useConversationJump.setState({
+            target:
+                hit && !query?.test(title ?? '')
+                    ? { id, query: searchText.trim(), messageId: hit.messageId }
+                    : undefined
+        });
+        if (query) {
+            setSearchText('');
+            setSearchOpen(false);
+        }
+        onSelectConversation(id);
+    };
     const searchInput = useRef<InputRef>(null);
     useImperativeHandle(
         ref,
@@ -291,6 +309,11 @@ export function Sidebar({
                         ? conv.title.split(query).map((part, i) => (i % 2 ? <mark key={i}>{part}</mark> : part))
                         : conv.title}
                 </span>
+                {query && hits.has(conv.id) && !query.test(conv.title) && (
+                    <span className="sidebar-conv-draft" title={hits.get(conv.id)?.snippet}>
+                        正文
+                    </span>
+                )}
                 {status && (
                     <span className={`sidebar-conv-state is-${status}`} title={label} aria-label={label} role="img">
                         {status === 'running' ? (
@@ -398,7 +421,7 @@ export function Sidebar({
         setCollapsedKeys(groups.map((g) => g.key).filter((k) => !open.has(k)));
     };
 
-    const visibleGroups = useMemo(() => searchGroups(groups, query), [groups, query]);
+    const visibleGroups = useMemo(() => searchGroups(groups, query, hits), [groups, query, hits]);
     // 侧栏共用一个滚动容器。大量小项目也会超过可视范围，按整栏会话数决定是否分段。
     const virtualize = conversations.length > blockSize * 2;
     const collapseItems = visibleGroups.map((group) => {
@@ -468,7 +491,7 @@ export function Sidebar({
                         virtualize={virtualize}
                         items={group.items}
                         selected={selectedConversationId}
-                        onSelect={onSelectConversation}
+                        onSelect={selectResult}
                         renderLabel={(conv) => renderConversationLabel(conv, true)}
                     />
                 ) : (
@@ -477,7 +500,7 @@ export function Sidebar({
         };
     });
 
-    const visibleChannelGroups = useMemo(() => searchGroups(channelGroups, query), [channelGroups, query]);
+    const visibleChannelGroups = useMemo(() => searchGroups(channelGroups, query, hits), [channelGroups, query, hits]);
     const matches = useMemo(() => {
         if (!query) return { count: 0, only: undefined };
         const sections = [...visibleGroups, ...visibleChannelGroups];
@@ -500,7 +523,7 @@ export function Sidebar({
                     virtualize={virtualize}
                     items={group.items}
                     selected={selectedConversationId}
-                    onSelect={onSelectConversation}
+                    onSelect={selectResult}
                     renderLabel={(conv) => renderConversationLabel(conv, false)}
                 />
             ) : (
@@ -708,18 +731,24 @@ export function Sidebar({
                         className="sidebar-search"
                         suffix={
                             <span className="sidebar-search-count" role="status">
-                                {query && matches.count
-                                    ? matches.count === 1
-                                        ? '回车打开'
-                                        : `${matches.count} 条`
-                                    : ''}
+                                {searchingBody ? (
+                                    <LoadingOutlined aria-label="搜索正文中" />
+                                ) : query && matches.count ? (
+                                    matches.count === 1 ? (
+                                        '回车打开'
+                                    ) : (
+                                        `${matches.count} 条`
+                                    )
+                                ) : (
+                                    ''
+                                )}
                             </span>
                         }
                         size="small"
                         autoFocus
                         allowClear
-                        aria-label="按会话名称搜索"
-                        placeholder="搜索会话"
+                        aria-label="按会话名称、消息或附件名搜索"
+                        placeholder="搜索标题、消息或附件"
                         prefix={<SearchOutlined />}
                         value={searchText}
                         onChange={(event) => setSearchText(event.target.value)}
@@ -728,11 +757,9 @@ export function Sidebar({
                                 event.stopPropagation();
                                 return;
                             }
-                            if (event.key === 'Enter' && matches.only && !event.repeat) {
+                            if (event.key === 'Enter' && !searchingBody && matches.only && !event.repeat) {
                                 event.preventDefault();
-                                setSearchText('');
-                                setSearchOpen(false);
-                                onSelectConversation(matches.only);
+                                selectResult(matches.only);
                                 return;
                             }
                             if (event.key !== 'Escape') return;
@@ -794,11 +821,21 @@ export function Sidebar({
                             )}
                         </div>
                     )}
-                    {listStatus === 'ready' && query && !collapseItems.length && !channelCollapseItems.length && (
+                    {searchNotice && (
                         <p className="sidebar-group-empty" role="status">
-                            没有匹配的会话
+                            {searchNotice}
                         </p>
                     )}
+                    {listStatus === 'ready' &&
+                        query &&
+                        !searchingBody &&
+                        !searchNotice &&
+                        !collapseItems.length &&
+                        !channelCollapseItems.length && (
+                            <p className="sidebar-group-empty" role="status">
+                                没有匹配的会话
+                            </p>
+                        )}
                     <Collapse
                         ghost
                         activeKey={query ? visibleGroups.map((group) => group.key) : activeGroupKeys}

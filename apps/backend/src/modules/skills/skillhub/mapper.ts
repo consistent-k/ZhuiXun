@@ -280,7 +280,7 @@ export function skillHubLocalId(canonicalName: string | undefined, rawSlug: stri
  */
 export function normalizeSkillHubSkillMd(
     markdown: string,
-    opts: { canonicalName?: string; displayName?: string } = {}
+    opts: { canonicalName?: string; displayName?: string; version?: string } = {}
 ): string {
     const { frontmatter, body } = parseSkillMarkdownString(markdown);
     const fm = frontmatter as unknown as Record<string, unknown>;
@@ -303,7 +303,13 @@ export function normalizeSkillHubSkillMd(
     const description = String(fm.description || '').trim();
     const triggers = Array.isArray(fm.triggers) ? fm.triggers.filter((t: unknown) => typeof t === 'string') : undefined;
 
-    const extraMetadata = canonicalName ? { source_canonical: canonicalName } : undefined;
+    const version = String(opts.version || fm.version || '')
+        .trim()
+        .slice(0, 80);
+    const extraMetadata = {
+        ...(canonicalName ? { source_canonical: canonicalName } : {}),
+        ...(version ? { source_version: version } : {})
+    };
 
     // serializeSkillMarkdown 只认固定字段；provenance 用正文顶部注释保留，避免信息丢失。
     const base = serializeSkillMarkdown({

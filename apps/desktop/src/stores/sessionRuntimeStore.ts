@@ -51,7 +51,7 @@ export const useSessionRuntimeStore = create<SessionRuntimeState & SessionRuntim
             if (goalReads.get(sessionId) !== request || res.code !== SUCCESS_CODE) return;
             if (res.data?.sessionId === sessionId) get().setGoal(res.data);
             else if (res.data === null && get().goals[sessionId]) {
-                // 后端重启后自驱不持久化，清理旧状态以免一直拦截退出。
+                // 服务端已清理目标，清理旧状态以免一直拦截退出。
                 const goals = { ...get().goals };
                 delete goals[sessionId];
                 set({ goals });

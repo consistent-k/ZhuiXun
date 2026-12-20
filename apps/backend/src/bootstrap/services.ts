@@ -195,25 +195,24 @@ export async function initializeServices(channelPlugins?: Readonly<Record<string
     await jobService.recover().catch((err) => appLog.warn('恢复后台任务失败', { err }));
     setJobService(jobService);
 
-    // 自驱循环（P2）：进程本地状态，订阅会话空闲与轮次结束。
-    const goalService = new GoalService({
-        onIdle: (fn) => sessionRuntime.onIdle(fn),
-        onTurnEnd: (fn) =>
-            subscribeSessionEvents((event) => {
-                if (event.type === 'turn-end') {
-                    fn({ sessionId: event.sessionId, source: event.source, outcome: event.outcome });
-                }
-            }),
-        isBusy: (sessionId) => sessionRuntime.isBusy(sessionId),
-        deliver: (sessionId, text, source, opts) => sessionRuntime.deliver(sessionId, text, source, opts),
-        emit: (goal) => sessionEvents.emit({ type: 'goal', goal }),
-        readLastAssistantText: async (sessionId) => {
-            const conversation = await getConversationStore().get(sessionId);
-            return [...(conversation?.messages ?? [])].reverse().find((m) => m.role === 'assistant')?.content;
-        }
-    });
+    // 自驱循环：从本地进度恢复为暂停状态，订阅会话空闲与轮次结束。
+    const goalService = new GoalService(
+        {
+            onIdle: (fn) => sessionRuntime.onIdle(fn),
+            onTurnEnd: (fn) =>
+                subscribeSessionEvents((event) => {
+                    if (event.type === 'turn-end') {
+                        fn(event);
+                    }
+                }),
+            isBusy: (sessionId) => sessionRuntime.isBusy(sessionId),
+            deliver: (sessionId, text, source, opts) => sessionRuntime.deliver(sessionId, text, source, opts),
+            emit: (goal) => sessionEvents.emit({ type: 'goal', goal })
+        },
+        true
+    );
+    await goalService.start();
     setGoalService(goalService);
-    goalService.start();
 
     runtime.ready = true;
     appLog.info('服务初始化完成（MCP 异步连接中）', { skills: runtime.skills });

@@ -7,12 +7,16 @@ export function conversationPattern(text: string) {
     return query ? new RegExp('(' + query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ')', 'iu') : null;
 }
 
-export function searchGroups<T extends { items: ConversationLite[] }>(groups: T[], pattern: RegExp | null) {
+export function searchGroups<T extends { items: ConversationLite[] }>(
+    groups: T[],
+    pattern: RegExp | null,
+    bodyHits?: ReadonlyMap<string, unknown>
+) {
     if (!pattern) return groups;
     return groups
         .map((group) => ({
             ...group,
-            items: group.items.filter((item) => pattern.test(item.title))
+            items: group.items.filter((item) => pattern.test(item.title) || bodyHits?.has(item.id))
         }))
         .filter((group) => group.items.length > 0);
 }

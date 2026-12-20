@@ -71,7 +71,11 @@ export async function installMarketSkill(
 
     const id = await registry.importSkill('zip', buf, {
         rewriteSkillMd: (md: string) =>
-            normalizeSkillHubSkillMd(md, { canonicalName: canonical, displayName: display }),
+            normalizeSkillHubSkillMd(md, {
+                canonicalName: canonical,
+                displayName: display,
+                version: srcVersion || sanitizeVersionSafe(version)
+            }),
         blockedResourceDirs: STRIPPED
     });
     log.info('SkillHub 技能已安装', { slug, id, canonical });

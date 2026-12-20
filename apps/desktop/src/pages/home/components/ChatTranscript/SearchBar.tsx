@@ -6,18 +6,24 @@ import { useLayoutEffect, useMemo, useState } from 'react';
 import { searchMessages } from './search';
 
 export function SearchBar({
+    initial,
     messages,
     jump,
     close
 }: {
+    initial?: { query: string; messageId: string };
     messages: UIMessage[];
     jump: (index: number, query: string) => void;
     close: () => void;
 }) {
-    const [query, setQuery] = useState('');
+    const [query, setQuery] = useState(initial?.query ?? '');
     const [offset, setOffset] = useState<number | null>(null);
     const hits = useMemo(() => searchMessages(messages, query), [messages, query]);
-    const index = hits.length ? Math.min(offset ?? 0, hits.length - 1) : 0;
+    const initialIndex =
+        initial && query === initial.query && offset === null
+            ? hits.findIndex((i) => messages[i].id === initial.messageId)
+            : -1;
+    const index = hits.length ? Math.min(offset ?? Math.max(0, initialIndex), hits.length - 1) : 0;
     const target = hits[index];
     // 空关键词时仅提供问题导航，不改变打开查找之前的阅读位置。
     useLayoutEffect(() => {

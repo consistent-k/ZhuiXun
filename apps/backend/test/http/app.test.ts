@@ -27,8 +27,7 @@ function createGoalService(): GoalService {
         onTurnEnd: () => () => {},
         isBusy: () => false,
         deliver: () => 'queued',
-        emit: () => {},
-        readLastAssistantText: async () => undefined
+        emit: () => {}
     });
 }
 

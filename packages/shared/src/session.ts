@@ -28,6 +28,7 @@ export type SessionEvent =
           sessionId: string;
           source: SessionEventSource;
           outcome: SessionTurnOutcome;
+          goalDone?: boolean;
       }
     | {
           type: 'delivery';

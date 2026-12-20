@@ -123,6 +123,9 @@ describe('memory recall and prompt injection on temporary FS', () => {
                 nowMs
             });
             expect(recalled).toContain('3 天前');
+            expect(recalled).toContain('【全局】这条记忆');
+            expect(recalled).toContain('同名但内容不同');
+            expect(recalled).toContain('【当前项目】记忆 profile:\nproject facts');
             expect(recalled).toContain('global facts');
             expect(recalled).toContain('project facts');
             expect(recalled).not.toContain('metadata:');

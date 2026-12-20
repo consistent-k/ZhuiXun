@@ -8,6 +8,7 @@ import { resolveContextWindow } from '@/utils/resolveContextWindow';
 
 /** 后端经 messageMetadata 挂在 assistant 消息 metadata 上的 usage 形状（字段均可能缺失）。 */
 interface UsageMeta {
+    turnTokens?: number;
     usage?: {
         inputTokens?: number;
         outputTokens?: number;
@@ -35,6 +36,8 @@ export interface TokenUsageResult {
     remaining?: number;
     /** 剩余上下文百分比（0-100）；上限未知时 undefined。 */
     remainingPercent?: number;
+    /** 最近一轮主模型各步骤累计，不能用于判断上下文剩余量。 */
+    turnTokens?: number;
     /** 是否存在任一带有效 usage 的 assistant 消息。 */
     hasUsage: boolean;
     /** 模型配置请求进行中（上下文窗口尚未解析）。 */
@@ -51,6 +54,7 @@ interface LatestUsage {
     totalTokens: number;
     cachedTokens?: number;
     cacheWriteTokens?: number;
+    turnTokens?: number;
     hasUsage: boolean;
 }
 
@@ -75,7 +79,8 @@ function pickLatestUsage(messages: UIMessage[]): LatestUsage {
     for (let i = messages.length - 1; i >= 0; i--) {
         const msg = messages[i];
         if (msg.role !== 'assistant') continue;
-        const usage = (msg.metadata as UsageMeta | undefined)?.usage;
+        const meta = msg.metadata as UsageMeta | undefined;
+        const usage = meta?.usage;
         if (!usage) continue;
         const input = usage.inputTokens ?? 0;
         const output = usage.outputTokens ?? 0;
@@ -87,6 +92,10 @@ function pickLatestUsage(messages: UIMessage[]): LatestUsage {
             totalTokens: total,
             cachedTokens: typeof usage.cachedInputTokens === 'number' ? usage.cachedInputTokens : undefined,
             cacheWriteTokens: typeof usage.cacheWriteTokens === 'number' ? usage.cacheWriteTokens : undefined,
+            turnTokens:
+                typeof meta?.turnTokens === 'number' && Number.isSafeInteger(meta.turnTokens) && meta.turnTokens > 0
+                    ? meta.turnTokens
+                    : undefined,
             hasUsage: true
         };
     }
@@ -127,6 +136,7 @@ export function useTokenUsage(messages: UIMessage[]): TokenUsageResult {
 
     return {
         usedTokens: latest.totalTokens,
+        turnTokens: latest.turnTokens,
         inputTokens: latest.inputTokens,
         outputTokens: latest.outputTokens,
         cachedTokens: latest.cachedTokens,

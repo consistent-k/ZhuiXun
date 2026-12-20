@@ -77,7 +77,10 @@ export function createApp(getServices: () => ServiceContainer | undefined = getC
     // 技能列表：唯一实现收口在 routes/skills/index.ts
     app.route(
         '/',
-        createSkillsRouter(() => getServices()?.registry)
+        createSkillsRouter(
+            () => getServices()?.registry,
+            () => getServices()?.mcp.getConnectedServers() ?? []
+        )
     );
 
     // SkillHub 技能广场：搜索 / 详情 / 下载安装 / 配置

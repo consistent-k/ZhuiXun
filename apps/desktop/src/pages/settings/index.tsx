@@ -33,6 +33,7 @@ import { AppUpdatePanel } from './components/AppUpdatePanel';
 import { ChannelPanel } from './components/ChannelPanel';
 import { CommandPanel } from './components/CommandPanel';
 import { ContextCompactPanel } from './components/ContextCompactPanel';
+import { DesktopPreferences } from './components/DesktopPreferences';
 import { EnvVarPanel } from './components/EnvVarPanel';
 import { HooksPanel } from './components/HooksPanel';
 import { LogPanel } from './components/LogPanel';
@@ -242,6 +243,7 @@ export function SettingsPage() {
                                         <div className="settings-page-preference-label">主题</div>
                                         <ThemeSwitcher />
                                     </div>
+                                    <DesktopPreferences />
                                     <div className="settings-page-preference">
                                         <div className="settings-page-preference-label">默认对话模式</div>
                                         <Radio.Group

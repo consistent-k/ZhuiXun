@@ -62,7 +62,7 @@ export function createWorkspaceTools(sessionId?: string, turnId?: string): ToolS
     return {
         register_artifact: tool({
             description:
-                '将本轮生成的交付文件（报告、图片、PDF 等）登记到会话产物列表。普通源码修改与临时脚本不要登记。先完成文件写入，再传实际文件路径；登记不授予读取权限。',
+                '将本轮生成的交付文件（报告、图片、PDF 等）登记到会话产物列表。普通源码修改与临时脚本不要登记。先完成文件写入，再传非空文件路径；登记不授予读取权限。',
             inputSchema: z.object({ path: z.string().min(1).max(4096), name: z.string().min(1).max(200).optional() }),
             execute: async ({ path: file, name }) => {
                 const reference: WorkspaceFileReference = {
@@ -73,6 +73,8 @@ export function createWorkspaceTools(sessionId?: string, turnId?: string): ToolS
                 };
                 try {
                     const info = await inspectFile(sessionId, reference);
+                    // 仅创建占位文件时不能声称交付成功。复用已授权范围内的文件属性，不额外读取正文。
+                    if (info.stat.size === 0) return { ok: false, error: '交付文件为空，请写入内容后重新登记。' };
                     const normalized = { ...reference, path: info.real };
                     await updateWorkspace(sessionId, turnId, (turn) => {
                         if (!turn.summary.artifacts.some((a) => a.kind === 'workspace' && a.path === normalized.path))

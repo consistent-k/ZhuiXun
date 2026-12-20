@@ -51,6 +51,7 @@ function runBackgroundTurn(
 ): void {
     void (async () => {
         let outcome: SessionTurnOutcome = 'completed';
+        let goalDone = false;
         try {
             const store = getConversationStore();
             const conversation = isValidConversationId(req.sessionId) ? await store.get(req.sessionId) : null;
@@ -70,6 +71,9 @@ function runBackgroundTurn(
             for await (const _chunk of handle.stream as AsyncIterable<UIMessageChunk>) {
                 // 无 HTTP 消费方，忽略帧内容，只驱动流程走完。
             }
+            // 流内 error/abort 不一定抛出异常，不能仅凭消费结束就判为成功。
+            outcome = handle.result?.outcome ?? 'failed';
+            goalDone = handle.result?.goalDone ?? false;
             log.info('后台轮次完成', { sessionId: req.sessionId, source: req.source });
         } catch (error) {
             outcome = 'failed';
@@ -88,7 +92,7 @@ function runBackgroundTurn(
                 ])
                 .catch(() => undefined);
         } finally {
-            sessionRuntime.endTurn(req.sessionId, req.source, outcome);
+            sessionRuntime.endTurn(req.sessionId, req.source, outcome, goalDone);
         }
     })();
 }

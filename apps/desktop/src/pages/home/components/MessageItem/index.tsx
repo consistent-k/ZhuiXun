@@ -15,7 +15,7 @@ import { memo, useMemo, useState, type ReactNode } from 'react';
 import { attachmentWarnings } from '@/chat/attachment-label';
 import { versions } from '@/chat/revisions';
 import { SUCCESS_CODE } from '@/constant/code';
-import { rewindConversationApi } from '@/services';
+import { previewRewindApi, rewindConversationApi } from '@/services';
 import { useChatStore } from '@/stores';
 import { chatRegistry } from '@/stores/chatRegistry';
 import { useComposerDraftStore } from '@/stores/composerDraftStore';
@@ -67,6 +67,7 @@ interface MessageRowProps {
 interface StopMeta {
     droppedAttachmentCount?: number;
     attachmentFailures?: unknown;
+    attachmentNotices?: unknown;
     stopReason?: TurnStopReason;
     steps?: number;
 }
@@ -86,7 +87,7 @@ export const MessageRow = memo(function MessageRow({
     error
 }: MessageRowProps) {
     const { styles, cx } = useStyles();
-    const { message: messageApi } = App.useApp();
+    const { message: messageApi, modal } = App.useApp();
     const actions = useChatActions();
     const pendingQuestionIds = usePendingQuestionIds();
     const currentConversationId = useChatStore((s) => s.currentConversationId);
@@ -94,7 +95,7 @@ export const MessageRow = memo(function MessageRow({
     const timeline = useMemo(() => (isUser ? [] : buildTimeline(message.parts)), [isUser, message.parts]);
 
     /** 回滚到本条用户消息：还原该轮及其后 Write/Edit 触碰的文件，并把对话截断到此。 */
-    const handleRewind = async () => {
+    const handleRewind = async (turns: string[]) => {
         if (!currentConversationId) return;
         if (chatRegistry.getStreamingIds().has(currentConversationId)) {
             messageApi.warning('请先停止生成，再回滚会话');
@@ -105,7 +106,7 @@ export const MessageRow = memo(function MessageRow({
             return;
         store.setRewinding(currentConversationId, true);
         try {
-            const res = await rewindConversationApi(currentConversationId, message.id);
+            const res = await rewindConversationApi(currentConversationId, message.id, turns);
             if (res.code !== SUCCESS_CODE || res.data?.meta?.id !== currentConversationId) return;
             chatRegistry.dispose(currentConversationId);
             useChatStore.getState().invalidateRewoundHistory(res.data.meta);
@@ -120,6 +121,56 @@ export const MessageRow = memo(function MessageRow({
             else messageApi.success(feedback);
         } finally {
             store.setRewinding(currentConversationId, false);
+        }
+    };
+
+    const [previewing, setPreviewing] = useState(false);
+    const previewRewind = async () => {
+        if (!currentConversationId || previewing) return;
+        setPreviewing(true);
+        try {
+            const res = await previewRewindApi(currentConversationId, message.id);
+            if (
+                res.code !== SUCCESS_CODE ||
+                !res.data ||
+                useChatStore.getState().currentConversationId !== currentConversationId
+            )
+                return;
+            const { turns, files } = res.data;
+            const groups = [
+                ['将还原', files.restored],
+                ['将删除', files.deleted],
+                ['无法还原', files.skipped]
+            ] as const;
+            modal.confirm({
+                title: `回滚 ${turns.length} 轮对话？`,
+                content: (
+                    <div>
+                        <p>将移除这条消息及后续对话。仅还原有检查点的文件，可能覆盖之后的手动修改。此操作不可撤销。</p>
+                        <div style={{ maxHeight: '35vh', overflow: 'auto', overflowWrap: 'anywhere' }}>
+                            {groups.map(([label, paths]) =>
+                                paths.length ? (
+                                    <div key={label}>
+                                        <strong>
+                                            {label} · {paths.length}
+                                        </strong>
+                                        {paths.map((file) => (
+                                            <div key={file}>{file}</div>
+                                        ))}
+                                    </div>
+                                ) : null
+                            )}
+                            {groups.every(([, paths]) => !paths.length) && '未记录可回滚的文件。'}
+                        </div>
+                    </div>
+                ),
+                okText: '确认回滚',
+                okButtonProps: { danger: true },
+                cancelText: '取消',
+                onOk: () => handleRewind(turns)
+            });
+        } finally {
+            setPreviewing(false);
         }
     };
 
@@ -191,6 +242,10 @@ export const MessageRow = memo(function MessageRow({
 
     const stop = isUser ? undefined : (message.metadata as StopMeta | undefined);
     const warnings = attachmentWarnings(stop?.droppedAttachmentCount, stop?.attachmentFailures);
+    if (Array.isArray(stop?.attachmentNotices)) {
+        for (const notice of stop.attachmentNotices)
+            if (typeof notice === 'string' && notice && !warnings.includes(notice)) warnings.push(notice);
+    }
     // 停止提示只挂在最后一条 assistant 消息上：之后用户已继续对话则不再提示
     // 错误流不一定带 finish metadata；实时错误与已保存的 stopReason 共用一个入口，避免漏报或重复提示。
     const reason = isUser ? undefined : error ? 'error' : stop?.stopReason;
@@ -329,22 +384,16 @@ export const MessageRow = memo(function MessageRow({
                                 </Popconfirm>
                             )}
                             {isUser && currentConversationId && (
-                                <Popconfirm
-                                    title="回滚到此处"
-                                    description="将删除这条消息及后续对话，并尝试还原这些轮次修改的文件。此操作不可撤销。"
-                                    okText="回滚"
-                                    cancelText="取消"
-                                    onConfirm={handleRewind}
+                                <Button
+                                    className="message-item-action-btn"
+                                    type="text"
+                                    size="small"
+                                    loading={previewing}
+                                    icon={<UndoOutlined />}
+                                    onClick={() => void previewRewind()}
                                 >
-                                    <Button
-                                        className="message-item-action-btn"
-                                        type="text"
-                                        size="small"
-                                        icon={<UndoOutlined />}
-                                    >
-                                        回滚
-                                    </Button>
-                                </Popconfirm>
+                                    回滚
+                                </Button>
                             )}
                         </div>
                     )}

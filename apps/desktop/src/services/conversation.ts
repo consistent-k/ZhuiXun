@@ -1,4 +1,10 @@
-import type { ConversationExportPackage, ConversationMeta, ConversationSaveResult } from '@zhuixun/shared';
+import type {
+    ConversationExportPackage,
+    ConversationSearchHit,
+    RewindPreview,
+    ConversationMeta,
+    ConversationSaveResult
+} from '@zhuixun/shared';
 
 import type { Message } from '@/types/chat';
 import request, { API_BASE_URL, authHeaders, type BaseResponse } from '@/utils/request';
@@ -19,6 +25,13 @@ export interface ConversationUpsertInput {
     personaId?: string;
     createdAt: number;
     messages: Message[];
+}
+
+export function searchConversationsApi(
+    query: string,
+    signal: AbortSignal
+): Promise<BaseResponse<{ hits: ConversationSearchHit[]; skipped: number }>> {
+    return request.post('/api/conversations/search', { data: { query }, signal, hideError: true });
 }
 
 /** 拉取会话列表（仅元信息） */
@@ -88,8 +101,15 @@ export interface RewindResult {
 }
 
 /** 回滚到指定用户消息：还原该消息所在用户轮及其后 Write/Edit 触碰的文件，并把对话截断到该消息之前 */
-export function rewindConversationApi(id: string, toMessageId: string): Promise<BaseResponse<RewindResult>> {
-    return request.post(`/api/conversations/${id}/rewind`, { data: { toMessageId } });
+export function previewRewindApi(id: string, toMessageId: string): Promise<BaseResponse<RewindPreview>> {
+    return request.post(`/api/conversations/${id}/rewind-preview`, { data: { toMessageId } });
+}
+export function rewindConversationApi(
+    id: string,
+    toMessageId: string,
+    expectedTurns?: string[]
+): Promise<BaseResponse<RewindResult>> {
+    return request.post(`/api/conversations/${id}/rewind`, { data: { toMessageId, expectedTurns } });
 }
 
 /** 当前进行中的会话 id（刷新后据此恢复流式、并在侧栏标注「生成中」）；探测性请求，静默失败 */

@@ -33,3 +33,15 @@ export interface ConversationExportPackage<T> {
     conversations: T[];
     skipped?: number;
 }
+
+/** 正文搜索仅返回定位所需的消息 ID 和短摘录。 */
+export interface ConversationSearchHit {
+    id: string;
+    messageId: string;
+    snippet: string;
+}
+
+export interface RewindPreview {
+    turns: string[];
+    files: { restored: string[]; deleted: string[]; skipped: string[] };
+}

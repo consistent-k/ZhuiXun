@@ -4,6 +4,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
     app,
     BrowserWindow,
+    clipboard,
+    ClipboardItem,
     dialog,
     ipcMain,
     Menu,
@@ -18,6 +20,7 @@ import {
     type MenuItemConstructorOptions
 } from 'electron';
 
+import { desktopPreferences } from './desktop-preferences.ts';
 import { startWithInstanceRetry } from './start-backend.ts';
 import { initUpdater } from './updater.ts';
 import { bindWorkspaceDownloads } from './workspace-download.ts';
@@ -95,6 +98,21 @@ function showMainWindow(): void {
 app.on('activate', showMainWindow);
 app.on('second-instance', showMainWindow);
 
+// 只复制用户主动选择的本窗口可见内容，不读取桌面、其他窗口或上传截图。
+async function copyWindow() {
+    const win = mainWindow;
+    if (!win || win.isDestroyed() || !win.isVisible()) return;
+    try {
+        const image = await win.webContents.capturePage();
+        if (image.isEmpty()) throw Error();
+        await clipboard.write([
+            new ClipboardItem({ 'image/png': new Blob([new Uint8Array(image.toPNG())], { type: 'image/png' }) })
+        ]);
+    } catch {
+        dialog.showErrorBox('截图失败', '未能复制当前窗口，请稍后重试。');
+    }
+}
+
 function configureDesktopMenu(): void {
     if (process.platform !== 'darwin') {
         Menu.setApplicationMenu(null);
@@ -103,6 +121,8 @@ function configureDesktopMenu(): void {
 
     app.setAboutPanelOptions({ applicationName: '追寻', applicationVersion: app.getVersion() });
     const viewItems: MenuItemConstructorOptions[] = [
+        { label: '复制窗口截图', click: () => void copyWindow() },
+        { type: 'separator' },
         { role: 'resetZoom', label: '实际大小' },
         { role: 'zoomIn', label: '放大' },
         { role: 'zoomOut', label: '缩小' },
@@ -295,28 +315,41 @@ function createWindow(): void {
         if (!downloadWorkspace(url)) void shell.openExternal(url);
     });
 
-    if (isDev) {
-        void mainWindow.loadURL(DEV_SERVER_URL);
-        // dev 下右键菜单：检查元素 / 开关控制台，方便从任意位置唤起 DevTools。
-        mainWindow.webContents.on('context-menu', (_event, params) => {
-            const wc = mainWindow?.webContents;
-            if (!wc) return;
-            Menu.buildFromTemplate([
-                {
-                    label: '检查元素',
-                    click: () => wc.inspectElement(params.x, params.y)
-                },
+    mainWindow.webContents.on('context-menu', (_event, params) => {
+        const wc = mainWindow?.webContents;
+        if (!wc) return;
+        const flags = params.editFlags;
+        const items: MenuItemConstructorOptions[] = [];
+        if (params.isEditable) {
+            items.push(
+                { role: 'undo', label: '撤销', enabled: flags.canUndo },
+                { role: 'redo', label: '重做', enabled: flags.canRedo },
+                { type: 'separator' },
+                { role: 'cut', label: '剪切', enabled: flags.canCut }
+            );
+        }
+        if (params.isEditable || params.selectionText)
+            items.push({ role: 'copy', label: '复制', enabled: flags.canCopy });
+        if (params.isEditable)
+            items.push(
+                { role: 'paste', label: '粘贴', enabled: flags.canPaste },
+                { role: 'selectAll', label: '全选', enabled: flags.canSelectAll }
+            );
+        if (items.length) items.push({ type: 'separator' });
+        items.push({ label: '复制窗口截图', click: () => void copyWindow() });
+        if (isDev)
+            items.push(
+                { type: 'separator' },
+                { label: '检查元素', click: () => wc.inspectElement(params.x, params.y) },
                 {
                     label: wc.isDevToolsOpened() ? '关闭控制台' : '打开控制台',
                     click: () => (wc.isDevToolsOpened() ? wc.closeDevTools() : wc.openDevTools())
                 },
-                { type: 'separator' },
                 { label: '刷新', click: () => wc.reload() }
-            ]).popup({ window: mainWindow });
-        });
-    } else {
-        void mainWindow.loadURL(`${APP_ORIGIN}/index.html`);
-    }
+            );
+        Menu.buildFromTemplate(items).popup({ window: mainWindow });
+    });
+    void mainWindow.loadURL(isDev ? DEV_SERVER_URL : `${APP_ORIGIN}/index.html`);
 
     mainWindow.webContents.on('did-start-navigation', (details) => {
         if (details.isMainFrame && !details.isSameDocument) backend?.approvalGrants.clear();
@@ -379,6 +412,17 @@ app.whenReady()
             return;
         }
         if (!isDev) registerAppProtocol();
+        const preferences = desktopPreferences(showMainWindow);
+        app.once('will-quit', preferences.release);
+        ipcMain.handle('desktop:read-preferences', (event) => {
+            if (!approvalWindow(event)) throw Error('拒绝读取');
+            return preferences.read();
+        });
+        ipcMain.handle('desktop:change-preference', (event, key: unknown, value: unknown) => {
+            const win = approvalWindow(event);
+            if (!win || !win.isFocused()) throw Error('请在主窗口操作');
+            return preferences.change(key, value);
+        });
         showMainWindow();
         if (process.platform === 'win32') setupWindowsTray();
         // 应用更新：注册 IPC + 绑定事件；打包态下启动自动检查一次（dev 为 no-op）。

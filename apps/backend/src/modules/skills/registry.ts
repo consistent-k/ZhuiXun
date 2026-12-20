@@ -7,7 +7,13 @@ import { MCPToolDiscovery } from '@/modules/mcp';
 import type { MCPClientManager } from '@/modules/mcp';
 import { createLogger } from '@/platform/logging/index';
 
-import { loadSkillFromDirectory, parseSkillFrontmatter, formatSkillCatalog, readSkillSource } from './loader';
+import {
+    parseToolRules,
+    loadSkillFromDirectory,
+    parseSkillFrontmatter,
+    formatSkillCatalog,
+    readSkillSource
+} from './loader';
 import type { LoadedSkill, SkillMetadata, SkillUpsertInput } from './loader';
 import { listResourceFilePaths } from './resource-files';
 import * as store from './store';
@@ -100,6 +106,14 @@ export class SkillRegistry {
             if (!frontmatter) continue;
 
             const id = frontmatter.name || entry.name;
+            // 仅识别显式 MCP 声明，不能从提示词猜测依赖或据此授予权限。
+            const excluded = new Set(parseToolRules(frontmatter['disallowed-tools']));
+            const servers = (parseToolRules(frontmatter['allowed-tools']) ?? []).flatMap((rule) => {
+                const match = /^mcp__(.+?)__(.+)$/.exec(rule);
+                if (!match || match[1].includes('*') || excluded.has(rule) || excluded.has('mcp__' + match[1] + '__*'))
+                    return [];
+                return [match[1]];
+            });
             this.metadata.set(id, {
                 id,
                 // 展示名：优先取 metadata.display_name（中文），否则退回 id
@@ -111,7 +125,11 @@ export class SkillRegistry {
                 source,
                 editable,
                 disabled: false,
-                sourceCanonical: frontmatter.metadata?.source_canonical || undefined
+                sourceCanonical: frontmatter.metadata?.source_canonical || undefined,
+                ...(servers.length ? { requiredServers: [...new Set(servers)] } : {}),
+                ...(typeof frontmatter.metadata?.source_version === 'string'
+                    ? { sourceVersion: frontmatter.metadata.source_version }
+                    : {})
             });
 
             log.info('发现技能', { skillId: id, source, rootDir });

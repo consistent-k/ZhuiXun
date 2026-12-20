@@ -108,6 +108,22 @@ export interface ChatTurnInput {
     manageSession?: boolean;
 }
 
+// 按本轮实际使用的模型与单价快照估算。缺少任一方向用量时不能以 0 替代。
+function estimateTurn(config: ResolvedModel, usage: LanguageModelUsage) {
+    const price = config.pricing;
+    const { inputTokens, outputTokens } = usage;
+    if (
+        !price ||
+        !['CNY', 'USD'].includes(price.currency) ||
+        inputTokens == null ||
+        outputTokens == null ||
+        ![price.input, price.output, inputTokens, outputTokens].every((n) => Number.isFinite(n) && n >= 0)
+    )
+        return {};
+    const amount = (inputTokens * price.input + outputTokens * price.output) / 1_000_000;
+    return Number.isFinite(amount) ? { estimatedCost: { currency: price.currency, amount } } : {};
+}
+
 export type ChatTurnStream = ReturnType<typeof createUIMessageStream<UIMessage>>;
 
 export interface ChatTurnHandle {
@@ -116,6 +132,8 @@ export interface ChatTurnHandle {
     chatId: string;
     /** 有合法 sessionId 时才录制可恢复流（无会话 id 无法恢复）。 */
     canResume: boolean;
+    /** 仅在本次流收尾后可用，后台消费方无需再次读取可能已更新的会话。 */
+    readonly result?: { outcome: SessionTurnOutcome; goalDone: boolean };
 }
 
 /** 带 HTTP 语义的业务错误：路由据此映射状态码，其余异常按 500 处理。 */
@@ -501,6 +519,7 @@ export async function runChatTurn(
         const origin: SessionEventSource = input.origin ?? 'user';
         const trackSession = canResume && input.manageSession !== false;
         let sessionEnded = false;
+        let result: ChatTurnHandle['result'];
         endSession = (outcome: SessionTurnOutcome) => {
             if (!trackSession || sessionEnded) return;
             sessionEnded = true;
@@ -515,10 +534,32 @@ export async function runChatTurn(
 
         // 附件归一化：远端 provider 取不到 localhost，调模型前展开为内联字节；原始消息仍用于落库。
         let dropped: AttachmentFailure[] = [];
-        const modelMessages = await normalizeAttachments(expandedMessages, chatId, (message, failures) => {
-            // 历史附件在每轮都会重新解析，只提示本次发送，避免审批续跑和追问重复弹窗。
-            if (message === expandedMessages.at(-1)) dropped = failures;
-        });
+        const attachmentNotices: string[] = [];
+        const modelMessages = await normalizeAttachments(
+            expandedMessages,
+            chatId,
+            (message, failures) => {
+                // 历史附件在每轮都会重新解析，只提示本次发送，避免审批续跑和追问重复弹窗。
+                if (message === expandedMessages.at(-1)) dropped = failures;
+            },
+            (message, notice) => {
+                if (message === expandedMessages.at(-1)) attachmentNotices.push(notice);
+            }
+        );
+
+        // 限制来自后端保存的模型配置。检查展开后的实际模型输入，CSV 等已转成文本的附件不受影响。
+        if (config.attachmentMode) {
+            const unsupported = modelMessages.some((m) =>
+                m.parts?.some(
+                    (p) => p.type === 'file' && (config.attachmentMode === 'text' || !p.mediaType?.startsWith('image/'))
+                )
+            );
+            if (unsupported)
+                throw new ChatTurnError(
+                    400,
+                    `当前模型已设置为仅接收${config.attachmentMode === 'text' ? '文本' : '文本和图片'}。请切换兼容模型或移除不支持的附件，历史消息中的附件也会参与检查。`
+                );
+        }
 
         const guard =
             input.baseMessageIds || input.expectedReplyId
@@ -636,6 +677,7 @@ export async function runChatTurn(
                     // ---------- streaming ----------
                     machine.to('streaming');
                     const runtime = {
+                        background: origin !== 'user',
                         loopGuard,
                         hooks,
                         approvalMode,
@@ -769,8 +811,13 @@ export async function runChatTurn(
                         abortSignal: signal,
                         messageMetadata: ({ part }) => {
                             // 瞬态通知在切换会话后会丢失，随回复首块下发并由 SDK 合并到落库消息。
-                            if (part.type === 'start' && dropped.length)
-                                return { droppedAttachmentCount: dropped.length, attachmentFailures: dropped };
+                            if (part.type === 'start' && (dropped.length || attachmentNotices.length))
+                                return {
+                                    ...(dropped.length
+                                        ? { droppedAttachmentCount: dropped.length, attachmentFailures: dropped }
+                                        : {}),
+                                    ...(attachmentNotices.length ? { attachmentNotices } : {})
+                                };
                             if (part.type === 'finish-step') {
                                 lastStepUsage = part.usage;
                                 return undefined;
@@ -782,6 +829,9 @@ export async function runChatTurn(
                                 }
                                 return {
                                     usage: toUsageMetadata(lastStepUsage ?? part.totalUsage),
+                                    // 全部步骤合计用于查看本轮消耗，不能替代最后一步的压缩判阈。
+                                    turnTokens: toUsageMetadata(part.totalUsage).totalTokens,
+                                    ...estimateTurn(config, part.totalUsage),
                                     ...(compactionUsageScope ? { compactionUsageScope } : {}),
                                     ...(aiTitle ? { title: aiTitle } : {}),
                                     ...(compactionMarker ? { compaction: compactionMarker } : {}),
@@ -855,7 +905,20 @@ export async function runChatTurn(
                                       })
                                       .catch((err) => log.warn('Stop hooks 执行失败（忽略）', { chatId, err }));
                                   // 会话忙闲收尾：onEnd 在正常结束、出错与中断时都会触发（含客户端断开）。
-                                  endSession(isAborted ? 'aborted' : streamFailed ? 'failed' : 'completed');
+                                  const outcome = isAborted ? 'aborted' : streamFailed ? 'failed' : 'completed';
+                                  // 后台轮次自行管理忙闲。审批待处理、护栏截停时不能继续派发自驱轮次。
+                                  const stopped = origin === 'goal' && (pending || loopGuard.state.stopReason);
+                                  const finalText =
+                                      lastMessage?.role === 'assistant' ? lastAssistantText([lastMessage]) : '';
+                                  result = {
+                                      outcome: stopped && outcome === 'completed' ? 'aborted' : outcome,
+                                      goalDone:
+                                          origin === 'goal' &&
+                                          !stopped &&
+                                          outcome === 'completed' &&
+                                          finalText.trimEnd().split('\n').at(-1)?.trim() === '<goal_done>'
+                                  };
+                                  endSession(outcome);
                               }
                             : undefined,
                         onError: toClientError
@@ -893,7 +956,14 @@ export async function runChatTurn(
             }
         });
 
-        return { stream, chatId, canResume };
+        return {
+            stream,
+            chatId,
+            canResume,
+            get result() {
+                return result;
+            }
+        };
     } catch (error) {
         leaveProject?.();
         machine.fail(error);

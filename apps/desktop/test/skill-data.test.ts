@@ -27,6 +27,12 @@ it('按名称、ID 和描述搜索，忽略大小写与首尾空格', () => {
     expect(filterSkills(list, 'local', 'user')).toEqual([own]);
     expect(filterSkills(list, 'local', 'builtin')).toEqual([]);
 });
+it('技能支持按工具名称和能力描述搜索，保留来源过滤', () => {
+    const skill = { ...own, tools: [{ name: 'LookupDocument', description: '按标题查找文档' }] };
+    expect(filterSkills([skill], 'lookupdoc', 'all')).toEqual([skill]);
+    expect(filterSkills([skill], '查找文档', 'user')).toEqual([skill]);
+    expect(filterSkills([skill], '查找文档', 'builtin')).toEqual([]);
+});
 it('用户技能优先，筛选不改变原始列表', () => {
     expect(filterSkills(list, '  ', 'all')).toEqual([own, shared]);
     expect(list).toEqual([shared, own]);

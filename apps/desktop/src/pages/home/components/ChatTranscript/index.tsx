@@ -20,6 +20,7 @@ interface ChatTranscriptProps {
     /** 会话内独立保存历史阅读位置 */
     conversationKey?: string;
     searching?: boolean;
+    searchTarget?: { query: string; messageId: string };
     closeSearch: () => void;
 }
 
@@ -36,7 +37,12 @@ interface ChatTranscriptProps {
  * 本组件消费 `ChatMessagesContext`，随 token 重渲染——贴底逻辑本来就需要感知消息变化；
  * 它渲染的子树只有消息列表与两个瞬时提示，标题栏、输入框等同级 UI 不受影响。
  */
-export function ChatTranscript({ conversationKey = 'draft', searching, closeSearch }: ChatTranscriptProps) {
+export function ChatTranscript({
+    conversationKey = 'draft',
+    searching,
+    searchTarget,
+    closeSearch
+}: ChatTranscriptProps) {
     const { styles, cx } = useStyles();
     const messages = useChatMessages();
     const reducedMotion = useReducedMotion();
@@ -44,7 +50,7 @@ export function ChatTranscript({ conversationKey = 'draft', searching, closeSear
     const actions = useChatActions();
     const summary = useWorkspacePanelStore((s) => s.summaries[conversationKey]?.at(-1));
 
-    const [initial] = useState(() => initialHistory(conversationKey, messages));
+    const [initial] = useState(() => initialHistory(conversationKey, messages, searchTarget?.messageId));
     const [first, setFirst] = useState(initial.start);
     const start = historyStart(messages, first);
     const [limit, setLimit] = useState<number | undefined>(initial.end);
@@ -58,7 +64,7 @@ export function ChatTranscript({ conversationKey = 'draft', searching, closeSear
 
     const { scrollRef, contentRef, scrollToBottom, stopScroll, isAtBottom } = useStickToBottom({
         // 首帧直接落在最新一条，不要从顶部滑下来
-        initial: initial.saved ? false : 'instant',
+        initial: initial.saved || initial.locating ? false : 'instant',
         // 流式增长、高度变化时平滑追底
         resize: reducedMotion ? 'instant' : 'smooth'
     });
@@ -138,7 +144,9 @@ export function ChatTranscript({ conversationKey = 'draft', searching, closeSear
         const saved = initial.saved;
         const anchor =
             saved && viewport.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(saved.anchorId)}"]`);
-        if (anchor && saved) {
+        if (initial.locating) {
+            stopScroll();
+        } else if (anchor && saved) {
             stopScroll();
             viewport.scrollTop +=
                 anchor.getBoundingClientRect().top - viewport.getBoundingClientRect().top - saved.offset;
@@ -220,6 +228,8 @@ export function ChatTranscript({ conversationKey = 'draft', searching, closeSear
         <div className={cx('chat-transcript', styles.toString())}>
             {searching && (
                 <SearchBar
+                    key={searchTarget ? JSON.stringify([searchTarget.query, searchTarget.messageId]) : 'manual'}
+                    initial={searchTarget}
                     messages={messages}
                     jump={jump}
                     close={() => {

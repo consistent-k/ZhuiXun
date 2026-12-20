@@ -340,7 +340,7 @@ describe('SkillHub local identity and SKILL.md normalization', () => {
             license: 'Internal',
             compatibility: 'zhuixun 2.x',
             triggers: ['keyword', 'second'],
-            metadata: { display_name: '包内展示名', source_canonical: '@Team/Sample' }
+            metadata: { display_name: '包内展示名', source_canonical: '@Team/Sample', source_version: '1.2.3' }
         });
         expect(normalized).toContain(
             '<!-- source: SkillHub | source_slug: Sample | source_version: 1.2.3 | source_author: Alice | source_license: MIT -->'

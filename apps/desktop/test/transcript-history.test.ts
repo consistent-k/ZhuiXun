@@ -58,3 +58,15 @@ it('历史分段后流式消息仍归属于最近的用户轮次，原数据不�
     expect(rows.filter((row) => row.isLast)).toHaveLength(1);
     expect(history).toHaveLength(500);
 });
+
+it('侧栏命中优先于已保存的阅读位置，失效命中恢复原位置', () => {
+    const saved = { firstId: '380', anchorId: '400', offset: 5 };
+    savePosition('jump', saved);
+    const range = initialHistory('jump', history, '20');
+    expect(range.locating).toBe(true);
+    expect(range.start).toBe(0);
+    expect(range.end).toBe(42);
+    expect(range.saved).toBeUndefined();
+    expect(initialHistory('jump', history, 'gone').saved).toEqual(saved);
+    savePosition('jump');
+});

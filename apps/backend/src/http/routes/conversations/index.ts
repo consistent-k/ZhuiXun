@@ -6,6 +6,7 @@ import { CompactError, compactConversation, sessionRuntime } from '@/modules/cha
 import {
     ConversationConflictError,
     getCheckpointStore,
+    searchConversationBodies,
     type RewindResult,
     getConversationStore,
     isValidConversationId,
@@ -82,6 +83,15 @@ export function createConversationsRouter() {
         else filter = raw;
         const data = await getConversationStore().list(filter);
         return ok(c, data);
+    });
+
+    // 查询词可能含用户正文，使用请求体避免写进 URL 日志。
+    router.post('/api/conversations/search', async (c) => {
+        const body = await c.req.json().catch(() => null);
+        const query = typeof body?.query === 'string' ? body.query.trim() : '';
+        if (!query || query.length > 256) return fail(c, 400, '请输入 1 至 256 个字符');
+        c.header('Cache-Control', 'no-store');
+        return ok(c, await searchConversationBodies(getConversationStore(), query, c.req.raw.signal));
     });
 
     // 变更审计日志（append-only）。必须注册在 /:id 之前，避免被参数路由捕获成 id='history'
@@ -207,6 +217,21 @@ export function createConversationsRouter() {
         return ok(c, data);
     });
 
+    router.post('/api/conversations/:id/rewind-preview', async (c) => {
+        const id = c.req.param('id');
+        const body = await c.req.json().catch(() => null);
+        if (!isValidConversationId(id) || typeof body?.toMessageId !== 'string' || !body.toMessageId)
+            return fail(c, 400, '无效的会话或消息');
+        if (sessionRuntime.isBusy(id)) return fail(c, 409, '请先等待当前轮次结束');
+        const conversation = await getConversationStore().get(id);
+        const ids = conversation?.messages.filter((m) => m.role === 'user').map((m) => m.id) ?? [];
+        const start = ids.indexOf(body.toMessageId);
+        if (start < 0 || new Set(ids).size !== ids.length) return fail(c, 404, '无法定位回滚轮次');
+        const turns = ids.slice(start);
+        const files = await getCheckpointStore().preview(id, turns);
+        return ok(c, { turns, files });
+    });
+
     // 回滚到指定用户消息：还原该消息所在用户轮及其后 Write/Edit 触碰的文件，并把对话截断到该消息之前。
     // 先还文件再截消息，返回受影响文件清单（restored/deleted/skipped）与截断后的会话元信息。
     router.post('/api/conversations/:id/rewind', async (c) => {
@@ -214,7 +239,10 @@ export function createConversationsRouter() {
         if (!isValidConversationId(id)) {
             return fail(c, 400, '非法会话 id');
         }
-        const body = (await c.req.json().catch(() => null)) as { toMessageId?: unknown } | null;
+        const body = (await c.req.json().catch(() => null)) as {
+            toMessageId?: unknown;
+            expectedTurns?: unknown;
+        } | null;
         const toMessageId = typeof body?.toMessageId === 'string' ? body.toMessageId : '';
         if (!toMessageId) {
             return fail(c, 400, '缺少 toMessageId');
@@ -225,11 +253,22 @@ export function createConversationsRouter() {
             let files: RewindResult | undefined;
             const removed = new Set<string>();
             const meta = await getConversationStore().truncateFrom(id, toMessageId, async (turns) => {
+                // 确认对话框打开期间可能已经追加新轮次，不能越过用户确认的范围。
+                const expected = body?.expectedTurns;
+                if (
+                    expected !== undefined &&
+                    (!Array.isArray(expected) ||
+                        expected.length !== turns.length ||
+                        turns.some((turn, i) => expected[i] !== turn))
+                )
+                    throw new ConversationConflictError('会话已更新，请重新确认回滚范围');
                 await clearConversationReplays([id]);
                 files = await getCheckpointStore().rewind(id, turns);
                 for (const turn of turns) removed.add(turn);
             });
             if (!meta || !files) return fail(c, 404, '会话或目标用户消息不存在');
+            // 回滚后旧目标依据的上下文可能已失效，不能在释放锁时自动续跑。
+            forgetSessionGoals(id);
             revokeWorkspaceAccess(id, removed);
             // 历史和文件已回滚，摘要清理异常不能让客户端继续使用回滚前的历史。
             await discardWorkspaceTurns(id, removed).catch((err) =>

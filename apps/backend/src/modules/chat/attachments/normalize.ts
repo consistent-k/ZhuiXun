@@ -36,7 +36,8 @@ function toBase64DataUrl(data: Uint8Array, mediaType: string): string {
 export async function normalizeAttachments(
     messages: UIMessage[],
     sessionId: string,
-    onDropped?: (message: UIMessage, failures: AttachmentFailure[]) => void
+    onDropped?: (message: UIMessage, failures: AttachmentFailure[]) => void,
+    onPartial?: (message: UIMessage, notice: string) => void
 ): Promise<UIMessage[]> {
     return Promise.all(
         messages.map(async (msg) => {
@@ -71,11 +72,18 @@ export async function normalizeAttachments(
 
                 // CSV / Excel / docx / 纯文本·代码：服务端提取为文本，作为 text part 注入
                 if (isExtractable(mediaType, filename)) {
-                    const text = await extractAttachmentText(mediaType, filename, file.data);
+                    const limits: string[] = [];
+                    const text = await extractAttachmentText(mediaType, filename, file.data, (reason) =>
+                        limits.push(reason)
+                    );
+                    const warning = limits.length
+                        ? `${filename}：${limits.join('，')}。请拆分后上传以分析完整内容。`
+                        : '';
+                    if (text && warning) onPartial?.(msg, warning);
                     if (text) {
                         nextParts.push({
                             type: 'text',
-                            text: `\n\n【附件：${filename}】\n${text}\n`
+                            text: `\n\n【附件：${filename}】${warning ? `\n读取范围受限：${warning}` : ''}\n${text}\n`
                         });
                     } else {
                         dropped.push({ filename, reason: 'unreadable' });

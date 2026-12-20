@@ -47,7 +47,10 @@ function toRow(cells: string[]): string {
     return `| ${cells.map((c) => c.replace(/\|/g, '\\|').replace(/\r?\n/g, ' ')).join(' | ')} |`;
 }
 
-function truncate(text: string): string {
+type Notice = (reason: string) => void;
+
+function truncate(text: string, notify: Notice): string {
+    if (text.length > MAX_CHARS) notify('内容超过 20,000 字符，已截断');
     return text.length > MAX_CHARS ? `${text.slice(0, MAX_CHARS)}\n…（内容过长已截断）` : text;
 }
 
@@ -56,7 +59,7 @@ function truncate(text: string): string {
  * 用 csv-parse 处理引号内换行、转义引号等边界——手写解析器只支持双引号包裹与字段内逗号，
  * Excel 导出的「引号内换行」会解析错、丢字段。
  */
-function extractCsv(data: Uint8Array): string {
+function extractCsv(data: Uint8Array, notify: Notice): string {
     // 去掉 UTF-8 BOM（\uFEFF），用转义而非字面量，避免 no-irregular-whitespace
     const text = strFromU8(data).replace(/^\uFEFF/, '');
     // 全空白（含 BOM+CRLF）判空表格：csv-parse 会把 '\r\n\n' 解析成一行空字段 ['']，
@@ -65,10 +68,11 @@ function extractCsv(data: Uint8Array): string {
     // relax_column_count：各行列数不必与首行一致（真实 CSV 常有长短行）
     const rows = parseCsv(text, { skip_empty_lines: true, relax_column_count: true }) as unknown[][];
     if (rows.length === 0) return '（空表格）';
+    if (rows.length > MAX_ROWS) notify(`仅提取前 ${MAX_ROWS} 行（含表头），共 ${rows.length} 行`);
     const limited = rows.slice(0, MAX_ROWS).map((row) => (Array.isArray(row) ? row : []).map((cell) => String(cell)));
     const header = limited[0];
     const sep = `| ${header.map(() => '---').join(' | ')} |`;
-    return truncate([toRow(header), sep, ...limited.slice(1).map(toRow)].join('\n'));
+    return truncate([toRow(header), sep, ...limited.slice(1).map(toRow)].join('\n'), notify);
 }
 
 /**
@@ -84,7 +88,9 @@ function renderCell(cell: unknown): string {
             richText?: Array<{ text?: unknown }>;
             error?: unknown;
         };
-        if ('result' in v) return renderCell(v.result); // 公式：读缓存结果（无缓存时为 undefined → '')
+        // 无缓存公式不能当作空值或数字参与汇总。
+        if (('formula' in v || 'sharedFormula' in v) && v.result == null) return '（公式未计算）';
+        if ('result' in v) return renderCell(v.result);
         if (Array.isArray(v.richText)) return v.richText.map((r) => String(r.text ?? '')).join(''); // 富文本
         if ('text' in v) return String(v.text); // 超链接：显示文本
         if ('error' in v) return String(v.error); // 错误值（#DIV/0! 等）
@@ -93,12 +99,12 @@ function renderCell(cell: unknown): string {
 }
 
 /**
- * XLSX → Markdown 表格（首张工作表）。
+ * XLSX → Markdown 表格（按工作簿顺序读取可见工作表）。
  * 用 exceljs 解析：完整支持合并单元格、多 sheet、公式缓存、日期、富文本、超链接等真实文件形态
  * ——手写 fflate+XML 提取对复杂/真实文件会漏内容。exceljs 对损坏 zip 抛错（上层降级为 null），
  * 对「合法 zip 但缺 workbook 部件」返回空 worksheets（判「未找到工作表」）。
  */
-async function extractXlsx(data: Uint8Array): Promise<string> {
+async function extractXlsx(data: Uint8Array, notify: Notice): Promise<string> {
     const wb = new ExcelJS.Workbook();
     // exceljs 自声明 `interface Buffer extends ArrayBuffer`（index.d.ts 顶层，非 Node 的 Buffer 类），
     // load 参数须是 ArrayBuffer 形状——Node Buffer 反而类型不匹配。复制到独立 ArrayBuffer 传入
@@ -106,28 +112,35 @@ async function extractXlsx(data: Uint8Array): Promise<string> {
     const ab = new Uint8Array(data.byteLength);
     ab.set(data);
     await wb.xlsx.load(ab.buffer);
-    const ws = wb.worksheets[0];
-    if (!ws) return '（未找到工作表）';
-    // 逐行收集有值行（跳空行），最多 MAX_ROWS 行。rowCount 是物理行号上界（含空行），
-    // actualRowCount 是「有值行数量」，直接用它作上界会漏掉空行之后的真实数据行。
-    const rows: unknown[][] = [];
-    for (let r = 1; r <= ws.rowCount && rows.length < MAX_ROWS; r++) {
-        const values = ws.getRow(r).values;
-        const cells = Array.isArray(values) ? values.slice(1) : [];
-        if (cells.length === 0 || cells.every((c) => c == null)) continue;
-        rows.push(cells);
+    if (!wb.worksheets.length) return '（未找到工作表）';
+    // 共享预算，避免每张表重复占用上限。隐藏工作表不自动外发给模型。
+    const sheets = wb.worksheets.filter((ws) => ws.state === 'visible');
+    if (sheets.length !== wb.worksheets.length) notify('未读取隐藏工作表');
+    let remaining = MAX_ROWS;
+    let output = '';
+    for (const ws of sheets) {
+        if (output) output += '\n\n';
+        if (wb.worksheets.length > 1) output += `工作表：${ws.name}\n`;
+        let first = true;
+        const width = ws.columnCount;
+        for (let r = 1; r <= ws.rowCount; r++) {
+            const values = ws.findRow(r)?.values;
+            if (!Array.isArray(values) || !values.some((v) => v != null)) continue;
+            if (!remaining) {
+                notify(`工作簿仅提取前 ${MAX_ROWS} 个非空行（含表头），从「${ws.name}」第 ${r} 行起省略`);
+                return output.trimEnd();
+            }
+            remaining--;
+            const cells = Array.from({ length: width }, (_, i) => renderCell(values[i + 1]));
+            output += (first ? '' : '\n') + toRow(cells);
+            if (first) output += '\n| ' + cells.map(() => '---').join(' | ') + ' |';
+            first = false;
+            if (output.length > MAX_CHARS) return truncate(output, notify);
+        }
+        if (first) output += '（空表格）';
+        if (output.length > MAX_CHARS) return truncate(output, notify);
     }
-    if (rows.length === 0) return '（空表格）';
-    // 按整表最大列数补齐空单元格，保证各行列数一致
-    const colCount = ws.columnCount;
-    const padded = rows.map((row) => {
-        const cells: string[] = [];
-        for (let c = 0; c < colCount; c++) cells.push(renderCell(row[c]));
-        return cells;
-    });
-    const header = padded[0];
-    const sep = `| ${header.map(() => '---').join(' | ')} |`;
-    return truncate([toRow(header), sep, ...padded.slice(1).map(toRow)].join('\n'));
+    return output || '（无可见工作表）';
 }
 
 /**
@@ -136,22 +149,22 @@ async function extractXlsx(data: Uint8Array): Promise<string> {
  * mammoth 完整处理段落、表格、样式，且对缺 styles.xml 等残缺文件容错。
  * 缺 word/document.xml 时先经 fflate 预检（mammoth 对此抛错而非返回空）。
  */
-async function extractDocx(data: Uint8Array): Promise<string> {
+async function extractDocx(data: Uint8Array, notify: Notice): Promise<string> {
     const files = unzipSync(data);
     if (!files['word/document.xml']) return '（未找到文档正文）';
     const { value } = await mammoth.extractRawText({ buffer: data });
     const paragraphs = value
         .split(/\r?\n/)
         .map((s) => s.trim())
-        .filter(Boolean)
-        .slice(0, MAX_ROWS);
-    return truncate(paragraphs.length > 0 ? paragraphs.join('\n\n') : '（空文档）');
+        .filter(Boolean);
+    if (paragraphs.length > MAX_ROWS) notify('仅提取前 500 个非空段落');
+    return truncate(paragraphs.length > 0 ? paragraphs.slice(0, MAX_ROWS).join('\n\n') : '（空文档）', notify);
 }
 
 /** 纯文本 / 代码文件：按 UTF-8 读入并去掉 BOM，截断到字符预算 */
-function extractPlainText(data: Uint8Array): string {
+function extractPlainText(data: Uint8Array, notify: Notice): string {
     const text = strFromU8(data).replace(/^\uFEFF/, '');
-    return text.length === 0 ? '（空文件）' : truncate(text);
+    return text.length === 0 ? '（空文件）' : truncate(text, notify);
 }
 
 /**
@@ -162,14 +175,15 @@ function extractPlainText(data: Uint8Array): string {
 export async function extractAttachmentText(
     mediaType: string,
     filename: string,
-    data: Uint8Array
+    data: Uint8Array,
+    notify: Notice = () => undefined
 ): Promise<string | null> {
     try {
         const lower = filename.toLowerCase();
-        if (mediaType.includes('csv') || lower.endsWith('.csv')) return extractCsv(data);
-        if (lower.endsWith('.xlsx') || mediaType.includes('spreadsheetml')) return await extractXlsx(data);
-        if (lower.endsWith('.docx') || mediaType.includes('wordprocessingml')) return await extractDocx(data);
-        if (isTextLike(filename, mediaType)) return extractPlainText(data);
+        if (mediaType.includes('csv') || lower.endsWith('.csv')) return extractCsv(data, notify);
+        if (lower.endsWith('.xlsx') || mediaType.includes('spreadsheetml')) return await extractXlsx(data, notify);
+        if (lower.endsWith('.docx') || mediaType.includes('wordprocessingml')) return await extractDocx(data, notify);
+        if (isTextLike(filename, mediaType)) return extractPlainText(data, notify);
         // .xls（旧二进制格式）不解析：fflate 只能解 zip（xlsx）
         return null;
     } catch (err) {

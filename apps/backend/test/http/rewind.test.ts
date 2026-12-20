@@ -79,3 +79,35 @@ it('回滚只触碰已验证的用户轮次，忙时拒绝，成功后清除关�
     expect((await rewind('first')).status).toBe(404);
     expect(await fs.readFile(file, 'utf8')).toBe('新内容');
 });
+it('预览列出新建和还原项且不写入，追加轮次后拒绝旧确认', async () => {
+    const router = createConversationsRouter(),
+        id = randomUUID(),
+        store = getConversationStore();
+    await store.appendMessages(id, [{ role: 'user', id: 'one', content: '创建' }]);
+    const dir = path.join(paths.sessionsDir(), id);
+    await fs.mkdir(dir, { recursive: true });
+    const a = path.join(dir, 'a.txt'),
+        b = path.join(dir, 'b.txt');
+    await fs.writeFile(a, '1');
+    const recorder = getCheckpointStore().recorder(id, 'one');
+    await recorder.record(a);
+    await recorder.record(b);
+    await fs.writeFile(a, '2');
+    await fs.writeFile(b, '3');
+    const post = (action: string, expectedTurns?: string[]) =>
+        router.request('/api/conversations/' + id + '/' + action, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ toMessageId: 'one', expectedTurns })
+        });
+    const preview = await post('rewind-preview');
+    expect(await preview.json()).toMatchObject({
+        data: { turns: ['one'], files: { restored: [a], deleted: [b], skipped: [] } }
+    });
+    await store.appendMessages(id, [{ role: 'user', id: 'two', content: '修改' }]);
+    expect((await post('rewind', ['one'])).status).toBe(409);
+    expect(await fs.readFile(a, 'utf8')).toBe('2');
+    expect(await fs.readFile(b, 'utf8')).toBe('3');
+    expect((await post('rewind', ['one', 'two'])).status).toBe(200);
+    expect(await fs.readFile(a, 'utf8')).toBe('1');
+});

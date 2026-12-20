@@ -101,6 +101,8 @@ export type { ProjectDetail, ProjectMeta, ProjectRoot, ProjectUpsertInput } from
 export type {
     ConversationExportPackage,
     ConversationMeta,
+    ConversationSearchHit,
+    RewindPreview,
     ConversationOrigin,
     ConversationSaveResult
 } from './conversation';
