@@ -6,6 +6,7 @@ import { useNavigate } from 'react-router';
 
 import PageHeader from '@/components/PageHeader';
 import { SUCCESS_CODE } from '@/constant/code';
+import { usePendingKeys } from '@/hooks/usePendingKeys';
 import { deleteSkillApi, fetchSkillsApi, getSkillExportUrl, toggleSkillApi, uploadSkillApi } from '@/services';
 import type { SkillListItem } from '@/types/skill';
 
@@ -21,6 +22,7 @@ export function SkillsPage() {
     const { styles, cx } = useStyles();
     const navigate = useNavigate();
     const { message } = App.useApp();
+    const { pending, run } = usePendingKeys();
     const [activeTab, setActiveTab] = useState<TabKey>('skills');
     const [selectedSkill, setSelectedSkill] = useState<SkillListItem | null>(null);
     const [detailOpen, setDetailOpen] = useState(false);
@@ -73,14 +75,15 @@ export function SkillsPage() {
     );
 
     const handleToggle = useCallback(
-        async (skill: SkillListItem) => {
-            const res = await toggleSkillApi(skill.id);
-            if (res.code === SUCCESS_CODE) {
-                message.success(res.data?.disabled ? '已停用' : '已启用');
-                refresh();
-            }
-        },
-        [refresh, message]
+        (skill: SkillListItem) =>
+            run(skill.id, async () => {
+                const res = await toggleSkillApi(skill.id);
+                if (res.code === SUCCESS_CODE) {
+                    message.success(res.data?.disabled ? '已停用' : '已启用');
+                    refresh();
+                }
+            }),
+        [refresh, run, message]
     );
 
     const handleExport = useCallback((skill: SkillListItem) => {
@@ -135,6 +138,7 @@ export function SkillsPage() {
                         children: (
                             <SkillPanel
                                 skills={skills}
+                                pending={pending}
                                 loading={loading}
                                 failed={!!error}
                                 onRetry={refresh}
@@ -153,6 +157,8 @@ export function SkillsPage() {
             />
             <SkillDetailModal
                 skill={selectedSkill}
+                toggling={!!selectedSkill && pending.has(selectedSkill.id)}
+                toggleDisabled={loading || !!error}
                 open={detailOpen}
                 onClose={() => setDetailOpen(false)}
                 onEdit={handleEdit}

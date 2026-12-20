@@ -14,6 +14,8 @@ interface SkillDetailModalProps {
     onClose: () => void;
     onEdit?: (skill: SkillListItem) => void;
     onDelete?: (skill: SkillListItem) => void;
+    toggling: boolean;
+    toggleDisabled: boolean;
     onToggle?: (skill: SkillListItem) => void;
     onExport?: (skill: SkillListItem) => void;
 }
@@ -24,6 +26,8 @@ export function SkillDetailModal({
     onClose,
     onEdit,
     onDelete,
+    toggling,
+    toggleDisabled,
     onToggle,
     onExport
 }: SkillDetailModalProps) {
@@ -41,6 +45,8 @@ export function SkillDetailModal({
                 <div className="skill-detail-modal-actions">
                     <Switch
                         aria-label="启用技能"
+                        loading={toggling}
+                        disabled={toggleDisabled}
                         checked={!skill.disabled}
                         onChange={() => onToggle?.(skill)}
                         checkedChildren="已启用"

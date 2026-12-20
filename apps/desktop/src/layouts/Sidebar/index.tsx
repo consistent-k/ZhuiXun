@@ -34,7 +34,7 @@ import Modal from '@/components/Modal';
 import { SUCCESS_CODE } from '@/constant/code';
 import { useStreamingConversations } from '@/hooks';
 import { exportConversationsApi, fetchConversationApi, importConversationsApi } from '@/services';
-import { useAutomationStore, useChatStore } from '@/stores';
+import { useAutomationStore, useChatStore, useProjectStore } from '@/stores';
 import { hasComposerDraft, useComposerDraftStore } from '@/stores/composerDraftStore';
 import { colors } from '@/theme/tokens';
 import dayjs from '@/utils/dayjs';
@@ -228,6 +228,7 @@ export function Sidebar({
     const isMac = window.zhuixun?.platform === 'darwin';
     // 生成中的会话：给对应会话项标注 loading，切走后仍能看出它在后台运行
     const streamingIds = useStreamingConversations();
+    const projectStatus = useProjectStore((state) => state.projectStatus);
     const listStatus = useChatStore((state) => state.listStatus);
     const listLoaded = useChatStore((state) => state.listLoaded);
     const attentionById = useChatStore((state) => state.attentionById);
@@ -759,6 +760,19 @@ export function Sidebar({
                                 </Button>
                             )
                         )}
+                    {(projectStatus === 'error' || projectStatus === 'retrying') && (
+                        <div className="sidebar-list-status" role="status">
+                            <span>{projectStatus === 'error' ? '项目列表读取失败' : '正在重新加载项目…'}</span>
+                            <Button
+                                type="link"
+                                size="small"
+                                loading={projectStatus === 'retrying'}
+                                onClick={() => void useProjectStore.getState().refresh()}
+                            >
+                                重试
+                            </Button>
+                        </div>
+                    )}
                     {listStatus !== 'ready' && (
                         <div className="sidebar-list-status" role="status">
                             {listStatus === 'error' ? (

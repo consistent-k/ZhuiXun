@@ -7,7 +7,7 @@ import { useMediaQuery } from '@/hooks/useMediaQuery';
 import { useChatStore } from '@/stores';
 import { useConversationPanel, useWorkspacePanelStore, useWorkspaceSummaries } from '@/stores/workspacePanelStore';
 
-import { beginFileOpen } from './file-opening';
+import { endFileOpen } from './file-opening';
 import { FileTurnContext } from './file-reference';
 import { FilePreview } from './FilePreview';
 import { FileReference } from './FileReference';
@@ -18,6 +18,8 @@ import { closeTabs, moveTab } from './tab-actions';
 export function ChatWorkspace({ children }: { children: ReactNode }) {
     const { styles, cx } = useStyles();
     const id = useChatStore((s) => s.currentConversationId) ?? '';
+    // 离开再返回同一会话时，先前尚未完成的解析不能抢走当前预览。
+    useEffect(() => () => endFileOpen(id), [id]);
     const panel = useConversationPanel(id);
     const summaries = useWorkspaceSummaries(id);
     const width = useWorkspacePanelStore((s) => s.width);
@@ -75,7 +77,7 @@ export function ChatWorkspace({ children }: { children: ReactNode }) {
         if (compact && previewOpen) closeButton.current?.focus({ preventScroll: true });
     }, [compact, previewOpen]);
     const close = () => {
-        beginFileOpen(id);
+        endFileOpen(id);
         useWorkspacePanelStore.getState().change(id, (p) => ({ ...p, open: false }));
     };
     const panelContent = <PanelContents id={id} />;
@@ -244,7 +246,7 @@ function PanelContents({ id }: { id: string }) {
                                 ],
                                 onClick: ({ key }) => {
                                     if (key !== 'others' && key !== 'all') return;
-                                    beginFileOpen(id);
+                                    endFileOpen(id);
                                     useWorkspacePanelStore.getState().change(id, (p) => closeTabs(p, key));
                                 }
                             }}
@@ -256,12 +258,12 @@ function PanelContents({ id }: { id: string }) {
                 activeKey={panel.active}
                 onChange={(key) => {
                     // 标签操作比尚在解析的文件链接更新，旧请求返回时不能抢走当前标签。
-                    beginFileOpen(id);
+                    endFileOpen(id);
                     useWorkspacePanelStore.getState().change(id, (p) => ({ ...p, active: key }));
                 }}
                 onEdit={(key, action) => {
                     if (action === 'remove' && typeof key === 'string') {
-                        beginFileOpen(id);
+                        endFileOpen(id);
                         useWorkspacePanelStore.getState().closeFile(id, key);
                     }
                 }}

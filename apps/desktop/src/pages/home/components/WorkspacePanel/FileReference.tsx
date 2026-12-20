@@ -9,7 +9,7 @@ import { resolveWorkspaceFileApi } from '@/services/workspace';
 import { useChatStore } from '@/stores';
 import { useWorkspacePanelStore } from '@/stores/workspacePanelStore';
 
-import { beginFileOpen, isCurrentFileOpen } from './file-opening';
+import { beginFileOpen, endFileOpen, isCurrentFileOpen } from './file-opening';
 import { FileTurnContext, parseFileReference } from './file-reference';
 
 /** 文件入口先解析合法身份，打开标签后由预览器处理读取确认。 */
@@ -32,6 +32,7 @@ export function FileReference({
         setLoading(true);
         try {
             await useWorkspacePanelStore.getState().initialize();
+            if (!isCurrentFileOpen(id, operation)) return;
             const ref = { ...reference, turnId: reference.turnId ?? turnId };
             const result = await resolveWorkspaceFileApi(id, ref);
             if (
@@ -56,6 +57,7 @@ export function FileReference({
                     result.data.resourceKey
                 );
         } finally {
+            endFileOpen(id, operation);
             setLoading(false);
         }
     };

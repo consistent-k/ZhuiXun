@@ -187,3 +187,20 @@ it('焦点刷新失败保留当前项目，成功后移除其他窗口已删除�
     expect(useProjectStore.getState().currentProjectId).toBeNull();
     expect(useProjectStore.getState().projects).toEqual([added]);
 });
+
+it('项目列表首读失败允许重试，过期失败不能覆盖恢复状态', async () => {
+    const slow = deferred<{ code: number }>();
+    api.fetchProjectsApi
+        .mockResolvedValueOnce({ code: 503 })
+        .mockReturnValueOnce(slow.promise)
+        .mockResolvedValueOnce({ code: 0, data: [existing] });
+    const { useProjectStore: store } = await import('../src/stores/projectStore');
+    await store.getState().hydrate();
+    expect(store.getState().projectStatus).toBe('error');
+    const retry = store.getState().refresh();
+    expect(store.getState().projectStatus).toBe('retrying');
+    await store.getState().refresh();
+    slow.resolve({ code: 503 });
+    await retry;
+    expect(store.getState()).toMatchObject({ projectStatus: 'ready', projects: [existing] });
+});

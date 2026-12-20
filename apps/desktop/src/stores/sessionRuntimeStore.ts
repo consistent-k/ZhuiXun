@@ -20,7 +20,7 @@ interface SessionRuntimeActions {
     /** 拉一次某会话自驱状态（打开会话时补历史态） */
     loadGoal: (sessionId: string) => Promise<void>;
     /** 手动停止自驱 */
-    disarmGoal: (sessionId: string) => Promise<void>;
+    disarmGoal: (sessionId: string) => Promise<boolean>;
     /** 后台任务状态更新：running 进表，终态出表 */
     setJob: (job: JobView) => void;
     /** 清空（测试/退出用） */
@@ -32,22 +32,43 @@ function isTerminal(status: JobView['status']): boolean {
     return status === 'succeeded' || status === 'failed' || status === 'cancelled';
 }
 
+// 打开会话时的旧 GET 不得覆盖停止响应或随后收到的 SSE。只保留在途请求标识。
+const goalReads = new Map<string, symbol>();
 export const useSessionRuntimeStore = create<SessionRuntimeState & SessionRuntimeActions>((set, get) => ({
     goals: {},
     runningJobs: {},
 
     setGoal: (goal) => {
+        goalReads.delete(goal.sessionId);
         set((state) => ({ goals: { ...state.goals, [goal.sessionId]: goal } }));
     },
 
     loadGoal: async (sessionId) => {
-        const res = await fetchGoalApi(sessionId);
-        if (res.code === SUCCESS_CODE && res.data) get().setGoal(res.data);
+        const request = Symbol();
+        goalReads.set(sessionId, request);
+        try {
+            const res = await fetchGoalApi(sessionId);
+            if (goalReads.get(sessionId) !== request || res.code !== SUCCESS_CODE) return;
+            if (res.data?.sessionId === sessionId) get().setGoal(res.data);
+            else if (res.data === null && get().goals[sessionId]) {
+                // 后端重启后自驱不持久化，清理旧状态以免一直拦截退出。
+                const goals = { ...get().goals };
+                delete goals[sessionId];
+                set({ goals });
+            }
+        } finally {
+            if (goalReads.get(sessionId) === request) goalReads.delete(sessionId);
+        }
     },
 
     disarmGoal: async (sessionId) => {
+        const before = get().goals[sessionId];
         const res = await disarmGoalApi(sessionId);
-        if (res.code === SUCCESS_CODE && res.data) get().setGoal(res.data);
+        if (res.code !== SUCCESS_CODE || res.data?.sessionId !== sessionId || res.data.status !== 'disarmed')
+            return false;
+        if (get().goals[sessionId] === before) get().setGoal(res.data);
+        else if (get().goals[sessionId]?.status !== 'disarmed') await get().loadGoal(sessionId);
+        return get().goals[sessionId]?.status === 'disarmed';
     },
 
     setJob: (job) => {
@@ -62,5 +83,8 @@ export const useSessionRuntimeStore = create<SessionRuntimeState & SessionRuntim
         });
     },
 
-    reset: () => set({ goals: {}, runningJobs: {}, lastFinishedJob: undefined })
+    reset: () => {
+        goalReads.clear();
+        set({ goals: {}, runningJobs: {}, lastFinishedJob: undefined });
+    }
 }));

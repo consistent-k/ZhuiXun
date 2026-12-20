@@ -194,7 +194,7 @@ export class AutomationStore {
                 schedule: input.schedule,
                 sessionId: input.sessionId,
                 enabled,
-                lifecycleStatus: 'active',
+                lifecycleStatus: enabled ? 'active' : 'paused',
                 dispatchStatus: 'idle',
                 nextRunAt: enabled ? computeNextRunAt(input.schedule, now) : undefined,
                 dispatchAttempts: 0,
@@ -285,13 +285,32 @@ export class AutomationStore {
     async claim(id: string, runId: string, scheduledAt: number): Promise<AutomationRecord | null> {
         return this.enqueue((data) => {
             const r = data.automations.find((a) => a.id === id);
-            if (!r || r.dispatchStatus !== 'idle') return null;
+            // 扫描与入队之间可能暂停或改期，在同一写队列内复核触发点。
+            if (
+                !r ||
+                !r.enabled ||
+                r.lifecycleStatus !== 'active' ||
+                r.dispatchStatus !== 'idle' ||
+                (r.retryAt ?? r.nextRunAt) !== scheduledAt
+            )
+                return null;
             const now = Date.now();
             r.dispatchStatus = 'claimed';
             r.updatedAt = now;
             r.recentRuns.unshift({ runId, scheduledAt, startedAt: now, outcome: 'running' });
             if (r.recentRuns.length > MAX_RECENT_RUNS) r.recentRuns.length = MAX_RECENT_RUNS;
             return r;
+        });
+    }
+
+    /** 停机只撤销尚未派发的本次认领，保留原定时间，不消耗重试次数。 */
+    async releaseClaim(id: string, runId: string): Promise<void> {
+        await this.enqueue((data) => {
+            const record = data.automations.find((item) => item.id === id);
+            if (record?.dispatchStatus !== 'claimed' || record.recentRuns[0]?.runId !== runId) return;
+            record.recentRuns.shift();
+            record.dispatchStatus = 'idle';
+            record.updatedAt = Date.now();
         });
     }
 
@@ -314,15 +333,21 @@ export class AutomationStore {
             if (!r) return null;
             const now = Date.now();
             const run = r.recentRuns.find((x) => x.runId === runId);
-            if (run) {
-                run.outcome = result.outcome;
-                run.endedAt = now;
-                run.conversationId = result.conversationId;
-                run.error = result.error;
-                run.steps = result.steps;
-            }
+            // 重复结算或过期运行不能释放新一轮的占用。
+            if (!run || run.outcome !== 'running') return r;
+            run.outcome = result.outcome;
+            run.endedAt = now;
+            run.conversationId = result.conversationId;
+            run.error = result.error;
+            run.steps = result.steps;
             r.lastRunAt = now;
             r.dispatchStatus = 'idle';
+            // 已开始的执行允许收尾，但不可覆盖执行期间用户提交的暂停或新计划。
+            r.updatedAt = now;
+            if (!r.enabled || (r.retryAt ?? r.nextRunAt) !== run.scheduledAt) {
+                r.lastError = result.outcome === 'succeeded' ? undefined : (result.error ?? '执行失败');
+                return r;
+            }
             const oneShot = isOneShot(r.schedule.kind);
 
             if (result.outcome === 'succeeded') {
@@ -363,10 +388,18 @@ export class AutomationStore {
      * 错过触发窗口（misfire）处理（§11 决策：固定 5min 宽限）：一次性任务超宽限直接判终态丢弃，
      * 周期任务跳到下一次计划、不补跑。记一条 stopped 台账供回溯。返回更新后的记录（无则 null）。
      */
-    async skipMisfire(id: string): Promise<AutomationRecord | null> {
+    async skipMisfire(id: string, expectedAt?: number): Promise<AutomationRecord | null> {
         return this.enqueue((data) => {
             const r = data.automations.find((a) => a.id === id);
-            if (!r) return null;
+            if (
+                !r ||
+                !r.enabled ||
+                r.lifecycleStatus !== 'active' ||
+                r.dispatchStatus !== 'idle' ||
+                r.retryAt !== undefined ||
+                (expectedAt !== undefined && r.nextRunAt !== expectedAt)
+            )
+                return null;
             const now = Date.now();
             const scheduledAt = r.nextRunAt ?? now;
             r.recentRuns.unshift({
@@ -396,6 +429,8 @@ export class AutomationStore {
             const r = data.automations.find((a) => a.id === id);
             if (!r) throw new Error(`任务 ${id} 不存在`);
             if (!r.enabled) throw new Error('任务已停用，无法立即运行');
+            // 正在运行时覆盖 nextRunAt 会让返回的运行编号与实际派发脱节。
+            if (r.dispatchStatus !== 'idle') throw new Error('任务正在运行，请等待本次结束');
             r.nextRunAt = Date.now();
             r.retryAt = undefined;
             r.lifecycleStatus = 'active';

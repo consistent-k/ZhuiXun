@@ -11,11 +11,22 @@ interface SkillCardProps {
     onShowDetail?: (skill: SkillListItem) => void;
     onEdit?: (skill: SkillListItem) => void;
     onDelete?: (skill: SkillListItem) => void;
+    toggling: boolean;
+    toggleDisabled: boolean;
     onToggle?: (skill: SkillListItem) => void;
     onExport?: (skill: SkillListItem) => void;
 }
 
-export function SkillCard({ skill, onShowDetail, onEdit, onDelete, onToggle, onExport }: SkillCardProps) {
+export function SkillCard({
+    skill,
+    onShowDetail,
+    onEdit,
+    onDelete,
+    toggling,
+    toggleDisabled,
+    onToggle,
+    onExport
+}: SkillCardProps) {
     const { styles, cx } = useStyles();
 
     // 阻止操作控件冒泡触发卡片的「查看详情」
@@ -42,6 +53,8 @@ export function SkillCard({ skill, onShowDetail, onEdit, onDelete, onToggle, onE
                     <Switch
                         size="small"
                         aria-label={`启用 ${skill.name}`}
+                        loading={toggling}
+                        disabled={toggleDisabled}
                         checked={!skill.disabled}
                         onChange={() => onToggle?.(skill)}
                         checkedChildren="启用"

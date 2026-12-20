@@ -94,9 +94,10 @@ const MAX_INSTANCES = 20;
 const instances = new Map<string, Entry>();
 const lru: string[] = []; // 访问顺序，末尾最新
 const activeIds = new Set<string>(); // 后端 /active 报告的进行中会话（刷新恢复用）
+const retryReplay = new Set<string>();
 const resumedIds = new Set<string>(); // 已触发过 resumeStream 的会话（保证只重连一次）
 // SSE 回放只恢复显示，不据旧工具结果发起新一轮。重发回放完成后还需核对服务端的问答版本。
-const replaying = new WeakMap<Chat<UIMessage>, 'revision' | 'normal'>();
+const replaying = new WeakMap<Chat<UIMessage>, 'revision' | 'normal' | 'ended'>();
 let streamingSnapshot: ReadonlySet<string> = new Set();
 const streamListeners = new Set<() => void>();
 
@@ -160,13 +161,23 @@ class ConversationTransport extends DefaultChatTransport<UIMessage> {
 
 function buildTransport(
     convId: string,
-    onRequest: (id: string, messages: UIMessage[]) => void
+    onRequest: (id: string, messages: UIMessage[]) => void,
+    onReplayEnded: (failed: boolean) => void
 ): DefaultChatTransport<UIMessage> {
     return new ConversationTransport({
         api: `${API_BASE_URL}/api/chat/stream`,
         headers: authHeaders(),
         fetch: async (url, init) => {
-            const response = await fetch(url, init);
+            const response = await fetch(url, init).catch((error) => {
+                // SDK 会吸收连接错误。只标记尚未收到流的失败 GET，避免重放已有部分输出的轮次。
+                if (init?.method === 'GET' && !init.signal?.aborted) onReplayEnded(true);
+                throw error;
+            });
+            // 活动查询后流可能已经结束。204 不会触发 SDK onFinish，需主动校对落库结果。
+            if (init?.method === 'GET') {
+                if (response.status === 204) onReplayEnded(false);
+                else if (response.status >= 500) onReplayEnded(true);
+            }
             // 请求未被接纳时禁止从 onFinish 再发整单 PUT，否则旧窗口会把已回滚的消息写回去。
             if (response.status === 409) {
                 const detail = await response.json().catch(() => null);
@@ -247,10 +258,19 @@ function createChat(convId: string): Chat<UIMessage> {
         id: convId,
         // 用落库历史 seed（切换会话激活前路由层已 loadMessages 填充缓存）
         messages: toUIMessages(useChatStore.getState().messagesById[convId]),
-        transport: buildTransport(convId, (id, messages) => {
-            turnRequests.set(instance, { id, stopping: false });
-            submittedInteraction = interactionKey(messages);
-        }),
+        transport: buildTransport(
+            convId,
+            (id, messages) => {
+                retryReplay.delete(convId);
+                turnRequests.set(instance, { id, stopping: false });
+                submittedInteraction = interactionKey(messages);
+            },
+            (failed) => {
+                if (!replaying.has(instance) || instances.get(convId)?.chat !== instance) return;
+                if (failed) retryReplay.add(convId);
+                else replaying.set(instance, 'ended');
+            }
+        ),
         // 续跑返回空步骤时 SDK 仍可能保留上一次回答，不能把它当作新的用户选择再次自动提交。
         sendAutomaticallyWhen: (opts) => {
             if (replaying.has(instance)) return false;
@@ -357,6 +377,11 @@ function maybeResume(convId: string): void {
     if (convId === 'draft' || !activeIds.has(convId) || resumedIds.has(convId)) return;
     const entry = instances.get(convId);
     if (!entry) return;
+    // 网络恢复时本地可能已发起新轮次，不把自己的请求再接入一次。
+    if (entry.chat.status === 'submitted' || entry.chat.status === 'streaming') {
+        activeIds.delete(convId);
+        return;
+    }
     resumedIds.add(convId);
     // SDK 在回放结束后也会检查自动续跑；重放已有答案不等于用户再次提交。
     // 只有可重发的旧回答仍在快照中时，回放才可能跨越一次版本替换；工具续跑沿用同一消息。
@@ -367,7 +392,8 @@ function maybeResume(convId: string): void {
         .then(async () => {
             // 回放完成后读取服务端已提交的整轮，包括无活动流（204）与查询之间刚好结束的请求。
             if (
-                replaying.get(entry.chat) === 'revision' &&
+                !retryReplay.has(convId) &&
+                replaying.get(entry.chat) !== 'normal' &&
                 instances.get(convId) === entry &&
                 useChatStore.getState().conversations.some((c) => c.id === convId)
             )
@@ -437,6 +463,7 @@ function dispose(convId: string): void {
     if (i >= 0) lru.splice(i, 1);
     activeIds.delete(convId);
     resumedIds.delete(convId);
+    retryReplay.delete(convId);
     notifyStreamChange();
 }
 
@@ -465,12 +492,23 @@ function subscribe(cb: () => void): () => void {
 async function resumeActive(): Promise<void> {
     // 去重：React StrictMode 会让挂载 effect 跑两次（hydrate 是共享 promise，但两次 .then
     // 各自触发一次 resumeActive），用共享 promise 保证 /api/chat/active 只拉一次
+    // 即使此时服务端已结束，也需让失败项重试 GET，以 204 走历史同步。成功项不重复恢复。
+    for (const id of retryReplay) {
+        const chat = instances.get(id)?.chat;
+        if (!chat || replaying.has(chat)) continue;
+        retryReplay.delete(id);
+        resumedIds.delete(id);
+        maybeResume(id);
+    }
     if (resumeActivePromise) return resumeActivePromise;
     resumeActivePromise = (async () => {
         ensureInit();
         try {
             const res = await fetchActiveStreamsApi();
-            if (res.code !== SUCCESS_CODE || !res.data?.ids?.length) return;
+            if (res.code !== SUCCESS_CODE || !Array.isArray(res.data?.ids)) {
+                resumeActivePromise = null;
+                return;
+            }
             for (const id of res.data.ids) {
                 activeIds.add(id);
                 // 先备好落库历史（含本轮 user 气泡）再重连，避免只显示 assistant
@@ -479,7 +517,8 @@ async function resumeActive(): Promise<void> {
                 acquire(id); // acquire 内部 maybeResume 会据 activeIds 触发重连
             }
         } catch {
-            /* 拉取活动流失败：降级为不自动恢复 */
+            // 首次断网不应永久缓存失败，回到前台或恢复网络后可重新请求。
+            resumeActivePromise = null;
         }
     })();
     return resumeActivePromise;
@@ -507,22 +546,54 @@ async function reloadConversation(convId: string): Promise<void> {
 async function answerQuestion(convId: string, toolCallId: string, output: AskUserQuestionOutput): Promise<void> {
     const chat = instances.get(convId)?.chat;
     if (!chat || !canAnswerQuestion(chat.status)) throw new Error('请等待本轮结束后再回答');
-    const pending = collectPendingInteractions(chat.messages).some(
+    // 工具调用 ID 可能跨轮复用；必须用当前轮待回答项校验，不能取历史中的第一个同名调用。
+    const pending = collectPendingInteractions(chat.messages).find(
         (item) => item.kind === 'question' && item.toolCallId === toolCallId
     );
-    const message = chat.messages.find((msg) =>
-        msg.parts.some((part) => isToolUIPart(part) && part.toolCallId === toolCallId)
-    );
-    const part = message?.parts.find((p) => isToolUIPart(p) && p.toolCallId === toolCallId);
+    const part = pending?.part;
     const input = part && 'input' in part ? parseQuestionInput(part.input) : null;
     const answer = input ? parseQuestionOutput(input, output) : null;
     if (!pending || !answer) throw new Error('该问题当前不可回答或答案不完整');
     // 只有确实可回答且通过校验的交互才解除断流错误，续跑仍由后端核对待处理快照。
-    if (chat.status === 'error') chat.clearError();
-    await chat.addToolOutput({ tool: 'askUserQuestion', toolCallId, output: answer });
+    if (submittingQuestions.has(pending.part)) throw new Error('正在提交回答');
+    submittingQuestions.add(pending.part);
+    try {
+        if (chat.status === 'error') chat.clearError();
+        // SDK addToolOutput 以全历史首个 toolCallId 定位且会批量改写同 ID 的 part。
+        // 遇到复用时只替换已验证的当前对象，沿用 SDK 的最后一步完整性条件再续跑。
+        const reused = chat.messages.some((message) =>
+            message.parts.some((item) => item !== pending.part && isToolUIPart(item) && item.toolCallId === toolCallId)
+        );
+        if (!reused) {
+            await chat.addToolOutput({ tool: 'askUserQuestion', toolCallId, output: answer });
+            return;
+        }
+        chat.messages = chat.messages.map((message) =>
+            message.id !== pending.messageId
+                ? message
+                : {
+                      ...message,
+                      parts: message.parts.map((item) =>
+                          item === pending.part && item.state === 'input-available'
+                              ? { ...item, state: 'output-available' as const, output: answer }
+                              : item
+                      )
+                  }
+        );
+        const opts = { messages: chat.messages };
+        if (
+            !collectPendingInteractions(opts.messages).length &&
+            (lastAssistantMessageIsCompleteWithToolCalls(opts) ||
+                lastAssistantMessageIsCompleteWithApprovalResponses(opts))
+        )
+            await chat.sendMessage();
+    } finally {
+        submittingQuestions.delete(pending.part);
+    }
 }
 
 // SDK 按队列异步更新消息。在首次更新生效前同步占用审批项，避免双击重复写入记住规则。
+const submittingQuestions = new WeakSet<object>();
 const submittingApprovals = new WeakSet<object>();
 
 async function respondApproval(convId: string, id: string, approved: boolean): Promise<boolean> {
