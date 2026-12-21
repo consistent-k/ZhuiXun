@@ -12,6 +12,7 @@ import { ripgrepBinaryPath } from '@/config/runtime';
 import { MAX_OUTPUT_LENGTH } from '@/config/shell';
 import type { CheckpointRecorder } from '@/modules/conversations';
 import { createLogger } from '@/platform/logging/index';
+import { commandEnv, type Boundary } from '@/platform/sandbox';
 
 import { versionOf, ProposalConflict, type ApplyProposal } from './worker-proposal';
 import { isProtectedWrite } from './write-protection';
@@ -61,22 +62,23 @@ interface RgResult {
  * 以 rg 子进程执行一次检索，按 MAX_OUTPUT_LENGTH 收口 stdout、GREP_TIMEOUT_MS 硬超时。
  * rg 约定：exitCode 0=有匹配、1=无匹配（非错误）、2=检索出错。
  */
-function runRg(args: string[], cwd: string): Promise<RgResult> {
+function runRg(args: string[], cwd: string, limit = MAX_OUTPUT_LENGTH, timeout = GREP_TIMEOUT_MS): Promise<RgResult> {
     return new Promise((resolve, reject) => {
-        const child = spawn(resolveRgPath(), args, { cwd });
+        const child = spawn(resolveRgPath(), args, { cwd, env: commandEnv() });
         let stdout = '';
         let stderr = '';
         let truncated = false;
         const timer = setTimeout(() => {
             child.kill('SIGKILL');
             reject(new Error(`Grep 超时（> ${GREP_TIMEOUT_MS}ms）`));
-        }, GREP_TIMEOUT_MS);
+        }, timeout);
 
+        child.stdout.setEncoding?.('utf8');
         child.stdout.on('data', (chunk: Buffer) => {
             if (truncated) return;
             stdout += chunk.toString('utf8');
-            if (stdout.length > MAX_OUTPUT_LENGTH) {
-                stdout = `${stdout.slice(0, MAX_OUTPUT_LENGTH)}\n...（输出已截断）`;
+            if (stdout.length > limit) {
+                stdout = `${stdout.slice(0, limit)}\n...（输出已截断）`;
                 truncated = true;
                 child.kill('SIGKILL');
             }
@@ -99,6 +101,66 @@ function runRg(args: string[], cwd: string): Promise<RgResult> {
     });
 }
 
+// --no-follow 仅排除符号链接。先让 rg 按原有 glob 和拒绝规则列出文件，
+// 再逐个校验链接和目录边界。内容检索只传已校验的文件，不能再传目录。
+async function searchDirectory(
+    boundary: Boundary,
+    cwd: string,
+    root: string,
+    filters: string[],
+    search: string[]
+): Promise<RgResult> {
+    const deadline = Date.now() + GREP_TIMEOUT_MS;
+    const remaining = () => {
+        const ms = deadline - Date.now();
+        if (ms <= 0) throw Error('Grep 超时，请缩小搜索范围');
+        return ms;
+    };
+    const listing = await runRg([...filters, '--files', '--null', '--', root], cwd, 4 * 1024 * 1024, remaining());
+    if (listing.truncated) throw Error('候选路径过多，请缩小搜索范围');
+    const files = listing.stdout.split('\0').filter(Boolean);
+    let stdout = '';
+    for (let i = 0; i < files.length;) {
+        // 限制命令行长度，兼容 Windows，同时限制并发文件检查数。
+        const batch: string[] = [];
+        let bytes = 0;
+        while (i < files.length && bytes < 16000 && batch.length < 128) {
+            const file = files[i++]!;
+            bytes += Buffer.byteLength(file) + 3;
+            batch.push(file);
+        }
+        const checked = await Promise.all(
+            batch.map(async (file) => {
+                try {
+                    await boundary.check(file);
+                    return (await fsp.lstat(file)).isFile();
+                } catch {
+                    return false;
+                }
+            })
+        );
+        const safe = batch.filter((_, index) => checked[index]);
+        if (!safe.length) continue;
+        const result = await runRg(
+            [
+                '--no-config',
+                '--no-follow',
+                '--with-filename',
+                ...(filters.includes('-i') ? ['-i'] : []),
+                ...search,
+                '--',
+                ...safe
+            ],
+            cwd,
+            MAX_OUTPUT_LENGTH - stdout.length,
+            remaining()
+        );
+        stdout += result.stdout;
+        if (result.truncated) return { stdout, exitCode: 0, truncated: true };
+    }
+    return { stdout, exitCode: stdout ? 0 : 1, truncated: false };
+}
+
 /**
  * 结构化编辑 / 检索工具集：`Edit`（精确字符串替换）/ `Grep`（ripgrep 内容检索）/
  * `Glob`（文件名匹配）/ `LS`（列目录）。与 Bash/Read/Write 同在 createShellTools 的工作目录语义下：
@@ -113,7 +175,8 @@ export function createEditSearchTools(
     cwd: string,
     checkpoint?: CheckpointRecorder,
     grepExcludeGlobs: string[] = [],
-    applyProposal?: ApplyProposal
+    applyProposal?: ApplyProposal,
+    boundary?: Boundary
 ): ToolSet {
     return {
         Edit: tool({
@@ -137,6 +200,7 @@ export function createEditSearchTools(
             execute: async (input) => {
                 const { file_path, old_string, new_string, replace_all, expected_version } = input;
                 const target = path.resolve(cwd, file_path);
+                await boundary?.check(target, true);
                 // 同一文件的多个提案必须串行复查版本，避免同时通过旧版本检查。
                 const perform = () =>
                     edits.run(target, async () => {
@@ -213,18 +277,31 @@ export function createEditSearchTools(
             execute: async ({ pattern, path: searchPath, glob, ignoreCase, outputMode, contextLines, maxMatches }) => {
                 const mode = outputMode ?? 'content';
                 const args = ['--color', 'never'];
+                if (boundary) args.push('--no-config', '--no-ignore', '--no-follow');
                 if (ignoreCase) args.push('-i');
                 if (glob) args.push('--glob', glob);
                 // 排除 glob 放在用户 glob 之后：rg 后出现的 glob 优先，模型无法用 glob 参数重新纳入被拒文件
                 for (const exclude of grepExcludeGlobs) args.push('--glob', exclude);
+                if (boundary) args.push('--glob', '!**/.*/**', '--glob', '!**/.*');
+                const filterCount = args.length;
                 if (mode === 'files') args.push('-l');
                 else if (mode === 'count') args.push('-c');
                 else {
                     args.push('--no-heading', '-n', '-m', String(maxMatches ?? 200));
                     if (contextLines) args.push('-C', String(contextLines));
                 }
-                args.push('-e', pattern, path.resolve(cwd, searchPath ?? '.'));
-                const { stdout, exitCode, truncated } = await runRg(args, cwd);
+                const root = path.resolve(cwd, searchPath ?? '.');
+                args.push('-e', pattern);
+                const { stdout, exitCode, truncated } =
+                    boundary && (await fsp.lstat(root)).isDirectory()
+                        ? await searchDirectory(
+                              boundary,
+                              cwd,
+                              root,
+                              args.slice(0, filterCount),
+                              args.slice(filterCount)
+                          )
+                        : await runRg([...args, root], cwd);
                 return {
                     matched: exitCode === 0,
                     output: exitCode === 1 && !stdout ? '（无匹配）' : stdout,
@@ -244,6 +321,7 @@ export function createEditSearchTools(
                 const matches: string[] = [];
                 let truncated = false;
                 for await (const m of fsp.glob(pattern, { cwd: root })) {
+                    if (boundary) await boundary.check(path.resolve(root, m));
                     matches.push(path.resolve(root, m));
                     if (matches.length >= MAX_GLOB_RESULTS) {
                         truncated = true;

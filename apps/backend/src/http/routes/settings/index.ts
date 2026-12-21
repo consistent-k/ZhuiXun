@@ -1,4 +1,5 @@
 import type { AppSettingsPatch, AppSettingsView, ModelConfigView } from '@zhuixun/shared';
+import type { SandboxStatus } from '@zhuixun/shared';
 import { generateText } from 'ai';
 import { Hono, type Context } from 'hono';
 import { z } from 'zod';
@@ -29,9 +30,14 @@ import {
 } from '@/config/settings-store';
 import { fail, ok } from '@/http/respond';
 import { getLogger } from '@/platform/logging/index';
+import { sandboxProblem } from '@/platform/sandbox';
 import { fetchReadablePage, WebAccessError } from '@/platform/web';
 
 const settings = new Hono();
+settings.get('/api/settings/sandbox', async (c) => {
+    const reason = await sandboxProblem();
+    return ok<SandboxStatus>(c, { available: !reason, reason });
+});
 
 function badRequest(c: Context, error: z.ZodError) {
     const message = `请求参数不合法: ${error.issues.map((i) => `${i.path.join('.')} ${i.message}`).join('; ')}`;

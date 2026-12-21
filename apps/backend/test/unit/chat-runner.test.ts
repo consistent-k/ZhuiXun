@@ -408,6 +408,40 @@ function approvals(agent = lastAgent()) {
 }
 
 describe('chat runner / approval and step callbacks', () => {
+    it.each(['routed', 'progressive'] as const)('%s 完全访问不会传递给子任务，受限工具失败时不回退', async (mode) => {
+        const f = fixture();
+        const workspace: AgentWorkspace = {
+            primaryDir: '/project',
+            scratchDir: '/tmp/session',
+            sandbox: { mode: 'host', network: 'allow' }
+        };
+        const parent = { Read: fakeTool('parent') };
+        const child = { Read: fakeTool('child') };
+        for (const fail of [false, true]) {
+            state.shell.mockResolvedValueOnce(parent);
+            if (fail) state.shell.mockRejectedValueOnce(new Error('sandbox unavailable'));
+            else state.shell.mockResolvedValueOnce(child);
+            if (mode === 'routed')
+                await createRoutedAgent(f.registryPort, config, undefined, 'session', undefined, undefined, workspace);
+            else
+                await createProgressiveAgent(
+                    f.registryPort,
+                    config,
+                    f.adapterPort,
+                    f.discoveryPort,
+                    'session',
+                    undefined,
+                    workspace
+                );
+            expect(state.shell.mock.lastCall?.[1]).toMatchObject({
+                primaryDir: '/project',
+                scratchDir: '/tmp/session',
+                sandbox: { mode: 'readonly', network: 'deny' }
+            });
+            expect(state.subagent.mock.lastCall?.[0].shellTools).toEqual(fail ? {} : child);
+        }
+    });
+
     it.each(['routed', 'progressive'] as const)('%s 将命令/路径与信任根交给同一个 broker', async (mode) => {
         const f = fixture();
         const workspace: AgentWorkspace = { trusted: true, primaryDir: '/project', additionalDirs: ['/extra', ''] };
@@ -934,3 +968,42 @@ describe('chat runner / channel headless contract', () => {
         expect(state.toUIMessageStream).not.toHaveBeenCalled();
     });
 });
+
+it.each(['routed', 'progressive'])(
+    '%s 隔离模式不载入第三方工具，网页授权限定 HTTPS 主机且不能盖过拒绝策略',
+    async (mode) => {
+        const f = fixture([skill('custom', { tools: { custom: fakeTool('untrusted') } })]);
+        const workspace: AgentWorkspace = {
+            sandbox: { mode: 'workspace', network: 'ask' }
+        };
+        if (mode === 'routed')
+            await createRoutedAgent(f.registryPort, config, f.adapterPort, 'session', undefined, undefined, workspace);
+        else
+            await createProgressiveAgent(
+                f.registryPort,
+                config,
+                f.adapterPort,
+                f.discoveryPort,
+                'session',
+                undefined,
+                workspace
+            );
+        expect(f.registry.loadEnabled).not.toHaveBeenCalled();
+        expect(f.adapter.getAllTools).not.toHaveBeenCalled();
+        expect(lastAgent().tools).not.toHaveProperty('custom');
+        expect(lastAgent().tools).not.toHaveProperty('create_skill');
+        const approval = approvals();
+        state.webSettings.mockReturnValue({
+            enabled: true,
+            fetchEnabled: true,
+            requireApproval: 'never',
+            allowedHosts: ['docs.example.com']
+        });
+        const url = 'https://docs.example.com/a';
+        expect(await approval.WebFetch({ url })).toBe('approved');
+        for (const other of ['http://docs.example.com', 'https://sub.docs.example.com', 'https://docs.example.com:444'])
+            expect(await approval.WebFetch({ url: other })).toMatchObject({ type: 'user-approval' });
+        state.policy.evaluate.mockResolvedValue({ decision: 'deny' });
+        expect(await approval.WebFetch({ url })).toMatchObject({ type: 'denied' });
+    }
+);

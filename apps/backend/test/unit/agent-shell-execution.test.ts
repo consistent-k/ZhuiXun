@@ -111,8 +111,9 @@ describe('real Bash.execute using fake child process', () => {
         child.stderr.write(Buffer.from('diagnostic'));
         child.emit('close', 3, null);
         expect(await pending).toEqual({ stdout: '中文 output', stderr: 'diagnostic', exitCode: 3 });
-        expect(spawn).toHaveBeenCalledWith('/fake/bash', ['-c', `cd "${cwd}" && printf test`], {
+        expect(spawn).toHaveBeenCalledWith('/fake/bash', ['-c', 'printf test'], {
             cwd,
+            env: expect.any(Object),
             detached: true,
             windowsHide: true,
             windowsVerbatimArguments: undefined,
@@ -308,7 +309,7 @@ describe('Windows Bash.execute adaptation through actual Windows dependencies', 
     it('keeps POSIX cd prefix for Git Bash on Windows', async () => {
         await windowsTools('C:\\Git\\bash.exe');
         const pending = bash('printf hi');
-        expect(vi.mocked(spawn).mock.calls[0]?.[1]).toEqual(['-c', `cd "${cwd}" && printf hi`]);
+        expect(vi.mocked(spawn).mock.calls[0]?.[1]).toEqual(['-c', 'printf hi']);
         child.emit('close', 0, null);
         await pending;
         expect(tools.Bash!.description).toContain('真实** POSIX shell');

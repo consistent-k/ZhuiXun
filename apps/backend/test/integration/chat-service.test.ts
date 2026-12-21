@@ -270,6 +270,8 @@ describe('runChatTurn real UI stream orchestration', () => {
             projectId: undefined
         });
         expect(f.createHooks).toHaveBeenCalledWith({
+            sandbox: expect.any(Object),
+            scratchDir: path.join(WORKSPACE_DIR, 'session'),
             sessionId: 'session',
             projectId: undefined,
             cwd: path.join(WORKSPACE_DIR, 'session')
@@ -329,7 +331,14 @@ describe('runChatTurn real UI stream orchestration', () => {
             'session',
             'project',
             ['a'],
-            { primaryDir: '/frozen', additionalDirs: ['/more'], warnings: ['warning'], trusted: true },
+            {
+                sandbox: expect.any(Object),
+                scratchDir: path.join(WORKSPACE_DIR, 'session'),
+                primaryDir: '/frozen',
+                additionalDirs: ['/more'],
+                warnings: ['warning'],
+                trusted: true
+            },
             '最新问题',
             'blank',
             undefined,
@@ -692,6 +701,14 @@ vi.mock('@/modules/goal', async (importOriginal) => ({
 }));
 
 describe('approval mode on chat turns', () => {
+    it.each(['ask', 'auto-review'] as const)('%s 只改变审批方式，文件和联网边界相同', async (approvalMode) => {
+        await consume({ messages: [user()], sessionId: 'session', approvalMode });
+        expect(f.routed.mock.calls[0][6].sandbox).toEqual({ mode: 'workspace', network: 'ask' });
+        expect(f.createHooks).toHaveBeenCalledWith(
+            expect.objectContaining({ sandbox: { mode: 'workspace', network: 'ask' } })
+        );
+    });
+
     it('requires a live grant scoped to the session for full access', async () => {
         const request = { messages: [user()], sessionId: 'session', approvalMode: 'full-access' as const };
         await expect(runChatTurn(request, registry)).rejects.toMatchObject({ status: 403 });
@@ -700,7 +717,14 @@ describe('approval mode on chat turns', () => {
             await expect(
                 runChatTurn({ ...request, sessionId: 'other', approvalGrant }, registry)
             ).rejects.toMatchObject({ status: 403 });
+            await expect(
+                runChatTurn({ ...request, approvalGrant, origin: 'goal', manageSession: false }, registry)
+            ).rejects.toMatchObject({ status: 403 });
             await consume({ ...request, approvalGrant });
+            expect(f.routed.mock.calls[0][6].sandbox).toEqual({ mode: 'host', network: 'allow' });
+            expect(f.createHooks).toHaveBeenCalledWith(
+                expect.objectContaining({ sandbox: { mode: 'host', network: 'allow' } })
+            );
             expect(f.routed.mock.calls[0].at(-1)).toMatchObject({ approvalMode: 'full-access' });
             expect(f.append.mock.calls[0][2]).toMatchObject({ approvalTurn: { turnId: 'user', mode: 'full-access' } });
             expect(JSON.stringify(f.append.mock.calls)).not.toContain(approvalGrant);

@@ -31,6 +31,7 @@ import { loadMCPConfig, mcpConfigToServerConfigs, MCPClientManager, setConfigRes
 import { SkillRegistry } from '@/modules/skills';
 import { createLogger } from '@/platform/logging/index';
 import { createRuntimeStatus, type RuntimeStatus } from '@/platform/runtime-status';
+import { workspacePolicy } from '@/platform/sandbox';
 
 const appLog = createLogger('App');
 const mcpLog = createLogger('MCP');
@@ -156,7 +157,7 @@ export async function initializeServices(channelPlugins?: Readonly<Record<string
     // 渠道注册后由客户端显式启停，消息使用同一套受限的 headless runAgent。
     try {
         const context = {
-            runAgent: createChannelRunAgent(registry),
+            runAgent: createChannelRunAgent(registry, undefined, workspacePolicy),
             runtime: buildChannelRuntime(),
             processMessage,
             sleep
@@ -169,7 +170,9 @@ export async function initializeServices(channelPlugins?: Readonly<Record<string
     // 自动化任务调度器：复用受限 headless runAgent（无人值守安全底线），结果落 conversations。
     // start() 会恢复上次残留的在途任务并排下一次 timer；失败只告警不影响其余服务。
     const dispatchDeps: AutomationDispatchDeps = {
-        runAgent: createAutomationRunAgent(registry),
+        runAgent: createAutomationRunAgent(registry, {
+            policy: workspacePolicy
+        }),
         conversations: getConversationStore()
     };
     const automationScheduler = createScheduler(getAutomationStore(), dispatchDeps);
@@ -185,7 +188,10 @@ export async function initializeServices(channelPlugins?: Readonly<Record<string
 
     // 后台任务（P1）：入队 → 受限 headless 执行 → 结果落库 → 完成后唤醒 owner 会话。
     const jobService = createJobService({
-        runAgent: createAutomationRunAgent(registry, { kind: 'job' }),
+        runAgent: createAutomationRunAgent(registry, {
+            kind: 'job',
+            policy: workspacePolicy
+        }),
         conversations: getConversationStore(),
         emit: (job) => sessionEvents.emit({ type: 'job', job }),
         deliver: (sessionId, text, source) => {

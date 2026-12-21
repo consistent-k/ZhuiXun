@@ -182,7 +182,13 @@ export class SkillRegistry {
         return promise;
     }
 
-    async get(id: string): Promise<LoadedSkill | undefined> {
+    async get(id: string, documentsOnly = false): Promise<LoadedSkill | undefined> {
+        // 隔离模式只解析说明，不复用加载过代码的缓存，也不执行技能模块。
+        if (documentsOnly) {
+            const meta = this.metadata.get(id);
+            if (!meta || meta.disabled) return;
+            return loadSkillFromDirectory(meta.dirPath, this.mcpAdapter, true);
+        }
         return this.load(id);
     }
 

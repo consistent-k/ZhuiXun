@@ -1,4 +1,5 @@
 import type {
+    SandboxStatus,
     AgentMode,
     AppSettingsView,
     AppSettingsPatch,
@@ -142,4 +143,8 @@ export function updateWebSettingsApi(patch: WebSettingsPatch): Promise<BaseRespo
 /** 连通性测试：走与 WebFetch 相同的受控抓取链，返回是否可读与耗时 */
 export function testWebFetchApi(url: string): Promise<BaseResponse<{ ok: boolean; detail: string; ms: number }>> {
     return request.post('/api/settings/web/test', { data: { url } });
+}
+
+export function fetchSandboxStatusApi(): Promise<BaseResponse<SandboxStatus>> {
+    return request.get('/api/settings/sandbox', { hideError: true });
 }

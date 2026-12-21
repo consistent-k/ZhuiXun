@@ -18,6 +18,8 @@ import {
 } from '@/config/shell';
 import type { CheckpointRecorder } from '@/modules/conversations';
 import { createLogger } from '@/platform/logging/index';
+import { sandboxProblem, type SandboxPolicy } from '@/platform/sandbox';
+import { commandEnv, privateDirectory, createBoundary, type Boundary } from '@/platform/sandbox';
 
 import { createEditSearchTools } from './edit-search-tools';
 import { hostOs, type HostOs } from './host-os';
@@ -198,7 +200,8 @@ const WINDOWS_COMMON_OPERATIONS: Record<Exclude<ShellSpec['kind'], 'posix'>, str
 };
 
 function adaptBashDescription(description: string, kind: ShellSpec['kind']): string {
-    if (kind === 'posix') return description;
+    if (kind === 'posix')
+        return description.replace('in the sandbox environment.', 'in the configured working directory.');
     const shellName = kind === 'powershell' ? 'PowerShell' : 'cmd.exe';
     const ops = WINDOWS_COMMON_OPERATIONS[kind].map((line) => `  ${line}`).join('\n');
     return description
@@ -342,16 +345,11 @@ function signalExitCode(signal: NodeJS.Signals | null): number {
 // Sandbox 实现
 // ---------------------------------------------------------------------------
 
-/**
- * bash-tool（tools/bash.js）会把每条命令拼成 `cd "<cwd>" && <command>` 再交给 sandbox。
- * Windows PowerShell 5.x 不支持 `&&`，整条脚本在解析阶段就报 ParserError，**任何命令都无法执行**；
- * cmd 的 `cd` 不带 `/d` 也无法切换盘符。spawn 时已经把 cwd 设成同一目录，这个前缀纯属冗余，
- * 非 POSIX shell 下直接剥离。
- */
-const BASH_TOOL_CD_PREFIX = /^cd "[^"]*" && /;
-
-function adaptCommandForShell(command: string, kind: ShellSpec['kind']): string {
-    return kind === 'posix' ? command : command.replace(BASH_TOOL_CD_PREFIX, '');
+// spawn 已指定 cwd，去掉 SDK 生成的精确前缀，避免项目名被再次作为命令解释。
+function unwrapCommand(raw: string, cwd: string) {
+    const prefix = 'cd "' + cwd + '" && ';
+    if (!raw.startsWith(prefix)) throw Error('无法确认命令工作目录，已停止执行');
+    return raw.slice(prefix.length);
 }
 
 export function buildInvocation(shell: ShellSpec, command: string): ShellInvocation {
@@ -367,7 +365,8 @@ class LocalShellSandbox implements Sandbox {
     constructor(
         private readonly cwd: string,
         private readonly shell: ShellSpec,
-        private readonly decode: OutputDecoder
+        private readonly decode: OutputDecoder,
+        private readonly boundary?: Boundary
     ) {}
 
     async executeCommand(rawCommand: string): Promise<CommandResult> {
@@ -375,7 +374,7 @@ class LocalShellSandbox implements Sandbox {
         const timeoutMs = resolveShellTimeoutMs();
         const shell = this.shell;
         const decode = this.decode;
-        const command = adaptCommandForShell(rawCommand, shell.kind);
+        const command = unwrapCommand(rawCommand, this.cwd);
         const stdout = createAccumulator();
         const stderr = createAccumulator();
 
@@ -413,6 +412,7 @@ class LocalShellSandbox implements Sandbox {
                 auditLog({
                     ts: dayjs(startedAt).toISOString(),
                     command,
+                    sandbox: this.boundary?.policy.mode ?? 'host',
                     exitCode: result.exitCode,
                     durationMs,
                     timedOut,
@@ -427,8 +427,10 @@ class LocalShellSandbox implements Sandbox {
 
             let child: ChildProcess;
             try {
+                const native = this.boundary?.command(command);
                 const invocation = buildInvocation(shell, command);
-                child = spawn(shell.bin, invocation.args, {
+                child = spawn(native?.bin ?? shell.bin, native?.args ?? invocation.args, {
+                    env: native?.env ?? commandEnv(),
                     cwd: this.cwd,
                     // detached 让子进程成为进程组组长，超时才能整组终止（见 killProcessGroup）
                     detached: process.platform !== 'win32',
@@ -450,6 +452,7 @@ class LocalShellSandbox implements Sandbox {
                 auditLog({
                     ts: dayjs(startedAt).toISOString(),
                     command,
+                    sandbox: this.boundary?.policy.mode ?? 'host',
                     exitCode: EXIT_SPAWN_FAILED,
                     durationMs: Date.now() - startedAt,
                     spawnError: errorMessage(error)
@@ -520,6 +523,8 @@ export interface CreateShellToolsOptions {
     primaryDir?: string;
     /** 会话隔离的默认临时目录；仍 seed 技能资源。 */
     temporaryDir?: string;
+    sandbox?: SandboxPolicy;
+    scratchDir?: string;
     /**
      * 可选的项目附加工作目录（绝对路径数组）。真实 shell 本就能访问任意绝对路径，这里仅用于在
      * 工具说明里告知模型这些目录可用；不改变 cwd（相对路径仍按 primaryDir 解析）。
@@ -664,10 +669,18 @@ export async function createShellTools(skillsDir: string, options: CreateShellTo
     // 项目主工作目录必须已存在（调用方在发起会话时已探活），此处不自动创建用户目录；
     // 仅在使用默认临时 workspace 时才 mkdir。
     const cwd = primaryDir || options.temporaryDir || WORKSPACE_DIR;
+    let boundary: Boundary | undefined;
+    if (options.sandbox && options.sandbox.mode !== 'host') {
+        const scratch = options.scratchDir ?? options.temporaryDir;
+        if (!scratch || path.dirname(scratch) !== WORKSPACE_DIR) throw Error('缺少独立会话工作区，已禁止执行');
+        await privateDirectory(WORKSPACE_DIR);
+        await privateDirectory(scratch);
+        boundary = await createBoundary(options.sandbox, cwd, scratch, additionalDirs);
+    }
     const [shell, decode] = await Promise.all([
-        resolveShell(),
+        boundary ? { bin: '/bin/bash', kind: 'posix' as const } : resolveShell(),
         process.platform === 'win32' ? createWindowsDecoder() : Promise.resolve(decodeUtf8),
-        primaryDir
+        primaryDir || boundary
             ? undefined
             : fsp
                   .mkdir(cwd, { recursive: true })
@@ -679,20 +692,22 @@ export async function createShellTools(skillsDir: string, options: CreateShellTo
 
     // 只有默认 workspace 才 seed 技能文档（并据此生成 Available files 清单）；
     // 项目工作目录是用户真实文件夹，不做上传，避免污染。
-    const uploadDirectory = primaryDir ? undefined : buildSkillUploadDirectory(skillsDir, enabledSkillDirs);
+    const uploadDirectory = primaryDir || boundary ? undefined : buildSkillUploadDirectory(skillsDir, enabledSkillDirs);
 
-    const sandbox = new LocalShellSandbox(cwd, shell, decode);
+    const sandbox = new LocalShellSandbox(cwd, shell, decode, boundary);
     const { tools } = await createBashTool({
         sandbox,
         destination: cwd,
         ...(uploadDirectory ? { uploadDirectory } : {}),
         maxOutputLength: MAX_OUTPUT_LENGTH,
         promptOptions: {
-            toolPrompt: buildShellToolPrompt(resolveShellTimeoutMs(), shell, {
-                projectDir: !!primaryDir,
-                hasSkillDocs: !!uploadDirectory,
-                additionalDirs
-            })
+            toolPrompt: boundary
+                ? 'macOS 受限 Bash，仅使用可用的系统命令，不要假设可以运行 node 或第三方程序。\n' + PRIVACY_LINE
+                : buildShellToolPrompt(resolveShellTimeoutMs(), shell, {
+                      projectDir: !!primaryDir,
+                      hasSkillDocs: !!uploadDirectory,
+                      additionalDirs
+                  })
         }
     });
 
@@ -718,16 +733,59 @@ export async function createShellTools(skillsDir: string, options: CreateShellTo
 
     // tools.bash 是本次调用新建的对象，直接改写描述即可（bash-tool 生成的一定是字符串）
     if (typeof tools.bash.description === 'string') {
-        tools.bash.description = adaptBashDescription(tools.bash.description, shell.kind);
+        tools.bash.description =
+            adaptBashDescription(tools.bash.description, shell.kind) +
+            (boundary
+                ? '\n系统沙盒：' +
+                  (boundary.policy.mode === 'readonly' ? '项目只读' : '主目录可写') +
+                  '，附加目录只读，临时目录 ' +
+                  boundary.scratch +
+                  '。' +
+                  (boundary.policy.network === 'allow'
+                      ? '允许出站联网'
+                      : boundary.policy.network === 'deny'
+                        ? '工具禁止联网'
+                        : '命令不可联网，仅在已提供 WebFetch 时使用它读取网页')
+                : '\n本机命令，未启用系统隔离。');
     }
 
     // 结构化编辑 / 检索工具（Edit/Grep/Glob/LS）与 Bash/Read/Write 共用同一工作目录语义。
-    return {
-        Bash: tools.bash,
+    // 系统隔离不可用时关闭命令执行，结构化工具仍需通过单独的目录边界检查。
+    const canExecute = !boundary || !(await sandboxProblem());
+    const local: ToolSet = {
+        ...(canExecute ? { Bash: tools.bash } : {}),
         Read: read,
         Write: write,
-        ...createEditSearchTools(cwd, checkpoint, grepExcludeGlobs, options.applyProposal)
+        ...createEditSearchTools(cwd, checkpoint, grepExcludeGlobs, options.applyProposal, boundary)
     };
+    if (boundary)
+        for (const [name, t] of Object.entries(local)) {
+            const execute = t.execute;
+            if (!execute) continue;
+            local[name] = {
+                ...t,
+                execute: async (input, opts) => {
+                    if (name === 'Bash') await boundary.check('.');
+                    else {
+                        const args = input as { path?: string; file_path?: string; pattern?: string };
+                        await boundary.check(
+                            (name === 'Edit' ? args.file_path : args.path) ?? '.',
+                            name === 'Edit' || name === 'Write'
+                        );
+                        if (
+                            name === 'Glob' &&
+                            args.pattern &&
+                            (path.isAbsolute(args.pattern) ||
+                                args.pattern.includes('..') ||
+                                /[{}\\]/.test(args.pattern))
+                        )
+                            throw Error('沙盒只允许工作目录中的相对 glob');
+                    }
+                    return execute(input, opts);
+                }
+            };
+        }
+    return local;
 }
 
 /** 供测试/排查使用：当前 workspace 与审计文件位置。 */

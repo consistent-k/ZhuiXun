@@ -14,6 +14,7 @@ import {
     updateWebSettings
 } from '@/config/settings-store';
 import { WORKSPACE_DIR } from '@/config/shell';
+import { desktopApprovalGrants } from '@/modules/chat/approval-grants';
 import { getConversationStore } from '@/modules/conversations';
 import { getPermissionStore } from '@/modules/permission';
 import type { LoadedSkill, SkillMetadata } from '@/modules/skills';
@@ -82,7 +83,12 @@ beforeEach(async () => {
     });
     setActiveModel('scenario/scripted');
     updateAppSettings({ maxAgentSteps: 10, repeatErrorLimit: 3, autoCompactEnabled: false });
-    updateWebSettings({ enabled: true, fetchEnabled: true, requireApproval: 'never' });
+    updateWebSettings({
+        enabled: true,
+        fetchEnabled: true,
+        allowedHosts: ['search.invalid'],
+        requireApproval: 'never'
+    });
     await getPermissionStore().setRules({ deny: [], ask: [], allow: [] });
     state.fetch.mockReset().mockResolvedValue({
         url: 'https://search.invalid/?q=synthetic',
@@ -116,7 +122,8 @@ describe('scenario: skill loading and SDK call repair', () => {
             const nextPrompt = JSON.stringify(model.doStreamCalls[1].prompt);
             expect(nextPrompt).toContain('instructions');
             expect(nextPrompt).toContain('web_fetch 应按 WebFetch');
-            expect(nextPrompt).toContain('references/advanced-search.md');
+            expect(nextPrompt).not.toContain('references/advanced-search.md');
+            expect(nextPrompt).toContain('当前沙盒仅提供技能说明');
             expect(nextPrompt).toContain('availableTools');
             expect(state.fetch).toHaveBeenCalledOnce();
             expect(JSON.stringify(model.doStreamCalls[2].prompt)).toContain('Synthetic search evidence');
@@ -308,10 +315,18 @@ describe('scenario: user skill resources in the default workspace', () => {
         ]);
         state.model = model;
         const sessionId = randomUUID();
+        // 只有经宿主确认的本机模式才提供完整技能脚本副本。
+        const approvalGrant = desktopApprovalGrants.grant(sessionId);
         const result = await runScenarioTurn(
-            { messages: [userMessage('用脚本搜索')], sessionId, agentMode: 'routed' },
+            {
+                messages: [userMessage('用脚本搜索')],
+                sessionId,
+                agentMode: 'routed',
+                approvalMode: 'full-access',
+                approvalGrant
+            },
             userRegistry()
-        );
+        ).finally(() => desktopApprovalGrants.revoke(sessionId));
         expectToolSequence(result, ['load_skill', 'Read']);
         expect(approvalOf(result, 'Read')).toBe('executed');
         const loaded = result.chunks.find(

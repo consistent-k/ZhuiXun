@@ -133,7 +133,13 @@ export function createSubagentTools(ctx: SubagentContext): ToolSet {
                         for (const key of READ_ONLY_SHELL) if (ctx.shellTools[key]) tools[key] = ctx.shellTools[key];
                     }
                     const available: ToolSet = read
-                        ? { ...createSkillTools(ctx.registry, { getAvailableTools: () => available }), ...tools }
+                        ? {
+                              ...createSkillTools(ctx.registry, {
+                                  documentsOnly: true,
+                                  getAvailableTools: () => available
+                              }),
+                              ...tools
+                          }
                         : tools;
                     const reads = new Map<string, string>();
                     const base =

@@ -456,8 +456,8 @@ ipcMain.handle('approval:grant', async (event, sessionId: string): Promise<strin
     const { response } = await dialog.showMessageBox(window, {
         type: 'warning',
         title: '启用完全访问权限',
-        message: '允许本会话跳过普通工具审批？',
-        detail: '追寻可直接执行命令和修改当前进程有权访问的文件。切换审批模式或退出应用会撤销授权。',
+        message: '允许本会话解除沙盒并跳过普通审批？',
+        detail: '命令将以你的系统身份运行，可以读写工作区外的文件并直接联网。明确拒绝规则继续生效。仅授权本会话，切换权限模式或退出应用后撤销。',
         buttons: ['取消', '启用完全访问权限'],
         defaultId: 0,
         cancelId: 0

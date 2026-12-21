@@ -184,13 +184,14 @@ describe('agent Task execute using a real ToolLoopAgent and fake model', () => {
                         value: {
                             instructions: 'Read references/guide.md as needed.',
                             availableTools: ['Read'],
-                            directory: '/synthetic/shared-skill',
-                            files: ['references/guide.md']
+                            files: []
                         }
                     }
                 }
             ]
         });
+        expect(f.fake.get).toHaveBeenCalledWith('shared-skill', true);
+        expect(JSON.stringify(toolMessage)).not.toContain('/synthetic/shared-skill');
         expect(model.doGenerateCalls[1].tools?.map((entry) => entry.name)).not.toContain('custom_write');
     });
 
