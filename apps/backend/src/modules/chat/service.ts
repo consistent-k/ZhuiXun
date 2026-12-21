@@ -61,6 +61,7 @@ import {
     updateWorkspace
 } from '@/modules/workspace';
 import { createLogger } from '@/platform/logging/index';
+import { hostPolicy, workspacePolicy } from '@/platform/sandbox';
 
 import {
     createProgressiveAgent,
@@ -472,12 +473,20 @@ export async function runChatTurn(
                 ? sessionConv?.approvalTurn?.mode
                 : undefined
             : input.approvalMode;
-        if (approvalMode === 'full-access' && (!turnId || !hasDesktopApprovalGrant(sessionId, input.approvalGrant))) {
-            throw new ChatTurnError(403, '完全访问授权无效或已失效，请在桌面端重新授权后发起新一轮');
+        // 完全访问必须由前台本轮提交仍有效的桌面授权。后台投递不继承会话曾用过的模式。
+        if (
+            approvalMode === 'full-access' &&
+            ((input.origin ?? 'user') !== 'user' ||
+                input.manageSession === false ||
+                !turnId ||
+                !hasDesktopApprovalGrant(sessionId, input.approvalGrant))
+        ) {
+            throw new ChatTurnError(403, '完全访问只对当前已授权的桌面会话有效，请重新确认');
         }
+        const sandbox = approvalMode === 'full-access' ? hostPolicy : workspacePolicy;
         const approvalTurn: ApprovalTurn | undefined = turnId ? { turnId, mode: approvalMode ?? 'ask' } : undefined;
         const config = resolveModel(input.model);
-        // 回收站仍可读取项目文件。旧窗口带来的失效标识不能重新启用其信任、目录、记忆和技能。
+        // 回收站项目仍可读取文件，不能重新启用原来的信任和工作目录。
         const savedProject = requestedProjectId ? await getProjectStore().get(requestedProjectId) : null;
         const project = savedProject?.deleted ? null : savedProject;
         const projectId = project ? requestedProjectId : undefined;
@@ -487,16 +496,15 @@ export async function runChatTurn(
         const sourceRoots = sessionConv?.roots ?? project?.roots;
         const personaId = input.personaId ?? sessionConv?.personaId;
         const resolvedRoots = await resolveEffectiveRoots(sourceRoots);
+        const scratchDir = path.join(
+            WORKSPACE_DIR,
+            sessionId && isValidConversationId(sessionId) ? sessionId : randomUUID()
+        );
         const workspace: AgentWorkspace = {
+            sandbox,
+            scratchDir,
             primaryDir: resolvedRoots.primaryDir,
-            ...(resolvedRoots.primaryDir
-                ? {}
-                : {
-                      temporaryDir: path.join(
-                          WORKSPACE_DIR,
-                          sessionId && isValidConversationId(sessionId) ? sessionId : randomUUID()
-                      )
-                  }),
+            ...(!resolvedRoots.primaryDir ? { temporaryDir: scratchDir } : {}),
             additionalDirs: resolvedRoots.additionalDirs,
             warnings: resolvedRoots.warnings,
             trusted: project?.trusted,
@@ -623,6 +631,8 @@ export async function runChatTurn(
         const loopGuard = createTurnLoopGuard();
         // 每轮一个 hook 运行器：每次执行都重读配置与信任状态，hooks.json 被改后立即停止执行
         const hooks = createHookRunner({
+            sandbox,
+            scratchDir: workspace.temporaryDir ?? workspace.scratchDir,
             sessionId: chatId,
             projectId,
             cwd: workspace.primaryDir ?? workspace.temporaryDir

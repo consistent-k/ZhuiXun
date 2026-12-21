@@ -208,7 +208,10 @@ describe('bootstrap services composition', () => {
         expect(deps.registry.scan).toHaveBeenCalledOnce();
         expect(deps.prewarm).toHaveBeenCalledOnce();
         expect(deps.manager.startHealthCheck).not.toHaveBeenCalled();
-        expect(deps.createRunAgent).toHaveBeenCalledWith(deps.registry);
+        expect(deps.createRunAgent).toHaveBeenCalledWith(deps.registry, undefined, {
+            mode: 'workspace',
+            network: 'ask'
+        });
         expect(deps.registerChannels).toHaveBeenCalledWith(
             {
                 runAgent: deps.runAgent,

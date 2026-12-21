@@ -158,7 +158,7 @@ describe('agent Grep execute with fake ripgrep process', () => {
                 '-dangerous; pattern',
                 path.join(root, 'src')
             ],
-            { cwd: root }
+            { cwd: root, env: expect.any(Object) }
         );
     });
 
@@ -196,7 +196,7 @@ describe('agent Grep execute with fake ripgrep process', () => {
         expect(spawn).toHaveBeenLastCalledWith(
             expect.any(String),
             ['--color', 'never', ...flags, '-e', 'missing', root],
-            { cwd: root }
+            { cwd: root, env: expect.any(Object) }
         );
     });
 
@@ -266,7 +266,7 @@ describe('agent Grep execute with fake ripgrep process', () => {
         for (let index = 0; index < 2; index++) {
             fakeSpawn((child) => child.emit('close', 1));
             await execute('Grep', { pattern: 'test' });
-            expect(spawn).toHaveBeenLastCalledWith(fakePath, expect.any(Array), { cwd: root });
+            expect(spawn).toHaveBeenLastCalledWith(fakePath, expect.any(Array), { cwd: root, env: expect.any(Object) });
             vi.stubEnv('ZHUIXUN_RG_PATH', '/missing/new-rg');
         }
         expect(rgModule.load).not.toHaveBeenCalled();
@@ -287,7 +287,8 @@ describe('agent Grep execute with fake ripgrep process', () => {
             await execute('Grep', { pattern: 'test' });
             expect(rgModule.load).toHaveBeenCalledWith('@vscode/ripgrep');
             expect(spawn).toHaveBeenLastCalledWith(variant === 'valid' ? '/fake/bundled-rg' : 'rg', expect.any(Array), {
-                cwd: root
+                cwd: root,
+                env: expect.any(Object)
             });
         }
     );

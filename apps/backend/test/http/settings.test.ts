@@ -316,3 +316,12 @@ it('允许仅配置单价与附件限制，拒绝缺失或负数单价', async (
     ])
         await request('providers/demo', 'PUT', { modelMeta: { m: { pricing: invalid } } }, 400);
 });
+
+it('沙盒状态只读，不能通过设置接口解除隔离', async () => {
+    vi.spyOn(await import('@/platform/sandbox'), 'sandboxProblem').mockResolvedValue('此平台暂不支持系统沙盒');
+    expect((await request('sandbox')).data).toEqual({ available: false, reason: '此平台暂不支持系统沙盒' });
+    expect(
+        (await settings.request('/api/settings/sandbox', { method: 'PUT', body: JSON.stringify({ mode: 'host' }) }))
+            .status
+    ).toBe(404);
+});

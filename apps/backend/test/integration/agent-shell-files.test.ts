@@ -315,3 +315,32 @@ describe('actual approval decisions before actual tool execution', () => {
         );
     });
 });
+
+it.skipIf(process.platform !== 'darwin')(
+    '隔离工具共用目录限制，拒绝链接和敏感文件，项目只读仍可写临时目录',
+    async () => {
+        vi.spyOn(await import('@/platform/sandbox'), 'sandboxProblem').mockResolvedValue('平台不支持');
+        const scratch = path.join(workspace, 'example');
+        const file = await put('project/note.txt', 'original');
+        await put('project/.env', 'private');
+        await fsp.symlink(path.join(root, 'missing'), path.join(project, 'link'));
+        tools = await createShellTools(skills, {
+            primaryDir: project,
+            scratchDir: scratch,
+            sandbox: { mode: 'readonly', network: 'deny' }
+        });
+        expect(tools.Bash).toBeUndefined();
+        await expect(execute('Write', { path: file, content: 'new' })).rejects.toThrow('只读');
+        await expect(execute('Edit', { file_path: file, old_string: 'original', new_string: 'new' })).rejects.toThrow(
+            '只读'
+        );
+        for (const name of ['Read', 'Grep', 'LS', 'Glob'])
+            await expect(execute(name, { path: root, pattern: '*' })).rejects.toThrow('工作区外');
+        await expect(execute('Read', { path: 'link' })).rejects.toThrow('链接');
+        await expect(execute('Read', { path: '.env' })).rejects.toThrow('敏感');
+        await expect(execute('Glob', { pattern: '../*' })).rejects.toThrow('相对');
+        await execute('Write', { path: path.join(scratch, 'note'), content: 'new' });
+        expect(await fsp.readFile(file, 'utf8')).toBe('original');
+        expect(await fsp.readFile(path.join(scratch, 'note'), 'utf8')).toBe('new');
+    }
+);

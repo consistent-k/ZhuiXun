@@ -24,7 +24,7 @@ const WEB_FETCH_DESCRIPTION = [
  * 抓取策略（host 黑白名单、超时、体积、截断）全部来自 settings.json 的 web 段，
  * 工具本身只做参数映射与错误结构化。
  */
-export function createWebTools(): ToolSet {
+export function createWebTools(sameOriginOnly = false): ToolSet {
     return {
         WebFetch: tool({
             description: WEB_FETCH_DESCRIPTION,
@@ -50,6 +50,7 @@ export function createWebTools(): ToolSet {
 
                 try {
                     const page = await fetchReadablePage(url, {
+                        ...(sameOriginOnly ? { sameOriginOnly } : {}),
                         allowedHosts: settings.allowedHosts,
                         blockedHosts: settings.blockedHosts,
                         proxyUrl: settings.proxyUrl,

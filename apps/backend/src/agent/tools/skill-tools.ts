@@ -30,6 +30,7 @@ export interface SkillToolOptions {
      * 否则模型只能自己在工作区里造目录，技能永远不会被 registry 扫到。
      * 渠道（无人值守、无审批 UI）与只读子 agent 保持 false，只给 load_skill / list_skills。
      */
+    documentsOnly?: boolean;
     allowWrite?: boolean;
     /**
      * 技能成功加载后带着该技能「本轮新增可用」的工具集调用一次
@@ -170,7 +171,7 @@ export function createSkillTools(registry: SkillRegistry, options: SkillToolOpti
                     };
                 }
 
-                const skill = await registry.get(skillId);
+                const skill = await registry.get(skillId, ...(options.documentsOnly ? [true] : []));
                 if (!skill) {
                     log.warn('load_skill 失败：技能加载失败', { skillId, available: enabledIds });
                     return {
@@ -199,11 +200,10 @@ export function createSkillTools(registry: SkillRegistry, options: SkillToolOpti
                     }
                 }
 
-                const location = await resolveSkillLocation(
-                    meta,
-                    await registry.listResourceFiles(skillId),
-                    workspaceDir
-                );
+                // 隔离时不暴露宿主机技能路径，也不引用本机模式遗留的旧副本。
+                const location = options.documentsOnly
+                    ? { directory: undefined, files: [], inWorkspace: false }
+                    : await resolveSkillLocation(meta, await registry.listResourceFiles(skillId), workspaceDir);
                 // 渐进模式下先接入工具，再以实际工具集核对；只读 agent 不能把未注入的工具报为可用。
                 onSkillLoaded?.(extraTools);
                 const currentTools = getAvailableTools?.();
@@ -221,7 +221,9 @@ export function createSkillTools(registry: SkillRegistry, options: SkillToolOpti
                               '本环境的网页读取工具名为 WebFetch；技能示例中的 web_fetch 应按 WebFetch 的实际参数定义调用。'
                           ]
                         : []),
-                    'files 中的资源路径相对于 directory；仅在本轮具备相应工具且权限允许时按需读取。',
+                    options.documentsOnly
+                        ? '当前沙盒仅提供技能说明，未挂载技能脚本及资源。'
+                        : 'files 中的资源路径相对于 directory；仅在本轮具备相应工具且权限允许时按需读取。',
                     location.inWorkspace
                         ? 'directory 是该技能在当前工作目录下的副本，可在其中按说明运行脚本；不要修改其中文件，产出写成新文件。'
                         : '技能源目录保持只读。',

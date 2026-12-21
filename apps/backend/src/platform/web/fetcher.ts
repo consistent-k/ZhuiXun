@@ -16,6 +16,7 @@ const log = createLogger('WebFetch');
 
 /** 单次抓取的策略（由 settings 映射而来）。 */
 export interface FetchPolicy extends HostPolicy {
+    sameOriginOnly?: boolean;
     timeoutMs: number;
     maxBytes: number;
     proxyUrl?: string;
@@ -365,6 +366,8 @@ export async function requestUrl(rawUrl: string, policy: FetchPolicy, signal?: A
                 throw new WebAccessError('HTTP_ERROR', `重定向次数超过 ${MAX_REDIRECTS} 次`, response.status);
             }
             const next = new URL(response.location, current);
+            if (policy.sameOriginOnly && current.origin !== next.origin)
+                throw new WebAccessError('BLOCKED_HOST', '重定向目标需要独立授权');
             current = parseAndValidateUrl(next.toString(), hostPolicy);
             continue;
         }

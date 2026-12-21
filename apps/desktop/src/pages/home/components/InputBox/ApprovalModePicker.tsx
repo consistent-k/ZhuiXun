@@ -1,15 +1,17 @@
-import { DownOutlined, SafetyCertificateOutlined, WarningFilled } from '@ant-design/icons';
+import { CheckOutlined, DownOutlined, SafetyCertificateOutlined, WarningFilled } from '@ant-design/icons';
 import type { ApprovalMode } from '@zhuixun/shared';
-import { App, Button, Dropdown, Tag } from 'antd';
+import { useRequest } from 'ahooks';
+import { App, Button, Dropdown, Tag, Typography, Flex } from 'antd';
 import { useState } from 'react';
 
+import { fetchSandboxStatusApi } from '@/services/settings';
 import { useChatStore } from '@/stores';
 import { desktopApprovalBridge } from '@/utils/request';
 
 const modes: { key: ApprovalMode; label: string; description: string }[] = [
-    { key: 'ask', label: '请求批准', description: '需要授权时询问你' },
-    { key: 'auto-review', label: '帮我批准', description: '根据当前任务审查命令，符合授权时自动执行' },
-    { key: 'full-access', label: '完全访问权限', description: '跳过可跳过的工具审批' }
+    { key: 'ask', label: '请求批准', description: '在工作区内执行，需要授权时询问你' },
+    { key: 'auto-review', label: '帮我批准', description: '在相同范围内自动审查，必要时询问你' },
+    { key: 'full-access', label: '完全访问权限', description: '解除沙盒，可访问本机文件并直接联网' }
 ];
 
 export function ApprovalModePicker({ disabled, dangerMode }: { disabled?: boolean; dangerMode: boolean }) {
@@ -18,6 +20,12 @@ export function ApprovalModePicker({ disabled, dangerMode }: { disabled?: boolea
     const [confirming, setConfirming] = useState(false);
     const { message } = App.useApp();
     const bridge = desktopApprovalBridge();
+    const { data: status } = useRequest(async () => (await fetchSandboxStatusApi()).data, {
+        cacheKey: 'sandbox-capability',
+        staleTime: 60000
+    });
+    const unavailable = mode !== 'full-access' && status?.available === false;
+    const active = modes.find((item) => item.key === mode)!;
 
     async function select(key: string) {
         if (!id || key === mode) return;
@@ -55,10 +63,19 @@ export function ApprovalModePicker({ disabled, dangerMode }: { disabled?: boolea
                     key,
                     disabled: key === 'full-access' && !bridge,
                     label: (
-                        <div>
-                            <div>{label}</div>
-                            <small>{key === 'full-access' && !bridge ? '需要连接桌面应用内置后端' : description}</small>
-                        </div>
+                        <Flex align="center" gap={12} justify="space-between" style={{ paddingBlock: 4 }}>
+                            <div>
+                                <div>{label}</div>
+                                <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                                    {key === 'full-access' && !bridge
+                                        ? '需要连接桌面应用内置后端'
+                                        : key !== 'full-access' && status?.available === false
+                                          ? '系统沙盒不可用，已停用本地命令'
+                                          : description}
+                                </Typography.Text>
+                            </div>
+                            {key === mode && <CheckOutlined aria-hidden />}
+                        </Flex>
                     )
                 })),
                 onClick: ({ key }) => void select(key)
@@ -70,11 +87,12 @@ export function ApprovalModePicker({ disabled, dangerMode }: { disabled?: boolea
                 danger={mode === 'full-access'}
                 loading={confirming}
                 disabled={disabled || !id}
-                icon={mode === 'full-access' ? <WarningFilled /> : <SafetyCertificateOutlined />}
-                aria-label={`审批模式：${modes.find((item) => item.key === mode)?.label}`}
+                title={unavailable ? status?.reason : active.description}
+                icon={mode === 'full-access' || unavailable ? <WarningFilled /> : <SafetyCertificateOutlined />}
+                aria-label={`权限模式：${active.label}`}
                 aria-haspopup="menu"
             >
-                {modes.find((item) => item.key === mode)?.label} <DownOutlined />
+                {active.label} <DownOutlined />
             </Button>
         </Dropdown>
     );

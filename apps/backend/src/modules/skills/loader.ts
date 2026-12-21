@@ -205,10 +205,14 @@ async function discoverTools(skillDir: string): Promise<{
     return { tools, toolInfo };
 }
 
-export async function loadSkillFromDirectory(skillDir: string, _mcpAdapter: MCPToolAdapter): Promise<LoadedSkill> {
+export async function loadSkillFromDirectory(
+    skillDir: string,
+    _mcpAdapter: MCPToolAdapter,
+    documentsOnly = false
+): Promise<LoadedSkill> {
     const { frontmatter, body: systemPrompt } = await parseSkillMarkdown(path.join(skillDir, 'SKILL.md'));
 
-    const { tools, toolInfo } = await discoverTools(skillDir);
+    const { tools, toolInfo } = documentsOnly ? { tools: {}, toolInfo: [] } : await discoverTools(skillDir);
 
     const allowedTools = parseToolRules(frontmatter['allowed-tools']);
     const disallowedTools = parseToolRules(frontmatter['disallowed-tools']);

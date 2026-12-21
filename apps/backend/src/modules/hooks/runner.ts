@@ -11,6 +11,8 @@ import { buildInvocation, killProcessGroup, resolveShell } from '@/agent/tools/s
 import { paths } from '@/config/paths';
 import { KILL_GRACE_MS, WORKSPACE_DIR } from '@/config/shell';
 import { createLogger } from '@/platform/logging/index';
+import { sandboxProblem, type SandboxPolicy } from '@/platform/sandbox';
+import { privateDirectory, commandEnv, createBoundary, type Boundary } from '@/platform/sandbox';
 
 import { matchingHooks, type HookCommand } from './config';
 
@@ -38,6 +40,8 @@ export interface HookExecution {
 }
 
 export interface HookRunContext {
+    sandbox?: SandboxPolicy;
+    scratchDir?: string;
     sessionId?: string;
     projectId?: string;
     /** 会话主工作目录；缺省走临时工作区 */
@@ -75,12 +79,23 @@ export async function executeHookCommand(
     hook: HookCommand,
     payload: Record<string, unknown>,
     env: Record<string, string>,
-    cwd: string
+    cwd: string,
+    ctx?: HookRunContext
 ): Promise<HookExecution> {
     const startedAt = Date.now();
     const body = JSON.stringify(payload);
+    let native: ReturnType<Boundary['command']> | undefined;
     let shellSpec;
     try {
+        if (ctx?.sandbox && ctx.sandbox.mode !== 'host') {
+            const problem = await sandboxProblem();
+            if (problem) throw Error(problem);
+            const dir = ctx.scratchDir;
+            if (!dir || path.dirname(dir) !== WORKSPACE_DIR) throw Error('缺少独立临时目录');
+            await privateDirectory(WORKSPACE_DIR);
+            await privateDirectory(dir);
+            native = (await createBoundary(ctx.sandbox, cwd, dir)).command(hook.command);
+        }
         shellSpec = await resolveShell();
     } catch (error) {
         return { exitCode: null, stdout: '', stderr: '', timedOut: false, durationMs: 0, spawnError: String(error) };
@@ -114,14 +129,14 @@ export async function executeHookCommand(
         };
 
         try {
-            child = spawn(shellSpec.bin, invocation.args, {
+            child = spawn(native?.bin ?? shellSpec.bin, native?.args ?? invocation.args, {
                 cwd,
                 detached: process.platform !== 'win32',
                 windowsHide: true,
                 windowsVerbatimArguments: invocation.verbatim,
                 stdio: ['pipe', 'pipe', 'pipe'],
                 env: {
-                    ...process.env,
+                    ...(native?.env ?? commandEnv()),
                     ...env,
                     ...(stdinPayload ? {} : { ZHUIXUN_HOOK_INPUT: truncate(body, MAX_ENV_PAYLOAD_CHARS) })
                 }
@@ -267,7 +282,7 @@ export function createHookRunner(ctx: HookRunContext = {}): HookRunner {
         // 同一事件的多个 hook 并行执行，结论按配置顺序合并
         return Promise.all(
             targets.map(async ({ matcher, hook }) => {
-                const exec = await executeHookCommand(hook, body, env, cwd);
+                const exec = await executeHookCommand(hook, body, env, cwd, ctx);
                 const outcome = interpretExecution(exec);
                 recordHookAudit({
                     ts: dayjs().toISOString(),

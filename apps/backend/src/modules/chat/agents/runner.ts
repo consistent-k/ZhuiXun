@@ -72,6 +72,7 @@ import type { SkillRegistry } from '@/modules/skills';
 import { getTaskStore } from '@/modules/tasks';
 import { createWorkspaceTools } from '@/modules/workspace';
 import { createLogger } from '@/platform/logging/index';
+import type { SandboxPolicy } from '@/platform/sandbox';
 import { buildPrefixedToolName } from '@/platform/tool-naming';
 
 import { estimateTurn, executionUsage } from '../usage';
@@ -92,6 +93,8 @@ const CHANNEL_MAX_STEPS = 20;
  * 由 chat 路由在请求作用域内探活后传入，三种 agent 共用。
  */
 export interface AgentWorkspace {
+    sandbox?: SandboxPolicy;
+    scratchDir?: string;
     /** 主工作目录（会话 shell cwd）；缺省走临时工作区 */
     primaryDir?: string;
     temporaryDir?: string;
@@ -230,6 +233,14 @@ export function buildToolApproval(
     });
     return async (options) => {
         const result = await decide(options);
+        if (
+            options.toolCall.toolName === 'WebFetch' &&
+            workspace?.sandbox?.network === 'ask' &&
+            !permittedWebHost(options.toolCall.input) &&
+            (typeof result === 'string' ? result : result?.type) !== 'denied'
+        ) {
+            return { type: opts.hasUi === false ? 'denied' : 'user-approval', reason: '沙盒要求本次网页访问单独确认' };
+        }
         const edit = options.toolCall.input as ProposalEdit | undefined;
         if (
             sessionId &&
@@ -350,6 +361,8 @@ async function createShellToolsSafely(
         // 否则停用技能会经 "Available files" 清单 / workspace `ls` 泄漏给模型，被当成可用技能。
         const { enabled, disabled } = registry.getUserSkillDirNames();
         return await createShellTools(registry.getSkillsDir(), {
+            sandbox: workspace?.sandbox,
+            scratchDir: workspace?.temporaryDir ?? workspace?.scratchDir,
             primaryDir: workspace?.primaryDir,
             temporaryDir: workspace?.temporaryDir,
             additionalDirs: workspace?.additionalDirs,
@@ -364,6 +377,15 @@ async function createShellToolsSafely(
         log.error('创建 shell 工具失败，本轮不提供 Bash/Read/Write', { err: error });
         return {};
     }
+}
+
+// 完全访问仅授权给前台父轮次。子任务重新构造受限工具，失败时保持空集。
+async function delegatedShell(registry: SkillRegistry, workspace: AgentWorkspace | undefined, tools: ToolSet) {
+    if (workspace?.sandbox?.mode !== 'host') return tools;
+    return createShellToolsSafely(registry, {
+        ...workspace,
+        sandbox: { mode: 'readonly', network: 'deny' }
+    });
 }
 
 /** 将自动批准绑定到本次工具调用，并在真正执行前复查文件身份。 */
@@ -427,11 +449,26 @@ function skillWorkspaceDir(workspace?: AgentWorkspace): string | undefined {
  * 与 shell 工具一致的降级策略：Web 能力不可用不应导致整轮对话中断。
  * 关闭时直接不挂载（而不是挂一个只会返回 DISABLED 的工具），省上下文。
  */
-function createWebToolsSafely(): ToolSet {
+function permittedWebHost(input: unknown) {
+    try {
+        const url = new URL(readToolField(input, 'url'));
+        return (
+            url.protocol === 'https:' &&
+            !url.port &&
+            !url.username &&
+            !url.password &&
+            getWebSettings().allowedHosts?.includes(url.hostname)
+        );
+    } catch {
+        return false;
+    }
+}
+function createWebToolsSafely(policy?: SandboxPolicy): ToolSet {
+    if (policy?.network === 'deny') return {};
     try {
         const settings = getWebSettings();
         if (!settings.enabled || !settings.fetchEnabled) return {};
-        return createWebTools();
+        return policy?.network === 'ask' ? createWebTools(true) : createWebTools();
     } catch (error) {
         log.error('创建 Web 工具失败，本轮不提供 WebFetch', { err: error });
         return {};
@@ -472,18 +509,20 @@ export async function createRoutedAgent(
     const model = createModel(modelConfig);
     // 单轮可变标记：CronCreate 成功后置位，prepareStep 据此收走后续 step 的工具。
     const turnFlags = runtime?.turnFlags ?? createTurnFlags();
+    const isolated = !!workspace?.sandbox && workspace.sandbox.mode !== 'host';
     const effectiveRuntime: AgentRuntimeOptions = { ...runtime, turnFlags };
     const catalog = registry.getCatalog();
     // 桌面端允许自建/修改技能：走 registry 的用户技能通道，不依赖 shell cwd（见 skill-tools 注释）
     const metaTools = createSkillTools(registry, {
-        allowWrite: true,
+        documentsOnly: isolated,
+        allowWrite: !isolated,
         getAvailableTools: () => mergedTools,
         workspaceDir: skillWorkspaceDir(workspace)
     }) as ToolSet;
 
     // 项目技能集：限定后只挂载 preset 内技能的工具（catalog 仍展示全部，模型可 load_skill 拉取其余）
     const presetSet = skillPreset && skillPreset.length > 0 ? new Set(skillPreset) : null;
-    const allSkills = (await registry.loadEnabled()).filter((s) => !presetSet || presetSet.has(s.id));
+    const allSkills = isolated ? [] : (await registry.loadEnabled()).filter((s) => !presetSet || presetSet.has(s.id));
     const skillTools: ToolSet = {};
     for (const skill of allSkills) {
         if (skill.tools) {
@@ -512,7 +551,7 @@ export async function createRoutedAgent(
         ...jobTools,
         ...goalTools,
         ...skillTools,
-        ...(await createCliConnectorTools())
+        ...(isolated ? {} : await createCliConnectorTools())
     };
 
     // 本地 shell 工具（Bash/Read/Write）。放在技能工具之后、MCP 之前：
@@ -529,7 +568,7 @@ export async function createRoutedAgent(
     }
 
     // 内置 Web 工具（本期 WebFetch）。放在 shell 之后、MCP 之前，保持 MCP 覆盖语义不变。
-    const webTools = createWebToolsSafely();
+    const webTools = createWebToolsSafely(workspace?.sandbox);
     const webToolNames = Object.keys(webTools);
     mergedTools = { ...mergedTools, ...webTools };
     if (webToolNames.length > 0) {
@@ -541,11 +580,16 @@ export async function createRoutedAgent(
     mergedTools = {
         ...mergedTools,
         ...createSubagentTools({
-            canPropose: () => !!sessionId && !!shellTools.Read && !!shellTools.Edit && !!mergedTools.Edit,
+            canPropose: () =>
+                workspace?.sandbox?.mode !== 'readonly' &&
+                !!sessionId &&
+                !!shellTools.Read &&
+                !!shellTools.Edit &&
+                !!mergedTools.Edit,
             ...(await delegationOptions()),
             registry,
             modelConfig,
-            shellTools,
+            shellTools: await delegatedShell(registry, workspace, shellTools),
             sessionId,
             // 子 agent 无确认 UI：同一套策略，ask 与需确认的调用一律拒绝
             toolApproval: buildToolApproval(sessionId, workspace, { hasUi: false, hooks: runtime?.hooks })
@@ -556,7 +600,7 @@ export async function createRoutedAgent(
     let allMCPTools: ToolSet = {};
     let mcpToolNames: string[] = [];
     let mcpLoadError: string | undefined;
-    if (adapter) {
+    if (adapter && !isolated) {
         try {
             allMCPTools = await adapter.getAllTools();
             mcpToolNames = Object.keys(allMCPTools);
@@ -601,6 +645,8 @@ export async function createRoutedAgent(
             if (extra.length > 0) {
                 toolSection += `- 该项目还包含附加目录（可用绝对路径访问）：${extra.map((d) => `\`${d}\``).join('、')}。\n`;
             }
+        } else if (isolated) {
+            toolSection += '- 当前工作目录是会话独立的临时工作区。隔离模式只加载技能说明，未复制技能脚本。\n';
         } else {
             toolSection += `- 工作目录是临时工作区，已放好各启用技能的文档与脚本等资源（load_skill 返回的 directory 即该副本）；生成的文件写成新文件，不要覆盖技能文件。\n`;
         }
@@ -687,6 +733,7 @@ async function seedProgressiveToolsFromHistory(
     messages: HistoryMessage[] | undefined,
     ctx: {
         registry: SkillRegistry;
+        isolated?: boolean;
         adapter: MCPToolAdapter;
         shellTools: ToolSet;
         webTools: ToolSet;
@@ -711,14 +758,14 @@ async function seedProgressiveToolsFromHistory(
     // 预解析技能 allowed-tools 需要 MCP 候选池，取一次复用
     let mcpPool: ToolSet = {};
     try {
-        mcpPool = await ctx.adapter.getAllTools();
+        mcpPool = ctx.isolated ? {} : await ctx.adapter.getAllTools();
     } catch (error) {
         log.error('预挂载历史工具时加载 MCP 池失败，仅按 shell 解析技能 allowed-tools', { err: error });
     }
 
     for (const skillId of skillIds) {
         try {
-            const skill = await ctx.registry.get(skillId);
+            const skill = await ctx.registry.get(skillId, ...(ctx.isolated ? [true] : []));
             if (!skill) continue;
             let extra: ToolSet = { ...(skill.tools || {}) };
             if (skill.allowedTools && skill.allowedTools.length > 0) {
@@ -758,6 +805,7 @@ export async function createProgressiveAgent(
     const model = createModel(modelConfig);
     // 单轮可变标记：CronCreate 成功后置位，prepareStep 据此收走后续 step 的工具。
     const turnFlags = runtime?.turnFlags ?? createTurnFlags();
+    const isolated = !!workspace?.sandbox && workspace.sandbox.mode !== 'host';
     const effectiveRuntime: AgentRuntimeOptions = { ...runtime, turnFlags };
     const catalog = registry.getCatalog();
 
@@ -781,7 +829,7 @@ export async function createProgressiveAgent(
 
     // 内置 Web 工具：只读、仅 1 个工具，纳入种子集免 load_skill 直达；
     // 同时作为技能 allowed-tools: WebFetch 的解析候选池。
-    const webTools = createWebToolsSafely();
+    const webTools = createWebToolsSafely(workspace?.sandbox);
 
     // 例外：只读检索类 Grep/Glob/LS 是高频基础能力，纳入种子集免 load_skill 直达（见下 Object.assign）。
     const readOnlyShellTools: ToolSet = {};
@@ -791,24 +839,30 @@ export async function createProgressiveAgent(
 
     // 子 Agent（Task）同样纳入种子集：只读角色，复用只读 shell 工具；深度=1（子 agent 无 Task）。
     const subagentTools = createSubagentTools({
-        canPropose: () => !!sessionId && !!shellTools.Read && !!shellTools.Edit && !!liveTools.Edit,
+        canPropose: () =>
+            workspace?.sandbox?.mode !== 'readonly' &&
+            !!sessionId &&
+            !!shellTools.Read &&
+            !!shellTools.Edit &&
+            !!liveTools.Edit,
         ...(await delegationOptions()),
         registry,
         modelConfig,
-        shellTools,
+        shellTools: await delegatedShell(registry, workspace, shellTools),
         sessionId,
         toolApproval: buildToolApproval(sessionId, workspace, { hasUi: false, hooks: runtime?.hooks })
     });
 
     const metaTools = createSkillTools(registry, {
         // 桌面端允许自建/修改技能（与 routed 一致）；写工具本身仍走 toolApproval 审批
-        allowWrite: true,
+        documentsOnly: isolated,
+        allowWrite: !isolated,
         onSkillLoaded: (skillTools) => {
             // 注入前包装 PostToolUse hooks；仍对同一 liveTools 引用 in-place 变更（见上方不变量）
             Object.assign(liveTools, wrapToolsWithHooks(skillTools, runtime?.hooks));
         },
         // allowed-tools 解析用的候选池：内置 shell + 内置 Web + 全部已注册 MCP 工具（非 deferred 原件）。
-        getBindingPools: async () => ({ shellTools, webTools, mcpTools: await adapter.getAllTools() }),
+        getBindingPools: async () => ({ shellTools, webTools, mcpTools: isolated ? {} : await adapter.getAllTools() }),
         getAvailableTools: () => liveTools,
         workspaceDir: skillWorkspaceDir(workspace)
     }) as ToolSet;
@@ -818,7 +872,7 @@ export async function createProgressiveAgent(
     // allowed-tools 候选池都要非 deferred 原件），只在此处逐个浅拷贝加 deferLoading。
     let deferredMcpTools: ToolSet = {};
     try {
-        const rawMcpTools = await adapter.getAllTools();
+        const rawMcpTools = isolated ? {} : await adapter.getAllTools();
         for (const [name, mcpTool] of Object.entries(rawMcpTools)) {
             deferredMcpTools[name] = { ...mcpTool, deferLoading: true };
         }
@@ -874,7 +928,7 @@ export async function createProgressiveAgent(
                 ...automationTools,
                 ...jobTools,
                 ...goalTools,
-                ...(await createCliConnectorTools()),
+                ...(isolated ? {} : await createCliConnectorTools()),
                 ...readOnlyShellTools,
                 ...webTools,
                 ...subagentTools
@@ -888,6 +942,7 @@ export async function createProgressiveAgent(
     // （MCP 工具始终以 deferLoading 留在 tools 里，schema 恒在，无需在此预挂载。）
     await seedProgressiveToolsFromHistory(priorMessages, {
         registry,
+        isolated,
         adapter,
         shellTools,
         webTools,
@@ -941,7 +996,11 @@ export async function createProgressiveAgent(
  * @param registry 技能注册表
  * @param allowedSkills 渠道可用技能白名单（缺省=全部已启用技能的工具）
  */
-export function createChannelRunAgent(registry: SkillRegistry, allowedSkills?: string[]): RunAgentFn {
+export function createChannelRunAgent(
+    registry: SkillRegistry,
+    allowedSkills?: string[],
+    policy?: SandboxPolicy
+): RunAgentFn {
     return async (messages: ModelMessage[], opts) => {
         const config = activeModel();
         if (!config || !config.apiKey) {
@@ -949,22 +1008,27 @@ export function createChannelRunAgent(registry: SkillRegistry, allowedSkills?: s
         }
         const model = createModel(config);
 
+        const sandbox = policy;
+        const isolated = !!sandbox && sandbox.mode !== 'host';
         let mcpTools: ToolSet = {};
         try {
-            mcpTools = await registry.getMCPAdapter().getAllTools();
+            mcpTools = isolated ? {} : await registry.getMCPAdapter().getAllTools();
         } catch (error) {
             log.error('渠道 agent 加载 MCP 工具失败，本轮仅用技能工具', { err: error });
         }
 
         const preset = allowedSkills && allowedSkills.length > 0 ? new Set(allowedSkills) : null;
         const skillTools: ToolSet = {};
-        for (const skill of await registry.loadEnabled()) {
+        for (const skill of isolated ? [] : await registry.loadEnabled()) {
             if ((!preset || preset.has(skill.id)) && skill.tools) Object.assign(skillTools, skill.tools);
         }
 
         // load_skill / list_skills 只读（仅返回技能说明，不注入工具），无人值守下安全；
         // 若不挂载，systemPrompt 中的技能目录将无法使用。
-        const metaTools = createSkillTools(registry, { getAvailableTools: () => tools }) as ToolSet;
+        const metaTools = createSkillTools(registry, {
+            documentsOnly: isolated,
+            getAvailableTools: () => tools
+        }) as ToolSet;
         const tools: ToolSet = { ...metaTools, ...mcpTools, ...skillTools };
         const catalog = registry.getCatalog();
         const instructions = [buildChannelInstructions(catalog), buildPersonaSection(), buildRuntimeContext()]
@@ -983,7 +1047,7 @@ export function createChannelRunAgent(registry: SkillRegistry, allowedSkills?: s
             stopWhen: guard.stopWhen,
             maxRetries: prefs.modelMaxRetries,
             toolApproval: asToolApproval(
-                buildToolApproval(opts.sessionId, undefined, {
+                buildToolApproval(opts.sessionId, sandbox ? { sandbox } : undefined, {
                     hasUi: false,
                     mcpToolNames: new Set(Object.keys(mcpTools))
                 })
@@ -1017,30 +1081,44 @@ export type AutomationRunFn = (
  */
 export function createAutomationRunAgent(
     registry: SkillRegistry,
-    { kind = 'automation', allowedSkills }: { kind?: 'automation' | 'job'; allowedSkills?: string[] } = {}
+    {
+        kind = 'automation',
+        allowedSkills,
+        policy
+    }: {
+        policy?: SandboxPolicy;
+        kind?: 'automation' | 'job';
+        allowedSkills?: string[];
+    } = {}
 ): AutomationRunFn {
     return async (prompt, opts) => {
         const config = activeModel();
         if (!config || !config.apiKey) throw new Error('未配置激活模型，无法执行自动化任务');
         const model = createModel(config);
 
+        const sandbox = policy;
+        const isolated = !!sandbox && sandbox.mode !== 'host';
         let mcpTools: ToolSet = {};
         try {
-            mcpTools = await registry.getMCPAdapter().getAllTools();
+            mcpTools = isolated ? {} : await registry.getMCPAdapter().getAllTools();
         } catch (error) {
             log.error('自动化任务加载 MCP 工具失败，本轮仅用技能工具', { err: error });
         }
 
         const preset = allowedSkills && allowedSkills.length > 0 ? new Set(allowedSkills) : null;
         const skillTools: ToolSet = {};
-        for (const skill of await registry.loadEnabled()) {
+        for (const skill of isolated ? [] : await registry.loadEnabled()) {
             if ((!preset || preset.has(skill.id)) && skill.tools) Object.assign(skillTools, skill.tools);
         }
-        const metaTools = createSkillTools(registry, { getAvailableTools: () => tools }) as ToolSet;
+        const metaTools = createSkillTools(registry, {
+            documentsOnly: isolated,
+            getAvailableTools: () => tools
+        }) as ToolSet;
         const tools: ToolSet = { ...metaTools, ...mcpTools, ...skillTools };
         if (kind === 'automation') {
             // 定时检查可用受控抓取替代 curl，并用全局记忆保存进度，只挂载读写能力。
-            Object.assign(tools, createWebToolsSafely());
+            if (sandbox?.network !== 'ask' || getWebSettings().allowedHosts?.length)
+                Object.assign(tools, createWebToolsSafely(sandbox));
             // 无人值守场景需显式启用，子任务只接收文本，不能继承主任务连接器、文件或技能工具。
             const delegation = await delegationOptions(true);
             if (delegation.agents.length)
@@ -1078,7 +1156,7 @@ export function createAutomationRunAgent(
             stopWhen: guard.stopWhen,
             maxRetries: prefs.modelMaxRetries,
             toolApproval: asToolApproval(
-                buildToolApproval(opts.sessionId, undefined, {
+                buildToolApproval(opts.sessionId, sandbox ? { sandbox } : undefined, {
                     hasUi: false,
                     mcpToolNames: new Set(Object.keys(mcpTools))
                 })
