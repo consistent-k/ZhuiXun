@@ -1,3 +1,9 @@
+import type { AutomationRunView } from './automation';
+import type { AgentRun } from './delegation';
+import type { ExecutionUsage } from './execution';
+import type { JobView } from './job';
+import type { Task } from './task';
+import type { WorkspaceSummary } from './workspace';
 /**
  * 自驱循环（Goal）跨 HTTP 契约 DTO。
  *
@@ -9,7 +15,7 @@
 export type GoalStatus = 'armed' | 'running' | 'blocked' | 'disarmed';
 
 /** 自驱循环视图。 */
-export interface GoalView {
+export interface GoalView extends GoalProgress {
     sessionId: string;
     /** 目标描述（原样回灌进每轮 prompt）。 */
     goal: string;
@@ -26,9 +32,60 @@ export interface GoalView {
 }
 
 /** 武装自驱循环请求（工具/HTTP 共用语义）。 */
-export interface GoalArmRequest {
+export interface GoalArmRequest extends GoalOptions {
     sessionId: string;
     goal: string;
     /** 缺省 5，硬上限见后端 MAX_GOAL_ROUNDS。 */
     maxRounds?: number;
+}
+
+/** 目标额度在轮次边界核对，已经发起的请求可能超出阈值。 */
+export interface GoalLimits {
+    tokens?: number;
+    minutes?: number;
+    tools?: number;
+    agents?: number;
+    amount?: number;
+    currency?: 'CNY' | 'USD';
+}
+export interface GoalRound extends ExecutionUsage {
+    turnId: string;
+    endedAt: number;
+    elapsedMs: number;
+    summary: string;
+    taskIds: string[];
+    issue?: string;
+    needsInput?: boolean;
+    pendingApproval?: boolean;
+    proposalIds?: string[];
+    reviewed?: boolean;
+}
+export interface GoalOptions {
+    criteria?: string;
+    limits?: GoalLimits;
+    requireReview?: boolean;
+    requireArtifact?: boolean;
+}
+export interface GoalProgress extends GoalOptions {
+    executionId?: string;
+    createdAt?: number;
+    endedAt?: number;
+    rounds?: GoalRound[];
+    resolution?: 'completed' | 'stopped' | 'exhausted';
+    instruction?: string;
+    pausedByUser?: boolean;
+    revision?: number;
+    inFlight?: boolean;
+    awaitingApproval?: boolean;
+}
+
+export interface TaskCenterView {
+    goals: GoalView[];
+    jobs: JobView[];
+    automations: (AutomationRunView & { title: string })[];
+}
+export interface GoalDetail {
+    tasks: Task[];
+    runs: AgentRun[];
+    work: WorkspaceSummary[];
 }

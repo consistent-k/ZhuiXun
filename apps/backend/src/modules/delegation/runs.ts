@@ -25,6 +25,8 @@ type Latest = Pick<AgentRun, 'id' | 'sessionId' | 'taskId' | 'state' | 'acceptan
 interface Ledger {
     history: RecordRow[];
     latest: Latest[];
+    // 仅保留 Worker 版本关系和验收结果，展示历史被裁剪不影响跨轮交付。
+    workers?: Pick<AgentRun, 'id' | 'sessionId' | 'taskId' | 'retryOf' | 'state'>[];
 }
 function sameTask(a: Latest, b: Latest) {
     return a.sessionId === b.sessionId && a.taskId === b.taskId;
@@ -33,6 +35,13 @@ function latestFor(db: Ledger, row: Latest) {
     return db.latest.find((r) => sameTask(r, row));
 }
 function track(db: Ledger, row: AgentRun) {
+    if (row.role === 'worker' && row.sessionId && !row.automation) {
+        const workers = (db.workers ??= []);
+        const { id, sessionId, taskId, retryOf, state } = row;
+        const existing = workers.find((w) => w.id === id);
+        if (existing) existing.state = state;
+        else workers.push({ id, sessionId, taskId, retryOf, state });
+    }
     if (!row.taskId || !row.sessionId || row.automation) return;
     const { id, sessionId, taskId, state, acceptance } = row;
     const current = latestFor(db, row);
@@ -57,10 +66,15 @@ async function load(): Promise<Ledger> {
             track(db, row);
         }
     }
+    if (!db.workers)
+        db.workers = db.history
+            .filter((r) => r.role === 'worker' && !r.automation)
+            .reverse()
+            .map(({ id, sessionId, taskId, retryOf, state }) => ({ id, sessionId, taskId, retryOf, state }));
     for (const row of db.history) {
         if ((pending(row) && !active.has(row.id)) || (row.state === 'applying' && !applying.has(row.id))) {
             row.state = 'interrupted';
-            if (latestFor(db, row)?.id === row.id) track(db, row);
+            if (!row.taskId || latestFor(db, row)?.id === row.id) track(db, row);
         }
     }
     return db;
@@ -71,7 +85,7 @@ async function save(db: Ledger) {
     const history = db.history.filter(
         (r) => pending(r) || r.state === 'applying' || r.state === 'proposed' || ++finished <= 100
     );
-    await writeJsonAtomic(file(), { history, latest: db.latest }, { mode: 0o600 });
+    await writeJsonAtomic(file(), { history, latest: db.latest, workers: db.workers }, { mode: 0o600 });
 }
 function retryable(db: Ledger, row: AgentRun) {
     return (
@@ -82,6 +96,22 @@ function retryable(db: Ledger, row: AgentRun) {
         !db.history.some((r) => r.retryOf === row.id) &&
         (!row.taskId || latestFor(db, row)?.id === row.id)
     );
+}
+// 同一清单项以最新 Worker 为准。无清单时只允许显式 retryOf 链替换旧提案。
+export function unresolvedProposals(sessionId: string, ids: string[]) {
+    return queue.run(async () => {
+        const db = await load();
+        const workers = db.workers?.filter((r) => r.sessionId === sessionId) ?? [];
+        const byId = new Map(workers.map((w) => [w.id, w]));
+        const newest = new Map(workers.filter((w) => w.taskId).map((w) => [w.taskId, w]));
+        const retries = new Map(workers.filter((w) => w.retryOf).map((w) => [w.retryOf, w]));
+        return ids.filter((id) => {
+            let w = byId.get(id);
+            if (w?.taskId) w = newest.get(w.taskId);
+            else for (let i = 0; i < 2 && w; i++) w = retries.get(w.id) ?? w;
+            return w?.state !== 'completed';
+        });
+    });
 }
 export const listRuns = () =>
     queue.run(async () => {
@@ -103,7 +133,8 @@ export function clearRuns(sessionId?: string, rewind = false) {
         const db = await load();
         const remove = (r: Latest) => sessionId === undefined || r.sessionId === sessionId;
         const kept = db.history.filter((r) => !remove(r));
-        if (kept.length === db.history.length && !db.latest.some(remove)) return;
+        if (kept.length === db.history.length && !db.latest.some(remove) && !db.workers?.some(remove)) return;
+        db.workers = db.workers?.filter((w) => !remove(w));
         for (const row of db.history) if (remove(row)) cancelRun(row.id);
         db.history = kept;
         // 回滚后清单仍在，不能因展示记录删除而把失效的交付判为成功。

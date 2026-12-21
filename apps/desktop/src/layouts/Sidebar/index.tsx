@@ -633,7 +633,7 @@ export function Sidebar({
                 />
                 <NavRow
                     icon={<ClockCircleOutlined />}
-                    label="自动化任务"
+                    label="任务中心"
                     onClick={handleNavigateToAutomations}
                     active={pathname.startsWith('/automations')}
                     badge={unseenAutomations}

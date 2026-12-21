@@ -1,3 +1,4 @@
+import type { ExecutionUsage } from './execution';
 /**
  * 后台任务（Job）跨 HTTP 契约 DTO。
  *
@@ -24,6 +25,8 @@ export interface JobView {
     result?: string;
     error?: string;
     steps?: number;
+    usage?: ExecutionUsage;
+    conversationId?: string;
 }
 
 /** 创建后台任务请求。 */

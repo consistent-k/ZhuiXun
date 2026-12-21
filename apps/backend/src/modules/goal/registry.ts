@@ -21,3 +21,7 @@ export function getGoalService(): GoalService {
 export function forgetSessionGoals(sessionId?: string): void {
     service?.forget(sessionId);
 }
+
+export function goalApprovalResolved(id: string) {
+    service?.approvalResolved(id);
+}

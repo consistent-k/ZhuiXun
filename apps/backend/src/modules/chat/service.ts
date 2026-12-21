@@ -45,6 +45,7 @@ import {
     isValidConversationId
 } from '@/modules/conversations';
 import { rejectProposal } from '@/modules/delegation';
+import { goalApprovalResolved } from '@/modules/goal';
 import { createHookRunner } from '@/modules/hooks';
 import type { TranscriptMessage } from '@/modules/memory';
 import { runMemoryMaintenance } from '@/modules/memory';
@@ -72,6 +73,7 @@ import { hasDesktopApprovalGrant } from './approval-grants';
 import { sessionRuntime } from './session-runtime';
 import { TurnMachine } from './turn-machine';
 import type { TurnPhase } from './turn-state';
+import { estimateTurn } from './usage';
 
 const log = createLogger('Chat');
 
@@ -110,22 +112,6 @@ export interface ChatTurnInput {
     manageSession?: boolean;
 }
 
-// 按本轮实际使用的模型与单价快照估算。缺少任一方向用量时不能以 0 替代。
-function estimateTurn(config: ResolvedModel, usage: LanguageModelUsage) {
-    const price = config.pricing;
-    const { inputTokens, outputTokens } = usage;
-    if (
-        !price ||
-        !['CNY', 'USD'].includes(price.currency) ||
-        inputTokens == null ||
-        outputTokens == null ||
-        ![price.input, price.output, inputTokens, outputTokens].every((n) => Number.isFinite(n) && n >= 0)
-    )
-        return {};
-    const amount = (inputTokens * price.input + outputTokens * price.output) / 1_000_000;
-    return Number.isFinite(amount) ? { estimatedCost: { currency: price.currency, amount } } : {};
-}
-
 export type ChatTurnStream = ReturnType<typeof createUIMessageStream<UIMessage>>;
 
 export interface ChatTurnHandle {
@@ -136,6 +122,8 @@ export interface ChatTurnHandle {
     canResume: boolean;
     /** 仅在本次流收尾后可用，后台消费方无需再次读取可能已更新的会话。 */
     readonly result?: { outcome: SessionTurnOutcome; goalDone: boolean };
+    /** 自驱验收独立读取当前回复，不改变所有消费方共用的轮次结果契约。 */
+    readonly goalOutput?: { message: UIMessage; pending: boolean };
 }
 
 /** 带 HTTP 语义的业务错误：路由据此映射状态码，其余异常按 500 处理。 */
@@ -279,10 +267,10 @@ async function persistTurn(
     ctx: { projectId?: string; roots?: ProjectRoot[]; personaId?: string; approvalTurn?: ApprovalTurn },
     requireSave = false,
     guard?: TurnMeta['historyGuard']
-): Promise<void> {
-    if (!isValidConversationId(chatId)) return;
+): Promise<boolean> {
+    if (!isValidConversationId(chatId)) return false;
     const stored = toStoredMessages(messages);
-    if (stored.length === 0) return;
+    if (stored.length === 0) return false;
     try {
         await store.appendMessages(chatId, stored, {
             initialSettingsOnly: true,
@@ -292,10 +280,12 @@ async function persistTurn(
             personaId: ctx.personaId,
             approvalTurn: ctx.approvalTurn
         });
+        return true;
     } catch (err) {
         if (err instanceof ConversationConflictError) throw new ChatTurnError(409, err.message);
         if (requireSave) throw err;
         log.warn('服务端落库失败（忽略，前端仍会落库）', { chatId, err });
+        return false;
     }
 }
 
@@ -527,10 +517,14 @@ export async function runChatTurn(
         const origin: SessionEventSource = input.origin ?? 'user';
         const trackSession = canResume && input.manageSession !== false;
         let sessionEnded = false;
+        // 续跑开始时已消费审批，即使模型失败也要解除等待。只有新审批落库成功时才保留入口。
+        let approvalConsumed = false;
         let result: ChatTurnHandle['result'];
+        let goalOutput: ChatTurnHandle['goalOutput'];
         endSession = (outcome: SessionTurnOutcome) => {
             if (!trackSession || sessionEnded) return;
             sessionEnded = true;
+            if (approvalConsumed) goalApprovalResolved(chatId);
             sessionRuntime.endTurn(chatId, origin, outcome);
         };
         if (trackSession) sessionRuntime.beginTurn(chatId, origin);
@@ -585,6 +579,7 @@ export async function runChatTurn(
                 continuing || !!guard,
                 guard
             );
+            approvalConsumed = continuing && origin === 'user';
             for (const edit of rejectedProposals)
                 await rejectProposal(chatId, edit).catch(() => log.warn('提案拒绝记录更新失败'));
         }
@@ -873,7 +868,7 @@ export async function runChatTurn(
                                       )
                                           ? { id: lastMessage.id, parts: lastMessage.parts }
                                           : undefined;
-                                  await persistTurn(
+                                  const saved = await persistTurn(
                                       store,
                                       chatId,
                                       merged,
@@ -886,6 +881,7 @@ export async function runChatTurn(
                                       false,
                                       guard && { ...guard, finishing: true }
                                   );
+                                  if (saved && pending) approvalConsumed = false;
                                   await workspaceUpdates;
                                   if (turnId)
                                       await updateWorkspace(chatId, turnId, (turn) => {
@@ -920,6 +916,8 @@ export async function runChatTurn(
                                   const stopped = origin === 'goal' && (pending || loopGuard.state.stopReason);
                                   const finalText =
                                       lastMessage?.role === 'assistant' ? lastAssistantText([lastMessage]) : '';
+                                  if (origin === 'goal' && lastMessage?.role === 'assistant')
+                                      goalOutput = { message: lastMessage, pending: !!pending };
                                   result = {
                                       outcome: stopped && outcome === 'completed' ? 'aborted' : outcome,
                                       goalDone:
@@ -970,6 +968,9 @@ export async function runChatTurn(
             stream,
             chatId,
             canResume,
+            get goalOutput() {
+                return goalOutput;
+            },
             get result() {
                 return result;
             }

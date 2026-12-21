@@ -1,7 +1,7 @@
 import path from 'node:path';
 
 import type { RunAgentFn } from '@zhuixun/channels-core';
-import type { ApprovalMode } from '@zhuixun/shared';
+import type { ExecutionUsage, ApprovalMode } from '@zhuixun/shared';
 import {
     ToolLoopAgent,
     toolSearch,
@@ -73,6 +73,8 @@ import { getTaskStore } from '@/modules/tasks';
 import { createWorkspaceTools } from '@/modules/workspace';
 import { createLogger } from '@/platform/logging/index';
 import { buildPrefixedToolName } from '@/platform/tool-naming';
+
+import { estimateTurn, executionUsage } from '../usage';
 
 /** 内置 shell 工具名，用于拼进系统提示词（它们不来自任何 skill.json，无法收集到）。 */
 const SHELL_TOOL_NAMES = ['Bash', 'Read', 'Write', 'Edit', 'Grep', 'Glob', 'LS'];
@@ -995,6 +997,7 @@ export function createChannelRunAgent(registry: SkillRegistry, allowedSkills?: s
 
 /** 自动化任务一次无人值守执行的结果。 */
 export interface AutomationRunResult {
+    usage?: ExecutionUsage;
     text: string;
     steps: number;
     stopReason?: string;
@@ -1082,6 +1085,23 @@ export function createAutomationRunAgent(
             )
         });
         const result = await agent.generate({ prompt, abortSignal: opts.abortSignal });
-        return { text: result.text, steps: result.steps?.length ?? 0, stopReason: result.finishReason };
+        const steps = result.steps ?? [];
+        const children = steps.flatMap((s) =>
+            (s.toolResults ?? []).filter((t) => t.toolName === 'Task').map((t) => t.output)
+        );
+        const usage = result.totalUsage
+            ? executionUsage(
+                  result.totalUsage.totalTokens,
+                  estimateTurn(config, result.totalUsage).estimatedCost,
+                  steps.reduce((n, s) => n + (s.toolCalls?.length ?? 0), 0),
+                  children
+              )
+            : undefined;
+        return {
+            text: result.text,
+            steps: steps.length,
+            stopReason: guard.state.stopReason ?? result.finishReason,
+            ...(usage ? { usage } : {})
+        };
     };
 }

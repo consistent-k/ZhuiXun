@@ -1,3 +1,4 @@
+import type { ExecutionUsage } from './execution';
 /**
  * 自动化任务（Automation）跨 HTTP 契约 DTO。
  *
@@ -73,6 +74,7 @@ export interface AutomationRunView {
     error?: string;
     /** 本次 agent 循环步数，供排障。 */
     steps?: number;
+    usage?: ExecutionUsage;
 }
 
 /** 创建请求（schedule 的互斥选择器对齐判别联合）。 */

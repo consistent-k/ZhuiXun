@@ -122,7 +122,8 @@ describe('scenario: unattended automation run', () => {
         const { createAutomationRunAgent } = await import('@/modules/chat/agents/runner');
         const model = useScript([{ text: '执行完成' }]);
         const run = createAutomationRunAgent(fakeRegistry(), { kind: 'job' });
-        await run('整理今天的待办', {});
+        const result = await run('整理今天的待办', {});
+        expect(result.usage).toMatchObject({ agents: 0, tools: 0, runIds: [] });
         expect(JSON.stringify(model.doGenerateCalls[0]?.prompt)).toContain('后台任务执行约束');
         expect(toolNamesOf(0)).toEqual(['load_skill', 'list_skills']);
     });

@@ -10,6 +10,60 @@ const useStyles = createStyles(({ css }) => {
             '& .zhuixun-typography-secondary': { fontSize: 12, color: colors.muted }
         },
         '&.automations-page': {
+            '& .automations-header .zhuixun-segmented': { WebkitAppRegion: 'no-drag', maxWidth: '100%', fontSize: 14 },
+            '& .automations-toolbar .zhuixun-segmented': {
+                maxWidth: '100%',
+                overflowX: 'auto',
+                scrollbarWidth: 'thin'
+            },
+            '& .execution-row': {
+                display: 'flex',
+                alignItems: 'center',
+                gap: 12,
+                width: '100%',
+                background: 'transparent',
+                textAlign: 'left',
+                border: 0,
+                borderBottom: '1px solid ' + colors.hairline,
+                padding: '18px 12px',
+                cursor: 'pointer',
+                color: colors.muted,
+                transition: 'background-color 150ms ease',
+                '&:hover,&:focus-visible': { background: colors['surface-soft'], borderRadius: rounded.lg },
+                '& > div': { minWidth: 0, flex: 1 },
+                '& .zhuixun-typography': {
+                    fontSize: 14,
+                    color: colors.ink,
+                    fontWeight: 500,
+                    maxWidth: '100%',
+                    display: 'block',
+                    overflow: 'hidden',
+                    whiteSpace: 'nowrap',
+                    textOverflow: 'ellipsis'
+                },
+                '& small': {
+                    display: 'block',
+                    fontSize: 12,
+                    marginTop: 6,
+                    color: colors.muted,
+                    whiteSpace: 'nowrap',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis'
+                },
+                '& > .anticon': { fontSize: 11 }
+            },
+            '& .execution-detail': {
+                color: colors.body,
+                fontSize: 13,
+                lineHeight: 1.7,
+                overflowWrap: 'anywhere',
+                '& section': { paddingBlock: 16, borderBottom: '1px solid ' + colors.hairline },
+                '& section:first-child': { paddingTop: 0 },
+                '& h3,& h4': { color: colors.ink, margin: '0 0 8px', fontWeight: 600 },
+                '& p': { whiteSpace: 'pre-wrap', margin: '6px 0' },
+                '& small': { fontSize: 12, color: colors.muted },
+                '& .zhuixun-space,& textarea': { marginBlock: 10 }
+            },
             '& .zhuixun-drawer-title': { fontSize: 15, overflowWrap: 'anywhere' },
 
             flex: 1,

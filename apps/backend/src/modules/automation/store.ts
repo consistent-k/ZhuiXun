@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 
 import type {
+    ExecutionUsage,
     AutomationCreateRequest,
     AutomationRunOutcome,
     AutomationRunView,
@@ -40,6 +41,7 @@ export interface AutomationRunRecord {
     conversationId?: string;
     error?: string;
     steps?: number;
+    usage?: ExecutionUsage;
 }
 
 /**
@@ -67,10 +69,12 @@ export interface AutomationRecord {
 
 /** 单次结算入参。 */
 export interface AutomationSettleInput {
+    retryable?: boolean;
     outcome: AutomationRunOutcome;
     conversationId?: string;
     error?: string;
     steps?: number;
+    usage?: ExecutionUsage;
 }
 
 interface AutomationFileData {
@@ -109,6 +113,7 @@ export function toRunView(automationId: string, run: AutomationRunRecord): Autom
         outcome: run.outcome,
         conversationId: run.conversationId,
         error: run.error,
+        usage: run.usage,
         steps: run.steps
     };
 }
@@ -340,6 +345,7 @@ export class AutomationStore {
             run.conversationId = result.conversationId;
             run.error = result.error;
             run.steps = result.steps;
+            run.usage = result.usage;
             r.lastRunAt = now;
             r.dispatchStatus = 'idle';
             // 已开始的执行允许收尾，但不可覆盖执行期间用户提交的暂停或新计划。
@@ -364,7 +370,7 @@ export class AutomationStore {
             } else {
                 r.lastError = result.error ?? '执行失败';
                 r.dispatchAttempts += 1;
-                if (r.dispatchAttempts < MAX_ATTEMPTS) {
+                if (result.retryable !== false && r.dispatchAttempts < MAX_ATTEMPTS) {
                     // 退避重试：指数退避封顶，lifecycle 仍 active。
                     const backoff = Math.min(RETRY_BASE_MS * 2 ** (r.dispatchAttempts - 1), RETRY_CAP_MS);
                     r.retryAt = now + backoff;

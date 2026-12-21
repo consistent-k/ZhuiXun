@@ -1,10 +1,14 @@
-import type { GoalView } from '@zhuixun/shared';
+import { randomUUID } from 'node:crypto';
+
+import type { GoalView, GoalOptions, GoalRound } from '@zhuixun/shared';
 
 import { getAppSettings } from '@/config/settings-store';
 import { createLogger } from '@/platform/logging/index';
 
 import { GoalCheckpoints } from './checkpoints';
+import { budgetReason } from './progress';
 
+const MAX_ACTIVE_GOALS = 2;
 const log = createLogger('GoalService');
 
 /** 轮数硬上限：即使请求传入更大值也截断，防止无限自驱。 */
@@ -18,21 +22,21 @@ function buildGoalRoundPrompt(goal: GoalRecord): string {
         '请先核对目标和实际结果。仅在全部达成后给出结论，并在回复最后一行单独写 <goal_done>。',
         '',
         `目标：${goal.goal}`,
+        goal.note ? '执行预算提醒：' + goal.note : '',
+        goal.criteria ? '验收标准：' + goal.criteria : '',
+        goal.requireReview
+            ? '交付前必须将成果交给 reviewer 独立复核。要求它仅在全部达标时最后单独写 <review_pass>，有分歧先修正后再复审。'
+            : '',
+        goal.requireArtifact ? '请使用 register_artifact 登记实际交付文件。' : '',
+        goal.instruction ? '用户最新补充：' + goal.instruction : '',
+        goal.rounds?.at(-1)?.issue ? '上轮检查未通过，请修正后再验收：' + goal.rounds.at(-1)?.issue : '',
+        '遇到相同失败请调整计划、换用其他已授权的方法。无法继续时说明阻塞原因，末行单独写 <goal_wait>。不要重复有副作用的操作。',
         '</goal_round>'
     ].join('\n');
 }
 
 /** 执行状态仅在进程内有效；未完成目标可在重启后手动续跑。 */
-export interface GoalRecord {
-    sessionId: string;
-    goal: string;
-    status: GoalView['status'];
-    roundsStarted: number;
-    maxRounds: number;
-    lastRoundAt?: number;
-    note?: string;
-    canResume?: boolean;
-}
+export type GoalRecord = GoalView;
 
 /** 一轮结束事件（由装配点从 chat 的 session 事件翻译后注入）。 */
 export interface GoalTurnEndEvent {
@@ -46,6 +50,7 @@ export interface GoalTurnEndEvent {
  * Goal 服务依赖（全部由 bootstrap 注入，模块自身不 import chat，避免 chat↔goal 循环引用）。
  */
 export interface GoalServiceDeps {
+    hasPendingApproval?: (sessionId: string) => Promise<boolean>;
     /** 订阅会话空闲（SessionRuntime.onIdle）。 */
     onIdle: (fn: (sessionId: string) => void) => () => void;
     /** 订阅轮次结束事件。 */
@@ -69,6 +74,12 @@ export interface GoalServiceDeps {
  * - 唤醒节流由 SessionRuntime 统一处理（排队时回退本轮计数，等下一次空闲）。
  */
 export class GoalService {
+    // 当前轮和等待下一轮的会话分开管理。活跃记录保留原对象，迟到的结束事件不能结算新目标。
+    // 失败轮可能没有报告，不能根据历史数组长度推断本轮的审批状态。
+    private reports = new WeakMap<GoalRecord, GoalRound>();
+    private active = new Map<string, GoalRecord>();
+    private waiting = new Set<string>();
+    private archive: GoalView[] = [];
     private goals = new Map<string, GoalRecord>();
     private unsubscribers: Array<() => void> = [];
 
@@ -84,12 +95,32 @@ export class GoalService {
         if (this.unsubscribers.length > 0) return;
         if (this.checkpoints) {
             for (const entry of await this.checkpoints.load(MAX_GOAL_ROUNDS)) {
-                const canResume = entry.roundsStarted < entry.maxRounds;
+                if (entry.resolution) {
+                    this.archive.push({ ...entry, status: 'blocked', canResume: false });
+                    continue;
+                }
+                // 进程可能在会话已落盘但检查点尚未更新时退出，以原会话的审批状态对账。
+                if (this.deps.hasPendingApproval) {
+                    entry.awaitingApproval = await this.deps
+                        .hasPendingApproval(entry.sessionId)
+                        .catch(() => entry.awaitingApproval ?? false);
+                }
+                const reason = budgetReason({ ...entry, status: 'blocked' });
+                const canResume = !reason && entry.roundsStarted < entry.maxRounds;
                 this.goals.set(entry.sessionId, {
                     ...entry,
+                    revision: (entry.revision ?? 0) + 1,
+                    executionId: entry.executionId ?? randomUUID(),
                     status: 'blocked',
-                    canResume,
-                    note: canResume ? '重启后请先核对进度' : '已达最大轮数'
+                    canResume: canResume && !entry.awaitingApproval,
+                    note: entry.awaitingApproval
+                        ? '请先处理会话中的待确认操作'
+                        : canResume
+                          ? '重启后请先核对进度'
+                          : (reason ?? '已达最大轮数'),
+                    ...(!canResume && !entry.awaitingApproval
+                        ? { resolution: 'exhausted' as const, endedAt: Date.now() }
+                        : {})
                 });
             }
         }
@@ -103,16 +134,35 @@ export class GoalService {
         for (const off of this.unsubscribers) off();
         this.unsubscribers = [];
         this.goals.clear();
+        this.archive = [];
+        this.active.clear();
+        this.waiting.clear();
         await this.checkpoints?.flush();
     }
 
     /** 武装（重新武装会从第 0 轮开始）。maxRounds 缺省取应用设置，硬上限 50。 */
-    arm(sessionId: string, goal: string, maxRounds?: number): GoalView {
+    arm(sessionId: string, goal: string, maxRounds?: number, options: GoalOptions = {}): GoalView {
         const text = goal.trim();
         if (!text) throw new Error('目标不能为空');
         const configured = getAppSettings().goalMaxRounds;
         const limit = Math.min(MAX_GOAL_ROUNDS, Math.max(1, Math.round(maxRounds ?? configured)));
+        this.waiting.delete(sessionId);
+        const previous = this.goals.get(sessionId);
+        // 换目标只归档旧记录，不把旧任务的预算和审批传给新目标。
+        if (previous && !previous.resolution) {
+            previous.resolution = 'stopped';
+            previous.canResume = false;
+            previous.status = 'disarmed';
+            previous.endedAt = Date.now();
+            previous.note = '已由新目标替代';
+        }
+        if (previous) this.archive.unshift(previous);
+        this.archive = this.archive.slice(0, 100);
         const record: GoalRecord = {
+            ...options,
+            executionId: randomUUID(),
+            createdAt: Date.now(),
+            rounds: [],
             sessionId,
             goal: text,
             status: 'armed',
@@ -130,6 +180,9 @@ export class GoalService {
 
     /** 删除会话时移除目标，防止已开始的异步检查完成后继续唤醒。 */
     forget(sessionId?: string): void {
+        if (sessionId === undefined) this.waiting.clear();
+        else this.waiting.delete(sessionId);
+        this.archive = this.archive.filter((r) => sessionId !== undefined && r.sessionId !== sessionId);
         if (sessionId === undefined) this.goals.clear();
         else {
             const record = this.goals.get(sessionId);
@@ -137,7 +190,7 @@ export class GoalService {
             // 回滚不切换会话，前端不会重新拉取目标。同步撤下旧目标，避免留下无效的继续按钮。
             if (record) this.deps.emit({ ...toGoalView(record), status: 'disarmed', canResume: false });
         }
-        this.checkpoints?.save(this.list());
+        this.checkpoints?.save(this.history());
     }
 
     pause(sessionId: string) {
@@ -148,6 +201,7 @@ export class GoalService {
             record.roundsStarted >= record.maxRounds
         )
             return null;
+        record.pausedByUser = true;
         this.block(record, '已暂停后续轮次', true);
         return toGoalView(record);
     }
@@ -157,10 +211,12 @@ export class GoalService {
         if (
             !record?.canResume ||
             record.status !== 'blocked' ||
+            record.inFlight ||
             this.deps.isBusy(sessionId) ||
             record.roundsStarted >= record.maxRounds
         )
             return null;
+        record.pausedByUser = undefined;
         record.status = 'armed';
         record.canResume = undefined;
         record.note = undefined;
@@ -171,9 +227,16 @@ export class GoalService {
     disarm(sessionId: string): GoalView | null {
         const record = this.goals.get(sessionId);
         if (!record) return null;
+        if (!record.resolution) {
+            record.resolution = 'stopped';
+            record.endedAt = Date.now();
+            record.note = '已手动解除自驱';
+        }
+        this.waiting.delete(sessionId);
+        record.awaitingApproval = undefined;
         record.status = 'disarmed';
         record.canResume = undefined;
-        record.note = '已手动解除自驱';
+
         this.emit(record);
         log.info('GoalDisarmed', { sessionId, roundsStarted: record.roundsStarted });
         return toGoalView(record);
@@ -188,50 +251,211 @@ export class GoalService {
         return [...this.goals.values()].map(toGoalView);
     }
 
+    history() {
+        const all = [...this.list(), ...this.archive.map(toGoalView)];
+        // 活跃任务不裁剪。已结束目标按结束时间保留最近 100 条。
+        return [
+            ...all.filter((r) => !r.resolution),
+            ...all
+                .filter((r) => r.resolution)
+                .sort((a, b) => (b.endedAt ?? 0) - (a.endedAt ?? 0))
+                .slice(0, 100)
+        ];
+    }
+    amend(sessionId: string, executionId: string, instruction: string) {
+        const r = this.goals.get(sessionId);
+        if (!r || r.executionId !== executionId || r.resolution || r.roundsStarted >= r.maxRounds) return null;
+        r.instruction = instruction;
+        this.emit(r);
+        return toGoalView(r);
+    }
+    // 只接受当前轮的报告，迟到的流不能覆盖后续目标。
+    report(sessionId: string, executionId: string, round: GoalRound) {
+        const r = this.active.get(sessionId);
+        if (
+            !r ||
+            r.executionId !== executionId ||
+            (r.resolution && r.resolution !== 'stopped') ||
+            r.rounds?.some((x) => x.turnId === round.turnId)
+        )
+            return;
+        this.reports.set(r, round);
+        r.rounds = [...(r.rounds ?? []), round];
+        // 停止后续轮次不取消已经发出的请求。保留在途轮次的成本与交付摘要，不重新启动。
+        if (r.resolution === 'stopped') r.endedAt = round.endedAt;
+    }
+
+    deferRound(id: string, executionId: string, pending: boolean) {
+        const r = this.active.get(id);
+        if (!r || r.executionId !== executionId || r.resolution) return;
+        // 尚未调用模型，没有消费本轮，不能因审批或会话缺失而耗尽轮数。
+        r.roundsStarted--;
+        if (pending) this.waitForApproval(r);
+        else this.block(r, '原会话已失效');
+    }
+    private waitForApproval(r: GoalRecord) {
+        r.awaitingApproval = true;
+        r.pausedByUser = undefined;
+        r.canResume = false;
+        r.status = 'blocked';
+        r.note = '请先处理会话中的待确认操作';
+        this.emit(r);
+    }
+    approvalResolved(id: string) {
+        const r = this.goals.get(id);
+        if (!r?.awaitingApproval || r.resolution) return;
+        r.awaitingApproval = undefined;
+        const reason = budgetReason(r);
+        this.block(
+            r,
+            reason ??
+                (r.roundsStarted >= r.maxRounds
+                    ? '审批已处理，已达最大轮数，请核对交付结果'
+                    : '审批已处理，核对进度后可继续'),
+            !reason
+        );
+    }
+
     private handleTurnEnd(event: GoalTurnEndEvent): void {
         if (event.source !== 'goal') return;
-        const record = this.goals.get(event.sessionId);
+        const record = this.active.get(event.sessionId);
         if (!record) return;
-        // 暂停只阻止下一轮。当前轮已完成目标时，不再显示可继续按钮。
-        if (record.canResume && event.goalDone && event.outcome === 'completed') {
-            this.block(record, '目标已完成');
+        this.active.delete(event.sessionId);
+        record.inFlight = false;
+        // 在本轮结算之后、下一次 idle 之前优先给其他会话让出执行槽。
+        queueMicrotask(() => this.drain());
+        if (this.goals.get(event.sessionId) !== record) {
+            this.checkpoints?.save(this.history());
             return;
         }
-        if (record.status !== 'running') return;
+        if (record.resolution) {
+            this.emit(record);
+            return;
+        }
+        if (record.status === 'armed') return;
+        if (record.awaitingApproval) {
+            this.emit(record);
+            return;
+        }
+        const last = this.reports.get(record);
+        if (last?.pendingApproval) {
+            this.waitForApproval(record);
+            return;
+        }
+        const issue = last?.issue;
+        const reason = budgetReason(record);
+        if (!issue && event.goalDone && event.outcome === 'completed') {
+            this.block(record, '目标已完成', false, true);
+            return;
+        }
+        if (reason) {
+            this.block(record, reason);
+            return;
+        }
+        if (
+            issue &&
+            (last?.needsInput || record.rounds?.at(-2)?.issue === issue || record.roundsStarted >= record.maxRounds)
+        ) {
+            this.block(record, issue, true);
+            return;
+        }
+        // 暂停只阻止下一轮。当前轮已完成目标时，不再显示可继续按钮。
+        if (record.status !== 'running') {
+            this.emit(record);
+            return;
+        }
         // turn-end 先于 idle。直接使用本轮结果，避免延迟回读误取上一轮，续跑只由 idle 触发。
         if (event.outcome !== 'completed')
             this.block(record, event.outcome === 'aborted' ? '本轮被中断' : '本轮执行失败', true);
-        else if (event.goalDone) this.block(record, '目标已完成');
+        else this.checkpoints?.save(this.history());
     }
 
-    private block(record: GoalRecord, note: string, resumable = false): void {
+    private block(record: GoalRecord, note: string, resumable = false, completed = false): void {
+        this.waiting.delete(record.sessionId);
         record.canResume = resumable && record.roundsStarted < record.maxRounds;
+        if (!resumable || (record.status !== 'running' && record.status !== 'armed')) record.pausedByUser = undefined;
+        if (!record.canResume) {
+            record.endedAt = Date.now();
+            record.resolution = completed ? 'completed' : 'exhausted';
+        }
         record.status = 'blocked';
         record.note = note;
         this.emit(record);
         log.info('GoalBlocked', { sessionId: record.sessionId, note, roundsStarted: record.roundsStarted });
     }
 
-    private async advance(sessionId: string): Promise<void> {
+    private drain() {
+        for (const id of this.waiting) {
+            if (this.active.size >= MAX_ACTIVE_GOALS) break;
+            this.waiting.delete(id);
+            this.advance(id);
+        }
+    }
+
+    // 后台在调用模型之前等待本轮检查点。保存失败时保留剩余轮数，等待用户修复存储。
+    async readyForRound(id: string, executionId: string) {
+        const record = this.active.get(id);
+        if (!record || record.executionId !== executionId) return false;
+        const saved = await this.checkpoints?.flush();
+        if (this.goals.get(id) !== record || record.resolution) return false;
+        if (saved === false) {
+            record.roundsStarted--;
+            this.block(record, '进度保存失败，请检查存储后继续', true);
+            return false;
+        }
+        return true;
+    }
+
+    private advance(sessionId: string): void {
         const record = this.goals.get(sessionId);
         if (!record) return;
         if (record.status !== 'armed' && record.status !== 'running') return;
 
-        if (this.deps.isBusy(sessionId)) return;
+        if (this.active.has(sessionId) || this.deps.isBusy(sessionId)) return;
+        const reason = budgetReason(record);
+        if (reason) {
+            this.block(record, reason);
+            return;
+        }
         if (record.roundsStarted >= record.maxRounds) {
             this.block(record, `已达最大轮数 ${record.maxRounds}`);
             return;
         }
+        if (this.active.size >= MAX_ACTIVE_GOALS) {
+            if (!this.waiting.has(sessionId)) {
+                this.waiting.add(sessionId);
+                record.status = 'armed';
+                record.note = '排队中，等待其他自主任务释放执行名额';
+                this.emit(record);
+            }
+            return;
+        }
+        this.waiting.delete(sessionId);
+        this.reports.delete(record);
+        this.active.set(sessionId, record);
+        record.inFlight = true;
+        const warning = budgetReason(record, 0.8);
         record.roundsStarted += 1;
         record.status = 'running';
         record.lastRoundAt = Date.now();
-        record.note = undefined;
+        record.note = warning;
         this.emit(record);
 
         const text = buildGoalRoundPrompt(record);
         // 自驱有自己的 maxRounds 熔断，不走 SessionRuntime 的「连续唤醒」预算，否则 3 轮就被掐断。
-        const result = this.deps.deliver(sessionId, text, 'goal', { bypassThrottle: true });
+        let result;
+        try {
+            result = this.deps.deliver(sessionId, text, 'goal', { bypassThrottle: true });
+        } catch {
+            this.active.delete(sessionId);
+            record.inFlight = false;
+            record.roundsStarted--;
+            this.block(record, '无法启动本轮，请检查服务状态', true);
+            return;
+        }
         if (result === 'queued') {
+            this.active.delete(sessionId);
+            record.inFlight = false;
             // 没真正开轮：回退计数，等唤醒预算/忙闲恢复后的下一次 idle 再试。
             record.roundsStarted = Math.max(0, record.roundsStarted - 1);
             record.status = 'armed';
@@ -242,20 +466,12 @@ export class GoalService {
     }
 
     private emit(record: GoalRecord): void {
-        this.checkpoints?.save(this.list());
+        record.revision = (record.revision ?? 0) + 1;
+        this.checkpoints?.save(this.history());
         this.deps.emit(toGoalView(record));
     }
 }
 
 function toGoalView(record: GoalRecord): GoalView {
-    return {
-        sessionId: record.sessionId,
-        goal: record.goal,
-        status: record.status,
-        roundsStarted: record.roundsStarted,
-        maxRounds: record.maxRounds,
-        lastRoundAt: record.lastRoundAt,
-        note: record.note,
-        canResume: record.canResume
-    };
+    return structuredClone(record);
 }

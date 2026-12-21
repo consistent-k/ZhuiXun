@@ -32,7 +32,17 @@ export type {
     AutomationView
 } from './automation';
 export type { JobCreateRequest, JobStatus, JobView } from './job';
-export type { GoalArmRequest, GoalStatus, GoalView } from './goal';
+export type {
+    GoalArmRequest,
+    GoalStatus,
+    GoalView,
+    TaskCenterView,
+    GoalDetail,
+    GoalProgress,
+    GoalLimits,
+    GoalOptions,
+    GoalRound
+} from './goal';
 export type { DeliveryDeferReason, SessionEvent, SessionEventSource, SessionTurnOutcome } from './session';
 export type { ToolLabelItem } from './tool';
 export type { AttachmentFailure, RetryNotice, TurnStopReason } from './turn';
@@ -115,3 +125,5 @@ export type {
     QrStatusResult
 } from './channel';
 export type { AgentProfile, AgentRun } from './delegation';
+
+export type { ExecutionUsage } from './execution';
