@@ -13,6 +13,7 @@ import { ConversationConflictError } from '@/modules/conversations';
 import type { SkillRegistry } from '@/modules/skills';
 
 const f = vi.hoisted(() => ({
+    resolved: vi.fn(),
     activeModel: vi.fn(),
     modelByRef: vi.fn(),
     get: vi.fn(),
@@ -153,6 +154,7 @@ describe('runChatTurn real UI stream orchestration', () => {
         agent.stream.mockResolvedValueOnce({ stream: streamOf(responseParts(usage(), text)) });
         const turn = await consume({ messages: [user()], sessionId: 'session', origin: 'goal', manageSession: false });
         expect(turn.result).toEqual({ outcome: 'completed', goalDone });
+        expect(turn.goalOutput).toMatchObject({ pending: false, message: { role: 'assistant' } });
     });
     it('rejects unavailable registry, missing keys and invalid explicit model before side effects', async () => {
         await expect(runChatTurn({ messages: [] }, undefined)).rejects.toMatchObject({
@@ -684,6 +686,11 @@ describe('runChatTurn real UI stream orchestration', () => {
     });
 });
 
+vi.mock('@/modules/goal', async (importOriginal) => ({
+    ...(await importOriginal<Record<string, unknown>>()),
+    goalApprovalResolved: f.resolved
+}));
+
 describe('approval mode on chat turns', () => {
     it('requires a live grant scoped to the session for full access', async () => {
         const request = { messages: [user()], sessionId: 'session', approvalMode: 'full-access' as const };
@@ -735,6 +742,15 @@ describe('approval mode on chat turns', () => {
             }
         ]);
         expect(f.routed.mock.calls[0].at(-1)).toMatchObject({ approvalMode: 'auto-review' });
+
+        // 模拟另一轮审批已消费，但创建模型失败，此时不能留下失效的确认入口。
+        f.resolved.mockClear();
+        f.routed.mockRejectedValueOnce(new Error('agent unavailable'));
+        expect((await consume(request)).chunks).toContainEqual({
+            type: 'error',
+            errorText: 'Error: agent unavailable'
+        });
+        expect(f.resolved).toHaveBeenCalledWith('session');
 
         f.get.mockResolvedValue({ messages: [user(), saved], approvalTurn: { ...approvalTurn, pending: undefined } });
         await expect(runChatTurn(request, registry)).rejects.toMatchObject({ status: 409 });

@@ -208,7 +208,23 @@ const BasicLayout = () => {
                     return;
                 }
                 if (event.type === 'goal') {
-                    useSessionRuntimeStore.getState().setGoal(event.goal);
+                    const goal = event.goal;
+                    const previous = useSessionRuntimeStore.getState().goals[goal.sessionId];
+                    useSessionRuntimeStore.getState().setGoal(goal);
+                    if (
+                        goal.status === 'blocked' &&
+                        !goal.pausedByUser &&
+                        (previous?.status !== 'blocked' || previous?.note !== goal.note)
+                    ) {
+                        if (goal.resolution === 'completed')
+                            notifyUser('success', '自主任务已完成', goal.goal.slice(0, 100));
+                        else
+                            notifyUser(
+                                'error',
+                                goal.canResume || goal.awaitingApproval ? '自主任务需要处理' : '自主任务未完成',
+                                goal.note
+                            );
+                    }
                 }
             },
             [notifyUser, refreshHistory]

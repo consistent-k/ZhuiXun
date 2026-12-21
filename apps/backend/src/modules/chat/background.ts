@@ -4,9 +4,14 @@ import type { SessionEventSource, SessionTurnOutcome } from '@zhuixun/shared';
 import type { UIMessage, UIMessageChunk } from 'ai';
 
 import { getConversationStore, isValidConversationId, type StoredMessage } from '@/modules/conversations';
+import { unresolvedProposals } from '@/modules/delegation';
+import { getGoalService } from '@/modules/goal';
 import type { SkillRegistry } from '@/modules/skills';
+import { getTaskStore } from '@/modules/tasks';
+import { inspectFile, workspaceSummaries } from '@/modules/workspace';
 import { createLogger } from '@/platform/logging/index';
 
+import { goalReport } from './goal-report';
 import { runChatTurn } from './service';
 import { sessionRuntime } from './session-runtime';
 
@@ -53,11 +58,26 @@ function runBackgroundTurn(
         let outcome: SessionTurnOutcome = 'completed';
         let goalDone = false;
         try {
+            const goal = req.source === 'goal' ? getGoalService().get(req.sessionId) : null;
+            if (
+                req.source === 'goal' &&
+                (!goal?.executionId || !(await getGoalService().readyForRound(req.sessionId, goal.executionId)))
+            ) {
+                outcome = 'aborted';
+                return;
+            }
+            const initial = goal ? await getTaskStore().list(req.sessionId) : [];
             const store = getConversationStore();
             const conversation = isValidConversationId(req.sessionId) ? await store.get(req.sessionId) : null;
             // 完成通知可能在原会话删除之后才获投递，不能因此创建只有通知的空会话。
             if (req.source === 'job' && !conversation) return;
-            const messages = [...toUIMessages(conversation?.messages ?? []), userMessage(req.text)];
+            if (goal?.executionId && (!conversation || conversation.approvalTurn?.pending)) {
+                getGoalService().deferRound(req.sessionId, goal.executionId, !!conversation);
+                outcome = 'aborted';
+                return;
+            }
+            const user = userMessage(req.text);
+            const messages = [...toUIMessages(conversation?.messages ?? []), user];
             const handle = await runChatTurn(
                 {
                     messages,
@@ -74,6 +94,51 @@ function runBackgroundTurn(
             // 流内 error/abort 不一定抛出异常，不能仅凭消费结束就判为成功。
             outcome = handle.result?.outcome ?? 'failed';
             goalDone = handle.result?.goalDone ?? false;
+            if (goal?.executionId) {
+                const message = handle.goalOutput?.message;
+                if (!message) {
+                    outcome = 'failed';
+                    goalDone = false;
+                } else {
+                    const turns = new Set([user.id, ...(goal.rounds ?? []).map((r) => r.turnId)]);
+                    const work = goalDone && goal.requireArtifact ? await workspaceSummaries(req.sessionId, turns) : [];
+                    const report = goalReport(
+                        goal,
+                        user.id,
+                        message,
+                        goalDone,
+                        !!handle.goalOutput?.pending,
+                        initial,
+                        await getTaskStore().list(req.sessionId),
+                        work
+                    );
+                    // 未关联清单的 Worker 也只能在审批、写入、回读均成功后交付。
+                    const proposals = [...(goal.rounds?.at(-1)?.proposalIds ?? []), ...(report.proposalIds ?? [])];
+                    if (proposals.length) {
+                        report.proposalIds = await unresolvedProposals(req.sessionId, proposals);
+                        if (goalDone && !report.issue && report.proposalIds.length)
+                            report.issue = '执行助手的提案尚未验证，请核对审批和写入结果';
+                    }
+                    // 登记之后文件可能已被外部移走或清空。复查同一会话的可访问范围和属性，不读取正文。
+                    if (goalDone && goal.requireArtifact && !report.issue) {
+                        // 新登记的交付批次可替换前次失败的文件，仍须整批可访问。
+                        const delivery = [...work].reverse().find((t) => t.artifacts.length);
+                        for (const file of delivery?.artifacts ?? []) {
+                            const info = await inspectFile(req.sessionId, file).catch(() => null);
+                            if (!info?.stat.size) {
+                                report.issue = '交付文件不可用或为空，请核对后重新交付';
+                                break;
+                            }
+                        }
+                    }
+                    if (
+                        !handle.goalOutput?.pending &&
+                        goal.instruction !== getGoalService().get(req.sessionId)?.instruction
+                    )
+                        report.issue = '用户已更新要求，请按最新要求继续';
+                    getGoalService().report(req.sessionId, goal.executionId, report);
+                }
+            }
             log.info('后台轮次完成', { sessionId: req.sessionId, source: req.source });
         } catch (error) {
             outcome = 'failed';

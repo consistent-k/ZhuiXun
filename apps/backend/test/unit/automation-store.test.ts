@@ -183,3 +183,17 @@ it('执行中拒绝立即运行，旧结果不能结算新的运行', async () =
     expect(late?.dispatchStatus).toBe('claimed');
     expect(late?.recentRuns[0]).toMatchObject({ runId: 'second', outcome: 'running' });
 });
+it('工具护栏终止的自动化不能标记成功或自动重放', async () => {
+    const { dispatchAutomation } = await import('@/modules/automation');
+    const record = await store.create({ title: '自动化', prompt: '整理', schedule: after(1) });
+    const id = record.id + ':' + record.nextRunAt;
+    await store.claim(record.id, id, record.nextRunAt!);
+    const result = await dispatchAutomation(record, {
+        conversations: { appendMessages: async () => ({}) } as never,
+        runAgent: async () => ({ text: '部分结果', steps: 4, stopReason: 'max-steps' })
+    });
+    expect(result).toMatchObject({ outcome: 'failed', steps: 4, retryable: false });
+    const settled = await store.settle(record.id, id, result);
+    expect(settled?.lifecycleStatus).toBe('failed');
+    expect(settled?.retryAt).toBeUndefined();
+});

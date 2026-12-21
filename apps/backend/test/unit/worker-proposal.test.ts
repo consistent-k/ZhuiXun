@@ -97,3 +97,38 @@ it.each(['completed', 'conflict', 'denied', 'failed'])(
             );
     }
 );
+it('被拒后成功重试覆盖旧提案，裁剪展示记录不丢失验收事实，回滚使其失效', async () => {
+    const { unresolvedProposals, clearRuns } = await import('@/modules/delegation');
+    const sessionId = randomUUID();
+    const service = await delegationOptions();
+    const first = {
+        id: randomUUID(),
+        role: 'worker',
+        name: '执行',
+        sessionId,
+        state: 'queued' as const,
+        model: 'sample',
+        description: '修改',
+        tools: [],
+        steps: 0,
+        attempt: 1,
+        automation: false,
+        createdAt: Date.now()
+    };
+    const input = { ...workerProposal(text, new Map([['a.txt', 'before']]))!, proposal_id: first.id };
+    await service.startRun(first, new AbortController());
+    await service.recordRun({ ...first, state: 'proposed' }, proposalFingerprint(input));
+    await rejectProposal(sessionId, input);
+    expect(await unresolvedProposals(sessionId, [first.id])).toEqual([first.id]);
+    const retry = { ...first, id: randomUUID(), retryOf: first.id };
+    expect(await service.startRun(retry, new AbortController())).toBeUndefined();
+    const edit = { ...input, proposal_id: retry.id };
+    await service.recordRun({ ...retry, state: 'proposed' }, proposalFingerprint(edit));
+    await proposalHandler(sessionId)(edit, async () => true);
+    const file = path.join(paths.sessionsDir(), '.delegation', 'runs.json');
+    const db = JSON.parse(await fs.readFile(file, 'utf8'));
+    await fs.writeFile(file, JSON.stringify({ ...db, history: [] }));
+    expect(await unresolvedProposals(sessionId, [first.id, retry.id])).toEqual([]);
+    await clearRuns(sessionId, true);
+    expect(await unresolvedProposals(sessionId, [first.id])).toEqual([first.id]);
+});

@@ -244,6 +244,11 @@ export class SessionRuntime {
     ): 'started' | 'queued' {
         const state = this.stateOf(sessionId);
         const max = getAppSettings().maxConsecutiveWakes;
+        // 自驱调度由 GoalService 独占。旧提示若同时进入 inbox，暂停或替换目标后仍会被误投递。
+        if (source === 'goal' && opts?.bypassThrottle) {
+            if (!this.starter) throw Error('后台服务未就绪');
+            if (this.isBusy(sessionId)) return 'queued';
+        }
         if (this.isBusy(sessionId) || !this.starter) {
             return this.enqueue(sessionId, { text, source }, 'busy');
         }
@@ -298,6 +303,7 @@ export class SessionRuntime {
             // 启动失败不应永久占用预算/忙闲：回滚预算并记录（busy 由调用方在 finally 里减）。
             if (!bypassThrottle) state.spentWakes = Math.max(0, state.spentWakes - 1);
             log.error('后台会话启动失败', { sessionId, source: item.source, err: error });
+            if (bypassThrottle && item.source === 'goal') throw error;
         }
     }
 

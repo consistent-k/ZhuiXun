@@ -73,6 +73,13 @@ export class AutomationService {
         return `${id}:${r.nextRunAt ?? Date.now()}`;
     }
 
+    // 同一次快照关联规则与运行记录，避免任务中心逐条读取台账。
+    async executions() {
+        return (await this.store.list()).flatMap((a) =>
+            a.recentRuns.map((r) => ({ ...toRunView(a.id, r), title: a.title }))
+        );
+    }
+
     async listRuns(id: string): Promise<AutomationRunView[]> {
         const runs = await this.store.listRuns(id);
         return runs.map((r) => toRunView(id, r));

@@ -191,3 +191,141 @@ it('暂停后保留当前轮次，活动轮未结束前不能恢复', async () =
     expect(h.service.resume('s')).toBeNull();
     await h.service.dispose();
 });
+
+const sampleRound = {
+    turnId: 'first',
+    endedAt: 120,
+    elapsedMs: 30000,
+    summary: '进度',
+    tokens: 50,
+    costs: { CNY: 0.01 },
+    tools: 2,
+    agents: 1,
+    missingPrice: false,
+    taskIds: [],
+    runIds: []
+};
+it.each([{ tokens: 100 }, { minutes: 1 }, { tools: 4 }, { agents: 2 }, { amount: 0.02, currency: 'CNY' as const }])(
+    '按目标汇总跨轮消耗，超出 %o 不再唤醒',
+    async (limits) => {
+        const h = makeService();
+        const id = h.service.arm('s', '整理', 5, { limits }).executionId!;
+        for (const turnId of ['first', 'second']) {
+            h.service.report('s', id, { ...sampleRound, turnId });
+            h.service.report('s', id, { ...sampleRound, turnId });
+            await h.finishRound('s');
+        }
+        expect(h.delivered).toHaveLength(2);
+        expect(h.service.get('s')).toMatchObject({ resolution: 'exhausted', canResume: false, roundsStarted: 2 });
+        expect(h.service.resume('s')).toBeNull();
+        await h.service.dispose();
+    }
+);
+it('验收未通过时先按最新要求修正，连续相同问题暂停，旧版本不能修改新目标', async () => {
+    const h = makeService();
+    const id = h.service.arm('s', '整理', 5, { criteria: '交付清单' }).executionId!;
+    expect(h.service.amend('s', id, '提供来源')).toBeTruthy();
+    for (const turnId of ['first', 'second']) {
+        h.service.report('s', id, { ...sampleRound, turnId, issue: '清单缺失' });
+        await h.finishRound('s', true);
+    }
+    expect(h.delivered).toHaveLength(2);
+    expect(h.delivered[1].text).toContain('提供来源');
+    expect(h.delivered[1].text).toContain('清单缺失');
+    expect(h.service.get('s')).toMatchObject({ status: 'blocked', canResume: true });
+    h.service.disarm('s');
+    h.service.arm('s', '重新运行', 3);
+    expect(h.service.amend('s', id, '旧请求')).toBeNull();
+    expect(h.service.history().find((g) => g.executionId === id)?.resolution).toBe('stopped');
+    h.service.forget('s');
+    expect(h.service.history()).toHaveLength(0);
+    await h.service.dispose();
+});
+it('设置金额后无法计价时停止，不推测缺失的模型单价', async () => {
+    const h = makeService();
+    const id = h.service.arm('s', '整理', 5, { limits: { amount: 1, currency: 'USD' } }).executionId!;
+    h.service.report('s', id, sampleRound);
+    await h.finishRound('s');
+    expect(h.service.get('s')?.note).toContain('币种');
+    expect(h.delivered).toHaveLength(1);
+    await h.service.dispose();
+});
+it('预算接近上限时提醒；停止后续仍记录实际在途结果，不改变终态', async () => {
+    const h = makeService();
+    const id = h.service.arm('s', '整理', 4, { limits: { tokens: 60 } }).executionId!;
+    h.service.report('s', id, sampleRound);
+    await h.finishRound('s');
+    expect(h.delivered[1].text).toContain('80%');
+    h.service.disarm('s');
+    h.service.report('s', id, { ...sampleRound, turnId: 'second' });
+    await h.finishRound('s', true);
+    expect(h.service.get('s')?.rounds).toHaveLength(2);
+    expect(h.service.get('s')?.resolution).toBe('stopped');
+    expect(h.delivered).toHaveLength(2);
+    await h.service.dispose();
+});
+
+it('跨会话先到先执行，排队、暂停和撤销均不占用轮数', async () => {
+    const h = makeService({ isBusy: () => false });
+    for (const id of ['a', 'b', 'skip', 'stop', 'c', 'd']) h.service.arm(id, id, 3);
+    expect(h.delivered.map((d) => d.sessionId)).toEqual(['a', 'b']);
+    expect(h.service.get('c')).toMatchObject({ status: 'armed', roundsStarted: 0 });
+    h.service.pause('skip');
+    h.service.disarm('stop');
+    await h.finishRound('a');
+    expect(h.delivered.map((d) => d.sessionId)).toEqual(['a', 'b', 'c']);
+    await h.finishRound('b', true);
+    expect(h.delivered.at(-1)?.sessionId).toBe('d');
+    await h.finishRound('d', true);
+    expect(h.delivered.at(-1)?.sessionId).toBe('a');
+    expect(h.service.get('skip')?.roundsStarted).toBe(0);
+    await h.service.dispose();
+});
+it('旧结束事件不验收替换后的目标，启动失败不会占用槽位', async () => {
+    const h = makeService({ isBusy: () => false });
+    h.service.arm('s', '旧', 2);
+    h.service.arm('s', '新', 2);
+    await h.finishRound('s', true);
+    expect(h.service.get('s')).toMatchObject({ goal: '新', status: 'running', roundsStarted: 1 });
+    await h.service.dispose();
+    const f = makeService({
+        deliver: () => {
+            throw Error('startup');
+        }
+    });
+    for (const id of ['1', '2', '3'])
+        expect(f.service.arm(id, '执行', 1)).toMatchObject({ status: 'blocked', roundsStarted: 0, canResume: true });
+    await f.service.dispose();
+});
+it('末轮审批保留待处理入口，审批后不额外投递', async () => {
+    const h = makeService();
+    const id = h.service.arm('s', '目标', 1).executionId!;
+    h.service.report('s', id, { ...sampleRound, pendingApproval: true, needsInput: true, issue: '等待用户确认' });
+    await h.finishRound('s', false, 'aborted');
+    expect(h.service.get('s')).toMatchObject({ awaitingApproval: true, canResume: false });
+    expect(h.service.get('s')?.resolution).toBeUndefined();
+    h.service.approvalResolved('s');
+    expect(h.service.get('s')?.resolution).toBe('exhausted');
+    expect(h.delivered).toHaveLength(1);
+    await h.service.dispose();
+});
+it('准备阶段发现旧审批时不扣减轮数或用量', async () => {
+    const h = makeService();
+    const id = h.service.arm('s', '目标', 1, { limits: { tokens: 100 } }).executionId!;
+    h.service.deferRound('s', id, true);
+    await h.finishRound('s', false, 'aborted');
+    expect(h.service.get('s')?.roundsStarted).toBe(0);
+    h.service.approvalResolved('s');
+    expect(h.service.resume('s')?.roundsStarted).toBe(1);
+    await h.service.dispose();
+});
+it('前轮失败未产生报告时仍识别重试轮审批', async () => {
+    const h = makeService();
+    const id = h.service.arm('s', '目标', 2).executionId!;
+    await h.finishRound('s', false, 'failed');
+    h.service.resume('s');
+    h.service.report('s', id, { ...sampleRound, pendingApproval: true, needsInput: true, issue: '等待用户确认' });
+    await h.finishRound('s', false, 'aborted');
+    expect(h.service.get('s')).toMatchObject({ awaitingApproval: true, canResume: false });
+    await h.service.dispose();
+});

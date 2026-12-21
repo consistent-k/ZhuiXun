@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 
-import type { JobCreateRequest, JobStatus, JobView } from '@zhuixun/shared';
+import type { ExecutionUsage, JobCreateRequest, JobStatus, JobView } from '@zhuixun/shared';
 
 import { SerialQueue, writeJsonAtomic } from '@/config/atomic-json';
 import { paths } from '@/config/paths';
@@ -26,6 +26,8 @@ export interface JobRecord {
     result?: string;
     error?: string;
     steps?: number;
+    usage?: ExecutionUsage;
+    conversationId?: string;
 }
 
 interface JobFileData {
@@ -47,6 +49,8 @@ export function toJobView(job: JobRecord): JobView {
         endedAt: job.endedAt,
         result: job.result,
         error: job.error,
+        usage: job.usage,
+        conversationId: job.conversationId,
         steps: job.steps
     };
 }
@@ -163,7 +167,14 @@ export class JobStore {
     /** 结算（成功/失败/取消）。已终态则不覆盖，避免取消后迟到的结果把状态改回去。 */
     async settle(
         id: string,
-        patch: { status: JobStatus; result?: string; error?: string; steps?: number }
+        patch: {
+            status: JobStatus;
+            result?: string;
+            error?: string;
+            steps?: number;
+            usage?: ExecutionUsage;
+            conversationId?: string;
+        }
     ): Promise<JobRecord | null> {
         const { status, result, error, steps } = patch;
         return this.enqueue((data) => {
@@ -174,6 +185,8 @@ export class JobStore {
             if (result !== undefined) job.result = result;
             if (error !== undefined) job.error = error;
             if (steps !== undefined) job.steps = steps;
+            if (patch.usage) job.usage = patch.usage;
+            if (patch.conversationId) job.conversationId = patch.conversationId;
             return { ...job };
         });
     }

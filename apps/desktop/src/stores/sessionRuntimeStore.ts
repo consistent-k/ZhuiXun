@@ -63,7 +63,7 @@ export const useSessionRuntimeStore = create<SessionRuntimeState & SessionRuntim
 
     disarmGoal: async (sessionId) => {
         const before = get().goals[sessionId];
-        const res = await disarmGoalApi(sessionId);
+        const res = await disarmGoalApi(sessionId, before);
         if (res.code !== SUCCESS_CODE || res.data?.sessionId !== sessionId || res.data.status !== 'disarmed')
             return false;
         if (get().goals[sessionId] === before) get().setGoal(res.data);

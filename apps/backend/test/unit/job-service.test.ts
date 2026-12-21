@@ -127,3 +127,17 @@ it('结果无法写回已删除会话时保留任务结果，不唤醒原会话'
     expect(appendMessages).toHaveBeenCalledTimes(2);
     expect(deliveries).toHaveLength(0);
 });
+it('后台执行被截断后保留用量和部分结果，不能唤醒为成功', async () => {
+    const usage = { tokens: 100, tools: 1, agents: 0, runIds: [], costs: {}, missingPrice: true };
+    const { service, deliveries } = makeService(async () => ({
+        text: '部分结果',
+        steps: 2,
+        stopReason: 'length',
+        usage
+    }));
+    const job = await service.start({ prompt: '整理', ownerSessionId: 'session' });
+    const result = await waitForStatus(service, job.id, ['failed']);
+    expect(result?.usage).toEqual(usage);
+    expect(result?.result).toContain('部分结果');
+    expect(deliveries[0].text).toContain('失败');
+});

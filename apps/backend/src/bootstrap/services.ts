@@ -198,6 +198,7 @@ export async function initializeServices(channelPlugins?: Readonly<Record<string
     // 自驱循环：从本地进度恢复为暂停状态，订阅会话空闲与轮次结束。
     const goalService = new GoalService(
         {
+            hasPendingApproval: async (id) => !!(await getConversationStore().get(id))?.approvalTurn?.pending,
             onIdle: (fn) => sessionRuntime.onIdle(fn),
             onTurnEnd: (fn) =>
                 subscribeSessionEvents((event) => {

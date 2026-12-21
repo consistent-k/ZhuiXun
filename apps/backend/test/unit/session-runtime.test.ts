@@ -147,3 +147,14 @@ it('同项目轮次可并行，全部退出后才能删除，删除期间仅阻�
     release();
     expect(runtime.enterProjectTurn('p')).toBeTypeOf('function');
 });
+it('自驱投递失败报告给调度器，忙时不向会话塞入可能过期的提示', () => {
+    const deliver = () => runtime.deliver('s', '任务', 'goal', { bypassThrottle: true });
+    expect(deliver).toThrow();
+    runtime.setStarter(() => {
+        throw Error('startup');
+    });
+    expect(deliver).toThrow('startup');
+    runtime.beginTurn('s', 'user');
+    expect(deliver()).toBe('queued');
+    expect(runtime.inboxSizeOf('s')).toBe(0);
+});

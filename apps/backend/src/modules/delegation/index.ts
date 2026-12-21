@@ -3,7 +3,16 @@ import { createLogger } from '@/platform/logging/index';
 import { profiles, resolveAgentModel } from './profiles';
 import { startRun, recordRun } from './runs';
 export { profiles, changeProfile, profileInput, ProfileError } from './profiles';
-export { listRuns, cancelRun, clearRuns, cleanupRuns, proposalHandler, rejectProposal, updatePlan } from './runs';
+export {
+    unresolvedProposals,
+    listRuns,
+    cancelRun,
+    clearRuns,
+    cleanupRuns,
+    proposalHandler,
+    rejectProposal,
+    updatePlan
+} from './runs';
 
 export async function delegationOptions(automation = false) {
     // 配置损坏时禁用委派，不能回退到默认权限或影响常规对话。

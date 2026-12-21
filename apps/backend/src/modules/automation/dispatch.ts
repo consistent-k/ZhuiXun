@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
-import type { AutomationRunOutcome } from '@zhuixun/shared';
+import type { ExecutionUsage, AutomationRunOutcome } from '@zhuixun/shared';
 
 import type { AutomationRunFn } from '@/modules/chat';
 import type { IConversationService, StoredMessage } from '@/modules/conversations';
@@ -20,10 +20,12 @@ export interface AutomationDispatchDeps {
 }
 
 export interface AutomationDispatchResult {
+    retryable?: boolean;
     outcome: AutomationRunOutcome;
     conversationId: string;
     error?: string;
     steps?: number;
+    usage?: ExecutionUsage;
 }
 
 function textMessage(role: 'user' | 'assistant', content: string): StoredMessage {
@@ -55,15 +57,29 @@ export async function dispatchAutomation(
 
     try {
         const result = await deps.runAgent(framed, { sessionId: conversationId });
-        const text = result.text?.trim() || '（本次自动化任务没有产生文本输出）';
+        // 工具可能已经生效。截断后保留部分内容和用量，但不能标记成功或立即重放。
+        const interrupted = result.stopReason && result.stopReason !== 'stop';
+        const error = interrupted ? '执行提前结束（' + result.stopReason + '），请核对已完成的操作' : undefined;
+        const text = error
+            ? [error, result.text].filter(Boolean).join('\n')
+            : result.text?.trim() || '（本次自动化任务没有产生文本输出）';
         await deps.conversations
             .appendMessages(conversationId, [textMessage('assistant', text)], {
                 title: record.title,
                 replyToUserId: trigger.id
             })
             .catch((err) => log.warn('写入执行结果失败', { id: record.id, err }));
+        if (error)
+            return {
+                outcome: 'failed',
+                error,
+                conversationId,
+                steps: result.steps,
+                usage: result.usage,
+                retryable: false
+            };
         log.info('自动化任务执行完成', { id: record.id, conversationId, steps: result.steps });
-        return { outcome: 'succeeded', conversationId, steps: result.steps };
+        return { outcome: 'succeeded', conversationId, steps: result.steps, usage: result.usage };
     } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         log.error('自动化任务执行失败', { id: record.id, err: error });

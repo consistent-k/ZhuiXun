@@ -129,26 +129,36 @@ export class JobService {
                 sessionId: conversationId,
                 abortSignal: controller.signal
             });
-            const text = result.text?.trim() || '（后台任务没有产生文本输出）';
+            const error =
+                result.stopReason && result.stopReason !== 'stop'
+                    ? '执行提前结束（' + result.stopReason + '），请核对已完成的操作'
+                    : undefined;
+            const text = error
+                ? [error, result.text].filter(Boolean).join('\n')
+                : result.text?.trim() || '（后台任务没有产生文本输出）';
             const saved = await this.deps.conversations
                 .appendMessages(conversationId, [textMessage('assistant', text)], reply)
                 .catch((err) => log.warn('写入后台任务结果失败', { id: job.id, err }));
             const settled = await this.store.settle(job.id, {
-                status: 'succeeded',
+                status: error ? 'failed' : 'succeeded',
+                error,
+                conversationId,
+                usage: result.usage,
                 result: text,
                 steps: result.steps
             });
             if (settled) {
                 this.deps.emit(toJobView(settled));
-                if (saved) this.notify(job, true);
+                if (saved) this.notify({ ...job, error }, !error);
             }
-            log.info('JobSucceeded', { id: job.id, conversationId, steps: result.steps });
+            log.info(error ? 'JobInterrupted' : 'JobSucceeded', { id: job.id, conversationId, steps: result.steps });
         } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
             const cancelled = controller.signal.aborted;
             // 取消时可能已被 cancel() 置终态，settle 会返回 null，不重复广播。
             const settled = await this.store.settle(job.id, {
                 status: cancelled ? 'cancelled' : 'failed',
+                conversationId,
                 error: cancelled ? '用户取消' : message
             });
             const saved = await this.deps.conversations
