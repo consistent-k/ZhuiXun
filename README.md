@@ -6,6 +6,12 @@
 
 桌面版和 CLI 共用 `~/.zhuixun` 中的设置和会话。
 
+## 智能体协作
+
+在「能力中心 → 智能体」管理内置或自定义助手。对话里可以直接要求“请让调研助手分别核对两份材料，再让审查助手交叉复核”。完整模式和渐进式模式均可按需委派。子任务只接收分派的材料，指定其他模型时请确认该服务适合处理这些数据。
+
+在「执行记录」查看进度、工具名、用量与结果摘要，取消正在执行的子任务，或将中断任务的重试请求放回原会话草稿。确认发送前可修改草稿。执行助手只提供修改提案，应用时由主会话通过 Edit 核对提案内容和版本并请求审批，写入后回读验证通过才可验收。定时委派默认关闭，开启后仅可处理文本。详见 [智能体协作说明](PHASE-6.md)。
+
 ## 终端客户端
 
 在源码工作区运行 `pnpm dev:cli` 启动追寻 CLI。终端使用与桌面版相同的后端，支持流式对话、工具审批、会话恢复，以及 Telegram 和微信渠道管理。详见 [CLI 使用说明](apps/cli/README.md)。
@@ -84,7 +90,7 @@ cp settings.example.json ~/.zhuixun/settings.json   # 按需填写；模型配�
 cp .mcp.example.json ~/.zhuixun/.mcp.json           # 按需修改 MCP 服务命令与参数
 ```
 
-两个文件都是可选的：不拷贝也能启动，模型在「设置 → 模型配置」里填，MCP server 在「技能 → 连接器」里增删（写回 `~/.zhuixun/.mcp.json`）。路径可用 `SETTINGS_CONFIG_PATH` / `MCP_CONFIG_PATH` 覆盖，二者均不进版本库。启动时 `config/bootstrap-settings` 把 `settings.json` 的 `env` 段注入 `process.env`（**已存在的真实环境变量优先，不被覆盖**），`.mcp.json` 内只写 `${VAR}` 占位符，运行时解析为对应的 `process.env` 值。
+两个文件都是可选的：不拷贝也能启动，模型在「设置 → 模型配置」里填，MCP server 在「能力中心 → 连接器」里增删（写回 `~/.zhuixun/.mcp.json`）。路径可用 `SETTINGS_CONFIG_PATH` / `MCP_CONFIG_PATH` 覆盖，二者均不进版本库。启动时 `config/bootstrap-settings` 把 `settings.json` 的 `env` 段注入 `process.env`（**已存在的真实环境变量优先，不被覆盖**），`.mcp.json` 内只写 `${VAR}` 占位符，运行时解析为对应的 `process.env` 值。
 
 > 安全底线：`ZHUIXUN_DANGEROUSLY_SKIP_PERMISSIONS` / `API_AUTH_TOKEN` / `ALLOWED_ORIGINS` 等敏感键**不会**从 `settings.json` 的 `env` 段注入，必须通过真实环境变量 / CLI 提供。
 
@@ -202,7 +208,7 @@ pnpm exec electron-builder --mac --dir       # 只产出未打包目录，最快
 
 - **技能页 → 技能**：新建 / 编辑 / 删除、导入（`.md` 或 `.zip`）、导出、启用 / 停用（停用集记录在 `skills-state.json`）。
 - **技能广场**：浏览 SkillHub 并一键安装到 `~/.zhuixun/skills`。
-- **技能页 → 连接器**：统一管理 MCP 与 CLI 应用。按声明生成凭证表单，支持多字段、Token/完整授权结果地址、浏览器 OAuth，以及 CLI 的安装/登录/状态检查/暂停/退出；仍保留「自定义 MCP」（stdio / SSE / Streamable HTTP），并支持自定义 Header。目录与状态不回传秘密，编辑已有 Header 留空保留已存值。百度网盘个人连接无需创建开放平台应用，新连接使用 Header；Linear 走 SDK OAuth；腾讯会议作为 CLI 适配示例，由用户点击后安装官方固定版本组件到专用目录，默认测试不安装或登录。CLI 调用使用 AI SDK 工具和既有审批/Hooks。新增应用的声明与验证方式见 [通用连接器说明](apps/backend/src/modules/connectors/README.md)，新对话使用最新连接状态。
+- **能力中心 → 连接器**：统一管理 MCP 与 CLI 应用。按声明生成凭证表单，支持多字段、Token/完整授权结果地址、浏览器 OAuth，以及 CLI 的安装/登录/状态检查/暂停/退出；仍保留「自定义 MCP」（stdio / SSE / Streamable HTTP），并支持自定义 Header。目录与状态不回传秘密，编辑已有 Header 留空保留已存值。百度网盘个人连接无需创建开放平台应用，新连接使用 Header；Linear 走 SDK OAuth；腾讯会议作为 CLI 适配示例，由用户点击后安装官方固定版本组件到专用目录，默认测试不安装或登录。CLI 调用使用 AI SDK 工具和既有审批/Hooks。新增应用的声明与验证方式见 [通用连接器说明](apps/backend/src/modules/connectors/README.md)，新对话使用最新连接状态。
 
 ## 智能体风格
 

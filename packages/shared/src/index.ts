@@ -114,3 +114,4 @@ export type {
     QrStartResult,
     QrStatusResult
 } from './channel';
+export type { AgentProfile, AgentRun } from './delegation';

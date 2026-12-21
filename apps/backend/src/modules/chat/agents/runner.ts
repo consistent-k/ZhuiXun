@@ -41,6 +41,7 @@ import { createSkillTools } from '@/agent/tools/skill-tools';
 import { createSubagentTools } from '@/agent/tools/subagent-tools';
 import { createTaskTools } from '@/agent/tools/task-tools';
 import { createWebTools } from '@/agent/tools/web-tools';
+import type { ProposalEdit } from '@/agent/tools/worker-proposal';
 import { isDangerouslySkipPermissions } from '@/config/danger-mode';
 import { activeModel } from '@/config/model';
 import { getAppSettings, getMemorySettings, getWebSettings } from '@/config/settings-store';
@@ -50,6 +51,7 @@ import { getAutomationService } from '@/modules/automation';
 import { createChatSections } from '@/modules/chat/context';
 import { createCliConnectorTools } from '@/modules/connectors';
 import { getCheckpointStore, type CheckpointRecorder } from '@/modules/conversations';
+import { delegationOptions, updatePlan, proposalHandler, rejectProposal } from '@/modules/delegation';
 import { getGoalService } from '@/modules/goal';
 import { getJobService } from '@/modules/jobs';
 import type { MCPToolDiscovery } from '@/modules/mcp';
@@ -192,7 +194,7 @@ export function buildToolApproval(
         }
     };
 
-    return createApprovalPipeline({
+    const decide = createApprovalPipeline({
         hasUi: opts.hasUi ?? true,
         danger,
         mode,
@@ -224,6 +226,19 @@ export function buildToolApproval(
         },
         fallback
     });
+    return async (options) => {
+        const result = await decide(options);
+        const edit = options.toolCall.input as ProposalEdit | undefined;
+        if (
+            sessionId &&
+            options.toolCall.toolName === 'Edit' &&
+            edit?.proposal_id &&
+            (typeof result === 'string' ? result : result?.type) === 'denied'
+        ) {
+            await rejectProposal(sessionId, edit).catch(() => log.warn('提案拒绝记录更新失败'));
+        }
+        return result;
+    };
 }
 
 /** 把 generic 审批函数交给 ToolLoopAgent（端口签名比 SDK 的泛型函数窄，仅类型层转换）。 */
@@ -325,7 +340,8 @@ async function memoryTools(ctx: { projectId?: string; sessionId?: string }): Pro
 async function createShellToolsSafely(
     registry: SkillRegistry,
     workspace?: AgentWorkspace,
-    checkpoint?: CheckpointRecorder
+    checkpoint?: CheckpointRecorder,
+    sessionId?: string
 ): Promise<ToolSet> {
     try {
         // 默认工作区模式下，只把「启用」技能的文档与脚本等资源 seed 进 workspace，并清理停用技能的残留目录：
@@ -338,6 +354,7 @@ async function createShellToolsSafely(
             enabledSkillDirs: enabled,
             disabledSkillDirs: disabled,
             checkpoint,
+            applyProposal: sessionId ? proposalHandler(sessionId) : undefined,
             // Read-deny 规则下推为 rg 排除 glob：目录检索不能绕过单文件 deny（路径本身由审批管线拦截）
             grepExcludeGlobs: await getPolicyEngine().grepExcludeGlobs()
         });
@@ -475,7 +492,7 @@ export async function createRoutedAgent(
     // 合并工具：元工具 + 记忆工具（开启时）+ 交互工具 + 任务清单工具 + 技能工具
     const memTools = await memoryTools({ projectId, sessionId });
     const interactionTools = createInteractionTools() as ToolSet;
-    const taskTools = createTaskTools(getTaskStore(), sessionId) as ToolSet;
+    const taskTools = createTaskTools(getTaskStore(), sessionId, updatePlan) as ToolSet;
     const automationTools = createAutomationTools(getAutomationService(), sessionId, {
         onCreated: () => {
             turnFlags.automationCreated = true;
@@ -500,7 +517,7 @@ export async function createRoutedAgent(
     // 保持 MCP「后展开者覆盖」的既有语义不变，同时让 shell 名字先占位。
     // 文件检查点记录器（绑定 sessionId + 本轮 turnId）：Write/Edit 改动前快照 pre 状态，供回滚。
     const checkpoint = getCheckpointStore().recorder(sessionId, turnId);
-    const shellTools = await createShellToolsSafely(registry, workspace, checkpoint);
+    const shellTools = await createShellToolsSafely(registry, workspace, checkpoint, sessionId);
     const review =
         runtime?.approvalMode === 'auto-review' ? bindProjectEditReview(shellTools, workspace?.reviewRoot) : undefined;
     const shellToolNames = Object.keys(shellTools);
@@ -517,11 +534,13 @@ export async function createRoutedAgent(
         log.info('已挂载内置 Web 工具', { tools: webToolNames });
     }
 
-    // 子 Agent（Task）：派发只读 explorer 子任务做调查/fan-out 检索，复用已构建的只读 shell 工具
+    // 子 Agent（Task）：派发只读规划、调研、复核和撰稿任务，复用已构建的只读 shell 工具
     // （Read/Grep/Glob/LS）。子任务中间步骤不进主上下文，仅回传结论；深度=1（子 agent 不再获得 Task）。
     mergedTools = {
         ...mergedTools,
         ...createSubagentTools({
+            canPropose: () => !!sessionId && !!shellTools.Read && !!shellTools.Edit && !!mergedTools.Edit,
+            ...(await delegationOptions()),
             registry,
             modelConfig,
             shellTools,
@@ -754,7 +773,7 @@ export async function createProgressiveAgent(
     const checkpoint = getCheckpointStore().recorder(sessionId, turnId);
     // shell 工具池：Bash/Read/Write/Edit 本轮不 eager 挂载（保持渐进模式初始工具最少），仅作为
     // load_skill 解析技能 allowed-tools 的候选池——技能声明了才会被注入进 liveTools。
-    const shellTools = await createShellToolsSafely(registry, workspace, checkpoint);
+    const shellTools = await createShellToolsSafely(registry, workspace, checkpoint, sessionId);
     const review =
         runtime?.approvalMode === 'auto-review' ? bindProjectEditReview(shellTools, workspace?.reviewRoot) : undefined;
 
@@ -768,8 +787,10 @@ export async function createProgressiveAgent(
         if (shellTools[name]) readOnlyShellTools[name] = shellTools[name];
     }
 
-    // 子 Agent（Task）同样纳入种子集：只读 explorer，复用只读 shell 工具；深度=1（子 agent 无 Task）。
+    // 子 Agent（Task）同样纳入种子集：只读角色，复用只读 shell 工具；深度=1（子 agent 无 Task）。
     const subagentTools = createSubagentTools({
+        canPropose: () => !!sessionId && !!shellTools.Read && !!shellTools.Edit && !!liveTools.Edit,
+        ...(await delegationOptions()),
         registry,
         modelConfig,
         shellTools,
@@ -826,7 +847,7 @@ export async function createProgressiveAgent(
 
     const memTools = await memoryTools({ projectId, sessionId });
     const interactionTools = createInteractionTools() as ToolSet;
-    const taskTools = createTaskTools(getTaskStore(), sessionId) as ToolSet;
+    const taskTools = createTaskTools(getTaskStore(), sessionId, updatePlan) as ToolSet;
     const automationTools = createAutomationTools(getAutomationService(), sessionId, {
         onCreated: () => {
             turnFlags.automationCreated = true;
@@ -1017,11 +1038,30 @@ export function createAutomationRunAgent(
         if (kind === 'automation') {
             // 定时检查可用受控抓取替代 curl，并用全局记忆保存进度，只挂载读写能力。
             Object.assign(tools, createWebToolsSafely());
+            // 无人值守场景需显式启用，子任务只接收文本，不能继承主任务连接器、文件或技能工具。
+            const delegation = await delegationOptions(true);
+            if (delegation.agents.length)
+                Object.assign(
+                    tools,
+                    createSubagentTools({
+                        ...delegation,
+                        registry,
+                        modelConfig: config,
+                        shellTools: {},
+                        sessionId: opts.sessionId
+                    })
+                );
             const { read_memory, write_memory } = await memoryTools({ sessionId: opts.sessionId });
             if (read_memory && write_memory) Object.assign(tools, { read_memory, write_memory });
         }
 
-        const instructions = [buildBackgroundInstructions(registry.getCatalog(), kind), buildRuntimeContext()]
+        const instructions = [
+            buildBackgroundInstructions(registry.getCatalog(), kind),
+            kind === 'automation' && tools.Task
+                ? '可使用 Task 将独立的纯文本分析委派给已启用的助手，不传密钥或无关材料；最终交付由本轮完成。'
+                : undefined,
+            buildRuntimeContext()
+        ]
             .filter((section): section is string => !!section)
             .join('\n\n');
 

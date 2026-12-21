@@ -30,6 +30,7 @@ import {
 import type { LoopStopReason } from '@/agent/loop/guard';
 import { createRetryHandler, describeModelError } from '@/agent/model/resilience';
 import { QuestionValidationError, validateQuestionMessages } from '@/agent/tools/question-validation';
+import type { ProposalEdit } from '@/agent/tools/worker-proposal';
 import { activeModel, modelByRef } from '@/config/model';
 import { WORKSPACE_DIR } from '@/config/shell';
 import type { ResolvedModel } from '@/config/types';
@@ -43,6 +44,7 @@ import {
     getConversationStore,
     isValidConversationId
 } from '@/modules/conversations';
+import { rejectProposal } from '@/modules/delegation';
 import { createHookRunner } from '@/modules/hooks';
 import type { TranscriptMessage } from '@/modules/memory';
 import { runMemoryMaintenance } from '@/modules/memory';
@@ -401,6 +403,7 @@ export async function runChatTurn(
                 : [];
         const submittedById = new Map(submitted.map((part) => [part.toolCallId, part]));
         const continuing = submitted.length > 0;
+        const rejectedProposals: ProposalEdit[] = [];
 
         if (continuing) {
             const savedTurnId = sessionConv?.messages?.filter((msg) => msg.role === 'user').at(-1)?.id;
@@ -436,6 +439,11 @@ export async function runChatTurn(
                     part.approval.id === response.approval?.id &&
                     typeof response.approval.approved === 'boolean'
                 ) {
+                    // 只信任服务端保存的提案正文，客户端仅提供匹配的审批决定。
+                    if (!response.approval.approved && getToolName(part) === 'Edit') {
+                        const edit = part.input as ProposalEdit | undefined;
+                        if (edit?.proposal_id) rejectedProposals.push(edit);
+                    }
                     return {
                         ...part,
                         state: 'approval-responded',
@@ -577,6 +585,8 @@ export async function runChatTurn(
                 continuing || !!guard,
                 guard
             );
+            for (const edit of rejectedProposals)
+                await rejectProposal(chatId, edit).catch(() => log.warn('提案拒绝记录更新失败'));
         }
 
         if (canResume && turnId) {

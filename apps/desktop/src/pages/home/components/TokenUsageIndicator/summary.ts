@@ -43,3 +43,24 @@ export function summarizeCosts(messages: readonly Pick<UIMessage, 'role' | 'meta
     }
     return Array.from(amounts, ([currency, value]) => ({ currency, ...value }));
 }
+
+/** 子任务消耗独立于主模型；同一调用可能在审批续跑里重放。 */
+export function delegatedUsage(messages: readonly Pick<UIMessage, 'role' | 'parts'>[]) {
+    const records: Pick<UIMessage, 'role' | 'metadata'>[] = [];
+    const seen = new Set<string>();
+    for (const m of messages) {
+        if (m.role !== 'assistant') continue;
+        for (const part of m.parts) {
+            if (
+                !(part.type === 'tool-Task' || (part.type === 'dynamic-tool' && part.toolName === 'Task')) ||
+                part.state !== 'output-available'
+            )
+                continue;
+            const out = part.output as { runId?: unknown; cost?: unknown; tokens?: unknown } | undefined;
+            if (typeof out?.runId !== 'string' || seen.has(out.runId)) continue;
+            seen.add(out.runId);
+            records.push({ role: 'assistant', metadata: { turnTokens: out.tokens, estimatedCost: out.cost } });
+        }
+    }
+    return { ...summarizeUsage(records), costs: summarizeCosts(records) };
+}

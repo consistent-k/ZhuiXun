@@ -216,7 +216,7 @@ export function SkillMarketPage() {
     return (
         <div className={cx('skill-market-page', styles.toString())}>
             <PageHeader>
-                <Button type="text" icon={<LeftOutlined />} onClick={() => navigate('/skills')}>
+                <Button type="text" icon={<LeftOutlined />} onClick={() => navigate('/skills?tab=skills')}>
                     返回
                 </Button>
                 <PageTitle>技能广场</PageTitle>

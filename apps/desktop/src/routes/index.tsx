@@ -35,7 +35,7 @@ const router = createHashRouter([
             { path: '/chat/:conversationId', element: <HomePage /> },
             // 项目设置页：在主布局内渲染，保留侧栏，便于来回切换
             { path: '/project/:projectId', element: <ProjectSettingsPage /> },
-            // 技能 + 连接器（MCP）：顶部 tab 切换，常驻侧栏
+            // 能力中心（智能体、技能、连接器）：顶部 tab 切换，常驻侧栏
             { path: '/skills', element: <SkillsPage /> },
             // 技能广场（从技能 tab 进入）
             { path: '/skill-market', element: <SkillMarketPage /> },

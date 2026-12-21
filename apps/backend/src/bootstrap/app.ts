@@ -6,6 +6,7 @@ import { errorHandler, notFoundHandler } from '@/http/middleware/error-handler';
 import { httpLogger } from '@/http/middleware/request-logger';
 import {
     createAutomationRouter,
+    createDelegationRouter,
     createChannelsRouter,
     createChatRouter,
     createCommandsRouter,
@@ -140,6 +141,7 @@ export function createApp(getServices: () => ServiceContainer | undefined = getC
     // 后台任务（手动触发的长跑）列表/取消 + 自驱循环状态/解除
     app.route('/', createJobsRouter());
     app.route('/', createGoalRouter());
+    app.route('/', createDelegationRouter());
 
     // 会话运行事件 SSE（后台完成唤醒 / 自驱轮次 / Job 状态）
     app.route('/', createSessionRouter());

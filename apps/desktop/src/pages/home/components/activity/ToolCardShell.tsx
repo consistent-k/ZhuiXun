@@ -31,6 +31,7 @@ function statusView(item: ToolItem): StatusView {
         case 'running':
             return { icon: <LoadingOutlined />, text: '执行中' };
         case 'warning': {
+            if (item.toolName === 'Task') return { icon: <WarningFilled />, text: '未完成' };
             const output = readOutput(item);
             if (item.toolName === 'Bash') {
                 const exitCode = bashExitCode(output);
@@ -45,6 +46,8 @@ function statusView(item: ToolItem): StatusView {
         case 'canceled':
             return { icon: <StopOutlined />, text: '已取消' };
         default:
+            if (item.toolName === 'Task' && (readOutput(item) as { proposal?: unknown } | undefined)?.proposal)
+                return { icon: <CheckCircleFilled />, text: '提案已生成' };
             return { icon: <CheckCircleFilled />, text: '完成' };
     }
 }

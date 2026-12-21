@@ -14,6 +14,7 @@ import {
     type ConversationUpsert,
     type StoredMessage
 } from '@/modules/conversations';
+import { cleanupRuns } from '@/modules/delegation';
 import { forgetSessionGoals } from '@/modules/goal';
 import { listPersonas } from '@/modules/persona';
 import { discardWorkspaceTurns, revokeWorkspaceAccess } from '@/modules/workspace';
@@ -270,6 +271,7 @@ export function createConversationsRouter() {
             // 回滚后旧目标依据的上下文可能已失效，不能在释放锁时自动续跑。
             forgetSessionGoals(id);
             revokeWorkspaceAccess(id, removed);
+            await cleanupRuns(id, true);
             // 历史和文件已回滚，摘要清理异常不能让客户端继续使用回滚前的历史。
             await discardWorkspaceTurns(id, removed).catch((err) =>
                 getLogger('Workspace').warn('回滚后的摘要清理失败', { id, err })
@@ -303,6 +305,7 @@ export function createConversationsRouter() {
             await getConversationStore().delete(id);
             revokeWorkspaceAccess(id);
             forgetSessionGoals(id);
+            await cleanupRuns(id);
         });
         if (!result) return fail(c, 409, '会话正在处理其他操作，请结束后再删除');
         return ok(c, { id });
@@ -317,6 +320,7 @@ export function createConversationsRouter() {
             });
             for (const id of removed) revokeWorkspaceAccess(id);
             forgetSessionGoals();
+            await cleanupRuns();
             return count;
         });
         if (!result) return fail(c, 409, '仍有会话正在处理其他操作，请结束后再清空');

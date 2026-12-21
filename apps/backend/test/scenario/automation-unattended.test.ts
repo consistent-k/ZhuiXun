@@ -195,6 +195,7 @@ describe('scenario: job / goal tools are mounted in interactive agents', () => {
         });
         const tools = model.doStreamCalls?.[0]?.tools?.map((t) => t.name);
         expect(tools).toBeDefined();
+        expect(tools).toContain('Task');
         expect(tools).not.toContain('GoalArm');
     });
 
@@ -225,4 +226,101 @@ describe('scenario: job / goal tools are mounted in interactive agents', () => {
         expect(approvalOf(result, 'GoalArm')).toBe('executed');
         expect(arm).toHaveBeenCalledOnce();
     });
+});
+
+describe('scenario: 交互会话委派', () => {
+    it.each(['routed', 'progressive'] as const)('%s 派发复核任务并接收结论', async (agentMode) => {
+        const model = useScript([
+            {
+                toolCalls: [
+                    {
+                        name: 'Task',
+                        input: { description: '检查证据', prompt: '独立复核样例', subagent_type: 'reviewer' }
+                    }
+                ]
+            },
+            { text: '复核结束' }
+        ]);
+        const result = await runScenarioTurn({
+            messages: [userMessage('请复核样例')],
+            agentMode,
+            sessionId: crypto.randomUUID()
+        });
+        expect(toolSequence(result.chunks)).toEqual(['Task']);
+        expect(result.chunks).toContainEqual(
+            expect.objectContaining({
+                type: 'tool-output-available',
+                output: expect.objectContaining({ ok: true, role: 'reviewer', result: '场景测试' })
+            })
+        );
+        const child = model.doGenerateCalls.find(
+            (call) => JSON.stringify(call.prompt).includes('独立复核样例') && call.tools?.length
+        );
+        expect(child?.tools?.map((t) => t.name)).toContain('list_skills');
+        expect(child?.tools?.map((t) => t.name)).not.toContain('Task');
+        expect(JSON.stringify(model.doStreamCalls[1].prompt)).toContain('场景测试');
+    });
+});
+
+it('清单依赖、并行调研、验收与复核贯穿同一轮，未验收时不能越过依赖', async () => {
+    const { listRuns } = await import('@/modules/delegation');
+    const { getTaskStore } = await import('@/modules/tasks');
+    const sessionId = crypto.randomUUID();
+    const task = (taskId: string, subagent_type = 'explorer') => ({
+        name: 'Task',
+        input: { taskId, description: '检查材料 ' + taskId, prompt: '找出来源', criteria: '注明来源', subagent_type }
+    });
+    const finish = (...ids: string[]) => ({
+        name: 'TaskUpdate',
+        input: { updates: ids.map((taskId) => ({ taskId, status: 'completed', acceptance: '已核对来源' })) }
+    });
+    useScript([
+        {
+            toolCalls: [
+                {
+                    name: 'TaskCreate',
+                    input: { tasks: [{ subject: '调研 A' }, { subject: '调研 B' }, { subject: '交叉复核' }] }
+                }
+            ]
+        },
+        { toolCalls: [{ name: 'TaskUpdate', input: { updates: [{ taskId: '3', addBlockedBy: ['1', '2'] }] } }] },
+        { toolCalls: [task('1'), task('2')] },
+        { toolCalls: [finish('1', '2')] },
+        { toolCalls: [task('3', 'reviewer')] },
+        { toolCalls: [finish('3')] },
+        { text: '复核结束' }
+    ]);
+    const result = await runScenarioTurn({ sessionId, messages: [userMessage('调研并核对资料')] });
+    expect(toolSequence(result.chunks)).toEqual([
+        'TaskCreate',
+        'TaskUpdate',
+        'Task',
+        'Task',
+        'TaskUpdate',
+        'Task',
+        'TaskUpdate'
+    ]);
+    expect((await getTaskStore().list(sessionId)).map((t) => t.status)).toEqual([
+        'completed',
+        'completed',
+        'completed'
+    ]);
+    const records = (await listRuns()).filter((r) => r.sessionId === sessionId);
+    expect(records).toHaveLength(3);
+    expect(records.every((r) => r.acceptance === '已核对来源')).toBe(true);
+});
+it('仅在显式启用后向定时任务提供委派入口，Job 不继承', async () => {
+    const { profiles, changeProfile } = await import('@/modules/delegation');
+    const { createAutomationRunAgent } = await import('@/modules/chat/agents/runner');
+    const [agent] = await profiles();
+    try {
+        await changeProfile(agent.id, { ...agent, automation: true });
+        useScript([{ text: '完成' }]);
+        await createAutomationRunAgent(fakeRegistry())('生成日报', {});
+        expect(toolNamesOf(0)).toContain('Task');
+        await createAutomationRunAgent(fakeRegistry(), { kind: 'job' })('后台操作', {});
+        expect(toolNamesOf(1)).not.toContain('Task');
+    } finally {
+        await changeProfile(agent.id, agent);
+    }
 });

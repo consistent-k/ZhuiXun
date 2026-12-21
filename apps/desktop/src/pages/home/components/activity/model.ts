@@ -144,7 +144,14 @@ export function normalizeToolStatus(part: AnyToolPart): ToolRunStatus {
         case 'output-error':
             return 'error';
         case 'output-available': {
+            if (getToolName(part) === 'Task' && (part.output as { canceled?: unknown } | undefined)?.canceled === true)
+                return 'canceled';
             if (isSoftFailure(part.output)) return 'warning';
+            // 历史子任务没有 ok 字段，失败或耗尽步数时可能只返回 error 或空文本。
+            if (getToolName(part) === 'Task') {
+                const output = part.output as { error?: unknown; result?: unknown } | undefined;
+                if (output?.error || typeof output?.result !== 'string' || !output.result.trim()) return 'warning';
+            }
             if (getToolName(part) === 'Bash') {
                 const exitCode = bashExitCode(part.output);
                 if (exitCode != null && exitCode !== 0) return 'warning';

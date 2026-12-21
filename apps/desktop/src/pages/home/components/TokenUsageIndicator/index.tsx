@@ -6,7 +6,7 @@ import { formatPercent, formatTokenCount } from '@/utils/formatTokens';
 import { useChatMessages } from '../chat-context';
 
 import useStyles from './styles';
-import { summarizeUsage, summarizeCosts } from './summary';
+import { summarizeUsage, summarizeCosts, delegatedUsage } from './summary';
 
 /**
  * 会话 token 用量 / 剩余上下文指示器。
@@ -54,6 +54,7 @@ export function TokenUsageIndicator() {
     const detail = () => {
         const summary = summarizeUsage(messages);
         const costs = summarizeCosts(messages);
+        const delegated = delegatedUsage(messages);
         return (
             <div className={cx('token-usage-indicator-detail', styles.toString())}>
                 <div className="token-usage-indicator-detail-row">
@@ -90,6 +91,26 @@ export function TokenUsageIndicator() {
                         <span className="token-usage-indicator-detail-value">{formatTokenCount(summary.total)}</span>
                     </div>
                 )}
+                {delegated.replies > 0 && (
+                    <>
+                        <div className="token-usage-indicator-detail-row">
+                            <span className="token-usage-indicator-detail-label">
+                                子任务（{delegated.known}/{delegated.replies} 项）
+                            </span>
+                            <span className="token-usage-indicator-detail-value">
+                                {delegated.known ? formatTokenCount(delegated.total) : '用量未知'}
+                            </span>
+                        </div>
+                        {delegated.costs.map((c) => (
+                            <div key={c.currency} className="token-usage-indicator-detail-row">
+                                <span className="token-usage-indicator-detail-label">子任务估算（{c.count} 项）</span>
+                                <span className="token-usage-indicator-detail-value">
+                                    {c.currency} {Number(c.amount.toPrecision(5))}
+                                </span>
+                            </div>
+                        ))}
+                    </>
+                )}
                 {costs.length ? (
                     costs.map((cost) => (
                         <div
@@ -98,7 +119,7 @@ export function TokenUsageIndicator() {
                             title="标准输入输出估算，不含缓存折扣与其他服务费用"
                         >
                             <span className="token-usage-indicator-detail-label">
-                                估算（{cost.count}/{summary.replies} 条回复）
+                                主模型估算（{cost.count}/{summary.replies} 条回复）
                             </span>
                             <span className="token-usage-indicator-detail-value">
                                 {cost.currency}{' '}
@@ -109,7 +130,7 @@ export function TokenUsageIndicator() {
                         </div>
                     ))
                 ) : (
-                    <div className="token-usage-indicator-detail-label">缺少单价或用量，暂无费用估算</div>
+                    <div className="token-usage-indicator-detail-label">主模型缺少单价或用量</div>
                 )}
                 <div className="token-usage-indicator-detail-sep" />
                 <div className="token-usage-indicator-detail-row">

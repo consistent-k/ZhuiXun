@@ -44,6 +44,10 @@ const useStyles = createStyles(({ css }) => {
             },
 
             '& .tool-card-kind': {
+                maxWidth: '38%',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                whiteSpace: 'nowrap',
                 flexShrink: 0,
                 color: colors.muted,
                 fontSize: typography.caption.fontSize
