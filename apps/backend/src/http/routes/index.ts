@@ -31,3 +31,4 @@ export { createToolsRouter } from './tools';
 export { createWorkspaceRouter } from './workspace';
 
 export { createConnectorsRouter } from './connectors';
+export { createDelegationRouter } from './delegation';

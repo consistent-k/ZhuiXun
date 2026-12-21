@@ -25,7 +25,14 @@ export interface TaskToolStore {
  * @param store 任务存储（由 modules/chat 装配时注入）
  * @param sessionId 当前会话 id，作为任务 store 的 key（会话恒有 id）
  */
-export function createTaskTools(store: TaskToolStore, sessionId?: string) {
+export function createTaskTools(
+    store: TaskToolStore,
+    sessionId?: string,
+    updatePlan?: (
+        session: string | undefined,
+        patches: Array<TaskUpdateInput & { acceptance?: string }>
+    ) => Promise<TaskBatchResult>
+) {
     const statusEnum = z.enum(['pending', 'in_progress', 'completed']) satisfies z.ZodType<TaskStatus>;
 
     return {
@@ -74,6 +81,13 @@ export function createTaskTools(store: TaskToolStore, sessionId?: string) {
                     .array(
                         z.object({
                             taskId: z.coerce.string().describe('要更新的任务 id'),
+                            acceptance: z
+                                .string()
+                                .trim()
+                                .min(1)
+                                .max(1000)
+                                .optional()
+                                .describe('关联子任务完成时必填，说明验收依据和实际产物'),
                             status: statusEnum.optional().describe('新状态'),
                             subject: z.string().optional().describe('新标题'),
                             description: z.string().optional().describe('新详情'),
@@ -86,7 +100,7 @@ export function createTaskTools(store: TaskToolStore, sessionId?: string) {
                     .describe('一笔或多笔任务更新，按给定顺序逐笔应用')
             }),
             execute: async ({ updates }) => {
-                return store.updateMany(sessionId, updates);
+                return updatePlan ? updatePlan(sessionId, updates) : store.updateMany(sessionId, updates);
             }
         }),
 

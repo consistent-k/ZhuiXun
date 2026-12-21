@@ -260,7 +260,8 @@ export class TaskStore {
         if (patch.activeForm !== undefined) target.activeForm = patch.activeForm;
 
         if (patch.status !== undefined) {
-            if (patch.status === 'in_progress' && !isReady(target, candidateTasks)) {
+            // 直接从待办置为完成也必须核对依赖，避免绕过上游验收。
+            if (patch.status !== 'pending' && !isReady(target, candidateTasks)) {
                 const pending = target.blockedBy.filter(
                     (id) => candidateTasks.find((t) => t.id === id)?.status !== 'completed'
                 );
@@ -272,6 +273,13 @@ export class TaskStore {
             target.status = patch.status;
         }
 
+        // 追加依赖和重开上游也会影响其他节点。先验证整个候选图，失败时不发布任何反向边。
+        const completed = new Set(candidateTasks.filter((t) => t.status === 'completed').map((t) => t.id));
+        const invalid = candidateTasks.find(
+            (t) => t.status !== 'pending' && t.blockedBy.some((id) => !completed.has(id))
+        );
+        if (invalid)
+            return { ok: false, message: '任务 ' + invalid.id + ' 的前置任务尚未完成，请先将受影响的下游任务改为待办' };
         if (candidateTasks.filter((task) => task.status === 'in_progress').length > 1) {
             return { ok: false, message: '同一时刻最多只能有一个 in_progress 任务' };
         }

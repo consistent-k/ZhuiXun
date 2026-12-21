@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 
-import { summarizeUsage, summarizeCosts } from '@/pages/home/components/TokenUsageIndicator/summary';
+import { summarizeUsage, summarizeCosts, delegatedUsage } from '@/pages/home/components/TokenUsageIndicator/summary';
 
 it('会话总量只计入已报告的整轮消耗，区分旧历史和异常导入值', () => {
     expect(
@@ -27,4 +27,31 @@ it('会话按币种汇总费用，未定价与负数忽略，零价计入已知�
         { currency: 'CNY', amount: 1, count: 2 },
         { currency: 'USD', amount: 2, count: 1 }
     ]);
+});
+
+it('子任务用量独立于主模型，重放去重，币种分开且不补造缺失用量', () => {
+    const output = { runId: 'a', tokens: 21, cost: { currency: 'CNY', amount: 0.05 } };
+    const values = [output, output, { ...output, runId: 'b', cost: { currency: 'USD', amount: 0.02 } }, { runId: 'c' }];
+    expect(
+        delegatedUsage([
+            {
+                role: 'assistant',
+                parts: values.map((value, i) => ({
+                    type: 'tool-Task' as const,
+                    state: 'output-available' as const,
+                    input: {},
+                    toolCallId: String(i),
+                    output: value
+                }))
+            }
+        ])
+    ).toEqual({
+        total: 42,
+        known: 2,
+        replies: 3,
+        costs: [
+            { currency: 'CNY', amount: 0.05, count: 1 },
+            { currency: 'USD', amount: 0.02, count: 1 }
+        ]
+    });
 });

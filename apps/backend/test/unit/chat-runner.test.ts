@@ -279,11 +279,21 @@ describe('chat runner / routed composition', () => {
             enabledSkillDirs: ['enabled-dir'],
             disabledSkillDirs: ['disabled-dir'],
             checkpoint: { checkpoint: 'test-recorder' },
+            applyProposal: expect.any(Function),
             grepExcludeGlobs: ['!**/.env']
         });
         expect(state.recorder).toHaveBeenCalledWith('session', 'turn');
-        expect(state.tasks).toHaveBeenCalledWith({ taskStore: 'test-task-store' }, 'session');
+        expect(state.tasks).toHaveBeenCalledWith({ taskStore: 'test-task-store' }, 'session', expect.any(Function));
         expect(state.subagent).toHaveBeenCalledWith({
+            canPropose: expect.any(Function),
+            agents: expect.arrayContaining([
+                expect.objectContaining({ id: 'worker' }),
+                expect.objectContaining({ id: 'explorer' })
+            ]),
+            automation: false,
+            startRun: expect.any(Function),
+            recordRun: expect.any(Function),
+            resolveModelRef: expect.any(Function),
             registry: f.registryPort,
             modelConfig: config,
             shellTools: await state.shell.mock.results[0].value,

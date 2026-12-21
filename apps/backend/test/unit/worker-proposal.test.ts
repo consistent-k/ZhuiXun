@@ -1,0 +1,99 @@
+import { randomUUID } from 'node:crypto';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+
+import { expect, it } from 'vitest';
+
+import { createApprovalPipeline } from '@/agent/tools/approval-pipeline';
+import { createEditSearchTools } from '@/agent/tools/edit-search-tools';
+import { workerProposal, proposalFingerprint } from '@/agent/tools/worker-proposal';
+import { paths } from '@/config/paths';
+import { getCheckpointStore } from '@/modules/conversations';
+import { delegationOptions, listRuns, proposalHandler, rejectProposal, updatePlan } from '@/modules/delegation';
+import { getTaskStore } from '@/modules/tasks';
+
+const text = JSON.stringify({ file_path: 'a.txt', old_string: 'before', new_string: 'after' });
+it('Worker 只可提议已经读取且唯一匹配的替换；有界面需确认，无界面拒绝，deny 优先', async () => {
+    expect(workerProposal(text, new Map())).toBeUndefined();
+    expect(workerProposal(text, new Map([['a.txt', 'beforebefore']]))).toBeUndefined();
+    const input = workerProposal(text, new Map([['a.txt', 'before']]));
+    for (const hasUi of [true, false]) {
+        const fn = createApprovalPipeline({ hasUi, danger: false, mode: 'full-access', fallback: () => 'approved' });
+        expect(await fn({ toolCall: { toolName: 'Edit', input } })).toMatchObject({
+            type: hasUi ? 'user-approval' : 'denied'
+        });
+    }
+    const deny = createApprovalPipeline({
+        hasUi: true,
+        danger: false,
+        policy: async () => ({ decision: 'deny', reason: '禁止' }),
+        fallback: () => 'approved'
+    });
+    expect(await deny({ toolCall: { toolName: 'Edit', input } })).toMatchObject({ type: 'denied', reason: '禁止' });
+});
+it('同版本两个并发提案只写入一次，支持按会话检查点回滚', async () => {
+    const session = randomUUID();
+    const dir = path.join(paths.sessionsDir(), session);
+    const target = path.join(dir, 'a.txt');
+    await fs.mkdir(dir, { recursive: true });
+    await fs.writeFile(target, 'before');
+    const store = getCheckpointStore();
+    const edit = createEditSearchTools(dir, store.recorder(session, 'turn')).Edit;
+    const input = workerProposal(text, new Map([['a.txt', 'before']]))!;
+    const run = () => edit.execute!(input, { toolCallId: randomUUID(), messages: [], context: {} });
+    const results = await Promise.allSettled([run(), run()]);
+    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+    expect(await fs.readFile(target, 'utf8')).toBe('after');
+    await store.rewind(session, ['turn']);
+    expect(await fs.readFile(target, 'utf8')).toBe('before');
+});
+it.each(['completed', 'conflict', 'denied', 'failed'])(
+    '提案与会话和内容绑定，只有写入并验证才能验收 %s',
+    async (state) => {
+        const session = randomUUID(),
+            dir = path.join(paths.sessionsDir(), session),
+            target = path.join(dir, 'a.txt');
+        await fs.mkdir(dir, { recursive: true });
+        await fs.writeFile(target, 'before');
+        const [task] = await getTaskStore().create(session, [{ subject: '修改' }]);
+        const r = {
+            id: randomUUID(),
+            role: 'worker',
+            name: '执行',
+            sessionId: session,
+            taskId: task.id,
+            state: 'queued' as const,
+            model: 'sample',
+            description: '修改',
+            tools: [],
+            steps: 0,
+            attempt: 1,
+            automation: false,
+            createdAt: Date.now()
+        };
+        const service = await delegationOptions();
+        const input = { ...workerProposal(text, new Map([['a.txt', 'before']]))!, proposal_id: r.id };
+        expect(await service.startRun(r, new AbortController())).toBeUndefined();
+        await service.recordRun({ ...r, state: 'proposed' }, proposalFingerprint(input));
+        const finish = async () =>
+            (await updatePlan(session, [{ taskId: task.id, status: 'completed', acceptance: '已核对' }])).ok;
+        expect(await finish()).toBe(false);
+        const run = async (id: string = session, data = input) =>
+            createEditSearchTools(dir, getCheckpointStore().recorder(session, 'turn'), [], proposalHandler(id)).Edit
+                .execute!(data, { toolCallId: randomUUID(), messages: [], context: {} });
+        await expect(run(randomUUID())).rejects.toThrow();
+        await expect(run(session, { ...input, new_string: 'changed' })).rejects.toThrow();
+        if (state === 'denied') await rejectProposal(session, input);
+        if (state === 'conflict') await fs.writeFile(target, 'other');
+        if (state === 'failed') await fs.unlink(target);
+        if (state === 'completed') await run();
+        else await expect(run()).rejects.toThrow();
+        await expect(run()).rejects.toThrow();
+        expect((await listRuns()).find((x) => x.id === r.id)?.state).toBe(state);
+        expect(await finish()).toBe(state === 'completed');
+        if (state !== 'failed')
+            expect(await fs.readFile(target, 'utf8')).toBe(
+                state === 'completed' ? 'after' : state === 'conflict' ? 'other' : 'before'
+            );
+    }
+);

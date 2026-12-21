@@ -28,6 +28,7 @@ import {
     resolveWindowsShell,
     type ShellInvocation
 } from './windows-shell';
+import type { ApplyProposal } from './worker-proposal';
 import { isProtectedWrite } from './write-protection';
 
 const log = createLogger('Shell');
@@ -542,6 +543,7 @@ export interface CreateShellToolsOptions {
      * 某文件前快照其 pre 状态，供 `POST /api/conversations/:id/rewind` 回滚。不传则不记检查点。
      */
     checkpoint?: CheckpointRecorder;
+    applyProposal?: ApplyProposal;
     /** 追加给 Grep（rg）的排除 glob，由装配点按权限策略的 Read-deny 规则给出。 */
     grepExcludeGlobs?: string[];
 }
@@ -724,7 +726,7 @@ export async function createShellTools(skillsDir: string, options: CreateShellTo
         Bash: tools.bash,
         Read: read,
         Write: write,
-        ...createEditSearchTools(cwd, checkpoint, grepExcludeGlobs)
+        ...createEditSearchTools(cwd, checkpoint, grepExcludeGlobs, options.applyProposal)
     };
 }
 

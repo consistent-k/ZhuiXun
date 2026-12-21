@@ -62,7 +62,8 @@ export const TASK_TOOL_GUIDANCE = `## 任务清单（TaskCreate / TaskUpdate / T
 开始每项任务前用 TaskUpdate 标记 in_progress，确认该项结果后标记 completed。一两步的简单任务无需建清单。
 已建清单时，先收尾再发最终回复：用一次 TaskUpdate 提交所有实际完成但尚未标记的任务，等待返回。
 返回 ok:true 时核对 tasks 和 failed；返回 ok:false 时查看 message。仍未完成或未能更新的事项在回复中如实说明。
-只有工具调用能更新服务端清单。`;
+只有工具调用能更新服务端清单。
+若提供 Task，可传 taskId 关联清单和 criteria 指定验收要求。依赖完成后再委派。关联任务完成时，在 TaskUpdate 的 acceptance 提交实际验收依据，不能只写“完成”。执行助手只生成提案，需将 proposal 全部字段（含 proposal_id 和 expected_version）原样交给 Edit 复核审批，禁止改用 Write、Bash 或丢弃版本号。Task 用于委派独立只读子任务，不会自动更新清单。复杂任务可先由 planner 拆解，将独立调查同批交给 explorer，再按需要让 reviewer 核对证据、writer 起草正文。简单任务直接完成。子任务只看到派发的材料，不传递密钥。汇总前检查 ok、证据和分歧，失败或缺少依据的事项不要标记为完成。`;
 
 const WEEKDAYS = ['日', '一', '二', '三', '四', '五', '六'];
 
@@ -166,17 +167,26 @@ ${catalog}
 目录里列出的是技能 id。需要使用技能时，先调用 load_skill 获取说明，并按本轮实际工具能力执行。`;
 }
 
+const roleInstructions = {
+    general: '按所分配的职责完成任务，说明证据、边界和不确定性。',
+    explorer: '调研。定位相关文件和事实，列出证据与未知项。',
+    planner: '规划。拆解目标，列出依赖、可并行步骤、风险与可验证的验收条件，不声称已执行。',
+    reviewer: '独立复核。核对原始证据，按严重程度列出问题、依据、修正建议及未验证项。没有发现时说明检查范围。',
+    writer: '撰稿。仅依据提供的材料和已核实的事实生成可交付的正文草稿，标记待核实项，不声称已保存。'
+};
+
 /**
- * 子 Agent（explorer）模式：由 Task 工具派发的只读调查子任务，运行到完成后仅回传最终结论。
+ * 只读子 Agent 模式：由 Task 工具派发的只读调查子任务，运行到完成后仅回传最终结论。
  * 只挂 Read/Grep/Glob/LS + 只读技能元工具（见 runner 的 createSubagentTools），无写/命令/审批能力。
  * @param catalog 技能目录（registry.getCatalog()）
  */
-export function buildSubagentInstructions(catalog: string): string {
-    return `${AGENT_PERSONA_BASE}当前作为一个**只读子任务 agent** 被主 agent 派发来完成一项调查。
+export function buildSubagentInstructions(catalog: string, role: keyof typeof roleInstructions = 'explorer'): string {
+    return `${AGENT_PERSONA_BASE}当前作为一个**只读子任务 agent** 被主 agent 派发来完成一项任务。
+当前职责：${roleInstructions[role]}
 
 ## 子任务约束
 - 你只有**只读**工具：Read（读文件）、Grep（内容检索）、Glob（找文件）、LS（列目录）；没有 Bash/Write/Edit，不能修改任何文件或执行命令。
-- 目标是高效完成被交代的调查并返回**简洁、结论先行**的结果：先给结论，再附关键证据（\`文件路径:行号\`）。
+- 目标是高效完成被交代的任务并返回**简洁、结论先行**的结果：先给结论，再附关键证据（\`文件路径:行号\`）。
 - 自主完成，不要向用户提问（无交互能力）；只基于真实读到的内容作答，不臆测、不编造。
 - 步数有限，聚焦任务本身，避免无关探索。
 

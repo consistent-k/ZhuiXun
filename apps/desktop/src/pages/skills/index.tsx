@@ -2,7 +2,7 @@ import { AppstoreAddOutlined } from '@ant-design/icons';
 import { useRequest } from 'ahooks';
 import { App, Button, Tabs } from 'antd';
 import { useState, useCallback } from 'react';
-import { useNavigate } from 'react-router';
+import { useNavigate, useSearchParams } from 'react-router';
 
 import PageHeader from '@/components/PageHeader';
 import { SUCCESS_CODE } from '@/constant/code';
@@ -10,20 +10,24 @@ import { usePendingKeys } from '@/hooks/usePendingKeys';
 import { deleteSkillApi, fetchSkillsApi, getSkillExportUrl, toggleSkillApi, uploadSkillApi } from '@/services';
 import type { SkillListItem } from '@/types/skill';
 
+import { AgentPanel } from './components/AgentPanel';
 import { ConnectorPanel } from './components/ConnectorPanel';
 import { SkillDetailModal } from './components/SkillDetailModal';
 import { SkillForm } from './components/SkillForm';
 import { SkillPanel } from './components/SkillPanel';
 import useStyles from './styles';
 
-type TabKey = 'skills' | 'connectors';
+type TabKey = 'agents' | 'skills' | 'connectors';
 
 export function SkillsPage() {
     const { styles, cx } = useStyles();
     const navigate = useNavigate();
     const { message } = App.useApp();
     const { pending, run } = usePendingKeys();
-    const [activeTab, setActiveTab] = useState<TabKey>('skills');
+    const [params, setParams] = useSearchParams();
+    const tab = params.get('tab');
+    const activeTab: TabKey = tab === 'skills' || tab === 'connectors' ? tab : 'agents';
+    const setActiveTab = (tab: TabKey) => setParams({ tab }, { replace: true });
     const [selectedSkill, setSelectedSkill] = useState<SkillListItem | null>(null);
     const [detailOpen, setDetailOpen] = useState(false);
     const [formOpen, setFormOpen] = useState(false);
@@ -115,16 +119,18 @@ export function SkillsPage() {
                 renderTabBar={(props, TabBar) => (
                     <PageHeader className="skills-page-header" gap={8}>
                         <TabBar {...props} />
-                        <Button
-                            className="skills-market-link"
-                            type="text"
-                            icon={<AppstoreAddOutlined />}
-                            aria-label="技能广场"
-                            title="技能广场"
-                            onClick={() => navigate('/skill-market')}
-                        >
-                            <span className="skills-market-label">技能广场</span>
-                        </Button>
+                        {activeTab === 'skills' && (
+                            <Button
+                                className="skills-market-link"
+                                type="text"
+                                icon={<AppstoreAddOutlined />}
+                                aria-label="技能广场"
+                                title="技能广场"
+                                onClick={() => navigate('/skill-market')}
+                            >
+                                <span className="skills-market-label">技能广场</span>
+                            </Button>
+                        )}
                     </PageHeader>
                 )}
                 classNames={{ body: 'skills-page-tab-body', content: 'skills-page-tab-content' }}
@@ -132,6 +138,7 @@ export function SkillsPage() {
                 destroyOnHidden
                 onChange={(key) => setActiveTab(key as TabKey)}
                 items={[
+                    { label: '智能体', key: 'agents', children: <AgentPanel /> },
                     {
                         label: '技能',
                         key: 'skills',

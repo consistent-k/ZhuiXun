@@ -627,7 +627,7 @@ export function Sidebar({
                 />
                 <NavRow
                     icon={<ApiOutlined />}
-                    label="技能 + 连接器"
+                    label="能力中心"
                     onClick={handleNavigateToSkills}
                     active={pathname.startsWith('/skills') || pathname.startsWith('/skill-market')}
                 />

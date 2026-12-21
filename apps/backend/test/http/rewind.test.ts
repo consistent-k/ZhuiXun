@@ -111,3 +111,25 @@ it('预览列出新建和还原项且不写入，追加轮次后拒绝旧确认'
     expect((await post('rewind', ['one', 'two'])).status).toBe(200);
     expect(await fs.readFile(a, 'utf8')).toBe('1');
 });
+it('附属委派记录损坏不影响已经提交的回滚', async () => {
+    const id = randomUUID(),
+        store = getConversationStore();
+    await store.appendMessages(id, [
+        { id: 'first', role: 'user', content: '阅读' },
+        { id: 'second', role: 'user', content: '修改' }
+    ]);
+    const file = path.join(paths.sessionsDir(), '.delegation', 'runs.json');
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    await fs.writeFile(file, '{');
+    try {
+        const res = await createConversationsRouter().request('/api/conversations/' + id + '/rewind', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ toMessageId: 'second' })
+        });
+        expect(res.status).toBe(200);
+        expect((await store.get(id))?.messages.map((m) => m.id)).toEqual(['first']);
+    } finally {
+        await fs.rm(file, { force: true });
+    }
+});

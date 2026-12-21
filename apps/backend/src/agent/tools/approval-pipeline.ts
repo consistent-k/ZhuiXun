@@ -99,6 +99,18 @@ export function createApprovalPipeline(opts: ApprovalPipelineOptions): ToolAppro
                 reason: hook.reason ? `PreToolUse hook 拒绝：${hook.reason}` : 'PreToolUse hook 拒绝'
             });
         }
+        // 提案必须经过人确认；先执行策略和 hook 的拒绝检查，无界面时不应用。
+        if (
+            toolName === 'Edit' &&
+            input &&
+            typeof input === 'object' &&
+            (('expected_version' in input && input.expected_version) || ('proposal_id' in input && input.proposal_id))
+        ) {
+            return report('worker-proposal', {
+                type: opts.hasUi ? 'user-approval' : 'denied',
+                reason: '执行助手的文件提案需要人工复核'
+            });
+        }
         // 完全访问只跳过常规审批。系统目录和判定故障仍需用户确认。
         if (fullAccess && opts.writeDenylisted?.(toolName, input)) {
             return report('system-directory', ask('写入目标位于系统目录，需要确认', true));

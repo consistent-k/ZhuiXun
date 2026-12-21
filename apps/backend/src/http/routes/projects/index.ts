@@ -9,6 +9,7 @@ import { clearConversationReplays } from '@/http/conversation-cleanup';
 import { fail, ok } from '@/http/respond';
 import { sessionRuntime } from '@/modules/chat';
 import { ConversationConflictError, getConversationStore } from '@/modules/conversations';
+import { cleanupRuns } from '@/modules/delegation';
 import { forgetSessionGoals } from '@/modules/goal';
 import {
     getProjectStore,
@@ -211,6 +212,7 @@ export function createProjectsRouter() {
                         for (const sessionId of ids) {
                             revokeWorkspaceAccess(sessionId);
                             forgetSessionGoals(sessionId);
+                            await cleanupRuns(sessionId);
                         }
                     });
                     if (!removed) throw busy();
