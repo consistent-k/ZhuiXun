@@ -2,6 +2,8 @@ import type { ComponentProps, XMarkdownProps } from '@ant-design/x-markdown';
 import { XMarkdown } from '@ant-design/x-markdown';
 import { memo } from 'react';
 
+import { safeRenderer } from '@/utils/safe-markdown';
+
 import { CodeBlock, CodePre } from '../CodeBlock';
 import { parseFileReference } from '../WorkspacePanel/file-reference';
 import { FileLink } from '../WorkspacePanel/FileReference';
@@ -32,15 +34,16 @@ const CHAT_COMPONENTS = {
 // 把本地链接编码成安全的相对引用；不关闭 DOMPurify，也不放行任意 URI 协议。
 const LINK_MARKDOWN: XMarkdownProps['config'] = {
     renderer: {
+        ...safeRenderer,
         link(token) {
             const reference = parseFileReference(token.href);
-            if (reference?.kind !== 'workspace') return false;
+            if (reference?.kind === 'attachment' && token.href.startsWith('/api/chat/files/')) return false;
+            if (reference?.kind !== 'workspace') return safeRenderer.link.call(this, token);
             const href = `/__zhuixun_file_reference__?path=${encodeURIComponent(reference.path)}${reference.line ? `&amp;line=${reference.line}` : ''}`;
             return `<a href="${href}">${this.parser.parseInline(token.tokens)}</a>`;
         }
     }
 };
-const SAFE_FILE_MARKDOWN: XMarkdownProps['config'] = { renderer: { ...LINK_MARKDOWN.renderer, html: () => '' } };
 
 const STREAMING_OPTION: XMarkdownProps['streaming'] = { hasNextChunk: true };
 
@@ -60,7 +63,7 @@ const MarkdownBlock = memo(function MarkdownBlock({ raw, streaming, safeFile }: 
         <XMarkdown
             className="x-markdown-light"
             content={raw}
-            config={safeFile ? SAFE_FILE_MARKDOWN : LINK_MARKDOWN}
+            config={LINK_MARKDOWN}
             openLinksInNewTab
             components={safeFile ? MD_COMPONENTS : CHAT_COMPONENTS}
             streaming={streaming ? STREAMING_OPTION : undefined}

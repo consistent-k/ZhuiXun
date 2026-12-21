@@ -8,6 +8,8 @@ import { fetchSandboxStatusApi } from '@/services/settings';
 import { useChatStore } from '@/stores';
 import { desktopApprovalBridge } from '@/utils/request';
 
+import { sandboxWarning } from './sandbox-warning';
+
 const modes: { key: ApprovalMode; label: string; description: string }[] = [
     { key: 'ask', label: '请求批准', description: '在工作区内执行，需要授权时询问你' },
     { key: 'auto-review', label: '帮我批准', description: '在相同范围内自动审查，必要时询问你' },
@@ -20,11 +22,16 @@ export function ApprovalModePicker({ disabled, dangerMode }: { disabled?: boolea
     const [confirming, setConfirming] = useState(false);
     const { message } = App.useApp();
     const bridge = desktopApprovalBridge();
-    const { data: status } = useRequest(async () => (await fetchSandboxStatusApi()).data, {
+    const {
+        data: status,
+        error,
+        loading
+    } = useRequest(async () => (await fetchSandboxStatusApi()).data, {
         cacheKey: 'sandbox-capability',
         staleTime: 60000
     });
-    const unavailable = mode !== 'full-access' && status?.available === false;
+    const warning = sandboxWarning(status, error, loading);
+    const unavailable = mode !== 'full-access' && !!warning;
     const active = modes.find((item) => item.key === mode)!;
 
     async function select(key: string) {
@@ -69,8 +76,8 @@ export function ApprovalModePicker({ disabled, dangerMode }: { disabled?: boolea
                                 <Typography.Text type="secondary" style={{ fontSize: 12 }}>
                                     {key === 'full-access' && !bridge
                                         ? '需要连接桌面应用内置后端'
-                                        : key !== 'full-access' && status?.available === false
-                                          ? '系统沙盒不可用，已停用本地命令'
+                                        : key !== 'full-access' && warning
+                                          ? warning
                                           : description}
                                 </Typography.Text>
                             </div>
@@ -87,7 +94,7 @@ export function ApprovalModePicker({ disabled, dangerMode }: { disabled?: boolea
                 danger={mode === 'full-access'}
                 loading={confirming}
                 disabled={disabled || !id}
-                title={unavailable ? status?.reason : active.description}
+                title={unavailable ? warning : active.description}
                 icon={mode === 'full-access' || unavailable ? <WarningFilled /> : <SafetyCertificateOutlined />}
                 aria-label={`权限模式：${active.label}`}
                 aria-haspopup="menu"

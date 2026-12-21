@@ -14,7 +14,7 @@ const change = vi.fn();
 vi.mock('electron', () => ({
     app: { isPackaged: true },
     ipcMain: Object.assign(ipc, { handle: handlers.set.bind(handlers) }),
-    shell: {}
+    shell: { openExternal: vi.fn() }
 }));
 vi.mock('electron-updater', () => ({ default: { autoUpdater: updater } }));
 vi.mock('../electron/update-channels', () => ({
@@ -22,7 +22,7 @@ vi.mock('../electron/update-channels', () => ({
     getSelectedChannelId: () => 'first',
     setSelectedChannelId: change,
     listChannelViews: () => [],
-    downloadPageFor: () => 'fixture'
+    downloadPageFor: () => 'https://example.org/release'
 }));
 
 it('replays startup results, serializes channel changes and rejects stale install actions', async () => {
@@ -35,27 +35,38 @@ it('replays startup results, serializes channel changes and rejects stale instal
             finish = resolve;
         });
         updater.checkForUpdates.mockReturnValueOnce(check);
-        const sender = { send: vi.fn() };
+        const sender = { send: vi.fn(), mainFrame: { url: 'app://local/index.html' } };
+        const event = { sender, senderFrame: sender.mainFrame };
         const install = vi.fn();
         initUpdater(
             () => ({ webContents: sender, isDestroyed: () => false }) as unknown as Electron.BrowserWindow,
             install
         );
-        const invoke = (name: string, ...args: unknown[]) => handlers.get('updater:' + name)!(null, ...args);
+        const invoke = (name: string, ...args: unknown[]) => handlers.get('updater:' + name)!(event, ...args);
+        for (const handler of handlers.values())
+            expect(() => handler({ sender, senderFrame: { ...sender.mainFrame } })).toThrow('非主窗口');
         await invoke('setChannel', 'second');
         await invoke('check');
         expect(change).not.toHaveBeenCalled();
         expect(updater.checkForUpdates).toHaveBeenCalledTimes(1);
         updater.emit('update-available', { version: '2' });
+        await invoke('download');
+        expect(updater.downloadUpdate).not.toHaveBeenCalled();
         finish(true);
         await check;
         sender.send.mockClear();
-        ipc.emit('updater:subscribe', { sender });
+        ipc.emit('updater:subscribe', event);
         expect(sender.send).toHaveBeenCalledWith(
             'updater:event',
             expect.objectContaining({ type: 'available', version: '2' })
         );
+        const { shell } = await import('electron');
+        await invoke('openReleasePage', 'https://other.invalid/');
+        expect(shell.openExternal).not.toHaveBeenCalled();
+        await invoke('openReleasePage');
+        expect(shell.openExternal).toHaveBeenCalledWith('https://example.org/release');
         await invoke('download');
+        updater.emit('update-not-available');
         await invoke('download');
         await invoke('setChannel', 'second');
         expect(change).not.toHaveBeenCalled();

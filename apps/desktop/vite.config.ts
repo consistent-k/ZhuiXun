@@ -16,12 +16,30 @@ import { rounded, spacing, typography } from './src/theme/tokens';
 // 配合独立后端(pnpm dev:backend 的 127.0.0.1:31001)，用浏览器打开 http://localhost:8080 调试。
 const webOnly = !!process.env.WEB_ONLY;
 
+const palettes = Object.fromEntries(Object.values(themes).map(({ id, palette, isDark }) => [id, { palette, isDark }]));
+
+const initialThemeScript = `
+    try {
+        const themes = ${JSON.stringify(palettes)};
+        const saved = JSON.parse(localStorage.getItem('zhuixun-settings'))?.state?.theme;
+        const theme = themes[Object.hasOwn(themes, saved) ? saved : ${JSON.stringify(DEFAULT_THEME_ID)}];
+        const root = document.documentElement;
+        for (const [key, value] of Object.entries(theme.palette)) root.style.setProperty('--color-' + key, value);
+        root.style.backgroundColor = theme.palette.canvas;
+        root.style.colorScheme = theme.isDark ? 'dark' : 'light';
+    } catch { /* 损坏偏好沿用生成的默认 CSS。 */ }
+`;
+
 export default defineConfig({
     plugins: [
         react(),
         {
             name: 'initial-theme',
-            transformIndexHtml() {
+            // 生产环境首屏主题仍同步执行，通过独立同源资源加载，无需放开内联脚本。
+            generateBundle() {
+                this.emitFile({ type: 'asset', fileName: 'initial-theme.js', source: initialThemeScript });
+            },
+            transformIndexHtml(_html, ctx) {
                 // 首屏和运行时从同一注册表生成，避免 CSS/HTML 手写调色板随主题演进漂移。
                 const fallback = getTheme(DEFAULT_THEME_ID);
                 const variables = {
@@ -38,9 +56,6 @@ export default defineConfig({
                     '--font-body': typography['body-md'].fontFamily,
                     '--font-code': typography.code.fontFamily
                 };
-                const palettes = Object.fromEntries(
-                    Object.values(themes).map(({ id, palette, isDark }) => [id, { palette, isDark }])
-                );
                 const declarations = Object.entries(variables)
                     .map(([key, value]) => `${key}:${value};`)
                     .join('');
@@ -53,17 +68,7 @@ export default defineConfig({
                     },
                     {
                         tag: 'script',
-                        children: `
-                            try {
-                                const themes = ${JSON.stringify(palettes)};
-                                const saved = JSON.parse(localStorage.getItem('zhuixun-settings'))?.state?.theme;
-                                const theme = themes[Object.hasOwn(themes, saved) ? saved : ${JSON.stringify(DEFAULT_THEME_ID)}];
-                                const root = document.documentElement;
-                                for (const [key, value] of Object.entries(theme.palette)) root.style.setProperty('--color-' + key, value);
-                                root.style.backgroundColor = theme.palette.canvas;
-                                root.style.colorScheme = theme.isDark ? 'dark' : 'light';
-                            } catch { /* 损坏偏好沿用生成的默认 CSS。 */ }
-                        `,
+                        ...(ctx.bundle ? { attrs: { src: './initial-theme.js' } } : { children: initialThemeScript }),
                         injectTo: 'head'
                     }
                 ];

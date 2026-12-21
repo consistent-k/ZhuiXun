@@ -26,7 +26,7 @@ export function MarketSkillCard({ skill, installing, onShowDetail, onInstall }: 
     return (
         <Card className="market-grid-card" hoverable size="small" onClick={() => onShowDetail(skill)}>
             <div className="market-grid-head">
-                <Avatar className="market-grid-icon" shape="square" size={36} src={skill.iconUrl}>
+                <Avatar className="market-grid-icon" shape="square" size={36}>
                     {skill.name.slice(0, 1)}
                 </Avatar>
                 <button type="button" className="market-grid-name" title={skill.name}>

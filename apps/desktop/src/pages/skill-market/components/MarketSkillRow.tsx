@@ -26,7 +26,7 @@ export function MarketSkillRow({ skill, installing, onShowDetail, onInstall }: P
 
     return (
         <div className="market-row" onClick={() => onShowDetail(skill)}>
-            <Avatar className="market-row-icon" shape="square" size={40} src={skill.iconUrl}>
+            <Avatar className="market-row-icon" shape="square" size={40}>
                 {skill.name.slice(0, 1)}
             </Avatar>
 
