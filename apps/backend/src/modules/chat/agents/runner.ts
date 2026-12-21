@@ -94,6 +94,7 @@ const CHANNEL_MAX_STEPS = 20;
  */
 export interface AgentWorkspace {
     sandbox?: SandboxPolicy;
+    delegated?: boolean;
     scratchDir?: string;
     /** 主工作目录（会话 shell cwd）；缺省走临时工作区 */
     primaryDir?: string;
@@ -362,6 +363,7 @@ async function createShellToolsSafely(
         const { enabled, disabled } = registry.getUserSkillDirNames();
         return await createShellTools(registry.getSkillsDir(), {
             sandbox: workspace?.sandbox,
+            delegated: workspace?.delegated,
             scratchDir: workspace?.temporaryDir ?? workspace?.scratchDir,
             primaryDir: workspace?.primaryDir,
             temporaryDir: workspace?.temporaryDir,
@@ -381,9 +383,10 @@ async function createShellToolsSafely(
 
 // 完全访问仅授权给前台父轮次。子任务重新构造受限工具，失败时保持空集。
 async function delegatedShell(registry: SkillRegistry, workspace: AgentWorkspace | undefined, tools: ToolSet) {
-    if (workspace?.sandbox?.mode !== 'host') return tools;
+    if (!workspace?.sandbox) return tools;
     return createShellToolsSafely(registry, {
         ...workspace,
+        delegated: true,
         sandbox: { mode: 'readonly', network: 'deny' }
     });
 }
@@ -575,7 +578,9 @@ export async function createRoutedAgent(
         log.info('已挂载内置 Web 工具', { tools: webToolNames });
     }
 
-    // 子 Agent（Task）：派发只读规划、调研、复核和撰稿任务，复用已构建的只读 shell 工具
+    // worker 依据子任务 Read 生成提案，仅由父轮次的 Edit 应用。
+    const childTools = await delegatedShell(registry, workspace, shellTools);
+    // 子 Agent（Task）：派发只读规划、调研、复核和撰稿任务
     // （Read/Grep/Glob/LS）。子任务中间步骤不进主上下文，仅回传结论；深度=1（子 agent 不再获得 Task）。
     mergedTools = {
         ...mergedTools,
@@ -583,13 +588,13 @@ export async function createRoutedAgent(
             canPropose: () =>
                 workspace?.sandbox?.mode !== 'readonly' &&
                 !!sessionId &&
-                !!shellTools.Read &&
+                !!childTools.Read &&
                 !!shellTools.Edit &&
                 !!mergedTools.Edit,
             ...(await delegationOptions()),
             registry,
             modelConfig,
-            shellTools: await delegatedShell(registry, workspace, shellTools),
+            shellTools: childTools,
             sessionId,
             // 子 agent 无确认 UI：同一套策略，ask 与需确认的调用一律拒绝
             toolApproval: buildToolApproval(sessionId, workspace, { hasUi: false, hooks: runtime?.hooks })
@@ -838,17 +843,18 @@ export async function createProgressiveAgent(
     }
 
     // 子 Agent（Task）同样纳入种子集：只读角色，复用只读 shell 工具；深度=1（子 agent 无 Task）。
+    const childTools = await delegatedShell(registry, workspace, shellTools);
     const subagentTools = createSubagentTools({
         canPropose: () =>
             workspace?.sandbox?.mode !== 'readonly' &&
             !!sessionId &&
-            !!shellTools.Read &&
+            !!childTools.Read &&
             !!shellTools.Edit &&
             !!liveTools.Edit,
         ...(await delegationOptions()),
         registry,
         modelConfig,
-        shellTools: await delegatedShell(registry, workspace, shellTools),
+        shellTools: childTools,
         sessionId,
         toolApproval: buildToolApproval(sessionId, workspace, { hasUi: false, hooks: runtime?.hooks })
     });

@@ -11,8 +11,14 @@ import { buildInvocation, killProcessGroup, resolveShell } from '@/agent/tools/s
 import { paths } from '@/config/paths';
 import { KILL_GRACE_MS, WORKSPACE_DIR } from '@/config/shell';
 import { createLogger } from '@/platform/logging/index';
-import { sandboxProblem, type SandboxPolicy } from '@/platform/sandbox';
-import { privateDirectory, commandEnv, createBoundary, type Boundary } from '@/platform/sandbox';
+import {
+    sandboxProblem,
+    type SandboxPolicy,
+    privateDirectory,
+    commandEnv,
+    createBoundary,
+    type Boundary
+} from '@/platform/sandbox';
 
 import { matchingHooks, type HookCommand } from './config';
 
@@ -42,6 +48,7 @@ export interface HookExecution {
 export interface HookRunContext {
     sandbox?: SandboxPolicy;
     scratchDir?: string;
+    additionalDirs?: string[];
     sessionId?: string;
     projectId?: string;
     /** 会话主工作目录；缺省走临时工作区 */
@@ -85,6 +92,11 @@ export async function executeHookCommand(
     const startedAt = Date.now();
     const body = JSON.stringify(payload);
     let native: ReturnType<Boundary['command']> | undefined;
+    let temporary: string | undefined;
+    const cleanup = async () => {
+        if (temporary)
+            await fsp.rm(temporary, { recursive: true, force: true }).catch(() => log.warn('Hook 临时目录清理失败'));
+    };
     let shellSpec;
     try {
         if (ctx?.sandbox && ctx.sandbox.mode !== 'host') {
@@ -93,11 +105,15 @@ export async function executeHookCommand(
             const dir = ctx.scratchDir;
             if (!dir || path.dirname(dir) !== WORKSPACE_DIR) throw Error('缺少独立临时目录');
             await privateDirectory(WORKSPACE_DIR);
-            await privateDirectory(dir);
-            native = (await createBoundary(ctx.sandbox, cwd, dir)).command(hook.command);
+            // Hook 使用独立同级目录，默认会话目录只读，不能通过 cwd 改写父轮次临时文件。
+            if (cwd === dir) await privateDirectory(dir);
+            temporary = await fsp.mkdtemp(path.join(WORKSPACE_DIR, 'hook-'));
+            const policy = cwd === dir ? { ...ctx.sandbox, mode: 'readonly' as const } : ctx.sandbox;
+            native = (await createBoundary(policy, cwd, temporary, ctx.additionalDirs)).command(hook.command);
         }
         shellSpec = await resolveShell();
     } catch (error) {
+        await cleanup();
         return { exitCode: null, stdout: '', stderr: '', timedOut: false, durationMs: 0, spawnError: String(error) };
     }
     const invocation = buildInvocation(shellSpec, hook.command);
@@ -157,7 +173,7 @@ export async function executeHookCommand(
             killProcessGroup(child);
             grace = setTimeout(() => finish(null), KILL_GRACE_MS);
         }, hook.timeout * 1000);
-    });
+    }).finally(cleanup);
 }
 
 /** 单个 hook 的结论。 */

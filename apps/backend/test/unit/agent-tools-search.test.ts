@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createEditSearchTools } from '@/agent/tools/edit-search-tools';
 import { MAX_OUTPUT_LENGTH } from '@/config/shell';
+import { createBoundary, workspacePolicy } from '@/platform/sandbox';
 
 vi.mock('node:module', async (importOriginal) => {
     const actual = await importOriginal<typeof NodeModule>();
@@ -369,4 +370,46 @@ describe('agent Glob / LS execute', () => {
         vi.spyOn(fs, 'readdir').mockRejectedValueOnce(error);
         await expect(execute('LS', { path: '.' })).rejects.toBe(error);
     });
+});
+
+it('目录候选全部被过滤仍检查总超时', async () => {
+    const boundary = await createBoundary(workspacePolicy, root, root);
+    const now = Date.now();
+    vi.spyOn(Date, 'now').mockReturnValue(now);
+    vi.spyOn(boundary, 'check').mockImplementation(async () => {
+        vi.mocked(Date.now).mockReturnValue(now + 31000);
+        throw Error('blocked');
+    });
+    tools = createEditSearchTools(root, undefined, [], undefined, boundary);
+    fakeSpawn((child) => {
+        child.stdout.emit('data', Buffer.from('skip\\0'));
+        child.emit('close', 0);
+    });
+    await expect(execute('Grep', { pattern: 'needle' })).rejects.toThrow('超时');
+});
+it('受限 Glob 过滤链接，Edit 在检查点之后复查目录身份', async () => {
+    const boundary = await createBoundary(workspacePolicy, root, root);
+    const dir = path.join(root, 'src'),
+        moved = path.join(root, 'moved');
+    await fs.mkdir(dir);
+    await fs.writeFile(path.join(dir, 'note'), 'old');
+    await fs.symlink(dir, path.join(root, 'link'), 'junction');
+    await fs.writeFile(path.join(root, 'id_rsa'), 'private');
+    tools = createEditSearchTools(
+        root,
+        {
+            record: async () => {
+                await fs.rename(dir, moved);
+                await fs.symlink(moved, dir, 'junction');
+            }
+        },
+        [],
+        undefined,
+        boundary
+    );
+    expect(await execute('Glob', { pattern: '*' })).toMatchObject({ files: [dir] });
+    await expect(execute('Edit', { file_path: 'src/note', old_string: 'old', new_string: 'new' })).rejects.toThrow(
+        '链接'
+    );
+    expect(await fs.readFile(path.join(moved, 'note'), 'utf8')).toBe('old');
 });

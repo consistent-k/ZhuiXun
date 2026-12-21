@@ -9,6 +9,7 @@ import {
     setSelectedChannelId,
     type UpdateChannelView
 } from './update-channels.ts';
+import { mainSender, externalPage } from './window-policy.ts';
 
 // electron-updater 是 CJS，ESM 主进程下用默认导入再解构（固定写法）。
 const { autoUpdater } = electronUpdater;
@@ -40,14 +41,15 @@ type CheckResult = { status: 'checking' | 'not-available' | 'error'; note?: stri
 let getWindow: (() => BrowserWindow | undefined) | undefined;
 let wired = false;
 let latest: UpdaterEvent | undefined;
-let checking = false;
+// 展示事件不能代替异步操作锁。
+let operation: 'idle' | 'checking' | 'downloading' = 'idle';
 
 function busy(): boolean {
-    return checking || latest?.type === 'progress';
+    return operation !== 'idle' || latest?.type === 'progress';
 }
 
 async function checkFeed(): Promise<CheckResult> {
-    checking = true;
+    operation = 'checking';
     send({ type: 'checking' });
     try {
         applyCurrentFeed();
@@ -59,7 +61,7 @@ async function checkFeed(): Promise<CheckResult> {
         send({ type: 'error', message });
         return { status: 'error', note: message };
     } finally {
-        checking = false;
+        operation = 'idle';
     }
 }
 
@@ -87,18 +89,21 @@ function wireAutoUpdaterEvents(): void {
     autoUpdater.autoDownload = false;
     autoUpdater.autoInstallOnAppQuit = false;
 
-    autoUpdater.on('update-available', (info: UpdateInfo) =>
-        send({
-            type: 'available',
-            version: info.version,
-            releaseNotes: notesToString(info.releaseNotes),
-            // 下载页按当前渠道取（github→tag 页；generic/obs→渠道下载页）
-            releaseUrl: downloadPageFor(currentChannel(), info.version),
-            // mac 无签名不能应用内安装 → 渲染侧据此降级为"前往下载"
-            canAutoInstall: !isMac
-        })
+    autoUpdater.on(
+        'update-available',
+        (info: UpdateInfo) =>
+            operation === 'checking' &&
+            send({
+                type: 'available',
+                version: info.version,
+                releaseNotes: notesToString(info.releaseNotes),
+                // 下载页按当前渠道取（github→tag 页；generic/obs→渠道下载页）
+                releaseUrl: downloadPageFor(currentChannel(), info.version),
+                // mac 无签名不能应用内安装 → 渲染侧据此降级为"前往下载"
+                canAutoInstall: !isMac
+            })
     );
-    autoUpdater.on('update-not-available', () => send({ type: 'not-available' }));
+    autoUpdater.on('update-not-available', () => operation === 'checking' && send({ type: 'not-available' }));
     autoUpdater.on('download-progress', (p: ProgressInfo) =>
         send({ type: 'progress', percent: Math.round(p.percent), transferred: p.transferred, total: p.total })
     );
@@ -109,19 +114,31 @@ function wireAutoUpdaterEvents(): void {
 type RequestInstall = (install: () => void) => void;
 
 function registerIpcHandlers(requestInstall: RequestInstall): void {
+    const trusted = (event: Pick<IpcMainInvokeEvent, 'sender' | 'senderFrame'>) =>
+        mainSender(
+            getWindow?.(),
+            event,
+            app.isPackaged ? undefined : (process.env.VITE_DEV_SERVER_URL ?? 'http://localhost:8080')
+        );
+    function handle<T extends unknown[]>(name: string, listener: (event: IpcMainInvokeEvent, ...args: T) => unknown) {
+        ipcMain.handle(name, (event, ...args: T) => {
+            if (!trusted(event)) throw Error('拒绝非主窗口请求');
+            return listener(event, ...args);
+        });
+    }
     // 启动检查可能早于 React 挂载，重载后也需恢复最近一次状态。回放和实时事件走同一通道。
     ipcMain.on('updater:subscribe', (event) => {
-        if (latest && event.sender === getWindow?.()?.webContents) event.sender.send('updater:event', latest);
+        if (latest && trusted(event)) event.sender.send('updater:event', latest);
     });
 
     // 渠道清单（脱敏，仅 id + 显示名，不含地址）；dev 也可用，供设置页渲染单选。
-    ipcMain.handle('updater:listChannels', (): UpdateChannelView[] => listChannelViews());
+    handle('updater:listChannels', (): UpdateChannelView[] => listChannelViews());
 
     // 当前所选渠道 id。
-    ipcMain.handle('updater:getChannel', (): string => getSelectedChannelId());
+    handle('updater:getChannel', (): string => getSelectedChannelId());
 
     // 切换渠道：白名单校验 + 持久化，成功后按新渠道立即检查一次（打包态）。
-    ipcMain.handle('updater:setChannel', async (_e: IpcMainInvokeEvent, id: string): Promise<{ id: string }> => {
+    handle('updater:setChannel', async (_e: IpcMainInvokeEvent, id: string): Promise<{ id: string }> => {
         // electron-updater 会复用在途检查，切源会让旧渠道结果被误认成新渠道。
         if (busy()) return { id: getSelectedChannelId() };
         try {
@@ -134,33 +151,38 @@ function registerIpcHandlers(requestInstall: RequestInstall): void {
         return { id: getSelectedChannelId() };
     });
 
-    ipcMain.handle('updater:check', async (): Promise<CheckResult> => {
+    handle('updater:check', async (): Promise<CheckResult> => {
         if (!app.isPackaged) return { status: 'not-available', note: 'dev 环境不检查更新' };
         if (busy()) return { status: 'checking' };
         return checkFeed();
     });
 
     // 仅 Windows：mac 无签名下不能应用内安装，渲染侧不会触发此通道（双保险这里也拦）。
-    ipcMain.handle('updater:download', async (): Promise<void> => {
-        if (!app.isPackaged || isMac || latest?.type !== 'available') return;
+    handle('updater:download', async (): Promise<void> => {
+        if (!app.isPackaged || isMac || busy() || latest?.type !== 'available') return;
+        operation = 'downloading';
         // 首个进度事件可能很晚才到，立即收起旧通知并防止重复下载。
         send({ type: 'progress', percent: 0, transferred: 0, total: 0 });
         try {
             await autoUpdater.downloadUpdate();
         } catch (error) {
             send({ type: 'error', message: error instanceof Error ? error.message : String(error) });
+        } finally {
+            operation = 'idle';
         }
     });
 
-    ipcMain.handle('updater:quitAndInstall', (): void => {
+    handle('updater:quitAndInstall', (): void => {
         if (!app.isPackaged || isMac || latest?.type !== 'downloaded') return;
         // isSilent=false（显示安装器）, isForceRunAfter=true（装完自动重开）
         // electron-updater 会先拉起安装器再调用 app.quit，必须先经过应用的退出确认。
         requestInstall(() => autoUpdater.quitAndInstall(false, true));
     });
 
-    ipcMain.handle('updater:openReleasePage', async (_e: IpcMainInvokeEvent, url?: string): Promise<void> => {
-        await shell.openExternal(url ?? downloadPageFor(currentChannel()));
+    handle('updater:openReleasePage', async (_e: IpcMainInvokeEvent, url?: string): Promise<void> => {
+        // 只使用内置渠道生成的链接，渲染层不能指定任意目的地。
+        const page = latest?.type === 'available' ? latest.releaseUrl : downloadPageFor(currentChannel());
+        if ((!url || url === page) && externalPage(page) && page.startsWith('https://')) await shell.openExternal(page);
     });
 }
 

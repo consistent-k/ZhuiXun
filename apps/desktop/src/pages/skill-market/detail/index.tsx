@@ -13,6 +13,7 @@ import { SUCCESS_CODE } from '@/constant/code';
 import { useSettings } from '@/hooks';
 import { fetchSkillHubDetailApi, installSkillHubApi } from '@/services';
 import type { MarketSkillCard, MarketSkillDetail, SkillHubSecurityStatus } from '@/types/skillhub';
+import { safeMarkdown } from '@/utils/safe-markdown';
 
 import { formatCount } from '../format';
 
@@ -160,7 +161,7 @@ function SkillDetail() {
                 <div className="skill-detail-body">
                     <div className="skill-detail-main">
                         <div className="skill-detail-head">
-                            <Avatar className="skill-detail-icon" shape="square" size={56} src={card.iconUrl}>
+                            <Avatar className="skill-detail-icon" shape="square" size={56}>
                                 {card.name.slice(0, 1)}
                             </Avatar>
                             <div className="skill-detail-headinfo">
@@ -194,6 +195,8 @@ function SkillDetail() {
                                         <XMarkdown
                                             className={theme === 'dark' ? 'x-markdown-dark' : 'x-markdown-light'}
                                             content={card.overview}
+                                            config={safeMarkdown}
+                                            openLinksInNewTab
                                         />
                                     ) : (
                                         <Typography.Paragraph type="secondary">

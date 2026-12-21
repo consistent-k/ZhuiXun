@@ -633,6 +633,7 @@ export async function runChatTurn(
         const hooks = createHookRunner({
             sandbox,
             scratchDir: workspace.temporaryDir ?? workspace.scratchDir,
+            additionalDirs: workspace.additionalDirs,
             sessionId: chatId,
             projectId,
             cwd: workspace.primaryDir ?? workspace.temporaryDir

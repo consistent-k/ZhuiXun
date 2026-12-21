@@ -23,6 +23,14 @@ import {
 import { desktopPreferences } from './desktop-preferences.ts';
 import { startWithInstanceRetry } from './start-backend.ts';
 import { initUpdater } from './updater.ts';
+import {
+    mainSender,
+    internalPage,
+    externalPage,
+    notificationPayload,
+    confirmForeground,
+    buildCsp
+} from './window-policy.ts';
 import { bindWorkspaceDownloads } from './workspace-download.ts';
 
 /**
@@ -229,7 +237,7 @@ async function startBackend(): Promise<void> {
 function registerAppProtocol(): void {
     const rendererDist = resolveRendererDist();
     // CSP 的 connect-src 需放行后端真实端口：端口被占用会自动顺延，故用启动后得到的实际端口而非写死。
-    const csp = buildCsp(backend?.port);
+    const csp = buildCsp(backend?.port ?? DEFAULT_BACKEND_PORT);
     protocol.handle(APP_SCHEME, async (request) => {
         const { pathname } = new URL(request.url);
         // hash 路由下任何非资源路径都回退到 index.html（冷启动直达深链）。
@@ -242,19 +250,6 @@ function registerAppProtocol(): void {
         headers.set('Content-Security-Policy', csp);
         return new Response(response.body, { status: response.status, headers });
     });
-}
-
-/** 生产环境 CSP：self + app://local，connect-src 放行后端 127.0.0.1:<实际端口>。 */
-function buildCsp(backendPort = DEFAULT_BACKEND_PORT): string {
-    return [
-        "default-src 'self' app://local",
-        "script-src 'self' 'unsafe-inline' app://local",
-        "style-src 'self' 'unsafe-inline' app://local",
-        "worker-src 'self' blob: app://local",
-        "img-src 'self' data: blob: https: app://local",
-        "font-src 'self' data: app://local",
-        `connect-src 'self' app://local http://localhost:${backendPort} http://127.0.0.1:${backendPort} https: ws: wss:`
-    ].join('; ');
 }
 
 function createWindow(): void {
@@ -302,7 +297,7 @@ function createWindow(): void {
 
     // 外链不在应用内打开，交给系统浏览器。
     mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-        if (!downloadWorkspace(url)) void shell.openExternal(url);
+        if (!downloadWorkspace(url) && externalPage(url)) void shell.openExternal(url);
         return { action: 'deny' };
     });
 
@@ -310,9 +305,9 @@ function createWindow(): void {
     // 第三方脚本改 location）一律拦下并交系统默认浏览器，防止应用壳被外链替换。
     // 应用自身来源：dev 的 vite server 与 prod 的 app://local，放行其内部（含 hash 路由）跳转。
     mainWindow.webContents.on('will-navigate', (event, url) => {
-        if (url.startsWith(APP_ORIGIN) || url.startsWith(DEV_SERVER_URL)) return;
+        if (internalPage(url, isDev ? DEV_SERVER_URL : undefined)) return;
         event.preventDefault();
-        if (!downloadWorkspace(url)) void shell.openExternal(url);
+        if (!downloadWorkspace(url) && externalPage(url)) void shell.openExternal(url);
     });
 
     mainWindow.webContents.on('context-menu', (_event, params) => {
@@ -405,7 +400,7 @@ app.whenReady()
             const icon = nativeImage.createFromPath(path.join(__dirname, '../build/icon.png'));
             if (!icon.isEmpty()) app.dock?.setIcon(icon);
         }
-        ipcMain.handle('app:getVersion', () => app.getVersion());
+        ipcMain.handle('app:getVersion', (event) => (mainWindowFor(event) ? app.getVersion() : undefined));
         await startBackend();
         if (!backend) {
             app.quit();
@@ -415,11 +410,11 @@ app.whenReady()
         const preferences = desktopPreferences(showMainWindow);
         app.once('will-quit', preferences.release);
         ipcMain.handle('desktop:read-preferences', (event) => {
-            if (!approvalWindow(event)) throw Error('拒绝读取');
+            if (!mainWindowFor(event)) throw Error('拒绝读取');
             return preferences.read();
         });
         ipcMain.handle('desktop:change-preference', (event, key: unknown, value: unknown) => {
-            const win = approvalWindow(event);
+            const win = mainWindowFor(event);
             if (!win || !win.isFocused()) throw Error('请在主窗口操作');
             return preferences.change(key, value);
         });
@@ -439,45 +434,41 @@ app.whenReady()
         console.error('[main] 启动失败', error);
     });
 
-function approvalWindow(event: IpcMainInvokeEvent): BrowserWindow | undefined {
-    const window = mainWindow;
-    if (!window || event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame) return;
-    const url = new URL(event.senderFrame.url);
-    if (isDev ? url.origin === new URL(DEV_SERVER_URL).origin : url.protocol === 'app:' && url.host === 'local') {
-        return window;
-    }
+function mainWindowFor(event: IpcMainInvokeEvent): BrowserWindow | undefined {
+    return mainSender(mainWindow, event, isDev ? DEV_SERVER_URL : undefined);
 }
 
 ipcMain.handle('approval:grant', async (event, sessionId: string): Promise<string | null> => {
-    const window = approvalWindow(event);
+    const window = mainWindowFor(event);
     if (!window || !backend || typeof sessionId !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(sessionId)) return null;
     const conversationHash = `#/chat/${sessionId}`;
     if (new URL(event.sender.getURL()).hash !== conversationHash) return null;
-    const { response } = await dialog.showMessageBox(window, {
-        type: 'warning',
-        title: '启用完全访问权限',
-        message: '允许本会话解除沙盒并跳过普通审批？',
-        detail: '命令将以你的系统身份运行，可以读写工作区外的文件并直接联网。明确拒绝规则继续生效。仅授权本会话，切换权限模式或退出应用后撤销。',
-        buttons: ['取消', '启用完全访问权限'],
-        defaultId: 0,
-        cancelId: 0
-    });
+    const confirmed = await confirmForeground(window, () =>
+        dialog.showMessageBox(window, {
+            type: 'warning',
+            title: '启用完全访问权限',
+            message: '允许本会话解除沙盒并跳过普通审批？',
+            detail: '命令将以你的系统身份运行，可以读写工作区外的文件并直接联网。明确拒绝规则继续生效。仅授权本会话，切换权限模式或退出应用后撤销。',
+            buttons: ['取消', '启用完全访问权限'],
+            defaultId: 0,
+            cancelId: 0
+        })
+    );
     // 原生弹窗关闭前 renderer 可能已经导航或退出，因此确认后再次校验来源。
-    return response === 1 &&
-        approvalWindow(event) === window &&
-        new URL(event.sender.getURL()).hash === conversationHash
+    return confirmed && mainWindowFor(event) === window && new URL(event.sender.getURL()).hash === conversationHash
         ? (backend?.approvalGrants.grant(sessionId) ?? null)
         : null;
 });
 
 ipcMain.handle('approval:revoke', (event, sessionId: string): void => {
-    if (approvalWindow(event) && typeof sessionId === 'string') backend?.approvalGrants.revoke(sessionId);
+    if (mainWindowFor(event) && typeof sessionId === 'string') backend?.approvalGrants.revoke(sessionId);
 });
 
 // 后台任务运行期间阻止系统休眠（对齐 ZCode 的 offpeak-active-count → powerSaveBlocker）：
 // 由渲染层按 running 计数经 IPC 切换；id 保存在主进程，避免重复 start 泄漏 blocker。
 let keepAwakeId: number | null = null;
-ipcMain.handle('power:set-keep-awake', (_event, active: boolean) => {
+ipcMain.handle('power:set-keep-awake', (event, active: boolean) => {
+    if (!mainWindowFor(event) || typeof active !== 'boolean') return false;
     if (active && keepAwakeId === null) {
         keepAwakeId = powerSaveBlocker.start('prevent-app-suspension');
     } else if (!active && keepAwakeId !== null) {
@@ -495,7 +486,8 @@ ipcMain.handle('power:set-keep-awake', (_event, active: boolean) => {
  * true，`show()` 不抛错，只在 `failed` 事件里给出 UNErrorDomain 1（应用无通知授权）。
  * 因此必须等 `show`/`failed` 之一再返回，不能调用完 `show()` 就假定成功。
  */
-ipcMain.handle('notify:show', (_event, payload: { title: string; body?: string }) => {
+ipcMain.handle('notify:show', (event, payload: unknown) => {
+    if (!mainWindowFor(event) || !notificationPayload(payload)) return false;
     if (!Notification.isSupported()) return Promise.resolve(false);
     return new Promise<boolean>((resolve) => {
         let settled = false;

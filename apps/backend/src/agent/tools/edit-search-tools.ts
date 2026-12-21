@@ -12,7 +12,7 @@ import { ripgrepBinaryPath } from '@/config/runtime';
 import { MAX_OUTPUT_LENGTH } from '@/config/shell';
 import type { CheckpointRecorder } from '@/modules/conversations';
 import { createLogger } from '@/platform/logging/index';
-import { commandEnv, type Boundary } from '@/platform/sandbox';
+import { commandEnv, writeChecked, type Boundary } from '@/platform/sandbox';
 
 import { versionOf, ProposalConflict, type ApplyProposal } from './worker-proposal';
 import { isProtectedWrite } from './write-protection';
@@ -121,6 +121,7 @@ async function searchDirectory(
     const files = listing.stdout.split('\0').filter(Boolean);
     let stdout = '';
     for (let i = 0; i < files.length;) {
+        remaining();
         // 限制命令行长度，兼容 Windows，同时限制并发文件检查数。
         const batch: string[] = [];
         let bytes = 0;
@@ -139,6 +140,7 @@ async function searchDirectory(
                 }
             })
         );
+        remaining();
         const safe = batch.filter((_, index) => checked[index]);
         if (!safe.length) continue;
         const result = await runRg(
@@ -200,10 +202,11 @@ export function createEditSearchTools(
             execute: async (input) => {
                 const { file_path, old_string, new_string, replace_all, expected_version } = input;
                 const target = path.resolve(cwd, file_path);
-                await boundary?.check(target, true);
                 // 同一文件的多个提案必须串行复查版本，避免同时通过旧版本检查。
                 const perform = () =>
                     edits.run(target, async () => {
+                        // 排队期间路径可能已被替换，读写两端都要重新校验。
+                        await boundary?.check(target, true);
                         if (isProtectedWrite(target)) {
                             throw new Error(
                                 `拒绝写入受保护路径：${target}（.git / .ssh / 应用数据目录等升权敏感位置不可写）`
@@ -237,9 +240,11 @@ export function createEditSearchTools(
                             next = content.slice(0, idx) + new_string + content.slice(idx + old_string.length);
                         }
                         await checkpoint?.record(target);
+                        await boundary?.check(target, true);
                         if (expected_version && versionOf(await fsp.readFile(target, 'utf8')) !== expected_version)
                             throw new ProposalConflict('文件已变更，请重新复核');
-                        await fsp.writeFile(target, next, 'utf8');
+                        if (boundary) await writeChecked(boundary, target, next, false);
+                        else await fsp.writeFile(target, next, 'utf8');
                         if (expected_version && (await fsp.readFile(target, 'utf8')) !== next)
                             throw new ProposalConflict('写入后校验失败，请复核文件');
                         log.info('Edit 文件', { path: target, replacements: replace_all ? occurrences : 1 });
@@ -282,7 +287,12 @@ export function createEditSearchTools(
                 if (glob) args.push('--glob', glob);
                 // 排除 glob 放在用户 glob 之后：rg 后出现的 glob 优先，模型无法用 glob 参数重新纳入被拒文件
                 for (const exclude of grepExcludeGlobs) args.push('--glob', exclude);
-                if (boundary) args.push('--glob', '!**/.*/**', '--glob', '!**/.*');
+                if (boundary) {
+                    // 只在遍历到目录时剪枝。匹配其所有后代会误排位于 build 等父目录下的整个仓库。
+                    args.push('--glob', '!**/.*');
+                    for (const dir of ['node_modules', 'dist', 'build', 'coverage', 'target', 'out'])
+                        args.push('--glob', '!**/' + dir + '/');
+                }
                 const filterCount = args.length;
                 if (mode === 'files') args.push('-l');
                 else if (mode === 'count') args.push('-c');
@@ -293,11 +303,11 @@ export function createEditSearchTools(
                 const root = path.resolve(cwd, searchPath ?? '.');
                 args.push('-e', pattern);
                 const { stdout, exitCode, truncated } =
-                    boundary && (await fsp.lstat(root)).isDirectory()
+                    boundary && (await fsp.stat(root)).isDirectory()
                         ? await searchDirectory(
                               boundary,
                               cwd,
-                              root,
+                              await fsp.realpath(root),
                               args.slice(0, filterCount),
                               args.slice(filterCount)
                           )
@@ -321,7 +331,14 @@ export function createEditSearchTools(
                 const matches: string[] = [];
                 let truncated = false;
                 for await (const m of fsp.glob(pattern, { cwd: root })) {
-                    if (boundary) await boundary.check(path.resolve(root, m));
+                    if (boundary) {
+                        try {
+                            await boundary.check(path.resolve(root, m));
+                        } catch {
+                            // 单个受保护条目不应使整个目录的可见结果丢失。
+                            continue;
+                        }
+                    }
                     matches.push(path.resolve(root, m));
                     if (matches.length >= MAX_GLOB_RESULTS) {
                         truncated = true;

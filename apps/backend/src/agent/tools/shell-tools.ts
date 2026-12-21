@@ -18,8 +18,15 @@ import {
 } from '@/config/shell';
 import type { CheckpointRecorder } from '@/modules/conversations';
 import { createLogger } from '@/platform/logging/index';
-import { sandboxProblem, type SandboxPolicy } from '@/platform/sandbox';
-import { commandEnv, privateDirectory, createBoundary, type Boundary } from '@/platform/sandbox';
+import {
+    sandboxProblem,
+    type SandboxPolicy,
+    writeChecked,
+    commandEnv,
+    privateDirectory,
+    createBoundary,
+    type Boundary
+} from '@/platform/sandbox';
 
 import { createEditSearchTools } from './edit-search-tools';
 import { hostOs, type HostOs } from './host-os';
@@ -503,8 +510,10 @@ class LocalShellSandbox implements Sandbox {
 
     async writeFiles(files: Array<{ path: string; content: string | Buffer }>): Promise<void> {
         for (const file of files) {
+            await this.boundary?.check(file.path, true);
             await fsp.mkdir(path.dirname(file.path), { recursive: true });
-            await fsp.writeFile(file.path, file.content);
+            if (this.boundary) await writeChecked(this.boundary, file.path, file.content, true);
+            else await fsp.writeFile(file.path, file.content);
         }
     }
 }
@@ -524,6 +533,7 @@ export interface CreateShellToolsOptions {
     /** 会话隔离的默认临时目录；仍 seed 技能资源。 */
     temporaryDir?: string;
     sandbox?: SandboxPolicy;
+    delegated?: boolean;
     scratchDir?: string;
     /**
      * 可选的项目附加工作目录（绝对路径数组）。真实 shell 本就能访问任意绝对路径，这里仅用于在
@@ -675,7 +685,8 @@ export async function createShellTools(skillsDir: string, options: CreateShellTo
         if (!scratch || path.dirname(scratch) !== WORKSPACE_DIR) throw Error('缺少独立会话工作区，已禁止执行');
         await privateDirectory(WORKSPACE_DIR);
         await privateDirectory(scratch);
-        boundary = await createBoundary(options.sandbox, cwd, scratch, additionalDirs);
+        // 委派仅需要工作区读取，不提供父会话独立的临时目录。
+        boundary = await createBoundary(options.sandbox, cwd, options.delegated ? cwd : scratch, additionalDirs);
     }
     const [shell, decode] = await Promise.all([
         boundary ? { bin: '/bin/bash', kind: 'posix' as const } : resolveShell(),
@@ -751,13 +762,18 @@ export async function createShellTools(skillsDir: string, options: CreateShellTo
 
     // 结构化编辑 / 检索工具（Edit/Grep/Glob/LS）与 Bash/Read/Write 共用同一工作目录语义。
     // 系统隔离不可用时关闭命令执行，结构化工具仍需通过单独的目录边界检查。
-    const canExecute = !boundary || !(await sandboxProblem());
+    const canExecute = !options.delegated && (!boundary || !(await sandboxProblem()));
     const local: ToolSet = {
         ...(canExecute ? { Bash: tools.bash } : {}),
         Read: read,
         Write: write,
         ...createEditSearchTools(cwd, checkpoint, grepExcludeGlobs, options.applyProposal, boundary)
     };
+    // 提案由只读证据生成，子任务不获得直接修改或执行命令的工具。
+    if (options.delegated) {
+        delete local.Write;
+        delete local.Edit;
+    }
     if (boundary)
         for (const [name, t] of Object.entries(local)) {
             const execute = t.execute;

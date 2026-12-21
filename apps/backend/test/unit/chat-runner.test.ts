@@ -415,7 +415,7 @@ describe('chat runner / approval and step callbacks', () => {
             scratchDir: '/tmp/session',
             sandbox: { mode: 'host', network: 'allow' }
         };
-        const parent = { Read: fakeTool('parent') };
+        const parent = { Read: fakeTool('parent'), Edit: fakeTool('parent-edit') };
         const child = { Read: fakeTool('child') };
         for (const fail of [false, true]) {
             state.shell.mockResolvedValueOnce(parent);
@@ -436,9 +436,12 @@ describe('chat runner / approval and step callbacks', () => {
             expect(state.shell.mock.lastCall?.[1]).toMatchObject({
                 primaryDir: '/project',
                 scratchDir: '/tmp/session',
+                delegated: true,
                 sandbox: { mode: 'readonly', network: 'deny' }
             });
             expect(state.subagent.mock.lastCall?.[0].shellTools).toEqual(fail ? {} : child);
+            // 渐进模式还须等到父轮次加载 Edit。
+            expect(state.subagent.mock.lastCall?.[0].canPropose()).toBe(!fail && mode === 'routed');
         }
     });
 

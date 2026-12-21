@@ -270,6 +270,7 @@ describe('runChatTurn real UI stream orchestration', () => {
             projectId: undefined
         });
         expect(f.createHooks).toHaveBeenCalledWith({
+            additionalDirs: [],
             sandbox: expect.any(Object),
             scratchDir: path.join(WORKSPACE_DIR, 'session'),
             sessionId: 'session',
