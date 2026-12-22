@@ -235,7 +235,7 @@ export function buildToolApproval(
     });
     return async (options) => {
         // 别名写入必须明确显示最终目标，不让已记住的别名目录授权跨到另一目录。
-        const result = await decide(options);
+        let result = await decide(options);
         const { toolName, input } = options.toolCall;
         if (
             (toolName === 'Write' || toolName === 'Edit') &&
@@ -260,13 +260,14 @@ export function buildToolApproval(
                             toolName === 'Write' ? { path: resolved } : { file_path: resolved },
                             policyCtx
                         );
-                        return {
+                        // 别名拒绝也必须经过下方提案结算，不能提前返回。
+                        result = {
                             type: opts.hasUi === false || policy.decision === 'deny' ? 'denied' : 'user-approval',
                             reason: '实际写入路径：' + resolved
                         };
                     }
                 } catch {
-                    return { type: 'denied', reason: '无法确认实际写入路径' };
+                    result = { type: 'denied', reason: '无法确认实际写入路径' };
                 }
             }
         }

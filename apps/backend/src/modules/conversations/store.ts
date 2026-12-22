@@ -317,6 +317,7 @@ export class ConversationStore {
     private readonly dir: string;
     private readonly indexPath: string;
     private readonly historyPath: string;
+    private indexGeneration = 0;
     private indexCache: ConversationMeta[] | null = null;
     private readonly queue = new SerialQueue();
 
@@ -338,7 +339,10 @@ export class ConversationStore {
     private async loadIndex(): Promise<ConversationMeta[]> {
         if (this.indexCache) return this.indexCache;
         // 会话文件先于索引提交，崩溃后合法索引也可能过期。冷启动以文件为准。
+        const generation = this.indexGeneration;
         const index = await this.rebuildIndex();
+        // 重建期间可能已提交会话文件但索引写失败。旧扫描结果不得复活失效缓存。
+        if (generation !== this.indexGeneration) return this.loadIndex();
         // 并发冷读或重建仅能初始化缓存，不能覆盖期间成功写入的索引。
         return (this.indexCache ??= index);
     }
@@ -373,6 +377,7 @@ export class ConversationStore {
         try {
             await writeFileAtomic(this.indexPath, JSON.stringify(next, null, 2));
         } catch (err) {
+            this.indexGeneration++;
             this.indexCache = null;
             throw err;
         }

@@ -246,6 +246,8 @@ pnpm exec electron-builder --mac --dir       # 只产出未打包目录，最快
 
 会话建档时可以指定项目与风格。已有会话的消息保存会保留最新归属和风格，避免旧请求覆盖刚完成的操作。接入 HTTP API 时，请用 `PATCH /api/conversations/:id/project` 和 `PATCH /api/conversations/:id/persona` 分别修改这两项。将 `projectId` 或 `personaId` 设为 `null` 可移回未分组或恢复跟随默认。
 
+任务清单损坏时，读写会报错并保留原文件。确认要清空该会话的损坏清单后，可调用 `POST /api/conversations/:id/tasks/reset-corrupt`。返回 `true` 表示已将原文件改名为 `<id>.json.corrupt-<时间戳>`，下一次创建任务会从空清单开始。正常清单或文件不存在时返回 `false`。自驱目标的检查点在启动时自动备份损坏文件并保留有效记录，备份失败时暂停写入。
+
 多窗口编辑同一会话时，窗口重新获得焦点会刷新会话列表。标题、项目、风格的 PATCH 请求可以携带 `expected`，填入编辑前的字段值（未分组或跟随默认时为 `null`）。若原值已改变且目标值与当前值不同，服务端返回 409，桌面端刷新列表。重命名弹窗会保留输入，方便核对后重新提交。不传 `expected` 的旧客户端仍直接写入。
 
 桌面端整单保存消息时，`PUT /api/conversations/:id` 携带上一次确认的消息 ID 顺序 `baseMessageIds`。若其他窗口已追加消息，服务端按现有顺序合并独立追加，通过 `mergedMessages` 返回合并结果。若历史已回滚，或重新生成和其他窗口的追加冲突，服务端返回 409。此时请先复制需要保留的内容再重新加载。省略该字段的旧客户端仍走整单替换。

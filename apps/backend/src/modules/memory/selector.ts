@@ -8,6 +8,7 @@ import type { MemoryManifestItem, MemoryScope } from './types';
 
 const log = createLogger('Memory');
 const MAX_SELECTED = 5;
+const MAX_CANDIDATES = 200;
 
 export interface TaggedManifestItem extends MemoryManifestItem {
     scope: MemoryScope;
@@ -28,7 +29,10 @@ const SYSTEM = [
 
 function formatManifest(items: readonly TaggedManifestItem[]): string {
     return items
-        .map((it) => `- ${memoryItemId(it)} [${it.type ?? 'user'}]${it.description ? ` — ${it.description}` : ''}`)
+        .map(
+            (it) =>
+                `- ${memoryItemId(it)} [${it.type ?? 'user'}]${it.description ? ` — ${it.description.slice(0, 256)}` : ''}`
+        )
         .join('\n');
 }
 
@@ -57,16 +61,26 @@ export async function selectRelevantMemories(input: {
     modelFactory?: (model: ResolvedModel) => LanguageModel;
 }): Promise<string[]> {
     if (input.items.length === 0) return [];
+    // 两层按目录分别排序，直接取前缀可能把项目记忆全部挤出。优先保留每层最近的记录。
+    let candidates = input.items;
+    if (candidates.length > MAX_CANDIDATES) {
+        const global = candidates.filter((it) => it.scope === 'global');
+        const project = candidates.filter((it) => it.scope === 'project');
+        const globalLimit = Math.max(MAX_CANDIDATES / 2, MAX_CANDIDATES - project.length);
+        const first = global.slice(0, globalLimit);
+        candidates = [...first, ...project.slice(0, MAX_CANDIDATES - first.length)];
+    }
+    const note = input.items.length > candidates.length ? '（仅展示部分候选）' : '';
     try {
         const { text } = await generateText({
             model: (input.modelFactory ?? createModel)(input.model),
             instructions: SYSTEM,
-            prompt: `候选记忆：\n${formatManifest(input.items)}\n\n当前用户问题：\n${input.query}`,
+            prompt: `候选记忆${note}：\n${formatManifest(candidates)}\n\n当前用户问题：\n${input.query}`,
             maxOutputTokens: 256,
             temperature: 0,
             abortSignal: input.signal
         });
-        return parseIds(text, new Set(input.items.map(memoryItemId)));
+        return parseIds(text, new Set(candidates.map(memoryItemId)));
     } catch (err) {
         log.warn('记忆选择器调用失败，降级为空召回', { err });
         return [];

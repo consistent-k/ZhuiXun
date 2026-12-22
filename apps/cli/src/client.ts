@@ -27,10 +27,14 @@ export class Api {
 
     constructor(readonly origin: string) {}
 
-    async request<T>(endpoint: string, init?: RequestInit): Promise<T> {
+    async request<T>(
+        endpoint: string,
+        init?: RequestInit,
+        timeoutMs = /\/(compact|stop)$/.test(endpoint) ? 600000 : 60000
+    ): Promise<T> {
         const response = await fetch(this.origin + endpoint, {
             ...init,
-            signal: AbortSignal.any([AbortSignal.timeout(60000), ...(init?.signal ? [init.signal] : [])]),
+            signal: AbortSignal.any([AbortSignal.timeout(timeoutMs), ...(init?.signal ? [init.signal] : [])]),
             redirect: 'error',
             headers: {
                 ...this.headers,

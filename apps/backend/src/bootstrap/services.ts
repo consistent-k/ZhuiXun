@@ -254,6 +254,8 @@ export async function shutdownServices(): Promise<void> {
     shutdownPromise = (async () => {
         if (initializing) await initializing.catch(() => undefined);
         lifecycle++;
+        // 停机期间不再由队列或延迟重试唤醒新轮次。
+        sessionRuntime.setStarter(null);
         await Promise.allSettled([
             // 完成的回放仍持有一分钟的过期计时器，关闭时释放内存和文件句柄，保留磁盘回放。
             getResumableStreamStore().dispose(),

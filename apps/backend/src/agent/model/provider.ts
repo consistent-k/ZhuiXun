@@ -20,7 +20,7 @@ import type { ResolvedModel } from '@/config/types';
  *    此前无条件覆盖 signal 会丢弃该信号，导致停止无效、上游继续运行。
  * 2) 首包与每次等待响应块独立计时，长流持续有进展即可继续。
  */
-function createTimeoutFetch(timeoutMs: number): typeof fetch {
+export function createTimeoutFetch(timeoutMs: number): typeof fetch {
     return async (input, init) => {
         const controller = new AbortController();
         const timer = setTimeout(
@@ -55,10 +55,19 @@ function createTimeoutFetch(timeoutMs: number): typeof fetch {
                     return reader.cancel(reason);
                 }
             });
-            return new Response(body, {
+            // fetch 已解码响应体，编码与线长不再适用。新 Response 默认丢失来源信息。
+            const headers = new Headers(response.headers);
+            headers.delete('content-encoding');
+            headers.delete('content-length');
+            const wrapped = new Response(body, {
                 status: response.status,
                 statusText: response.statusText,
-                headers: response.headers
+                headers
+            });
+            return Object.defineProperties(wrapped, {
+                url: { value: response.url },
+                redirected: { value: response.redirected },
+                type: { value: response.type }
             });
         } finally {
             clearTimeout(timer);

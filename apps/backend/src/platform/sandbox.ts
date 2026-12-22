@@ -193,17 +193,29 @@ export async function createBoundary(
 export type Boundary = Awaited<ReturnType<typeof createBoundary>>;
 
 // 打开时不截断，复核句柄身份和目录边界后才修改该句柄。禁止跟随末端链接。
-export async function writeChecked(boundary: Boundary, target: string, content: string | Buffer, create: boolean) {
+export async function writeChecked(
+    boundary: Pick<Boundary, 'check'> & { createOnly?: boolean },
+    target: string,
+    content: string | Buffer,
+    create: boolean
+) {
     await boundary.check(target, true);
     const flags = constants.O_WRONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
     let created = false;
-    const handle = await fs.open(target, flags).catch(async (error: NodeJS.ErrnoException) => {
-        if (!create || error.code !== 'ENOENT') throw error;
+    const createNew = async () => {
         await boundary.check(target, true);
         const fresh = await fs.open(target, flags | constants.O_CREAT | constants.O_EXCL, 0o600);
         created = true;
         return fresh;
-    });
+    };
+    // 检查点前不存在的文件只能独占创建，不能覆盖期间新出现的文件。
+    const handle =
+        create && boundary.createOnly
+            ? await createNew()
+            : await fs.open(target, flags).catch(async (error: NodeJS.ErrnoException) => {
+                  if (!create || error.code !== 'ENOENT' || boundary.createOnly === false) throw error;
+                  return createNew();
+              });
     try {
         await boundary.check(target, true);
         const current = await fs.lstat(target);

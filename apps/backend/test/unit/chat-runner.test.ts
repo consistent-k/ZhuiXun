@@ -1013,3 +1013,31 @@ it.each(['routed', 'progressive'])(
         expect(await approval.WebFetch({ url })).toMatchObject({ type: 'denied' });
     }
 );
+
+it('无界面别名写入拒绝后登记提案', async () => {
+    const { buildToolApproval } = await import('@/modules/chat/agents/runner');
+    const delegation = await import('@/modules/delegation');
+    const guard = await import('@/agent/tools/write-protection');
+    const rejected = vi.spyOn(delegation, 'rejectProposal').mockResolvedValue(true);
+    const alias = vi
+        .spyOn(guard, 'writeIdentity')
+        .mockImplementation((file) => (file.endsWith('alias') ? '/outside/real' : file));
+    try {
+        const check = buildToolApproval('session', { primaryDir: '/project' }, { hasUi: false });
+        const input = { file_path: 'alias', proposal_id: 'p' };
+        const result = await check({ toolCall: { toolName: 'Edit', input } });
+        expect(result).toMatchObject({ type: 'denied' });
+        expect(rejected).toHaveBeenCalledWith('session', input);
+        rejected.mockClear();
+        state.policy.evaluate.mockResolvedValueOnce({ decision: 'none' }).mockResolvedValueOnce({ decision: 'deny' });
+        const ui = buildToolApproval('session', { primaryDir: '/project' });
+        expect(await ui({ toolCall: { toolName: 'Edit', input } })).toMatchObject({
+            type: 'denied',
+            reason: expect.stringContaining('outside')
+        });
+        expect(rejected).toHaveBeenCalledWith('session', input);
+    } finally {
+        alias.mockRestore();
+        rejected.mockRestore();
+    }
+});

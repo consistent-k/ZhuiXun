@@ -39,7 +39,7 @@ import {
     type ShellInvocation
 } from './windows-shell';
 import type { ApplyProposal } from './worker-proposal';
-import { fileWrites, writeIdentity, isProtectedWrite } from './write-protection';
+import { hostWriteGuard, fileWrites, writeIdentity, isProtectedWrite } from './write-protection';
 
 const log = createLogger('Shell');
 
@@ -533,7 +533,10 @@ class LocalShellSandbox implements Sandbox {
             await this.boundary?.check(file.path, true);
             await fsp.mkdir(path.dirname(file.path), { recursive: true });
             if (this.boundary) await writeChecked(this.boundary, file.path, file.content, true);
-            else await fsp.writeFile(file.path, file.content);
+            else {
+                const identity = writeIdentity(file.path);
+                await writeChecked(hostWriteGuard(file.path, identity), identity, file.content, true);
+            }
         }
     }
 }
@@ -582,7 +585,7 @@ export interface CreateShellToolsOptions {
     applyProposal?: ApplyProposal;
     /** 追加给 Grep（rg）的排除 glob，由装配点按权限策略的 Read-deny 规则给出。 */
     grepExcludeGlobs?: string[];
-    canRead?: (file: string) => boolean;
+    canRead?: (file: string, directory?: boolean) => boolean;
 }
 
 /** 目录名是否安全用于拼接进 workspace 路径（防越权删除到 workspace 之外）。 */
@@ -766,9 +769,13 @@ export async function createShellTools(skillsDir: string, options: CreateShellTo
                 if (isProtectedWrite(target)) {
                     throw new Error(`拒绝写入受保护路径：${target}（.git / .ssh / 应用数据目录等升权敏感位置不可写）`);
                 }
+                const guard = boundary ?? hostWriteGuard(target, identity);
                 await checkpoint?.record(target);
                 if (writeIdentity(target) !== identity) throw Error('写入路径已经变化');
-                await sandbox.writeFiles([{ path: target, content }]);
+                await guard.check(target, true);
+                const destination = boundary ? target : identity;
+                await fsp.mkdir(path.dirname(destination), { recursive: true });
+                await writeChecked(guard, destination, content, true);
                 return { success: true };
             });
         }

@@ -14,7 +14,7 @@ import { createLogger } from '@/platform/logging/index';
 import { commandEnv, writeChecked, type Boundary } from '@/platform/sandbox';
 
 import { versionOf, ProposalConflict, type ApplyProposal } from './worker-proposal';
-import { fileWrites, isProtectedWrite, writeIdentity } from './write-protection';
+import { hostWriteGuard, fileWrites, isProtectedWrite, writeIdentity } from './write-protection';
 
 const log = createLogger('EditSearch');
 
@@ -177,12 +177,16 @@ export function createEditSearchTools(
     grepExcludeGlobs: string[] = [],
     applyProposal?: ApplyProposal,
     boundary?: Boundary,
-    canRead?: (file: string) => boolean
+    canRead?: (file: string, directory?: boolean) => boolean
 ): ToolSet {
     // 目录根通过审批不代表子文件都可读。候选项按相同策略复核后才交给 rg。
     const check = async (file: string) => {
         await boundary?.check(file);
-        if (canRead && (!canRead(file) || !canRead(await fsp.realpath(file)))) throw Error('文件被读取策略拒绝');
+        if (canRead) {
+            const directory = (await fsp.stat(file)).isDirectory();
+            if (!canRead(file, directory) || !canRead(await fsp.realpath(file), directory))
+                throw Error('文件被读取策略拒绝');
+        }
     };
     return {
         Edit: tool({
@@ -218,6 +222,7 @@ export function createEditSearchTools(
                                 `拒绝写入受保护路径：${target}（.git / .ssh / 应用数据目录等升权敏感位置不可写）`
                             );
                         }
+                        const guard = boundary ?? hostWriteGuard(target, identity);
                         if (old_string === '') throw new Error('old_string 不能为空');
                         if (old_string === new_string) throw new Error('old_string 与 new_string 相同，无需编辑');
                         let content: string;
@@ -250,8 +255,7 @@ export function createEditSearchTools(
                         if (writeIdentity(target) !== identity) throw Error('写入路径已经变化');
                         if (expected_version && versionOf(await fsp.readFile(target, 'utf8')) !== expected_version)
                             throw new ProposalConflict('文件已变更，请重新复核');
-                        if (boundary) await writeChecked(boundary, target, next, false);
-                        else await fsp.writeFile(target, next, 'utf8');
+                        await writeChecked(guard, boundary ? target : identity, next, false);
                         if (expected_version && (await fsp.readFile(target, 'utf8')) !== next)
                             throw new ProposalConflict('写入后校验失败，请复核文件');
                         log.info('Edit 文件', { path: target, replacements: replace_all ? occurrences : 1 });
@@ -384,8 +388,19 @@ export function createEditSearchTools(
                     }
                     throw error;
                 }
-                const items = entries
-                    .filter((e) => !canRead || canRead(path.join(target, e.name)))
+                // 目录别名和符号链接也要复核实际目标，不能只判断显示名称。
+                const visible: typeof entries = [];
+                for (const entry of entries) {
+                    if (canRead || boundary) {
+                        try {
+                            await check(path.join(target, entry.name));
+                        } catch {
+                            continue;
+                        }
+                    }
+                    visible.push(entry);
+                }
+                const items = visible
                     .filter((e) => !ignoreHidden || !e.name.startsWith('.'))
                     .map((e) => ({
                         name: e.name,

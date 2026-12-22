@@ -194,9 +194,12 @@ export function createMemoryMaintenance(
         // 控制单次整理的上下文，不让索引大小决定一次请求的内存和模型用量。
         for (let offset = 0; offset < items.length; offset += 25) {
             const records = await Promise.all(items.slice(offset, offset + 25).map((it) => store.read(it.name)));
-            const dump = records
-                .filter((r): r is NonNullable<typeof r> => !!r)
-                .map((r) => `### ${r.name} [${r.type}]\n描述：${r.description}\n${r.content.slice(0, 4000)}`)
+            // 模型只能改本批完整展示的记录，不能根据截断片段删除或覆盖原文。
+            const complete = records.filter((r): r is NonNullable<typeof r> => !!r && r.content.length <= 4000);
+            if (!complete.length) continue;
+            const allowed = new Set(complete.map((r) => r.name));
+            const dump = complete
+                .map((r) => `### ${r.name} [${r.type}]\n描述：${r.description}\n${r.content}`)
                 .join('\n\n');
 
             try {
@@ -207,7 +210,9 @@ export function createMemoryMaintenance(
                     maxOutputTokens: 2048,
                     temperature: 0
                 });
-                const ops = parseMemoryOps(text, scope === 'project').map((op) => ({ ...op, scope }));
+                const ops = parseMemoryOps(text, scope === 'project')
+                    .filter((op) => allowed.has(op.name))
+                    .map((op) => ({ ...op, scope }));
                 if (ops.length === 0) continue;
                 const result = await applyMemoryOps(ops, { projectId, revisions });
                 log.info('记忆整理完成', { scope, projectId, ...result });

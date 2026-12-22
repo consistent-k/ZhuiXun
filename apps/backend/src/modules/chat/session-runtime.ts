@@ -7,6 +7,7 @@ const log = createLogger('SessionRuntime');
 
 /** 一次待投递的后台消息（Job 完成通知 / Goal 轮次回灌）。 */
 interface PendingDelivery {
+    failures?: number;
     text: string;
     source: SessionEventSource;
 }
@@ -100,7 +101,7 @@ export class SessionRuntime {
     }
 
     /** 注入后台启动器（bootstrap 装配时调用）。 */
-    setStarter(starter: SessionTurnStarter): void {
+    setStarter(starter: SessionTurnStarter | null): void {
         this.starter = starter;
     }
 
@@ -308,6 +309,26 @@ export class SessionRuntime {
             if (bypassThrottle && item.source === 'goal') throw error;
             if (state.inbox.length >= 256) throw error;
             state.inbox.unshift(item);
+            // 空闲启动失败不会有 turn-end 事件。只重试队首原消息，删除会话后旧定时器失效。
+            const failures = (item.failures ?? 0) + 1;
+            item.failures = failures;
+            const starter = this.starter;
+            if (failures <= 3) {
+                const timer = setTimeout(
+                    () => {
+                        if (
+                            this.starter === starter &&
+                            this.states.get(sessionId) === state &&
+                            state.inbox[0] === item &&
+                            item.failures === failures &&
+                            !this.isBusy(sessionId)
+                        )
+                            this.drainOne(sessionId);
+                    },
+                    250 * 2 ** (failures - 1)
+                );
+                timer.unref?.();
+            }
             return false;
         }
     }

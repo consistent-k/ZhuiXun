@@ -26,27 +26,36 @@ export class GoalCheckpoints {
     private blocked = false;
     private pending = Promise.resolve(true);
     async load(limit: number) {
+        this.blocked = false;
+        let loaded = false;
         try {
-            const raw: unknown = JSON.parse(await fs.readFile(this.file, 'utf8'));
-            // 个别旧记录损坏不能让其他会话的检查点一并消失。
-            return z
-                .array(z.unknown())
-                .parse(raw)
-                .flatMap((value) => {
-                    const parsed = snapshot.safeParse(value);
-                    if (
-                        !parsed.success ||
-                        parsed.data.maxRounds > limit ||
-                        parsed.data.roundsStarted > parsed.data.maxRounds
-                    ) {
-                        this.blocked = true;
-                        log.warn('目标进度含无效记录，禁止覆盖原文件');
-                        return [];
-                    }
-                    return [parsed.data];
-                });
+            const source = await fs.readFile(this.file);
+            loaded = true;
+            let raw: unknown;
+            try {
+                raw = JSON.parse(source.toString('utf8'));
+            } catch {
+                raw = null;
+            }
+            const records: z.infer<typeof snapshot>[] = [];
+            for (const value of Array.isArray(raw) ? raw : []) {
+                const parsed = snapshot.safeParse(value);
+                if (
+                    parsed.success &&
+                    parsed.data.maxRounds <= limit &&
+                    parsed.data.roundsStarted <= parsed.data.maxRounds
+                )
+                    records.push(parsed.data);
+            }
+            if (!Array.isArray(raw) || records.length !== raw.length) {
+                // 原字节备份成功后才发布有效记录；权限或磁盘故障仍阻止执行。
+                await writeFileAtomic(this.file + '.corrupt-' + Date.now(), source, { createOnly: true });
+                await writeFileAtomic(this.file, JSON.stringify(records));
+                log.warn('已备份异常目标进度并恢复有效记录', { count: records.length });
+            }
+            return records;
         } catch (error) {
-            if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+            if (loaded || (error as NodeJS.ErrnoException).code !== 'ENOENT') {
                 this.blocked = true;
                 log.warn('目标恢复记录不可用，禁止覆盖原文件');
             }

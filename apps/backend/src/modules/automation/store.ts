@@ -8,6 +8,7 @@ import type {
     AutomationUpdateRequest,
     AutomationView
 } from '@zhuixun/shared';
+import { z } from 'zod';
 
 import { SerialQueue, writeJsonAtomic } from '@/config/atomic-json';
 import { paths } from '@/config/paths';
@@ -17,6 +18,43 @@ import { createLogger } from '@/platform/logging/index';
 import { computeNextRunAt, isOneShot, validateSchedule } from './cron';
 
 const log = createLogger('Automation');
+// recoverInterrupted 会写回每条任务，必须先校验所有记录。读取旧任务时不按今天重新校验过期日期。
+const localZone = { timeZone: z.string().optional() };
+const records = z.array(
+    z.object({
+        title: z.string(),
+        prompt: z.string(),
+        enabled: z.boolean(),
+        sessionId: z.string().optional(),
+        lifecycleStatus: z.enum(['active', 'completed', 'failed', 'paused']),
+        dispatchStatus: z.enum(['idle', 'claimed', 'running', 'failed']),
+        dispatchAttempts: z.number().int().nonnegative(),
+        createdAt: z.number(),
+        updatedAt: z.number(),
+        nextRunAt: z.number().optional(),
+        retryAt: z.number().optional(),
+        recentRuns: z.array(
+            z.object({
+                runId: z.string(),
+                scheduledAt: z.number(),
+                outcome: z.enum(['running', 'succeeded', 'failed', 'stopped'])
+            })
+        ),
+        schedule: z.discriminatedUnion('kind', [
+            z.object({ kind: z.literal('after'), afterSeconds: z.number().positive() }),
+            z.object({ kind: z.literal('at'), at: z.number().positive() }),
+            z.object({ kind: z.literal('every'), everySeconds: z.number().positive() }),
+            z.object({ kind: z.literal('daily'), time: z.string(), ...localZone }),
+            z.object({
+                kind: z.literal('weekly'),
+                time: z.string(),
+                weekdays: z.array(z.number().int().min(0).max(6)),
+                ...localZone
+            }),
+            z.object({ kind: z.literal('cron'), expression: z.string(), ...localZone })
+        ])
+    })
+);
 
 /** 序列化版本，便于后续演进文件结构。 */
 const CURRENT_VERSION = 1;
@@ -147,6 +185,9 @@ export class AutomationStore {
                 seq: checkedSequence(parsed.automations, parsed.seq, parsed.version),
                 automations: parsed.automations
             };
+            if (!records.safeParse(data.automations).success) throw new SyntaxError('自动化记录损坏，已保留原文件');
+            // 历史 timeZone 一直未参与计算。仅迁移磁盘记录，新提交仍按本机时区校验。
+            for (const row of data.automations) if ('timeZone' in row.schedule) delete row.schedule.timeZone;
         } catch (err) {
             if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
                 throw err;

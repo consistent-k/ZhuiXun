@@ -234,3 +234,14 @@ it('markRunning 尚未完成时关闭会等待并释放认领', async () => {
     expect(fake.runAgent).not.toHaveBeenCalled();
     expect((await store.get(record.id))?.dispatchStatus).toBe('idle');
 });
+
+it('首次读取唤醒时间失败后仍能调度', async () => {
+    const fake = deps();
+    const record = await store.create({ title: 'retry', prompt: 'run', schedule: { kind: 'after', afterSeconds: 1 } });
+    await store.requestRunNow(record.id);
+    vi.spyOn(store, 'earliestWake').mockRejectedValueOnce(Error('transient'));
+    scheduler = createScheduler(store, fake.deps);
+    const settled = waitSettle(record.id, 3000);
+    await scheduler.start();
+    expect((await settled).outcome).toBe('succeeded');
+});

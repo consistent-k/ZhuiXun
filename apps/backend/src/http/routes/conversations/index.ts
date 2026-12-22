@@ -17,6 +17,7 @@ import {
 import { cleanupRuns } from '@/modules/delegation';
 import { forgetSessionGoals } from '@/modules/goal';
 import { listPersonas } from '@/modules/persona';
+import { getTaskStore } from '@/modules/tasks';
 import { discardWorkspaceTurns, revokeWorkspaceAccess } from '@/modules/workspace';
 import { getLogger } from '@/platform/logging/index';
 
@@ -67,6 +68,11 @@ function parseUpsert(body: unknown): ConversationUpsert | null {
 
 export function createConversationsRouter() {
     const router = new Hono();
+    router.post('/api/conversations/:id/tasks/reset-corrupt', async (c) => {
+        const id = c.req.param('id');
+        if (!isValidConversationId(id)) return fail(c, 400, '非法会话 id');
+        return ok(c, await getTaskStore().resetCorrupt(id));
+    });
     router.onError((error, c) => {
         if (error instanceof ConversationConflictError) return fail(c, 409, error.message);
         if (error instanceof QuestionValidationError) {

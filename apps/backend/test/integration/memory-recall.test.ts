@@ -229,3 +229,13 @@ describe('memory recall and prompt injection on temporary FS', () => {
         }
     });
 });
+
+it('候选列表有上限，未展示的标识不接受', async () => {
+    const many = Array.from({ length: 230 }, (_, i) => ({ ...items[1], name: 'record-' + i }));
+    many.push(items[0]);
+    const model = textModel('["global/record-222","global/record-1","project/item-0"]');
+    expect(
+        await selectRelevantMemories({ query: 'q', items: many, model: resolvedModel, modelFactory: () => model })
+    ).toEqual(['global/record-1', 'project/item-0']);
+    expect(JSON.stringify(model.doGenerateCalls[0].prompt)).not.toContain('record-200');
+});

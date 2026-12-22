@@ -58,15 +58,25 @@ export function createScheduler(store: AutomationStore, dispatchDeps: Automation
         }
     }
 
+    let readFailures = 0;
     async function reschedule(): Promise<void> {
         // 多次变更可同时等待读盘，只有最后一次能安装定时器。满载时由结算唤醒，避免零延迟空转。
         const current = ++version;
         clearTimer();
         if (disposed || scanning || running.size >= MAX_CONCURRENT) return;
-        const earliest = await store.earliestWake().catch((err) => {
-            log.error('无法读取调度清单', { err });
-            return undefined;
-        });
+        let earliest;
+        try {
+            earliest = await store.earliestWake();
+            if (current === version) readFailures = 0;
+        } catch (err) {
+            if (disposed || current !== version) return;
+            // 磁盘瞬时故障时重读清单，不伪造到期任务。
+            const delay = Math.min(60000, 1000 * 2 ** Math.min(readFailures++, 6));
+            log.error('无法读取调度清单，稍后重试', { err, delay });
+            timer = setTimeout(() => void reschedule(), delay);
+            timer.unref?.();
+            return;
+        }
         if (disposed || current !== version || earliest === undefined) return;
         const delay = Math.max(0, Math.min(earliest - Date.now(), MAX_TIMER_DELAY_MS));
         timer = setTimeout(() => {

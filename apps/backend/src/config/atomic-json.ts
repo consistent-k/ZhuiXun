@@ -11,6 +11,11 @@ import path from 'node:path';
  */
 
 // 文件内容先同步到磁盘，POSIX 上再同步目录项。
+function warnDirectorySync(error: unknown) {
+    process.emitWarning(
+        '文件已发布，父目录同步失败，断电持久性未确认（' + ((error as NodeJS.ErrnoException)?.code ?? 'unknown') + '）'
+    );
+}
 async function syncParent(file: string) {
     if (process.platform === 'win32') return;
     const dir = await fsp.open(path.dirname(file), 'r');
@@ -53,7 +58,8 @@ export async function writeFileAtomic(
         } else {
             await fsp.rename(tmp, file);
         }
-        await syncParent(file);
+        // rename/link 已对读者可见，目录同步失败影响断电持久性，不能让调用方回退缓存。
+        await syncParent(file).catch(warnDirectorySync);
     } catch (error) {
         await fsp.rm(tmp, { force: true }).catch(() => undefined);
         throw error;
@@ -76,11 +82,15 @@ export function writeFileAtomicSync(file: string, data: string, opts: { mode?: n
         fs.writeFileSync(tmp, data, { mode: opts.mode ?? 0o600, flag: 'wx', flush: true });
         fs.renameSync(tmp, file);
         if (process.platform !== 'win32') {
-            const dir = fs.openSync(path.dirname(file), 'r');
             try {
-                fs.fsyncSync(dir);
-            } finally {
-                fs.closeSync(dir);
+                const dir = fs.openSync(path.dirname(file), 'r');
+                try {
+                    fs.fsyncSync(dir);
+                } finally {
+                    fs.closeSync(dir);
+                }
+            } catch (error) {
+                warnDirectorySync(error);
             }
         }
     } catch (error) {

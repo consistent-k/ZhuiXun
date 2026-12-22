@@ -7,7 +7,14 @@ import { expect, it } from 'vitest';
 
 import { paths } from '@/config/paths';
 import { createDelegationRouter } from '@/http/routes/delegation';
-import { delegationOptions, listRuns, clearRuns, updatePlan, profiles } from '@/modules/delegation';
+import {
+    delegationOptions,
+    listRuns,
+    clearRuns,
+    updatePlan,
+    profiles,
+    unresolvedProposals
+} from '@/modules/delegation';
 import { getTaskStore } from '@/modules/tasks';
 const app = createDelegationRouter();
 const save = (id: string, data: unknown) =>
@@ -124,4 +131,27 @@ it('补充依赖与重开前置任务均须保持已完成任务的依赖有效'
         expect((await updatePlan(id, [patch])).ok).toBe(false);
     expect((await updatePlan(id, [{ taskId: a.id, status: 'completed', addBlocks: [b.id] }])).ok).toBe(true);
     expect((await updatePlan(id, [{ taskId: a.id, status: 'pending' }])).ok).toBe(false);
+});
+
+it('展示历史超过上限仍能按旧提案查到重试验收结果，清理会话才移除引用', async () => {
+    const id = randomUUID();
+    const file = path.join(paths.sessionsDir(), '.delegation', 'runs.json');
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    const db = JSON.parse(await fs.readFile(file, 'utf8').catch(() => '{"history":[],"latest":[],"workers":[]}'));
+    const older = { id: randomUUID(), sessionId: id, state: 'denied' };
+    const replacement = { id: randomUUID(), sessionId: id, state: 'completed', retryOf: older.id };
+    db.workers = [
+        older,
+        replacement,
+        ...Array.from({ length: 110 }, () => ({ id: randomUUID(), sessionId: id, state: 'completed' })),
+        ...(db.workers ?? [])
+    ];
+    await fs.writeFile(file, JSON.stringify(db));
+    try {
+        expect(await unresolvedProposals(id, [older.id])).toEqual([]);
+        await clearRuns(id);
+        expect(await unresolvedProposals(id, [older.id])).toEqual([older.id]);
+    } finally {
+        await clearRuns(id);
+    }
 });

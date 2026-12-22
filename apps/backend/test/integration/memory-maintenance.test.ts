@@ -311,3 +311,22 @@ describe('memory maintenance with AI SDK model boundary and real FS', () => {
         }
     });
 });
+
+it('整理不能修改未完整展示的长记录', async () => {
+    const fixture = await memoryFixture();
+    try {
+        const global = await seed(fixture.memory);
+        const content = 'x'.repeat(4100) + 'tail';
+        await global.write({ name: 'long', type: 'user', description: 'long', content });
+        const model = textModel('[{"action":"delete","name":"long"},{"action":"delete","name":"one"}]');
+        await createMemoryMaintenance({
+            getSettings: () => noAuto,
+            getModel: () => resolvedModel,
+            modelFactory: () => model
+        }).runMemoryDream({ force: true });
+        expect((await global.read('long'))?.content).toBe(content);
+        expect(await global.read('one')).toBeNull();
+    } finally {
+        await fixture.cleanup();
+    }
+});

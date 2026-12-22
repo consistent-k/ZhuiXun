@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 
 import type { AgentRun } from '@zhuixun/shared';
+import { z } from 'zod';
 
 import {
     type ApplyProposal,
@@ -49,6 +50,43 @@ function track(db: Ledger, row: AgentRun) {
     if (current) Object.assign(current, record);
     else db.latest.push(record);
 }
+// 历史、验收索引和提案链共享身份与状态；先验证再遍历，损坏时允许显式隔离。
+const identity = z.object({
+    id: z.string().min(1),
+    sessionId: z.string().optional(),
+    taskId: z.string().optional(),
+    retryOf: z.string().optional(),
+    state: z.enum([
+        'proposed',
+        'applying',
+        'denied',
+        'conflict',
+        'queued',
+        'running',
+        'interrupted',
+        'completed',
+        'failed',
+        'canceled'
+    ]),
+    acceptance: z.string().optional()
+});
+const ledgerSchema = z.object({
+    history: z.array(
+        identity.extend({
+            role: z.string(),
+            name: z.string(),
+            description: z.string(),
+            model: z.string(),
+            tools: z.array(z.string()),
+            createdAt: z.number(),
+            steps: z.number(),
+            attempt: z.number(),
+            automation: z.boolean()
+        })
+    ),
+    latest: z.array(identity.extend({ sessionId: z.string().min(1), taskId: z.string().min(1) })),
+    workers: z.array(identity).optional()
+});
 async function load(): Promise<Ledger> {
     let data: string;
     try {
@@ -60,12 +98,7 @@ async function load(): Promise<Ledger> {
     const raw: Ledger | RecordRow[] = JSON.parse(data);
     // 旧数组按新到旧排列。旧 Worker 的 completed 只表示已返回提案，不能据此确认文件交付。
     const db: Ledger = Array.isArray(raw) ? { history: raw, latest: [] } : raw;
-    if (
-        !Array.isArray(db?.history) ||
-        !Array.isArray(db.latest) ||
-        (db.workers !== undefined && !Array.isArray(db.workers))
-    )
-        throw new SyntaxError('委派记录格式错误');
+    if (!ledgerSchema.safeParse(db).success) throw new SyntaxError('委派记录格式错误');
     if (Array.isArray(raw)) {
         for (const row of [...raw].reverse()) {
             if (row.role === 'worker' && row.state === 'completed') row.state = 'interrupted';
