@@ -13,7 +13,6 @@ const useStyles = createStyles(({ css }) => {
             width: '100%',
             // 文件分栏会压缩输入区，按实际可用宽度隐藏提示，避免快捷键折成多行。
             containerType: 'inline-size',
-            '@container (max-width: 400px)': { '& .input-box-shortcuts': { display: 'none' } },
             maxWidth: 'calc(var(--chat-column-width) + 2 * var(--chat-gutter))',
             marginInline: 'auto',
             padding: `${spacing.sm}px var(--chat-gutter) ${spacing.sm}px`,
@@ -94,10 +93,15 @@ const useStyles = createStyles(({ css }) => {
             },
 
             '& .input-box-shortcuts': {
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 5,
                 whiteSpace: 'nowrap',
                 color: colors.muted,
                 fontSize: 12
             },
+
+            '@container (max-width: 440px)': { '& .input-box-shortcuts': { display: 'none' } },
 
             // 拖拽文件悬停：整条输入区描边高亮
             '&.is-dragover': {

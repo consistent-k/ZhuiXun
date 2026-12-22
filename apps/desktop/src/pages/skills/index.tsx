@@ -1,10 +1,10 @@
 import { AppstoreAddOutlined } from '@ant-design/icons';
 import { useRequest } from 'ahooks';
-import { App, Button, Tabs } from 'antd';
+import { App, Button } from 'antd';
 import { useState, useCallback } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 
-import PageHeader from '@/components/PageHeader';
+import PageTabs from '@/components/PageTabs';
 import { SUCCESS_CODE } from '@/constant/code';
 import { usePendingKeys } from '@/hooks/usePendingKeys';
 import { deleteSkillApi, fetchSkillsApi, getSkillExportUrl, toggleSkillApi, uploadSkillApi } from '@/services';
@@ -113,29 +113,23 @@ export function SkillsPage() {
 
     return (
         <div className={cx('skills-page', styles.toString())}>
-            <Tabs
-                className="skills-page-tabs"
-                tabBarGutter={4}
-                renderTabBar={(props, TabBar) => (
-                    <PageHeader className="skills-page-header" gap={8}>
-                        <TabBar {...props} />
-                        {activeTab === 'skills' && (
-                            <Button
-                                className="skills-market-link"
-                                type="text"
-                                icon={<AppstoreAddOutlined />}
-                                aria-label="技能广场"
-                                title="技能广场"
-                                onClick={() => navigate('/skill-market')}
-                            >
-                                <span className="skills-market-label">技能广场</span>
-                            </Button>
-                        )}
-                    </PageHeader>
-                )}
-                classNames={{ body: 'skills-page-tab-body', content: 'skills-page-tab-content' }}
+            <PageTabs
+                label="能力中心"
+                action={
+                    activeTab === 'skills' && (
+                        <Button
+                            className="skills-market-link"
+                            type="text"
+                            icon={<AppstoreAddOutlined />}
+                            aria-label="技能广场"
+                            title="技能广场"
+                            onClick={() => navigate('/skill-market')}
+                        >
+                            <span className="skills-market-label">技能广场</span>
+                        </Button>
+                    )
+                }
                 activeKey={activeTab}
-                destroyOnHidden
                 onChange={(key) => setActiveTab(key as TabKey)}
                 items={[
                     { label: '智能体', key: 'agents', children: <AgentPanel /> },

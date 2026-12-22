@@ -1,8 +1,9 @@
-import { PlusOutlined, SearchOutlined, UploadOutlined } from '@ant-design/icons';
-import { Alert, Button, Input, Segmented, Upload } from 'antd';
+import { PlusOutlined, UploadOutlined } from '@ant-design/icons';
+import { Alert, Button, Segmented, Upload } from 'antd';
 import { useMemo, useRef, useState } from 'react';
 
 import { EmptyState, LoadFailure, LoadingState } from '@/components/ContentState';
+import PageSearch from '@/components/PageTabs/PageSearch';
 import type { SkillListItem, SkillSource } from '@/types/skill';
 
 import { filterSkills } from '../../skill-data';
@@ -91,12 +92,11 @@ export function SkillPanel({
             </div>
 
             <div className="skill-panel-filters">
-                <Input
+                <PageSearch
                     className="skill-panel-search-input"
                     aria-label="搜索技能"
                     placeholder="搜索技能、ID、描述或工具"
-                    allowClear
-                    prefix={<SearchOutlined />}
+
                     value={searchText}
                     onChange={(e) => {
                         setSearchText(e.target.value);

@@ -3,7 +3,7 @@ import createStyles from '@/utils/createStyles';
 export default createStyles(({ css }) =>
     css({
         '&.agents': {
-            padding: 'var(--page-block-inset) var(--extension-inset)',
+            paddingBlock: 'var(--page-block-inset)',
             minHeight: 0,
             overflowY: 'auto',
             color: colors.ink,
@@ -15,6 +15,11 @@ export default createStyles(({ css }) =>
             },
             '& header': { justifyContent: 'space-between', marginBottom: 16 },
             '& h2': { fontSize: 21, fontWeight: 600, margin: 0 },
+            '@media (max-width: 560px)': {
+                '& header': { minHeight: 48, marginBottom: 12 },
+                '& header .zhuixun-btn': { paddingInline: 10 },
+                '& h2': { fontSize: 18 }
+            },
             '& h3': { fontSize: 13, color: colors.muted, margin: '22px 0 10px', fontWeight: 500 },
             '& .agent-grid': {
                 display: 'grid',
@@ -27,8 +32,8 @@ export default createStyles(({ css }) =>
                 gap: 10,
                 padding: 16,
                 border: '1px solid ' + colors.hairline,
-                borderRadius: rounded.lg,
-                background: colors['surface-card'],
+                borderRadius: rounded.xl,
+                background: colors.canvas,
                 minWidth: 0
             },
             '& .agent-name': {
@@ -68,11 +73,11 @@ export default createStyles(({ css }) =>
                 border: 0,
                 borderBottom: '1px solid ' + colors.hairline,
                 background: 'transparent',
-                padding: '14px 4px',
+                padding: '18px 12px',
                 textAlign: 'left',
                 cursor: 'pointer',
                 color: 'inherit',
-                '&:hover': { background: colors['surface-soft'] }
+                '&:hover,&:focus-visible': { background: colors['surface-soft'], borderRadius: rounded.lg }
             },
             '& .agent-row-text': { minWidth: 0, flex: '1 1 220px', overflowWrap: 'anywhere' }
         }

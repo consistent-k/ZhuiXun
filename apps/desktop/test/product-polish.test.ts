@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest';
 
+import { shortcut } from '@/components/Shortcut/keys';
 import { desktopShortcut } from '@/layouts/BasicLayout/shortcuts';
 import { codeLayout } from '@/pages/home/components/CodeBlock/code-layout';
 import { splitMarkdownBlocks } from '@/pages/home/components/StreamingMarkdown/useMarkdownBlocks';
@@ -74,4 +75,16 @@ it('标签双向移动和批量关闭保留正确的激活文件，不修改原�
     expect(closeTabs(moved, 'others')).toEqual({ ...panel, tabs: [panel.tabs[1]] });
     expect(closeTabs(panel, 'all')).toEqual({ active: 'summary', open: false, tabs: [] });
     expect(panel.tabs).toHaveLength(3);
+});
+
+it('快捷键提示和系统按键一致，逗号键有独立名称', () => {
+    expect(shortcut('settings', true)).toEqual({ aria: 'Meta+,', title: 'Command + 逗号键', caps: ['⌘', ','] });
+    expect(shortcut('settings', false)).toEqual({ aria: 'Control+,', title: 'Ctrl + 逗号键', caps: ['Ctrl', ','] });
+    expect(shortcut('new', true).caps).toEqual(['⌘', 'N']);
+    expect(shortcut('search', false).aria).toBe('Control+K');
+    expect(shortcut('find', true).title).toBe('Command + F');
+    expect(shortcut('newline', false).caps).toEqual(['Shift', 'Enter']);
+    expect(shortcut('quickOpen', true).caps).toEqual(['⌘', '⇧', 'Space']);
+    expect(shortcut('quickOpen', false).caps).toEqual(['Ctrl', 'Shift', 'Space']);
+    expect(shortcut('command', true).caps).toEqual(['/']);
 });

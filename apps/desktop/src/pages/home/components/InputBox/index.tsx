@@ -5,6 +5,7 @@ import { App, Button, Image, Tooltip, Upload } from 'antd';
 import { useState, type ClipboardEvent, type DragEvent } from 'react';
 
 import { formatFileSize } from '@/chat/file-size';
+import Shortcut from '@/components/Shortcut';
 import { SUCCESS_CODE } from '@/constant/code';
 import { parseSlashCommand, useDangerMode } from '@/hooks';
 import { fetchCommandsApi, resolveAttachmentUrl, uploadChatFileApi, type UploadedAttachment } from '@/services';
@@ -425,7 +426,10 @@ export function InputBox({ expanding, onSend, onStop, disabled, loading, blocked
                                     />
                                 </div>
                                 <div className="input-box-primary-actions">
-                                    <span className="input-box-shortcuts">Shift + Enter 换行 · / 命令</span>
+                                    <span className="input-box-shortcuts">
+                                        <Shortcut action="newline" /> 换行 <span aria-hidden>·</span>{' '}
+                                        <Shortcut action="command" /> 命令
+                                    </span>
                                     {/* 默认发送图标没有名称，停止提示默认为英文，真实流式验收时统一补齐。 */}
                                     {loading ? (
                                         <LoadingButton aria-label="停止生成" title="停止生成" />
