@@ -1,9 +1,20 @@
 import { Hono } from 'hono';
 
 import { fail, ok } from '@/http/respond';
-import { ProfileError, profiles, profileInput, changeProfile, listRuns, cancelRun } from '@/modules/delegation';
+import {
+    resetCorruptRuns,
+    resetCorruptProfiles,
+    ProfileError,
+    profiles,
+    profileInput,
+    changeProfile,
+    listRuns,
+    cancelRun
+} from '@/modules/delegation';
 export function createDelegationRouter() {
     const router = new Hono();
+    router.post('/api/agents/reset-corrupt', async (c) => ok(c, await resetCorruptProfiles()));
+    router.post('/api/agent-runs/reset-corrupt', async (c) => ok(c, await resetCorruptRuns()));
     router.get('/api/agents', async (c) => ok(c, await profiles()));
     router.put('/api/agents/:id', async (c) => {
         const parsed = profileInput.safeParse(await c.req.json().catch(() => null));

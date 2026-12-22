@@ -40,7 +40,7 @@ describe('platform command parsing', () => {
     );
 
     it.each([
-        ['  FOO=bar _B2=value /usr/bin/git status --short  ', '/usr/bin/git status'],
+        ['  /usr/bin/git status --short  ', '/usr/bin/git status'],
         ['npm run build production', 'npm run build'],
         ['git --version', 'git'],
         ['node ./script.js', 'node'],

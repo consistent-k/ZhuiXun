@@ -229,15 +229,15 @@ describe('real Bash.execute using fake child process', () => {
         expect(child.kill).toHaveBeenCalledWith('SIGKILL');
     });
 
-    it('records current abort behavior: wrapper ignores the supplied abortSignal until child exits', async () => {
+    it('取消前不启动，执行中取消终止进程组', async () => {
         const controller = new AbortController();
+        const pending = bash('fake', controller.signal);
         controller.abort();
-        const pending = bash('fake command only', controller.signal);
+        expect(process.kill).toHaveBeenCalled();
+        child.emit('close', null, 'SIGKILL');
+        await pending;
+        await expect(bash('fake', controller.signal)).rejects.toThrow();
         expect(spawn).toHaveBeenCalledTimes(1);
-        child.stdout.write(Buffer.from('completed despite abort'));
-        child.emit('close', 0, null);
-        expect((await pending).stdout).toBe('completed despite abort');
-        expect(process.kill).not.toHaveBeenCalled();
     });
 
     it('keeps successful commands successful if the fake audit sink rejects', async () => {

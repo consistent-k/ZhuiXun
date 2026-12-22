@@ -121,7 +121,7 @@ export async function observeWorkspacePart(id: string, turnId: string, part: Tex
                         name: path.basename(absolute),
                         file: { kind: 'workspace', path: absolute, name: path.basename(absolute), turnId }
                     });
-            } else turn.summary.changedPaths.push(absolute);
+            } else if (!turn.summary.changedPaths.includes(absolute)) turn.summary.changedPaths.push(absolute);
         }
         if (url && /^https?:\/\//i.test(url) && !turn.summary.sources.some((s) => s.url === url))
             turn.summary.sources.push({ id: url, name: url, url });

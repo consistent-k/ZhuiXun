@@ -256,12 +256,13 @@ export class SessionRuntime {
             log.info('连续唤醒达上限，改为排队注入', { sessionId, source, spentWakes: state.spentWakes, max });
             return this.enqueue(sessionId, { text, source }, 'throttled');
         }
-        this.start(sessionId, { text, source }, opts?.bypassThrottle === true);
-        return 'started';
+        return this.start(sessionId, { text, source }, opts?.bypassThrottle === true) ? 'started' : 'queued';
     }
 
     private enqueue(sessionId: string, item: PendingDelivery, reason: DeliveryDeferReason): 'queued' {
         const state = this.stateOf(sessionId);
+        // 队列满时保留先到的消息，并向上游明确报告拒收。
+        if (state.inbox.length >= 256) throw Error('会话待投递通知已满');
         state.inbox.push(item);
         sessionEvents.emit({
             type: 'delivery',
@@ -287,7 +288,7 @@ export class SessionRuntime {
         if (next) this.start(sessionId, next);
     }
 
-    private start(sessionId: string, item: PendingDelivery, bypassThrottle = false): void {
+    private start(sessionId: string, item: PendingDelivery, bypassThrottle = false): boolean {
         const state = this.stateOf(sessionId);
         if (!bypassThrottle) state.spentWakes += 1;
         sessionEvents.emit({
@@ -299,11 +300,15 @@ export class SessionRuntime {
         });
         try {
             this.starter?.({ sessionId, text: item.text, source: item.source });
+            return true;
         } catch (error) {
             // 启动失败不应永久占用预算/忙闲：回滚预算并记录（busy 由调用方在 finally 里减）。
             if (!bypassThrottle) state.spentWakes = Math.max(0, state.spentWakes - 1);
             log.error('后台会话启动失败', { sessionId, source: item.source, err: error });
             if (bypassThrottle && item.source === 'goal') throw error;
+            if (state.inbox.length >= 256) throw error;
+            state.inbox.unshift(item);
+            return false;
         }
     }
 

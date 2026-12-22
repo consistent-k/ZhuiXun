@@ -71,7 +71,12 @@ export class SkillRegistry {
      * 同 id 冲突时按调用顺序「后扫覆盖先扫」：scan() 先扫外部只读根、最后扫 userDir，
      * 因此用户自己在 userDir 里的同名技能会覆盖外部同名技能（用户自建优先）。
      */
-    private async scanRoot(rootDir: string, source: SkillMetadata['source'], editable: boolean): Promise<void> {
+    private async scanRoot(
+        rootDir: string,
+        source: SkillMetadata['source'],
+        editable: boolean,
+        disabled: ReadonlySet<string> | undefined
+    ): Promise<void> {
         let entries;
         try {
             entries = await fs.readdir(rootDir, { withFileTypes: true });
@@ -124,7 +129,7 @@ export class SkillRegistry {
                 triggers: Array.isArray(frontmatter.triggers) ? frontmatter.triggers : undefined,
                 source,
                 editable,
-                disabled: false,
+                disabled: disabled?.has(id) ?? true,
                 sourceCanonical: frontmatter.metadata?.source_canonical || undefined,
                 ...(servers.length ? { requiredServers: [...new Set(servers)] } : {}),
                 ...(typeof frontmatter.metadata?.source_version === 'string'
@@ -143,20 +148,27 @@ export class SkillRegistry {
      * 保证 id 冲突时用户自建技能覆盖外部同名技能。每次调用都从空开始重建，因此也能反映删除。
      */
     async scan(): Promise<void> {
+        // 先取得停用集，避免扫描中途暴露尚未应用停用状态的条目。
         this.metadata.clear();
+        this.skills.clear();
+        this.loadingPromises.clear();
+        // 状态损坏时保留技能清单，但禁止加载代码，不让单个配置文件阻断整个后端启动。
+        const disabled = await store.readSkillsState(this.userDir).then(
+            (state) => new Set(state.disabled),
+            (err) => {
+                log.error('停用配置不可用，已停用全部技能', { err });
+                return undefined;
+            }
+        );
         for (const dir of this.externalDirs) {
-            await this.scanRoot(dir, 'builtin', false);
+            await this.scanRoot(dir, 'builtin', false, disabled);
         }
-        await this.scanRoot(this.userDir, 'user', true);
-        // 应用启用/停用状态（统一存于用户目录的 skills-state.json，对 builtin/user 一视同仁）
-        const state = await store.readSkillsState(this.userDir);
-        const disabled = new Set(state.disabled);
-        for (const meta of this.metadata.values()) {
-            meta.disabled = disabled.has(meta.id);
-        }
+        await this.scanRoot(this.userDir, 'user', true, disabled);
     }
 
     async load(id: string): Promise<LoadedSkill | undefined> {
+        // 停用检查必须早于缓存与动态导入，历史续跑也经过此处。
+        if (this.metadata.get(id)?.disabled) return;
         if (this.skills.has(id)) return this.skills.get(id);
 
         if (this.loadingPromises.has(id)) return this.loadingPromises.get(id);
@@ -166,6 +178,7 @@ export class SkillRegistry {
 
         const promise = loadSkillFromDirectory(meta.dirPath, this.mcpAdapter)
             .then((skill) => {
+                if (this.metadata.get(id) !== meta) return;
                 this.skills.set(id, skill);
                 meta.loaded = true;
                 return skill;
@@ -175,7 +188,7 @@ export class SkillRegistry {
                 return undefined;
             })
             .finally(() => {
-                this.loadingPromises.delete(id);
+                if (this.metadata.get(id) === meta) this.loadingPromises.delete(id);
             });
 
         this.loadingPromises.set(id, promise);
@@ -228,8 +241,6 @@ export class SkillRegistry {
      * 技能是懒加载的，清缓存后下次 get/loadAll 会按新内容重新解析，代价仅一次 SKILL.md 解析。
      */
     private async reload(): Promise<void> {
-        this.skills.clear();
-        this.loadingPromises.clear();
         await this.scan();
     }
 

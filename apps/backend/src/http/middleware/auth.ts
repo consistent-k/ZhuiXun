@@ -36,6 +36,8 @@ const TOKEN_EXEMPT_PREFIXES = ['/api/chat/files/'];
 
 /** /api/* 访问闸：Origin 白名单 + 可选共享 token。 */
 export async function apiGuard(c: Context, next: Next): Promise<Response | void> {
+    const host = c.req.header('host');
+    if (host && !/^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i.test(host)) return fail(c, 403, '主机不被允许');
     const origin = c.req.header('origin');
     if (origin && !allowedOrigins().includes(origin)) {
         return fail(c, 403, '来源不被允许');

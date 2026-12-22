@@ -111,7 +111,36 @@ function buildBaseInfo(): Record<string, unknown> {
     return { channel_version: '1.0.0', bot_agent: 'zhuixun' };
 }
 
+function trustedBase(value: string) {
+    const url = new URL(value);
+    if (
+        url.protocol !== 'https:' ||
+        url.username ||
+        url.password ||
+        url.port ||
+        !/(^|\.)weixin\.qq\.com$/i.test(url.hostname)
+    )
+        throw Error('微信服务地址不可信');
+    return value;
+}
+async function readResponse(resp: Response) {
+    const reader = resp.body?.getReader();
+    if (!reader) return '';
+    const parts: Uint8Array[] = [];
+    let size = 0;
+    for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if ((size += value.length) > 4 * 1024 * 1024) {
+            await reader.cancel();
+            throw Error('微信响应过大');
+        }
+        parts.push(value);
+    }
+    return Buffer.concat(parts).toString('utf8');
+}
 function joinUrl(baseUrl: string, endpoint: string): string {
+    trustedBase(baseUrl);
     return `${baseUrl.replace(/\/$/, '')}/${endpoint}`;
 }
 
@@ -128,12 +157,13 @@ async function ilinkPostRaw(
     if (signal) signal.addEventListener('abort', () => ctrl.abort(), { once: true });
     try {
         const resp = await fetch(joinUrl(baseUrl, endpoint), {
+            redirect: 'error',
             method: 'POST',
             headers: buildHeaders(token),
             body: JSON.stringify({ ...body, base_info: buildBaseInfo() }),
             signal: ctrl.signal
         });
-        return await resp.text();
+        return await readResponse(resp);
     } finally {
         clearTimeout(timer);
     }
@@ -154,8 +184,8 @@ async function ilinkGet(baseUrl: string, endpoint: string, timeoutMs: number): P
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), timeoutMs);
     try {
-        const resp = await fetch(joinUrl(baseUrl, endpoint), { method: 'GET', signal: ctrl.signal });
-        return await resp.text();
+        const resp = await fetch(joinUrl(baseUrl, endpoint), { redirect: 'error', method: 'GET', signal: ctrl.signal });
+        return await readResponse(resp);
     } finally {
         clearTimeout(timer);
     }
@@ -295,7 +325,7 @@ export class WeixinChannel implements Channel {
 
     isConfigured(): boolean {
         const a = loadAccount();
-        return !!(a && a.baseUrl && a.token);
+        return !!(a && a.baseUrl && a.token && a.userId);
     }
 
     getStatusInfo(): string[] {
@@ -363,7 +393,7 @@ export class WeixinChannel implements Channel {
             case 'scaned':
                 return { connected: false, message: '已扫描，请在手机上确认' };
             case 'scaned_but_redirect':
-                if (status.redirect_host) login.apiBaseUrl = `https://${status.redirect_host}`;
+                if (status.redirect_host) login.apiBaseUrl = trustedBase(`https://${status.redirect_host}`);
                 return { connected: false, message: '正在连接…' };
             case 'need_verifycode':
                 return { connected: false, terminal: true, message: '需在手机微信输入验证码（暂不支持），请重试扫码' };
@@ -377,12 +407,12 @@ export class WeixinChannel implements Channel {
                 activeLogins.delete(sessionKey);
                 return { connected: false, terminal: true, message: '该微信已绑定过，无需重复连接' };
             case 'confirmed': {
-                if (!status.ilink_bot_id || !status.bot_token) {
+                if (!status.ilink_bot_id || !status.bot_token || !status.ilink_user_id) {
                     activeLogins.delete(sessionKey);
                     return { connected: false, terminal: true, message: '登录失败：服务器未返回 bot 凭据' };
                 }
                 saveAccount({
-                    baseUrl: status.baseurl || DEFAULT_BASE_URL,
+                    baseUrl: trustedBase(status.baseurl || DEFAULT_BASE_URL),
                     token: status.bot_token,
                     accountId: status.ilink_bot_id,
                     userId: status.ilink_user_id
@@ -407,7 +437,9 @@ export class WeixinChannel implements Channel {
     async start(opts: ChannelStartOpts): Promise<void> {
         const account = loadAccount();
         if (!account) throw new Error('未配置微信账号');
+        if (!account.userId) throw Error('请重新扫码绑定微信用户');
         const { baseUrl, token } = account;
+        trustedBase(baseUrl);
         const transport = makeTransport(baseUrl, token, this.log);
         this.log.info('微信监听启动', { baseUrl, accountId: account.accountId });
 
@@ -432,7 +464,7 @@ export class WeixinChannel implements Channel {
                     opts.abortSignal
                 );
                 if (resp.longpolling_timeout_ms && resp.longpolling_timeout_ms > 0)
-                    timeoutMs = resp.longpolling_timeout_ms;
+                    timeoutMs = Math.max(5000, Math.min(120000, resp.longpolling_timeout_ms));
 
                 const isApiError =
                     (resp.ret !== undefined && resp.ret !== 0) || (resp.errcode !== undefined && resp.errcode !== 0);
@@ -463,7 +495,7 @@ export class WeixinChannel implements Channel {
                 await Promise.allSettled(
                     (resp.msgs ?? []).map(async (msg) => {
                         const userId = msg.from_user_id?.trim();
-                        if (!userId) return;
+                        if (!userId || userId !== account.userId) return;
                         const text = extractText(msg.item_list);
                         if (!text) return;
                         if (msg.context_token) contextTokens.set(userId, msg.context_token);

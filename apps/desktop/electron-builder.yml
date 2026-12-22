@@ -93,4 +93,4 @@ portable:
 publish:
     provider: github
     owner: consistent-k
-    repo: zhuixun-agent
+    repo: ZhuiXun

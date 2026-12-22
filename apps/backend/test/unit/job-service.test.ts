@@ -141,3 +141,44 @@ it('后台执行被截断后保留用量和部分结果，不能唤醒为成功'
     expect(result?.result).toContain('部分结果');
     expect(deliveries[0].text).toContain('失败');
 });
+
+it.each(['{', '{}', 'null'])('损坏清单不被恢复操作覆盖 %s', async (raw) => {
+    const file = path.join(dir, 'index.json');
+    await fs.writeFile(file, raw);
+    await expect(store.recoverInterrupted()).rejects.toThrow();
+    expect(await fs.readFile(file, 'utf8')).toBe(raw);
+});
+
+it('认领、广播和结算失败不重复执行或占满槽位', async () => {
+    vi.spyOn(store, 'markRunning').mockRejectedValueOnce(Error('disk'));
+    vi.spyOn(store, 'settle').mockRejectedValueOnce(Error('disk'));
+    const runAgent = vi.fn(async () => ({ text: 'ok', steps: 1 }));
+    const appendMessages = vi.fn(async () => ({}));
+    const service = createJobService(
+        {
+            runAgent,
+            conversations: { appendMessages } as never,
+            emit: () => {
+                throw Error('emit');
+            },
+            deliver: () => {}
+        },
+        store
+    );
+    const jobs = await Promise.all([1, 2, 3].map(() => service.start({ title: 'x', prompt: 'p' })));
+    for (const j of jobs) await waitForStatus(service, j.id, ['succeeded']);
+    expect(runAgent).toHaveBeenCalledTimes(3);
+    expect(appendMessages).toHaveBeenCalledTimes(6);
+});
+it('关闭中止所有占用槽位的任务并停止拉取下一项', async () => {
+    const runAgent = vi.fn<AutomationRunFn>(
+        async (_, opts) =>
+            new Promise((_, reject) => opts.abortSignal?.addEventListener('abort', () => reject(Error('abort'))))
+    );
+    const { service } = makeService(runAgent);
+    for (let i = 0; i < 3; i++) await service.start({ prompt: 'p' + i });
+    await vi.waitFor(() => expect(runAgent).toHaveBeenCalledTimes(2));
+    await service.dispose();
+    expect(runAgent).toHaveBeenCalledTimes(2);
+    expect(runAgent.mock.calls.every(([, o]) => o.abortSignal?.aborted)).toBe(true);
+});

@@ -114,7 +114,7 @@ function loadHooksFile(): LoadedHooks {
         if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { status: 'absent' };
         return { status: 'error', error: 'hooks.json 无法读取' };
     }
-    const key = `${stat.mtimeMs}:${stat.size}`;
+    const key = `${stat.ino}:${stat.ctimeMs}:${stat.mtimeMs}:${stat.size}`;
     if (cache?.file === file && cache.key === key) return cache.loaded;
     let loaded: LoadedHooks;
     try {

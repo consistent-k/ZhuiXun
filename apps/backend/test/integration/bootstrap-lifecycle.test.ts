@@ -51,7 +51,7 @@ vi.mock('@/modules/chat', () => ({
     subscribeSessionEvents: vi.fn(() => () => {})
 }));
 vi.mock('@/modules/jobs', () => ({
-    createJobService: () => ({ recover: vi.fn().mockResolvedValue(undefined) }),
+    createJobService: () => ({ dispose: vi.fn(), recover: vi.fn().mockResolvedValue(undefined) }),
     setJobService: vi.fn()
 }));
 vi.mock('@/modules/goal', () => ({

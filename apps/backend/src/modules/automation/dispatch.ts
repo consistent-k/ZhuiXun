@@ -40,7 +40,8 @@ function textMessage(role: 'user' | 'assistant', content: string): StoredMessage
  */
 export async function dispatchAutomation(
     record: AutomationRecord,
-    deps: AutomationDispatchDeps
+    deps: AutomationDispatchDeps,
+    signal?: AbortSignal
 ): Promise<AutomationDispatchResult> {
     const conversationId = record.sessionId ?? randomUUID();
     const framed = `${FRAMING}\n\n${record.prompt}`;
@@ -49,14 +50,24 @@ export async function dispatchAutomation(
     // 先落用户侧消息：即便执行失败，会话里也能看到这次触发。
     try {
         await deps.conversations.appendMessages(conversationId, [trigger], {
-            title: record.title
+            title: record.title,
+            requireExisting: !!record.sessionId
         });
     } catch (error) {
-        log.warn('写入触发消息失败（继续执行）', { id: record.id, err: error });
+        return { outcome: 'failed', conversationId, retryable: false, error: String(error) };
     }
 
+    // 工具开始后即使模型抛错也无法排除外部副作用，禁止自动重放。
+    let started = false;
     try {
-        const result = await deps.runAgent(framed, { sessionId: conversationId });
+        signal?.throwIfAborted();
+        const result = await deps.runAgent(framed, {
+            ...(signal ? { abortSignal: signal } : {}),
+            sessionId: conversationId,
+            onToolStart: () => {
+                started = true;
+            }
+        });
         // 工具可能已经生效。截断后保留部分内容和用量，但不能标记成功或立即重放。
         const interrupted = result.stopReason && result.stopReason !== 'stop';
         const error = interrupted ? '执行提前结束（' + result.stopReason + '），请核对已完成的操作' : undefined;
@@ -66,6 +77,7 @@ export async function dispatchAutomation(
         await deps.conversations
             .appendMessages(conversationId, [textMessage('assistant', text)], {
                 title: record.title,
+                requireExisting: true,
                 replyToUserId: trigger.id
             })
             .catch((err) => log.warn('写入执行结果失败', { id: record.id, err }));
@@ -86,9 +98,10 @@ export async function dispatchAutomation(
         await deps.conversations
             .appendMessages(conversationId, [textMessage('assistant', `任务执行失败：${message}`)], {
                 title: record.title,
+                requireExisting: true,
                 replyToUserId: trigger.id
             })
             .catch(() => undefined);
-        return { outcome: 'failed', conversationId, error: message };
+        return { outcome: 'failed', conversationId, retryable: !started && !signal?.aborted, error: message };
     }
 }

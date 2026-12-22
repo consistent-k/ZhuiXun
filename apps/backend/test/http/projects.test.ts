@@ -160,3 +160,13 @@ it.each(['', '?hard=1'])('移出项目时整组检查运行状态，重试保留
     }
     expect(sessionRuntime.inboxSizeOf(ids[0])).toBe(1);
 });
+it('项目名称和超限数组在落盘前被拒', async () => {
+    for (const body of [{ name: 'n'.repeat(201) }, { name: 'x', roots: Array(65).fill('/tmp') }]) {
+        const response = await app.request('/api/projects', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify(body)
+        });
+        expect(response.status).toBe(400);
+    }
+});

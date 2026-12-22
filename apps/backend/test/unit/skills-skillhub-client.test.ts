@@ -9,18 +9,26 @@ import {
     sanitizeVersion,
     searchSkillsRaw
 } from '@/modules/skills/skillhub/client';
-
+import { requestUrl } from '@/platform/web/fetcher';
+vi.mock('@/platform/web/fetcher', () => ({ requestUrl: vi.fn() }));
 const cfg = { apiBase: 'https://skillhub.invalid/', timeoutMs: 1000 };
 
 function fakeFetch(response: Response) {
-    const transport = vi.fn<typeof fetch>().mockResolvedValue(response);
-    vi.stubGlobal('fetch', transport);
+    const transport = vi.mocked(requestUrl);
+    transport.mockReset().mockImplementation(async () => ({
+        status: response.status,
+        statusText: '',
+        mime: response.headers.get('content-type') ?? '',
+        body: Buffer.from(await response.arrayBuffer()),
+        bytesRead: 0,
+        finalUrl: response.url
+    }));
     return transport;
 }
 
 function requestOf(transport: ReturnType<typeof fakeFetch>) {
-    const [url, init] = transport.mock.calls[0];
-    return { url: new URL(String(url)), init };
+    const [url, policy, signal] = transport.mock.calls[0];
+    return { url: new URL(String(url)), init: { ...policy, signal } };
 }
 
 afterEach(() => {
@@ -40,8 +48,7 @@ describe('SkillHub client input boundaries', () => {
     it.each(['', ' ', '..', '../escape', 'x/../skill', 'a\\b', 'a\0b', '-skill', 'skill?', 'a'.repeat(129), '@///'])(
         'rejects unsafe slug %j before any fetch',
         (input) => {
-            const transport = vi.fn<typeof fetch>();
-            vi.stubGlobal('fetch', transport);
+            const transport = vi.mocked(requestUrl).mockReset();
             expect(() => fetchSkillDetailRaw(cfg, input)).toThrow('无效 slug');
             expect(transport).not.toHaveBeenCalled();
         }
@@ -104,8 +111,10 @@ describe('SkillHub client fake fetch transport', () => {
             page: '3',
             pageSize: '3'
         });
-        expect(init).toEqual({
-            headers: { 'User-Agent': 'zhuixun-SkillHub/1.0', Accept: 'application/json' },
+        expect(init).toMatchObject({
+            httpsOnly: true,
+            userAgent: 'zhuixun-SkillHub/1.0',
+            accept: 'application/json',
             signal: controller.signal
         });
         expect(transport).toHaveBeenCalledTimes(1);
@@ -156,7 +165,7 @@ describe('SkillHub client fake fetch transport', () => {
         fakeFetch(new Response('not json'));
         await expect(fetchSkillDetailRaw(cfg, 'sample')).rejects.toBeInstanceOf(SyntaxError);
         const failure = new DOMException('cancelled', 'AbortError');
-        vi.stubGlobal('fetch', vi.fn<typeof fetch>().mockRejectedValue(failure));
+        vi.mocked(requestUrl).mockRejectedValueOnce(failure);
         await expect(fetchSkillVersionsRaw(cfg, 'sample')).rejects.toBe(failure);
     });
 
@@ -180,7 +189,7 @@ describe('SkillHub client fake fetch transport', () => {
             version: '1.2',
             namespace: '@team'
         });
-        expect(init).toEqual({ headers: { 'User-Agent': 'zhuixun-SkillHub/1.0' }, redirect: 'follow', signal });
+        expect(init).toMatchObject({ httpsOnly: true, binary: true, userAgent: 'zhuixun-SkillHub/1.0', signal });
         expect(transport).toHaveBeenCalledTimes(1);
     });
 

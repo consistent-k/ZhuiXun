@@ -24,6 +24,12 @@ export const BUILTIN_BASELINE: Readonly<PermissionRuleSet> = Object.freeze({
     ],
     ask: [
         'Bash(rm:*)',
+        'Bash(Remove-Item:*)',
+        'Bash(del:*)',
+        'Bash(erase:*)',
+        'Bash(rd:*)',
+        'Bash(rmdir:*)',
+        'Bash(ri:*)',
         'Bash(git push:*)',
         'Bash(git reset:*)',
         'Bash(git clean:*)',

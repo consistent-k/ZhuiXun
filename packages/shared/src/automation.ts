@@ -29,7 +29,7 @@ export type AutomationRunOutcome = 'running' | 'succeeded' | 'failed' | 'stopped
  * - daily：每天 time（"HH:mm"）触发（周期）。
  * - weekly：每周 weekdays（0=周日…6=周六）的 time 触发（周期）。
  * - cron：五段 Vixie cron 表达式（分 时 日 月 周），最小粒度 1 分钟（周期）。
- * timeZone 为 IANA 时区名，缺省按服务器本地时区；P0 仅 daily/weekly/cron 使用。
+ * 当前按服务器本地时区计算，显式传入 timeZone 会被拒绝。
  */
 export type AutomationSchedule =
     | { kind: 'after'; afterSeconds: number }

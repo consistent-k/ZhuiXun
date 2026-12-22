@@ -78,7 +78,7 @@ vi.mock('@/modules/chat', () => ({
     subscribeSessionEvents: vi.fn(() => () => {})
 }));
 vi.mock('@/modules/jobs', () => ({
-    createJobService: () => ({ recover: vi.fn().mockResolvedValue(undefined) }),
+    createJobService: () => ({ dispose: vi.fn(), recover: vi.fn().mockResolvedValue(undefined) }),
     setJobService: vi.fn()
 }));
 vi.mock('@/modules/goal', () => ({
@@ -400,4 +400,14 @@ it('同进程重启后每代只清理一次，旧连接晚到不重启健康检�
     await Promise.all([shutdownServices(), shutdownServices()]);
     expect(deps.manager.disconnectAll).toHaveBeenCalledTimes(2);
     expect(deps.stopChannels).toHaveBeenCalledTimes(2);
+});
+it('并发初始化和初始化途中关闭只装配并清理一次', async () => {
+    const { initializeServices, shutdownServices } = await import('@/bootstrap/services');
+    const a = initializeServices(),
+        b = initializeServices(),
+        closing = shutdownServices();
+    expect(await a).toBe(await b);
+    await closing;
+    expect(deps.manager.connectAll).toHaveBeenCalledOnce();
+    expect(deps.manager.disconnectAll).toHaveBeenCalledOnce();
 });

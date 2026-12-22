@@ -62,3 +62,15 @@ describe('automation cron', () => {
         expect(() => validateSchedule({ kind: 'every', everySeconds: 60 })).not.toThrow();
     });
 });
+
+it('日历边界、星号步长、星期与本地时区', () => {
+    const from = new Date(2026, 0, 1).getTime();
+    expect(nextCronAt('0 0 29 2 *', from)).toBe(new Date(2028, 1, 29).getTime());
+    expect(nextCronAt('0 0 */1 * 1', from)).toBe(new Date(2026, 0, 5).getTime());
+    expect(parseCron('0 0 * * 5-7').dow).toEqual(new Set([5, 6, 0]));
+    expect(parseCron('0 0 * * 0-7').dow.size).toBe(7);
+    expect(parseCron('0 0 * * */7').dow).toEqual(new Set([0]));
+    expect(() => validateSchedule({ kind: 'cron', expression: '0 0 31 4 *' })).toThrow();
+    expect(() => validateSchedule({ kind: 'weekly', time: '12:00', weekdays: [1.5] })).toThrow();
+    expect(() => validateSchedule({ kind: 'daily', time: '12:00', timeZone: 'UTC' })).toThrow();
+});

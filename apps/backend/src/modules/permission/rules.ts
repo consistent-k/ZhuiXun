@@ -148,7 +148,12 @@ function commandTokens(segment: string): string[] {
 }
 
 function basename(program: string): string {
-    return program.replace(/\\/g, '/').split('/').pop()!.toLowerCase();
+    return program
+        .replace(/\\/g, '/')
+        .split('/')
+        .pop()!
+        .toLowerCase()
+        .replace(/\.(exe|cmd|bat|com)$/, '');
 }
 
 /** 把复合命令切成可独立匹配的段（含命令替换 / 子 shell 内部）。 */
@@ -193,8 +198,9 @@ export function resolveTarget(raw: string, ctx: PolicyContext): string {
 }
 
 function globMatches(target: string, spec: string, ctx: PolicyContext, directory: boolean): boolean {
-    const pattern = expandGlob(spec, ctx);
-    const abs = toSlash(target);
+    const fold = (s: string) => (['win32', 'darwin'].includes(process.platform) ? s.toLowerCase() : s);
+    const pattern = fold(expandGlob(spec, ctx));
+    const abs = fold(toSlash(target));
     try {
         if (path.posix.matchesGlob(abs, pattern)) return true;
         // 目录类工具（Grep/Glob/LS）：目录本身落在 `dir/**` 规则内也算命中，防止列目录/检索绕过

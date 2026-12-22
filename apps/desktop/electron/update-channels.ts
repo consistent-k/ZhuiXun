@@ -38,7 +38,7 @@ export interface UpdateChannelView {
 
 // GitHub owner/repo 须与 electron-builder.yml 的 publish 一致。
 const GITHUB_OWNER = 'consistent-k';
-const GITHUB_REPO = 'zhuixun-agent';
+const GITHUB_REPO = 'ZhuiXun';
 
 /**
  * 内置渠道清单。第一项为默认渠道。
@@ -50,13 +50,6 @@ export const CHANNELS: readonly UpdateChannelDef[] = [
         displayName: 'GitHub（默认）',
         feed: { provider: 'github', owner: GITHUB_OWNER, repo: GITHUB_REPO },
         downloadPageUrl: `https://github.com/${GITHUB_OWNER}/${GITHUB_REPO}/releases/latest`
-    },
-    {
-        id: 'obs',
-        displayName: 'OBS 镜像',
-        // TODO(发布): 换成实际 OBS 公读前缀（托管 latest*.yml + 安装包 + .blockmap）。
-        feed: { provider: 'generic', url: 'https://example-obs.invalid/zhuixun/' },
-        downloadPageUrl: 'https://example-obs.invalid/zhuixun/'
     }
 ];
 

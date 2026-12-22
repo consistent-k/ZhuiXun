@@ -4,7 +4,7 @@ import path from 'node:path';
 
 import { afterEach, expect, it, vi } from 'vitest';
 
-import { commandEnv, createBoundary, workspacePolicy } from '@/platform/sandbox';
+import { writeChecked, commandEnv, createBoundary, workspacePolicy } from '@/platform/sandbox';
 afterEach(() => vi.unstubAllEnvs());
 it('本机及隔离命令都不继承无关环境变量', () => {
     for (const name of ['TEST_ONLY_KEY', 'SSH_AUTH_SOCK', 'NODE_OPTIONS', 'BASH_ENV']) {
@@ -42,6 +42,15 @@ it('隔离目录拒绝密钥、交叠写权限与受保护根，支持普通项�
             for (const write of [false, true]) await expect(boundary.check(name, write), name).rejects.toThrow('敏感');
         }
         await boundary.check('src/main.ts', true);
+        const warnings: string[] = [];
+        await createBoundary(
+            { mode: 'readonly', network: 'deny' },
+            project,
+            project,
+            [project, extra, extra],
+            warnings
+        );
+        expect(warnings).toHaveLength(3);
         const readonly = await createBoundary({ mode: 'readonly', network: 'deny' }, project, project);
         await expect(readonly.check('note', true)).rejects.toThrow('只读');
         await expect(createBoundary(workspacePolicy, project, tmp, [extra])).rejects.toThrow('包含');
@@ -57,6 +66,24 @@ it('隔离目录拒绝密钥、交叠写权限与受保护根，支持普通项�
         await fs.symlink(path.join(root, '.ssh'), alias, 'junction');
         await expect(linked.check('main.ts')).rejects.toThrow('变化');
         await expect(createBoundary(workspacePolicy, alias, tmp)).rejects.toThrow('工作目录');
+    } finally {
+        await fs.rm(root, { recursive: true, force: true });
+    }
+});
+
+it('新建后目录复核失败时只清理本次独占创建的空文件', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'zx-create-'));
+    try {
+        const file = path.join(root, 'new');
+        const check = vi
+            .fn(async () => {})
+            .mockResolvedValueOnce(undefined)
+            .mockResolvedValueOnce(undefined)
+            .mockRejectedValueOnce(Error('目录变化'));
+        await expect(
+            writeChecked({ check } as unknown as Parameters<typeof writeChecked>[0], file, 'content', true)
+        ).rejects.toThrow('目录变化');
+        await expect(fs.lstat(file)).rejects.toMatchObject({ code: 'ENOENT' });
     } finally {
         await fs.rm(root, { recursive: true, force: true });
     }

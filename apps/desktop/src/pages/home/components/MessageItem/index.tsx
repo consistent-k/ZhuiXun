@@ -39,8 +39,13 @@ import useStyles from './styles';
 /** 渲染单个附件 file part：图片直接缩略展示，其它类型（PDF 等）给可点击下载的文件条。 */
 function renderFilePart(part: { mediaType?: string; url?: string; filename?: string }, key: string): ReactNode {
     if (!part.url) return null;
+    // 附件链接只认本机附件引用，其他协议不能转入工作区预览或交给系统打开。
     const reference = parseFileReference(part.url);
-    if (reference) return <FileReference key={key} reference={{ ...reference, name: part.filename ?? '附件' }} />;
+    if (reference?.kind === 'attachment')
+        return <FileReference key={key} reference={{ ...reference, name: part.filename ?? '附件' }} />;
+    const link = URL.parse(part.url);
+    if (!link || !['http:', 'https:'].includes(link.protocol) || link.username || link.password)
+        return <span key={key}>{part.filename ?? '文件'}</span>;
     return (
         <a key={key} href={part.url} target="_blank" rel="noreferrer">
             {part.filename ?? '文件'}

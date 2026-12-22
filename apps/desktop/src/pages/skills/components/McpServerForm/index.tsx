@@ -6,7 +6,7 @@ import Modal from '@/components/Modal';
 import type { MCPAuthType, MCPServerItem, MCPServerUpsertInput, MCPTransport } from '@/types/mcp';
 
 import useStyles from './styles';
-import { validateKeys } from './validation';
+import { canRetainEnv, validateKeys } from './validation';
 
 interface McpServerFormProps {
     open: boolean;
@@ -70,8 +70,10 @@ export function McpServerForm({ open, editingServer, onClose, onSubmit }: McpSer
     const handleSubmit = async (values: FormValues) => {
         if (submitInFlight.current) return;
         const envObject: Record<string, string> | undefined = values.env?.length
-            ? Object.fromEntries(values.env.filter((e) => e.key).map((e) => [e.key, e.value]))
-            : undefined;
+            ? Object.fromEntries(values.env.filter((e) => e.key).map((e) => [e.key, e.value ?? '']))
+            : editingServer && values.transport === 'stdio'
+              ? {}
+              : undefined;
 
         const oauth =
             values.authType === 'oauth'
@@ -238,11 +240,30 @@ export function McpServerForm({ open, editingServer, onClose, onSubmit }: McpSer
                                                 <Form.Item
                                                     {...field}
                                                     name={[field.name, 'value']}
-                                                    rules={[{ required: true, message: '请输入变量值' }]}
+                                                    rules={[
+                                                        {
+                                                            validator: async (_, value) => {
+                                                                if (
+                                                                    !value &&
+                                                                    !canRetainEnv(
+                                                                        editingServer,
+                                                                        form.getFieldValue('env')?.[field.name]?.key,
+                                                                        form.getFieldValue('command'),
+                                                                        form.getFieldValue('args')
+                                                                    )
+                                                                )
+                                                                    throw new Error('请输入变量值');
+                                                            }
+                                                        }
+                                                    ]}
                                                 >
                                                     <Input
                                                         aria-label="变量值"
-                                                        placeholder="变量值（支持 ${VAR} 引用环境变量）"
+                                                        placeholder={
+                                                            editingServer
+                                                                ? '原变量留空保留，修改命令或参数后需重填'
+                                                                : '变量值（支持 ${VAR} 引用环境变量）'
+                                                        }
                                                     />
                                                 </Form.Item>
                                                 <Button
@@ -275,6 +296,7 @@ export function McpServerForm({ open, editingServer, onClose, onSubmit }: McpSer
                                     validator: async (_, value) => {
                                         if (
                                             value &&
+                                            !(editingServer && value === '••••••••') &&
                                             (!URL.canParse(value) ||
                                                 !['http:', 'https:'].includes(new URL(value).protocol))
                                         )

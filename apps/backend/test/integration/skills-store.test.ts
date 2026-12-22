@@ -63,11 +63,15 @@ describe('skills store disk and state', () => {
         await expect(deleteUserSkill(temp.skills, '../escape')).rejects.toThrow('非法技能 id');
     });
 
-    it.each(['not json', 'null', '{}', '{"disabled": "sample"}'])('defaults invalid state %s to empty', async (raw) => {
-        await fs.mkdir(temp.skills, { recursive: true });
-        await fs.writeFile(path.join(temp.skills, 'skills-state.json'), raw);
-        await expect(readSkillsState(temp.skills)).resolves.toEqual({ disabled: [] });
-    });
+    it.each(['not json', 'null', '{}', '{"disabled": "sample"}'])(
+        'preserves invalid state %s and refuses to re-enable skills',
+        async (raw) => {
+            await fs.mkdir(temp.skills, { recursive: true });
+            await fs.writeFile(path.join(temp.skills, 'skills-state.json'), raw);
+            await expect(readSkillsState(temp.skills)).rejects.toThrow();
+            expect(await fs.readFile(path.join(temp.skills, 'skills-state.json.corrupt'), 'utf8')).toBe(raw);
+        }
+    );
 
     it('filters non-string disabled values and persists an atomic JSON state without temp files', async () => {
         await expect(readSkillsState(temp.skills)).resolves.toEqual({ disabled: [] });
@@ -323,4 +327,11 @@ describe('skills store zip import and export', () => {
         expect(await fs.readFile(skillFile('SKILL.md'), 'utf8')).toBe(markdown('sample', 'old'));
         expect(await fs.readdir(temp.skills)).toEqual(['sample']);
     });
+});
+it.each(['skill.md', 'SKILL.MD. '])('拒绝覆盖技能入口 %s', async (name) => {
+    await expect(
+        importSkillFromZip(temp.skills, archive({ 'SKILL.md': markdown(), [name]: 'other' }), {
+            blockedResourceDirs: ['tools/']
+        })
+    ).rejects.toThrow('路径重复');
 });

@@ -48,7 +48,8 @@ const repositories = {
     }
 };
 
-it.each(Object.entries(repositories))(
+// 会话冷读改用 readdir，下方单独验证重建竞态。
+it.each(Object.entries(repositories).filter(([name]) => name !== 'conversation'))(
     '%s ignores an old cold read after publishing a newer write',
     async (_name, open) => {
         const store = open();

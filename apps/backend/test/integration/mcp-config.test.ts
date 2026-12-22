@@ -210,13 +210,13 @@ describe('MCP config real-file round trips', () => {
         expect(mcpConfigToServerConfigs({ servers: {} })).toEqual([]);
     });
 
-    it('creates/replaces missing and malformed files and propagates actual write errors', async () => {
+    it('creates missing files, preserves malformed files and propagates actual write errors', async () => {
         const cfg = { servers: { remote: { transport: 'sse' as const } } };
         await saveMCPConfig(file, cfg);
         expect(JSON.parse(await fs.readFile(file, 'utf8'))).toEqual({ mcpServers: { remote: { transport: 'sse' } } });
         await fs.writeFile(file, '{broken');
-        await saveMCPConfig(file, { servers: {} });
-        expect(JSON.parse(await fs.readFile(file, 'utf8'))).toEqual({ mcpServers: {} });
+        await expect(saveMCPConfig(file, { servers: {} })).rejects.toThrow('MCP 配置文件已变更');
+        expect(await fs.readFile(file, 'utf8')).toBe('{broken');
         await expect(saveMCPConfig(temp.root, cfg)).rejects.toMatchObject({ code: 'EISDIR' });
     });
 

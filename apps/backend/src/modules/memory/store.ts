@@ -31,6 +31,15 @@ export interface WriteMemoryResult {
  * 索引在每次写/删后由清单确定性重建，杜绝漂移。
  */
 export class MemoryStore {
+    // 维护模型在队列外运行，提交时在队列内核对该名称是否有更新。
+    private revisions = new Map<string, number>();
+    private serial = 0;
+    revision() {
+        return this.serial;
+    }
+    private changed(name: string, since?: number) {
+        return since !== undefined && (this.revisions.get(name.toLowerCase()) ?? 0) > since;
+    }
     private readonly queue = new SerialQueue();
 
     constructor(private readonly root: string) {}
@@ -65,7 +74,7 @@ export class MemoryStore {
      * 返回值带 created 标记：调用方（尤其 write_memory 工具）需要据此区分「新建」与「覆盖」，
      * 避免模型把幻觉出的记忆名当成既有条目的「更新」而静默沉淀成新事实。
      */
-    async write(input: WriteMemoryInput, createOnly = false): Promise<WriteMemoryResult> {
+    async write(input: WriteMemoryInput, createOnly = false, since?: number): Promise<WriteMemoryResult> {
         const slug = sanitizeMemoryName(input.name);
         if (!slug) throw new Error('非法的记忆名称');
         const record: MemoryRecord = {
@@ -77,13 +86,15 @@ export class MemoryStore {
             originSessionId: input.originSessionId
         };
         return this.queue.run(async () => {
+            if (this.changed(slug, since)) throw Error('记忆已更新，跳过过期操作');
             // 存在性探测放在串行队列内，与本次写入同队列，避免并发下 created 判定错位。
             const created = await fs
                 .access(this.filePath(slug))
                 .then(() => false)
                 .catch(() => true);
-            await fs.mkdir(this.root, { recursive: true });
+            await fs.mkdir(this.root, { recursive: true, mode: 0o700 });
             await writeFileAtomic(this.filePath(slug), serializeMemoryRecord(record), { createOnly });
+            this.revisions.set(slug.toLowerCase(), ++this.serial);
             await this.rebuildIndex();
             invalidateManifest(this.root);
             return { record, created };
@@ -91,12 +102,14 @@ export class MemoryStore {
     }
 
     /** 删一条记忆并重建索引；文件不存在返回 false。 */
-    async delete(name: string): Promise<boolean> {
+    async delete(name: string, since?: number): Promise<boolean> {
         const slug = sanitizeMemoryName(name);
         if (!slug) return false;
         return this.queue.run(async () => {
             try {
+                if (this.changed(slug, since)) return false;
                 await fs.unlink(this.filePath(slug));
+                this.revisions.set(slug.toLowerCase(), ++this.serial);
             } catch (err) {
                 if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
                     log.error('删除记忆失败', { slug, err });
@@ -112,7 +125,7 @@ export class MemoryStore {
     /** 直接整体改索引（设置页手动编辑）。 */
     async writeIndex(content: string): Promise<void> {
         return this.queue.run(async () => {
-            await fs.mkdir(this.root, { recursive: true });
+            await fs.mkdir(this.root, { recursive: true, mode: 0o700 });
             await writeFileAtomic(indexPath(this.root), `${content.trim()}\n`);
         });
     }

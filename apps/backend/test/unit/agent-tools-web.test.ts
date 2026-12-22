@@ -6,7 +6,7 @@ import { createWebTools } from '@/agent/tools/web-tools';
 import { getWebSettings } from '@/config/settings-store';
 import { fetchReadablePage, WebAccessError } from '@/platform/web';
 
-vi.mock('@/config/settings-store', () => ({ getWebSettings: vi.fn() }));
+vi.mock('@/config/settings-store', () => ({ configuredSecrets: () => [], getWebSettings: vi.fn() }));
 vi.mock('@/platform/web', async () => {
     const { WebAccessError } = await import('@/platform/web/url-policy');
     return { WebAccessError, fetchReadablePage: vi.fn() };

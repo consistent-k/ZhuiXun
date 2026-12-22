@@ -244,7 +244,9 @@ function registerAppProtocol(): void {
         const rel = pathname === '/' || pathname === '' ? 'index.html' : decodeURIComponent(pathname.slice(1));
         let filePath = path.join(rendererDist, rel);
         // 防目录穿越：解析后必须仍在 dist 内。
-        if (!filePath.startsWith(rendererDist)) filePath = path.join(rendererDist, 'index.html');
+        const relative = path.relative(rendererDist, filePath);
+        if (relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative))
+            filePath = path.join(rendererDist, 'index.html');
         const response = await net.fetch(pathToFileURL(filePath).href);
         const headers = new Headers(response.headers);
         headers.set('Content-Security-Policy', csp);

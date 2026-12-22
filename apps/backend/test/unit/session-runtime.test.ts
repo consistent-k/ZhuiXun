@@ -103,7 +103,8 @@ describe('SessionRuntime', () => {
         runtime.setStarter(() => {
             throw new Error('未就绪');
         });
-        expect(runtime.deliver('s4', 'x', 'job')).toBe('started');
+        expect(runtime.deliver('s4', 'x', 'job')).toBe('queued');
+        expect(runtime.inboxSizeOf('s4')).toBe(1);
         expect(runtime.spentWakesOf('s4')).toBe(0);
     });
 

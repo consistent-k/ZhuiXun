@@ -111,12 +111,17 @@ export class CommandStore {
         if (!COMMAND_NAME_RE.test(name) || BUILTIN_COMMAND_NAMES.has(name)) return null;
         let md: string;
         try {
+            if ((await fsp.stat(this.file(name))).size > MAX_COMMAND_BODY_CHARS * 4 + 4096) {
+                log.warn('命令文件过大，已跳过', { name });
+                return null;
+            }
             md = await fsp.readFile(this.file(name), 'utf8');
         } catch {
             return null;
         }
         try {
-            return parseCommandMarkdown(name, md);
+            const result = parseCommandMarkdown(name, md);
+            return result.body.length > MAX_COMMAND_BODY_CHARS ? null : result;
         } catch (error) {
             log.warn('命令文件格式不合法，已跳过', { name, err: error });
             return null;

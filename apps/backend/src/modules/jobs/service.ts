@@ -49,6 +49,38 @@ export class JobService {
     private readonly running = new Set<string>();
     private readonly controllers = new Map<string, AbortController>();
     private pumping = false;
+    private disposed = false;
+    private pending = new Set<Promise<void>>();
+    private track(task: Promise<void>) {
+        this.pending.add(task);
+        const release = () => this.pending.delete(task);
+        void task.then(release, release);
+    }
+    async dispose() {
+        this.disposed = true;
+        for (const controller of this.controllers.values()) controller.abort();
+        while (this.pending.size) await Promise.allSettled(this.pending);
+    }
+    private retryDelay = 100;
+    private publish(view: JobView) {
+        try {
+            this.deps.emit(view);
+        } catch (err) {
+            log.warn('任务广播失败', { err });
+        }
+    }
+    // 模型已完成，写盘失败只能重试结算，不能再追加一条失败回复。
+    private async finish(...args: Parameters<JobStore['settle']>) {
+        for (let attempt = 0; ; attempt++) {
+            try {
+                return await this.store.settle(...args);
+            } catch (err) {
+                log.error('任务结算失败', { id: args[0], err });
+                if (attempt >= 3) return null;
+                await new Promise((resolve) => setTimeout(resolve, 100 * 2 ** attempt));
+            }
+        }
+    }
 
     constructor(
         private readonly deps: JobServiceDeps,
@@ -61,8 +93,9 @@ export class JobService {
     }
 
     async start(input: JobCreateRequest): Promise<JobView> {
+        if (this.disposed) throw Error('后台任务服务已停止');
         const record = await this.store.create(input);
-        this.deps.emit(toJobView(record));
+        this.publish(toJobView(record));
         void this.pump();
         return toJobView(record);
     }
@@ -81,7 +114,7 @@ export class JobService {
         this.controllers.get(id)?.abort();
         const settled = await this.store.settle(id, { status: 'cancelled', error: '用户取消' });
         if (settled) {
-            this.deps.emit(toJobView(settled));
+            this.publish(toJobView(settled));
             log.info('JobCancelled', { id });
             return toJobView(settled);
         }
@@ -89,23 +122,35 @@ export class JobService {
     }
 
     /** 并发泵：补满执行位；每个任务结束后再拉一次。 */
-    private async pump(): Promise<void> {
+    private pump() {
+        if (!this.disposed) this.track(this.drainQueue());
+    }
+    private async drainQueue(): Promise<void> {
         if (this.pumping) return;
         this.pumping = true;
         try {
-            while (this.running.size < MAX_CONCURRENT_JOBS) {
+            while (!this.disposed && this.running.size < MAX_CONCURRENT_JOBS) {
                 const next = await this.store.findNextQueued();
-                if (!next) break;
+                if (!next || this.disposed) break;
                 const claimed = await this.store.markRunning(next.id);
                 if (!claimed) continue;
                 this.running.add(claimed.id);
-                this.deps.emit(toJobView(claimed));
-                void this.execute(claimed).finally(() => {
-                    this.running.delete(claimed.id);
-                    this.controllers.delete(claimed.id);
-                    void this.pump();
-                });
+                this.publish(toJobView(claimed));
+                this.track(
+                    this.execute(claimed)
+                        .catch((err) => log.error('后台任务异常', { err }))
+                        .finally(() => {
+                            this.running.delete(claimed.id);
+                            this.controllers.delete(claimed.id);
+                            void this.pump();
+                        })
+                );
             }
+            this.retryDelay = 100;
+        } catch (err) {
+            log.error('后台队列读取或认领失败，将重试', { err });
+            setTimeout(() => void this.pump(), this.retryDelay).unref();
+            this.retryDelay = Math.min(30000, this.retryDelay * 2);
         } finally {
             this.pumping = false;
         }
@@ -116,15 +161,18 @@ export class JobService {
         const framed = `${FRAMING}\n\n${job.prompt}`;
         const controller = new AbortController();
         this.controllers.set(job.id, controller);
+        if (this.disposed) controller.abort();
 
         const trigger = textMessage('user', framed);
-        const reply = { title: job.title, replyToUserId: trigger.id };
-        // 先落用户侧计划消息：即使执行失败，会话里也能看到这次触发。
-        await this.deps.conversations
-            .appendMessages(conversationId, [trigger], { title: job.title, requireExisting: !!job.ownerSessionId })
-            .catch((err) => log.warn('写入后台任务触发消息失败（继续执行）', { id: job.id, err }));
-
+        const reply = { title: job.title, replyToUserId: trigger.id, requireExisting: true };
         try {
+            controller.signal.throwIfAborted();
+            // 先落用户侧计划消息：即使执行失败，会话里也能看到这次触发。
+            await this.deps.conversations.appendMessages(conversationId, [trigger], {
+                title: job.title,
+                requireExisting: !!job.ownerSessionId
+            });
+            controller.signal.throwIfAborted();
             const result = await this.deps.runAgent(framed, {
                 sessionId: conversationId,
                 abortSignal: controller.signal
@@ -139,7 +187,7 @@ export class JobService {
             const saved = await this.deps.conversations
                 .appendMessages(conversationId, [textMessage('assistant', text)], reply)
                 .catch((err) => log.warn('写入后台任务结果失败', { id: job.id, err }));
-            const settled = await this.store.settle(job.id, {
+            const settled = await this.finish(job.id, {
                 status: error ? 'failed' : 'succeeded',
                 error,
                 conversationId,
@@ -148,7 +196,7 @@ export class JobService {
                 steps: result.steps
             });
             if (settled) {
-                this.deps.emit(toJobView(settled));
+                this.publish(toJobView(settled));
                 if (saved) this.notify({ ...job, error }, !error);
             }
             log.info(error ? 'JobInterrupted' : 'JobSucceeded', { id: job.id, conversationId, steps: result.steps });
@@ -156,7 +204,7 @@ export class JobService {
             const message = error instanceof Error ? error.message : String(error);
             const cancelled = controller.signal.aborted;
             // 取消时可能已被 cancel() 置终态，settle 会返回 null，不重复广播。
-            const settled = await this.store.settle(job.id, {
+            const settled = await this.finish(job.id, {
                 status: cancelled ? 'cancelled' : 'failed',
                 conversationId,
                 error: cancelled ? '用户取消' : message
@@ -169,7 +217,7 @@ export class JobService {
                 )
                 .catch(() => undefined);
             if (settled) {
-                this.deps.emit(toJobView(settled));
+                this.publish(toJobView(settled));
                 if (saved && !cancelled) this.notify({ ...job, error: message }, false);
             }
             log.error('JobFailed', { id: job.id, cancelled, err: error });
@@ -178,7 +226,7 @@ export class JobService {
 
     /** 完成唤醒：owner 会话存在时才投递；busy/节流由 SessionRuntime 决定排队。 */
     private notify(job: JobRecord, ok: boolean): void {
-        if (!job.ownerSessionId) return;
+        if (this.disposed || !job.ownerSessionId) return;
         try {
             this.deps.deliver(job.ownerSessionId, wakeText(job, ok), 'job');
         } catch (error) {

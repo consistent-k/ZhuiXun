@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type * as Compaction from '@/agent/compaction';
 import type * as ConfigModel from '@/config/model';
-import { CompactError, compactConversation, getResumableStreamStore } from '@/modules/chat';
+import { sessionRuntime, CompactError, compactConversation, getResumableStreamStore } from '@/modules/chat';
 import { getConversationStore } from '@/modules/conversations';
 
 const f = vi.hoisted(() => ({ force: vi.fn(), activeModel: vi.fn() }));
@@ -96,4 +96,22 @@ describe('compactConversation (/compact)', () => {
         active.mockRestore();
         expect(f.force).not.toHaveBeenCalled();
     });
+});
+
+it('后台和并发手动压缩互斥', async () => {
+    const id = 'compact-lock';
+    await seed(id);
+    sessionRuntime.beginTurn(id, 'goal');
+    try {
+        await expect(compactConversation(id)).rejects.toMatchObject({ status: 409 });
+        expect(f.force).not.toHaveBeenCalled();
+    } finally {
+        sessionRuntime.endTurn(id, 'goal', 'completed');
+    }
+    f.force.mockResolvedValue({});
+    const first = compactConversation(id);
+    await expect(compactConversation(id)).rejects.toMatchObject({ status: 409 });
+    await first;
+    expect(f.force).toHaveBeenCalledOnce();
+    expect(sessionRuntime.isBusy(id)).toBe(false);
 });

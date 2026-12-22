@@ -115,12 +115,12 @@ describe('actual Read/Write.execute on temporary files', () => {
         await expect(fsp.stat(path.join(project, 'new/note.md'))).rejects.toMatchObject({ code: 'ENOENT' });
     });
 
-    it('propagates FS write failures after recording pre-state', async () => {
+    it('rejects an invalid parent before recording pre-state', async () => {
         await put('project/not-directory', 'file');
         const record = vi.fn(async () => undefined);
         tools = await createShellTools(skills, { primaryDir: project, checkpoint: { record } });
         await expect(execute('Write', { path: 'not-directory/child.txt', content: 'never written' })).rejects.toThrow();
-        expect(record).toHaveBeenCalledWith(path.join(project, 'not-directory/child.txt'));
+        expect(record).not.toHaveBeenCalled();
     });
 
     it.each(['.git/config', 'nested/.git/hooks/pre-commit', '.ssh/authorized_keys', '../project/.git/config'])(
@@ -344,3 +344,40 @@ it.skipIf(process.platform !== 'darwin')(
         expect(await fsp.readFile(path.join(scratch, 'note'), 'utf8')).toBe('new');
     }
 );
+it('写入和编辑不能经软链进入受保护目录', async () => {
+    const target = path.join(project, '.ssh/config');
+    await put('project/.ssh/config', 'original');
+    await fsp.symlink(target, path.join(project, 'alias'));
+    await expect(execute('Write', { path: 'alias', content: 'new' })).rejects.toThrow('受保护');
+    await expect(execute('Edit', { file_path: 'alias', old_string: 'original', new_string: 'new' })).rejects.toThrow(
+        '受保护'
+    );
+    expect(await fsp.readFile(target, 'utf8')).toBe('original');
+});
+it.each(['win32', 'darwin'] as const)('按 %s 规则折叠保护目录大小写', (platform) => {
+    for (const dir of ['.GIT', '.SSH', '.ZHUIXUN'])
+        expect(isProtectedWrite(path.join(os.homedir(), dir, 'config'), platform)).toBe(true);
+});
+it('软链和真实路径并发按同一版本编辑时只能成功一次', async () => {
+    const { versionOf } = await import('@/agent/tools/worker-proposal');
+    const target = path.join(project, 'shared');
+    await put('project/shared', 'before');
+    await fsp.symlink(target, path.join(project, 'alias'));
+    const edits = await Promise.allSettled(
+        ['alias', 'shared'].map((file_path) =>
+            execute('Edit', {
+                file_path,
+                expected_version: versionOf('before'),
+                old_string: 'before',
+                new_string: 'after'
+            })
+        )
+    );
+    expect(edits.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+});
+it('超长 Read 限制内容长度', async () => {
+    await put('project/big', 'a'.repeat(100000));
+    const result = (await execute('Read', { path: 'big' })) as { content: string };
+    expect(result.content.length).toBeLessThan(31000);
+    expect(result.content).toContain('截断');
+});

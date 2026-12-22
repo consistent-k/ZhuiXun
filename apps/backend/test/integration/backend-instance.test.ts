@@ -57,3 +57,15 @@ it('并发冷启动恰有一个实例成功，旧实例重复退出不影响后�
         await next.release();
     }
 });
+it('EPERM 视为已占用且保留声明', async () => {
+    const owner = await claimBackendInstance();
+    const spy = vi.spyOn(process, 'kill').mockImplementation(() => {
+        throw Object.assign(Error('denied'), { code: 'EPERM' });
+    });
+    try {
+        await expect(claimBackendInstance()).rejects.toMatchObject({ code: 'ZHUIXUN_BACKEND_BUSY' });
+    } finally {
+        spy.mockRestore();
+        await owner.release();
+    }
+});

@@ -350,7 +350,7 @@ it('重连 GET 返回 204 时重新读取已完成的普通回复，不把旧快
     expect(api.saveConversationApi).not.toHaveBeenCalled();
 });
 
-it('活动流查询失败可再试，重复挂载合并请求，成功后不重复回放', async () => {
+it('活动流查询失败可再试，重复挂载合并请求，成功后再次查询新活动流', async () => {
     const { chatRegistry } = await import('@/stores/chatRegistry');
     api.fetchActiveStreamsApi
         .mockRejectedValueOnce(new Error('offline'))
@@ -358,7 +358,7 @@ it('活动流查询失败可再试，重复挂载合并请求，成功后不重�
     await Promise.all([chatRegistry.resumeActive(), chatRegistry.resumeActive()]);
     await chatRegistry.resumeActive();
     await chatRegistry.resumeActive();
-    expect(api.fetchActiveStreamsApi).toHaveBeenCalledTimes(2);
+    expect(api.fetchActiveStreamsApi).toHaveBeenCalledTimes(3);
 });
 
 it('活动查询成功但回放连接断网，恢复后只重试失败项并核对已结束的历史', async () => {

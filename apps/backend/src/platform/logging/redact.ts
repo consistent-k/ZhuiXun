@@ -1,3 +1,4 @@
+import { configuredSecrets } from '@/config/settings-store';
 /**
  * 敏感信息脱敏。
  *
@@ -15,23 +16,24 @@ const MAX_STRING = 10_000;
 
 /** 命中即整值脱敏的 key（大小写不敏感，子串匹配）。 */
 const SENSITIVE_KEY =
-    /(api[_-]?key|access[_-]?token|refresh[_-]?token|^authorization$|^auth$|secret|password|passwd|^pwd$|^token$|cookie|bearer|client[_-]?secret|x-api-key)/i;
-
-let secretsCache: string[] | null = null;
+    /(api[_-]?key|access[_-]?token|refresh[_-]?token|^authorization$|^auth$|secret|password|passwd|^pwd$|(?:^|[_-])token$|cookie|bearer|client[_-]?secret|x-api-key)/i;
 
 /** 从环境变量里收集"疑似密钥的实际值"，用于在自由文本中兜底掩码。 */
 function secrets(): string[] {
-    if (secretsCache) return secretsCache;
-    const out: string[] = [];
+    const out: string[] = configuredSecrets();
     for (const [key, value] of Object.entries(process.env)) {
         if (value && value.length >= 8 && SENSITIVE_KEY.test(key)) out.push(value);
     }
-    secretsCache = out;
-    return out;
+
+    return out.sort((a, b) => b.length - a.length);
 }
 
 function maskSecrets(text: string): string {
-    let out = text;
+    // 部分 MCP 调用将入参序列化为 JSON 字符串，递归的对象键脱敏看不到这些字段。
+    let out = text.replace(
+        /("(?:api[_-]?key|token|access_token|client_secret|authorization|password|secret)"\s*:\s*)"(?:[^"\\]|\\.)*"/gi,
+        '$1"***REDACTED***"'
+    );
     for (const secret of secrets()) {
         if (secret && out.includes(secret)) out = out.split(secret).join(REDACTED);
     }

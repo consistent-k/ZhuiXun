@@ -37,6 +37,7 @@ function mountMcp(mcp: MCPClientManager, mcpConfigPath: string) {
         mcp,
         registry,
         mcpConfigPath,
+        jobService: { dispose: async () => {} } as never,
         goalService: createGoalService(),
         runtime: { ready: true, mcp: 'ok', skills: 0, dangerSkipPermissions: false, startedAt: 'test' },
         automationScheduler: { start: async () => {}, dispose: async () => {}, requestReschedule: () => {} }
@@ -72,6 +73,7 @@ describe('HTTP composition root', () => {
             mcp,
             registry,
             mcpConfigPath: '/fake/mcp.json',
+            jobService: { dispose: async () => {} } as never,
             goalService: createGoalService(),
             runtime: { ready: true, mcp: 'ok', skills: 0, dangerSkipPermissions: false, startedAt: 'test' },
             automationScheduler: { start: async () => {}, dispose: async () => {}, requestReschedule: () => {} }
@@ -461,4 +463,11 @@ describe('HTTP composition root', () => {
             await temp.cleanup();
         }
     });
+});
+it('无 Origin 时也拒绝外部 Host，项目请求过大时返回 413', async () => {
+    const app = createApp(() => undefined);
+    expect((await app.request('/api/projects', { headers: { host: 'evil.invalid' } })).status).toBe(403);
+    expect((await app.request('/api/projects', { method: 'POST', body: 'x'.repeat(5 * 1024 * 1024) })).status).toBe(
+        413
+    );
 });

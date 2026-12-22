@@ -375,3 +375,13 @@ describe('hook runner', () => {
         await expect(readHookAudit()).resolves.toEqual([{ command: 'b' }, { command: 'a' }]);
     });
 });
+it('同尺寸改写并恢复 mtime 后不再信任', () => {
+    const hash = writeHooks('{}');
+    const file = paths.hooksFile();
+    const t = 1700000000;
+    fs.utimesSync(file, t, t);
+    updateHooksTrust({ hash, enabled: true });
+    fs.writeFileSync(file, '[]');
+    fs.utimesSync(file, t, t);
+    expect(hooksView().trusted).toBe(false);
+});

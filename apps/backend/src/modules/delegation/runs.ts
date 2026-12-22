@@ -60,6 +60,12 @@ async function load(): Promise<Ledger> {
     const raw: Ledger | RecordRow[] = JSON.parse(data);
     // 旧数组按新到旧排列。旧 Worker 的 completed 只表示已返回提案，不能据此确认文件交付。
     const db: Ledger = Array.isArray(raw) ? { history: raw, latest: [] } : raw;
+    if (
+        !Array.isArray(db?.history) ||
+        !Array.isArray(db.latest) ||
+        (db.workers !== undefined && !Array.isArray(db.workers))
+    )
+        throw new SyntaxError('委派记录格式错误');
     if (Array.isArray(raw)) {
         for (const row of [...raw].reverse()) {
             if (row.role === 'worker' && row.state === 'completed') row.state = 'interrupted';
@@ -308,5 +314,20 @@ export function updatePlan(
             await save(db);
         }
         return { ...result, failed: [...rejected, ...result.failed] };
+    });
+}
+
+// 仅显式恢复损坏文件，正常数据与权限错误都不能触发重置。
+export function resetCorruptRuns() {
+    return queue.run(async () => {
+        if (active.size || applying.size) return false;
+        try {
+            await load();
+            return false;
+        } catch (err) {
+            if (!(err instanceof SyntaxError)) throw err;
+            await fs.rename(file(), file() + '.corrupt-' + Date.now());
+            return true;
+        }
     });
 }

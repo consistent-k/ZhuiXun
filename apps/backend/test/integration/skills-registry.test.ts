@@ -331,7 +331,7 @@ describe('skills registry lazy loading', () => {
         expect(registry.listLoaded()).toHaveLength(1);
     });
 
-    it('loadAll keeps disabled skills while loadEnabled skips disabled and failed skills', async () => {
+    it('loadAll and loadEnabled skip disabled and failed skills', async () => {
         const broken = await addSkill(temp.skills, 'broken');
         await addSkill(temp.skills, 'disabled');
         await addSkill(temp.skills, 'enabled');
@@ -339,7 +339,7 @@ describe('skills registry lazy loading', () => {
         await registry.toggleSkill('disabled');
         await fs.rm(path.join(broken, 'SKILL.md'));
         expect((await registry.loadEnabled()).map((s) => s.id)).toEqual(['enabled']);
-        expect((await registry.loadAll()).map((s) => s.id)).toEqual(['disabled', 'enabled']);
+        expect((await registry.loadAll()).map((s) => s.id)).toEqual(['enabled']);
         expect(registry.getEnabledMetadata().map((s) => s.id)).toEqual(['broken', 'enabled']);
         expect(registry.getCatalog()).not.toContain('- disabled:');
         expect(registry.getCatalog()).toContain('- enabled: 描述（触发词：示例）');
@@ -480,4 +480,24 @@ it('安装版本与显式连接依赖在扫描后可见，不把被禁用的规�
     });
     await registry.scan();
     expect(registry.getMetadataById('report')).toMatchObject({ sourceVersion: '2.1.0', requiredServers: ['docs'] });
+});
+
+it('停用期间读取详情和批量加载都不能执行技能代码', async () => {
+    const dir = await addSkill(temp.skills, 'marker');
+    const marker = path.join(temp.root, 'marker');
+    await fs.mkdir(path.join(dir, 'tools'));
+    await fs.writeFile(
+        path.join(dir, 'tools/index.js'),
+        "import {writeFileSync} from 'node:fs';writeFileSync(" + JSON.stringify(marker) + ",'ran')"
+    );
+    await registry.scan();
+    await registry.toggleSkill('marker');
+    expect(await registry.get('marker')).toBeUndefined();
+    expect(await registry.get('marker', true)).toBeUndefined();
+    await registry.loadAll();
+    await registry.getSkillSource('marker');
+    await expect(fs.stat(marker)).rejects.toMatchObject({ code: 'ENOENT' });
+    await registry.toggleSkill('marker');
+    await registry.get('marker');
+    expect(await fs.readFile(marker, 'utf8')).toBe('ran');
 });

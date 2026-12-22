@@ -257,7 +257,7 @@ describe('MemoryStore recovery and manifest consistency', () => {
         }
     });
 
-    it('caps manifests at the 200 newest records and caches an unchanged directory', async () => {
+    it('keeps all 202 records and caches an unchanged directory', async () => {
         const temp = await createTempData();
         try {
             await fs.mkdir(temp.memory, { recursive: true });
@@ -271,9 +271,9 @@ describe('MemoryStore recovery and manifest consistency', () => {
             );
             const store = getMemoryStore(temp.memory);
             const list = await store.list();
-            expect(list).toHaveLength(200);
+            expect(list).toHaveLength(202);
             expect(list[0].name).toBe('item-201');
-            expect(list.at(-1)?.name).toBe('item-2');
+            expect(list.at(-1)?.name).toBe('item-0');
             const readdir = vi.spyOn(fs, 'readdir');
             try {
                 expect(await store.list()).toEqual(list);
@@ -285,4 +285,34 @@ describe('MemoryStore recovery and manifest consistency', () => {
             await temp.cleanup();
         }
     });
+});
+
+it('索引名不区分大小写且不可覆盖', async () => {
+    const temp = await createTempData();
+    try {
+        const store = new MemoryStore(temp.memory);
+        await fs.mkdir(temp.memory, { recursive: true });
+        await fs.writeFile(path.join(temp.memory, 'memory.md'), 'index');
+        expect(await store.list()).toEqual([]);
+        await expect(
+            store.write({ name: 'Memory.md', type: 'user', description: 'test', content: 'test' })
+        ).rejects.toThrow();
+        expect(await fs.readFile(path.join(temp.memory, 'memory.md'), 'utf8')).toBe('index');
+    } finally {
+        await temp.cleanup();
+    }
+});
+it('过期的记忆维护操作不能改写或删除同名新内容', async () => {
+    const temp = await createTempData();
+    try {
+        const store = getMemoryStore(temp.memory);
+        const since = store.revision();
+        const entry = { name: 'sample', type: 'user' as const, description: 'd', content: 'new' };
+        await store.write(entry);
+        await expect(store.write({ ...entry, content: 'old' }, false, since)).rejects.toThrow('记忆已更新');
+        expect(await store.delete('sample', since)).toBe(false);
+        expect((await store.read('sample'))?.content).toBe('new');
+    } finally {
+        await temp.cleanup();
+    }
 });

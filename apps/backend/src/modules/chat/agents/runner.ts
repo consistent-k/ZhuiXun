@@ -42,6 +42,7 @@ import { createSubagentTools } from '@/agent/tools/subagent-tools';
 import { createTaskTools } from '@/agent/tools/task-tools';
 import { createWebTools } from '@/agent/tools/web-tools';
 import type { ProposalEdit } from '@/agent/tools/worker-proposal';
+import { writeIdentity } from '@/agent/tools/write-protection';
 import { isDangerouslySkipPermissions } from '@/config/danger-mode';
 import { activeModel } from '@/config/model';
 import { getAppSettings, getMemorySettings, getWebSettings } from '@/config/settings-store';
@@ -233,7 +234,42 @@ export function buildToolApproval(
         fallback
     });
     return async (options) => {
+        // 别名写入必须明确显示最终目标，不让已记住的别名目录授权跨到另一目录。
         const result = await decide(options);
+        const { toolName, input } = options.toolCall;
+        if (
+            (toolName === 'Write' || toolName === 'Edit') &&
+            (typeof result === 'string' ? result : result?.type) !== 'denied'
+        ) {
+            const raw = writeTarget(toolName, input);
+            if (raw) {
+                const target = path.resolve(policyCtx.cwd!, raw);
+                try {
+                    const resolved = writeIdentity(target);
+                    // macOS 的 /var、/tmp 是系统别名，同一项目根内的普通文件无需重复询问。
+                    const base = policyCtx.cwd!;
+                    const relative = path.relative(base, target);
+                    if (
+                        resolved !== target &&
+                        (relative.startsWith('..') ||
+                            path.isAbsolute(relative) ||
+                            resolved !== path.resolve(writeIdentity(base), relative))
+                    ) {
+                        const policy = await engine.evaluate(
+                            toolName,
+                            toolName === 'Write' ? { path: resolved } : { file_path: resolved },
+                            policyCtx
+                        );
+                        return {
+                            type: opts.hasUi === false || policy.decision === 'deny' ? 'denied' : 'user-approval',
+                            reason: '实际写入路径：' + resolved
+                        };
+                    }
+                } catch {
+                    return { type: 'denied', reason: '无法确认实际写入路径' };
+                }
+            }
+        }
         if (
             options.toolCall.toolName === 'WebFetch' &&
             workspace?.sandbox?.network === 'ask' &&
@@ -368,22 +404,28 @@ async function createShellToolsSafely(
             primaryDir: workspace?.primaryDir,
             temporaryDir: workspace?.temporaryDir,
             additionalDirs: workspace?.additionalDirs,
+            warnings: workspace && !workspace.delegated ? (workspace.warnings ??= []) : undefined,
             enabledSkillDirs: enabled,
             disabledSkillDirs: disabled,
             checkpoint,
             applyProposal: sessionId ? proposalHandler(sessionId) : undefined,
             // Read-deny 规则下推为 rg 排除 glob：目录检索不能绕过单文件 deny（路径本身由审批管线拦截）
-            grepExcludeGlobs: await getPolicyEngine().grepExcludeGlobs()
+            grepExcludeGlobs: await getPolicyEngine().grepExcludeGlobs(),
+            canRead: await getPolicyEngine().readFilter({
+                cwd: workspace?.primaryDir ?? workspace?.temporaryDir ?? WORKSPACE_DIR
+            })
         });
     } catch (error) {
+        if (workspace && !workspace.delegated)
+            (workspace.warnings ??= []).push('文件和命令工具不可用，请检查工作目录是否受保护、相互包含或不可访问。');
         log.error('创建 shell 工具失败，本轮不提供 Bash/Read/Write', { err: error });
         return {};
     }
 }
 
 // 完全访问仅授权给前台父轮次。子任务重新构造受限工具，失败时保持空集。
-async function delegatedShell(registry: SkillRegistry, workspace: AgentWorkspace | undefined, tools: ToolSet) {
-    if (!workspace?.sandbox) return tools;
+async function delegatedShell(registry: SkillRegistry, workspace: AgentWorkspace | undefined) {
+    if (!workspace?.sandbox) return {};
     return createShellToolsSafely(registry, {
         ...workspace,
         delegated: true,
@@ -579,7 +621,7 @@ export async function createRoutedAgent(
     }
 
     // worker 依据子任务 Read 生成提案，仅由父轮次的 Edit 应用。
-    const childTools = await delegatedShell(registry, workspace, shellTools);
+    const childTools = await delegatedShell(registry, workspace);
     // 子 Agent（Task）：派发只读规划、调研、复核和撰稿任务
     // （Read/Grep/Glob/LS）。子任务中间步骤不进主上下文，仅回传结论；深度=1（子 agent 不再获得 Task）。
     mergedTools = {
@@ -679,6 +721,7 @@ export async function createRoutedAgent(
         toolSection += `### 注意\nMCP 工具本次加载失败（${mcpLoadError}），相关工具在本轮对话中不可用。\n\n`;
     }
 
+    if (!shellToolNames.length) toolSection += (workspace?.warnings ?? []).join('\n');
     const instructions = buildRoutedInstructions(catalog, toolSection);
     const parts = await buildChatInstructions(instructions, { projectId, sessionId, latestUserText, personaId });
 
@@ -843,7 +886,7 @@ export async function createProgressiveAgent(
     }
 
     // 子 Agent（Task）同样纳入种子集：只读角色，复用只读 shell 工具；深度=1（子 agent 无 Task）。
-    const childTools = await delegatedShell(registry, workspace, shellTools);
+    const childTools = await delegatedShell(registry, workspace);
     const subagentTools = createSubagentTools({
         canPropose: () =>
             workspace?.sandbox?.mode !== 'readonly' &&
@@ -959,7 +1002,7 @@ export async function createProgressiveAgent(
     const toolNames = Object.keys(liveTools);
     log.info('创建 ProgressiveAgent', { toolCount: toolNames.length, tools: toolNames });
 
-    const instructions = buildProgressiveInstructions(catalog);
+    const instructions = [buildProgressiveInstructions(catalog), ...(workspace?.warnings ?? [])].join('\n');
     const parts = await buildChatInstructions(instructions, { projectId, sessionId, latestUserText, personaId });
     const settings = loopSettings(modelConfig, parts, effectiveRuntime);
 
@@ -1076,7 +1119,7 @@ export interface AutomationRunResult {
 /** 自动化任务 headless 执行函数：吃一段 prompt、跑到完成、返回最终文本与步数。 */
 export type AutomationRunFn = (
     prompt: string,
-    opts: { sessionId?: string; abortSignal?: AbortSignal }
+    opts: { sessionId?: string; abortSignal?: AbortSignal; onToolStart?: () => void }
 ) => Promise<AutomationRunResult>;
 
 /**
@@ -1168,7 +1211,11 @@ export function createAutomationRunAgent(
                 })
             )
         });
-        const result = await agent.generate({ prompt, abortSignal: opts.abortSignal });
+        const result = await agent.generate({
+            prompt,
+            abortSignal: opts.abortSignal,
+            onToolExecutionStart: opts.onToolStart
+        });
         const steps = result.steps ?? [];
         const children = steps.flatMap((s) =>
             (s.toolResults ?? []).filter((t) => t.toolName === 'Task').map((t) => t.output)

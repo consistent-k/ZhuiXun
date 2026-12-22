@@ -194,3 +194,43 @@ it('认领写盘期间退出不派发任务，退出后可重新调度', async (
     expect(await store.findDue(Date.now())).toHaveLength(1);
     expect(fake.runAgent).not.toHaveBeenCalled();
 });
+
+it('认领广播异常仍执行并恢复空闲', async () => {
+    const fake = deps();
+    const record = await store.create({ title: 'x', prompt: 'p', schedule: { kind: 'after', afterSeconds: 60 } });
+    await store.requestRunNow(record.id);
+    const spy = vi.spyOn(automationEvents, 'emit').mockImplementationOnce(() => {
+        throw Error('emit');
+    });
+    try {
+        scheduler = createScheduler(store, fake.deps);
+        await scheduler.start();
+        await waitSettle(record.id);
+        expect(fake.runAgent).toHaveBeenCalledOnce();
+        expect((await store.get(record.id))?.dispatchStatus).toBe('idle');
+    } finally {
+        spy.mockRestore();
+    }
+});
+it('markRunning 尚未完成时关闭会等待并释放认领', async () => {
+    const fake = deps();
+    const record = await store.create({ title: '例', prompt: 'p', schedule: { kind: 'after', afterSeconds: 60 } });
+    await store.requestRunNow(record.id);
+    const mark = store.markRunning.bind(store);
+    let release!: (v: void) => void;
+    const gate = new Promise<void>((resolve) => {
+        release = resolve;
+    });
+    const spy = vi.spyOn(store, 'markRunning').mockImplementation(async (...args) => {
+        await gate;
+        return mark(...args);
+    });
+    scheduler = createScheduler(store, fake.deps);
+    await scheduler.start();
+    await vi.waitFor(() => expect(spy).toHaveBeenCalled());
+    const closing = scheduler.dispose();
+    release();
+    await closing;
+    expect(fake.runAgent).not.toHaveBeenCalled();
+    expect((await store.get(record.id))?.dispatchStatus).toBe('idle');
+});

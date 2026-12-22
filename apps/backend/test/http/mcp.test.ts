@@ -147,7 +147,7 @@ describe('MCP real HTTP routes', () => {
                     name: 'remote',
                     transport: 'sse',
                     headers: { Authorization: '' },
-                    url: 'https://example.test/mcp',
+                    url: '••••••••',
                     disabled: false,
                     authType: 'oauth',
                     oauth: { scope: 'read', clientId: 'client' },
@@ -455,5 +455,28 @@ describe('MCP 自定义 Header 凭证', () => {
             headers: {}
         });
         expect(manager.updateServer).toHaveBeenLastCalledWith('headers', expect.objectContaining({ headers: {} }));
+        await req('servers/headers', 'PUT', {
+            name: 'headers',
+            transport: 'streamableHttp',
+            url: 'https://changed.invalid',
+            headers: { Authorization: '' }
+        });
+        expect(manager.updateServer).toHaveBeenLastCalledWith(
+            'headers',
+            expect.objectContaining({ headers: { Authorization: '' } })
+        );
     });
+});
+it('列表隐藏运行态参数与环境，原命令空值保留', async () => {
+    const view = await req<MCPServerItem[]>('servers');
+    const local = view!.find((s) => s.name === 'local')!;
+    expect(local.env).toEqual({ SAFE: '' });
+    expect(local.args).not.toContain('arg');
+    await req('servers/local', 'PUT', local);
+    expect(manager.updateServer).toHaveBeenCalledWith(
+        'local',
+        expect.objectContaining({ args: ['arg'], env: { SAFE: 'value' } })
+    );
+    await req('servers/local', 'PUT', { ...local, env: {} });
+    expect(manager.updateServer).toHaveBeenLastCalledWith('local', expect.objectContaining({ env: {} }));
 });

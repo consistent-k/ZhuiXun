@@ -19,7 +19,9 @@ export function parseFileReference(href: string, turnId?: string): WorkspaceFile
             };
         return;
     }
-    const attachment = href.match(/\/api\/chat\/files\/([^/?#]+)\/([^/?#]+)/);
+    const attachment = href.match(
+        /^(?:https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?)?\/api\/chat\/files\/([^/?#]+)\/([^/?#]+)/
+    );
     if (attachment) return { kind: 'attachment', attachmentId: attachment[2], name: '附件', turnId };
     if (/^(?:https?:|mailto:|javascript:|data:|#)/i.test(href)) return;
     let file: string;

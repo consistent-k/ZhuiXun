@@ -130,6 +130,11 @@ export class PolicyEngine {
     }
 
     /** 下推给 Grep 的 Read-deny 排除 glob（异常时返回空，不影响检索本身）。 */
+    async readFilter(ctx: PolicyContext) {
+        const { snapshot } = await this.state();
+        return (file: string) =>
+            !snapshot.baselineInvalid && evaluateRules(snapshot, 'Read', { path: file }, ctx).decision !== 'deny';
+    }
     async grepExcludeGlobs(): Promise<string[]> {
         try {
             return readDenyExcludeGlobs((await this.state()).snapshot);

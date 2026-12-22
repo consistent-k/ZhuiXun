@@ -30,7 +30,7 @@ export function resolveUserPath(envOverride: string | undefined, ...segments: st
  */
 export function ensureDirSafe(dir: string, context?: string): boolean {
     try {
-        fs.mkdirSync(dir, { recursive: true });
+        fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
         return true;
     } catch (error) {
         console.warn('[Paths] 创建目录失败', { dir, context, err: error instanceof Error ? error.message : error });

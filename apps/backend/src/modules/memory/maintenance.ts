@@ -40,7 +40,10 @@ function hasSubstantialUserProse(transcript: readonly TranscriptMessage[]): bool
 
 function formatManifest(items: readonly MemoryManifestItem[], scope: string): string {
     if (items.length === 0) return `（${scope} 层暂无记忆）`;
-    return items.map((it) => `- [${scope}/${it.type ?? 'user'}] ${it.name}: ${it.description ?? ''}`).join('\n');
+    return items
+        .slice(0, 200)
+        .map((it) => `- [${scope}/${it.type ?? 'user'}] ${it.name}: ${it.description ?? ''}`)
+        .join('\n');
 }
 
 const EXTRACTION_SYSTEM = [
@@ -76,6 +79,10 @@ export function createMemoryMaintenance(
         if (!hasSubstantialUserProse(input.transcript)) return;
 
         const hasProject = !!input.projectId;
+        const revisions = {
+            global: getMemoryStore(globalMemoryRoot()).revision(),
+            project: hasProject ? getMemoryStore(resolveMemoryRoot('project', input.projectId)).revision() : undefined
+        };
         const [globalItems, projectItems] = await Promise.all([
             scanManifest(globalMemoryRoot()),
             hasProject ? scanManifest(resolveMemoryRoot('project', input.projectId)) : Promise.resolve([])
@@ -98,7 +105,11 @@ export function createMemoryMaintenance(
             });
             const ops = parseMemoryOps(text, hasProject);
             if (ops.length === 0) return;
-            const result = await applyMemoryOps(ops, { projectId: input.projectId, sessionId: input.sessionId });
+            const result = await applyMemoryOps(ops, {
+                revisions,
+                projectId: input.projectId,
+                sessionId: input.sessionId
+            });
             if (result.written || result.deleted) {
                 log.info('记忆抽取完成', { ...result, projectId: input.projectId });
             }
@@ -177,28 +188,32 @@ export function createMemoryMaintenance(
         model: ResolvedModel
     ): Promise<void> {
         const store = getMemoryStore(resolveMemoryRoot(scope, projectId));
+        const revisions = { [scope]: store.revision() };
         const items = await store.list();
         if (items.length < DREAM_MIN_RECORDS) return;
-        const records = await Promise.all(items.map((it) => store.read(it.name)));
-        const dump = records
-            .filter((r): r is NonNullable<typeof r> => !!r)
-            .map((r) => `### ${r.name} [${r.type}]\n描述：${r.description}\n${r.content}`)
-            .join('\n\n');
+        // 控制单次整理的上下文，不让索引大小决定一次请求的内存和模型用量。
+        for (let offset = 0; offset < items.length; offset += 25) {
+            const records = await Promise.all(items.slice(offset, offset + 25).map((it) => store.read(it.name)));
+            const dump = records
+                .filter((r): r is NonNullable<typeof r> => !!r)
+                .map((r) => `### ${r.name} [${r.type}]\n描述：${r.description}\n${r.content.slice(0, 4000)}`)
+                .join('\n\n');
 
-        try {
-            const { text } = await generateText({
-                model: modelFactory(model),
-                instructions: DREAM_SYSTEM,
-                prompt: `## 当前层：${scope}\n当前日期：${new Date().toISOString().slice(0, 10)}\n\n## 已有记忆\n${dump}`,
-                maxOutputTokens: 2048,
-                temperature: 0
-            });
-            const ops = parseMemoryOps(text, scope === 'project').map((op) => ({ ...op, scope }));
-            if (ops.length === 0) return;
-            const result = await applyMemoryOps(ops, { projectId });
-            log.info('记忆整理完成', { scope, projectId, ...result });
-        } catch (err) {
-            log.warn('记忆整理失败（忽略）', { scope, err });
+            try {
+                const { text } = await generateText({
+                    model: modelFactory(model),
+                    instructions: DREAM_SYSTEM,
+                    prompt: `## 当前层：${scope}\n当前日期：${new Date().toISOString().slice(0, 10)}\n\n## 已有记忆\n${dump}`,
+                    maxOutputTokens: 2048,
+                    temperature: 0
+                });
+                const ops = parseMemoryOps(text, scope === 'project').map((op) => ({ ...op, scope }));
+                if (ops.length === 0) continue;
+                const result = await applyMemoryOps(ops, { projectId, revisions });
+                log.info('记忆整理完成', { scope, projectId, ...result });
+            } catch (err) {
+                log.warn('记忆整理失败（忽略）', { scope, err });
+            }
         }
     }
 

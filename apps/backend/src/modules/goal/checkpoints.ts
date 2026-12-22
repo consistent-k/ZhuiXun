@@ -23,6 +23,7 @@ const snapshot = progressSchema.extend({
 /** 只保存目标、预算和轮次摘要，绝不恢复旧执行许可、工具调用或运行状态。 */
 export class GoalCheckpoints {
     private file = path.join(paths.sessionsDir(), '.goal-checkpoints.json');
+    private blocked = false;
     private pending = Promise.resolve(true);
     async load(limit: number) {
         try {
@@ -38,25 +39,38 @@ export class GoalCheckpoints {
                         parsed.data.maxRounds > limit ||
                         parsed.data.roundsStarted > parsed.data.maxRounds
                     ) {
-                        log.warn('已跳过无效的目标进度');
+                        this.blocked = true;
+                        log.warn('目标进度含无效记录，禁止覆盖原文件');
                         return [];
                     }
                     return [parsed.data];
                 });
         } catch (error) {
-            if ((error as NodeJS.ErrnoException).code !== 'ENOENT') log.warn('目标恢复记录不可用，跳过恢复');
+            if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+                this.blocked = true;
+                log.warn('目标恢复记录不可用，禁止覆盖原文件');
+            }
             return [];
         }
     }
     save(records: GoalView[]) {
-        const data = records
-            .filter(
-                (r) =>
-                    r.status === 'running' || r.status === 'armed' || r.canResume || r.awaitingApproval || r.resolution
-            )
-            .map((r) => snapshot.parse(r));
+        if (this.blocked) {
+            this.pending = Promise.resolve(false);
+            return;
+        }
+        const snapshotRecords = structuredClone(records);
         this.pending = this.pending
             .then(async () => {
+                const data = snapshotRecords
+                    .filter(
+                        (r) =>
+                            r.status === 'running' ||
+                            r.status === 'armed' ||
+                            r.canResume ||
+                            r.awaitingApproval ||
+                            r.resolution
+                    )
+                    .map((r) => snapshot.parse(r));
                 if (!data.length) {
                     await fs.rm(this.file, { force: true });
                     return true;

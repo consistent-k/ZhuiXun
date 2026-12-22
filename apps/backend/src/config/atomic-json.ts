@@ -10,6 +10,16 @@ import path from 'node:path';
  * 快照冻结）仍留在各自 store，不下沉。
  */
 
+// 文件内容先同步到磁盘，POSIX 上再同步目录项。
+async function syncParent(file: string) {
+    if (process.platform === 'win32') return;
+    const dir = await fsp.open(path.dirname(file), 'r');
+    try {
+        await dir.sync();
+    } finally {
+        await dir.close();
+    }
+}
 /** 临时文件名：带 pid 与随机后缀，避免同目录多进程/多并发互相覆盖。 */
 function tmpName(file: string): string {
     return `${file}.${process.pid}.${Math.random().toString(36).slice(2, 8)}.tmp`;
@@ -24,10 +34,18 @@ export async function writeFileAtomic(
     data: string | Uint8Array,
     opts: { mode?: number; createOnly?: boolean } = {}
 ): Promise<void> {
-    await fsp.mkdir(path.dirname(file), { recursive: true });
+    await fsp.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
     const tmp = tmpName(file);
+    const handle = await fsp.open(tmp, 'wx', 0o600);
     try {
-        await fsp.writeFile(tmp, data, opts.mode === undefined ? undefined : { mode: opts.mode });
+        try {
+            await handle.writeFile(data);
+            // 创建权限会被 umask 裁剪，回滚必须在发布前按快照恢复权限位。
+            if (opts.mode !== undefined && process.platform !== 'win32') await handle.chmod(opts.mode);
+            await handle.sync();
+        } finally {
+            await handle.close();
+        }
         if (opts.createOnly) {
             // 新建不能先检查再 rename，另一窗口可能在两步之间创建同名文件。硬链接只在目标不存在时发布完整内容。
             await fsp.link(tmp, file);
@@ -35,6 +53,7 @@ export async function writeFileAtomic(
         } else {
             await fsp.rename(tmp, file);
         }
+        await syncParent(file);
     } catch (error) {
         await fsp.rm(tmp, { force: true }).catch(() => undefined);
         throw error;
@@ -51,11 +70,19 @@ export async function writeJsonAtomic(file: string, value: unknown, opts: { mode
  * 不能把引导改成异步。其他位置一律用异步版本。
  */
 export function writeFileAtomicSync(file: string, data: string, opts: { mode?: number } = {}): void {
-    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
     const tmp = tmpName(file);
     try {
-        fs.writeFileSync(tmp, data, opts.mode === undefined ? undefined : { mode: opts.mode });
+        fs.writeFileSync(tmp, data, { mode: opts.mode ?? 0o600, flag: 'wx', flush: true });
         fs.renameSync(tmp, file);
+        if (process.platform !== 'win32') {
+            const dir = fs.openSync(path.dirname(file), 'r');
+            try {
+                fs.fsyncSync(dir);
+            } finally {
+                fs.closeSync(dir);
+            }
+        }
     } catch (error) {
         try {
             fs.rmSync(tmp, { force: true });

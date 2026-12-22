@@ -71,7 +71,7 @@
 ## 项目结构
 
 ```
-zhuixun-agent/
+ZhuiXun/
 ├── apps/
 │   ├── desktop/               # Electron 桌面应用
 │   │   ├── electron/          # 主进程 + preload（main.ts / preload.ts）
@@ -196,7 +196,7 @@ pnpm exec electron-builder --mac --dir       # 只产出未打包目录，最快
 
 #### GitHub 发版
 
-默认发布仓库与客户端更新源为 `consistent-k/zhuixun-agent`。首次使用时，将本地 `origin` 指向实际 GitHub 仓库并启用 Actions。客户端默认从公有仓库读取更新。若仓库地址不同，请同步调整 [打包配置](./apps/desktop/electron-builder.yml) 和 [客户端更新渠道](./apps/desktop/electron/update-channels.ts) 中的 owner/repo。工作流使用 GitHub 提供的 `GITHUB_TOKEN`。
+默认发布仓库与客户端更新源为 `consistent-k/ZhuiXun`。首次使用时，将本地 `origin` 指向实际 GitHub 仓库并启用 Actions。客户端默认从公有仓库读取更新。若仓库地址不同，请同步调整 [打包配置](./apps/desktop/electron-builder.yml) 和 [客户端更新渠道](./apps/desktop/electron/update-channels.ts) 中的 owner/repo。工作流使用 GitHub 提供的 `GITHUB_TOKEN`。
 
 1. 更新 `apps/desktop/package.json` 的 `version`，并在 [CHANGELOG.md](./CHANGELOG.md) 新建对应版本段。首发可使用当前的 `2.0.0`。
 2. 提交并推送包含上述变更和工作流的分支。在 GitHub 的 **Actions → Desktop release → Run workflow** 可以先运行检查和打包，安装包可从该次运行的 **Artifacts** 下载。

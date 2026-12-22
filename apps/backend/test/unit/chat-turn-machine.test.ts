@@ -79,7 +79,7 @@ describe('TurnMachine', () => {
         const aborted = machine.abort();
         expect(aborted.phase).toBe('aborted');
         expect(machine.abort()).toBe(aborted);
-        expect(() => machine.fail('late failure')).toThrow('非法轮次迁移：aborted → failed');
+        expect(machine.fail('late failure')).toBe(aborted);
     });
 
     it('does not change a completed turn on late failure or disconnect', () => {
@@ -94,7 +94,7 @@ describe('TurnMachine', () => {
         const machine = new TurnMachine();
         machine.fail('failed');
         const failed = machine.state;
-        expect(() => machine.abort()).toThrow('非法轮次迁移：failed → aborted');
+        expect(machine.abort()).toBe(failed);
         expect(machine.state).toBe(failed);
     });
 });

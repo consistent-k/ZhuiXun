@@ -101,6 +101,7 @@ describe('permission rule matching', () => {
     it('matches Bash heads across segments, wrappers, env assignments, paths and quotes', () => {
         const rule = parsePermissionRule('Bash(git push:*)');
         const hit = (command: unknown) => ruleMatches(rule, 'Bash', { command }, ctx, 'restrict');
+        expect(hit('git.exe push')).toBe(true);
         expect(hit('git push --force origin main')).toBe(true);
         expect(hit('git status && git push')).toBe(true);
         expect(hit('FOO=1 env -i nohup /usr/bin/git push')).toBe(true);

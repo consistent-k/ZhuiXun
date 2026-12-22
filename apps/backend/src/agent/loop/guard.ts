@@ -103,11 +103,18 @@ function structuredErrorOf(output: unknown): string | undefined {
 }
 
 /** 把多步结果按时间顺序摊平为工具结果序列（同步内并行调用按出现顺序）。 */
+// SDK 已完成的工具结果不可变；弱引用避免每次检查都重新序列化历史大输出。
+const signatures = new WeakMap<object, ToolOutcome>();
 function outcomesOf(steps: readonly StepLike[]): ToolOutcome[] {
     const outcomes: ToolOutcome[] = [];
     for (const step of steps) {
         for (const part of step.content ?? []) {
             if (!part.toolName) continue;
+            const cached = signatures.get(part);
+            if (cached) {
+                outcomes.push(cached);
+                continue;
+            }
             if (part.type === 'tool-error') {
                 const text = errorTextOf(part.error) ?? '';
                 outcomes.push({
@@ -122,7 +129,8 @@ function outcomesOf(steps: readonly StepLike[]): ToolOutcome[] {
                     errorSig: structured === undefined ? undefined : normalizeErrorText(structured),
                     callSig: `${part.toolName}|${stableStringify(part.input)}|${stableStringify(part.output)}`
                 });
-            }
+            } else continue;
+            signatures.set(part, outcomes[outcomes.length - 1]);
         }
     }
     return outcomes;

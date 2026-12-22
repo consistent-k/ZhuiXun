@@ -50,11 +50,13 @@ export interface ServiceContainer {
     /** 自动化任务调度器（常驻 in-process 单 timer）。 */
     automationScheduler: AutomationScheduler;
     /** 自驱循环服务（进程本地状态，停机时 dispose）。 */
+    jobService: ReturnType<typeof createJobService>;
     goalService: GoalService;
 }
 
 let container: ServiceContainer | undefined;
 let lifecycle = 0;
+let initializing: Promise<ServiceContainer> | undefined;
 let shutdownPromise: Promise<void> | undefined;
 
 /** 服务异步初始化中时返回 undefined（路由据此返回 503）。 */
@@ -124,9 +126,20 @@ function connectMcpInBackground(manager: MCPClientManager, runtime: RuntimeStatu
  * /health 返回 503）。
  */
 export async function initializeServices(channelPlugins?: Readonly<Record<string, string>>): Promise<ServiceContainer> {
-    // 关闭承诺只属于一次启动，否则同进程重启后第二次关闭会跳过全部清理。
     if (shutdownPromise) await shutdownPromise;
+    if (initializing) return initializing;
+    if (!shutdownPromise && container) return container;
     shutdownPromise = undefined;
+    initializing = buildServices(channelPlugins);
+    try {
+        return await initializing;
+    } finally {
+        initializing = undefined;
+    }
+}
+async function buildServices(channelPlugins?: Readonly<Record<string, string>>) {
+    // 关闭承诺只属于一次启动，否则同进程重启后第二次关闭会跳过全部清理。
+
     container = undefined;
     lifecycle++;
     const runtime = createRuntimeStatus();
@@ -224,7 +237,7 @@ export async function initializeServices(channelPlugins?: Readonly<Record<string
     runtime.ready = true;
     appLog.info('服务初始化完成（MCP 异步连接中）', { skills: runtime.skills });
 
-    container = { registry, mcp, mcpConfigPath, runtime, automationScheduler, goalService };
+    container = { registry, mcp, mcpConfigPath, runtime, automationScheduler, goalService, jobService };
     return container;
 }
 
@@ -239,12 +252,15 @@ export async function shutdownServices(): Promise<void> {
     if (shutdownPromise) return shutdownPromise;
     lifecycle++;
     shutdownPromise = (async () => {
+        if (initializing) await initializing.catch(() => undefined);
+        lifecycle++;
         await Promise.allSettled([
             // 完成的回放仍持有一分钟的过期计时器，关闭时释放内存和文件句柄，保留磁盘回放。
             getResumableStreamStore().dispose(),
             disposeCliConnectors(),
             container?.mcp.disconnectAll() ?? Promise.resolve(),
             channelManager.stopAll(),
+            container?.jobService.dispose(),
             container?.automationScheduler.dispose() ?? Promise.resolve(),
             Promise.resolve(container?.goalService.dispose())
         ]);

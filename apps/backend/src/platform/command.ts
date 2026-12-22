@@ -21,7 +21,7 @@ const PROGRAM_RE = /^[A-Za-z0-9._/-]+$/;
 /** 子命令 token：纯 kebab 单词（`status`、`run`、`build`），不含 `-` 前缀 / 路径 / glob。 */
 const SUBCOMMAND_RE = /^[a-z][a-z0-9-]*$/i;
 
-/** 前导环境变量赋值 token（`FOO=bar cmd`），提取程序名时跳过。 */
+/** 前导环境变量赋值 token（`FOO=bar cmd`），禁止复用记住的命令头。 */
 const ENV_ASSIGN_RE = /^[A-Za-z_][A-Za-z0-9_]*=/;
 
 /** 命令头最多纳入的子命令层级，避免记住过长的具体调用。 */
@@ -69,7 +69,34 @@ function basename(program: string): string {
 }
 
 function isDangerous(program: string): boolean {
-    const base = basename(program).toLowerCase();
+    const base = basename(program)
+        .toLowerCase()
+        .replace(/\.(exe|cmd|bat|com)$/, '');
+    if (
+        [
+            'env',
+            'timeout',
+            'nohup',
+            'sudo',
+            'command',
+            'exec',
+            'xargs',
+            'find',
+            'nice',
+            'time',
+            'setsid',
+            'remove-item',
+            'del',
+            'erase',
+            'rd',
+            'rmdir',
+            'ri',
+            'powershell',
+            'pwsh',
+            'cmd'
+        ].includes(base)
+    )
+        return true;
     return DANGEROUS_BASENAMES.has(base) || base.startsWith('mkfs');
 }
 
@@ -88,9 +115,9 @@ export function deriveCommandHead(command: string): CommandHeadResult {
     if (/["']/.test(trimmed)) return { safe: false, reason: 'unsafe' };
 
     const tokens = trimmed.split(/\s+/);
-    let i = 0;
-    // 跳过前导环境变量赋值
-    while (i < tokens.length && ENV_ASSIGN_RE.test(tokens[i])) i++;
+    // 前导赋值可改变可执行文件查找和动态加载，不能沿用旧授权。
+    const i = 0;
+    if (ENV_ASSIGN_RE.test(tokens[0])) return { safe: false, reason: 'unsafe' };
     const program = tokens[i];
     if (!program || !PROGRAM_RE.test(program)) return { safe: false, reason: 'unsafe' };
 
