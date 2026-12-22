@@ -245,13 +245,17 @@ describe('MCP real HTTP routes', () => {
             }
         });
         manager.updateServer.mockResolvedValueOnce({ name: 'local', ok: false, error: 'offline' });
-        expect(await req('servers/local', 'PUT', stdio)).toEqual({ name: 'local', status: 'failed', error: 'offline' });
+        expect(await req('servers/local', 'PUT', stdio)).toEqual({
+            name: 'local',
+            status: 'failed',
+            error: '连接未完成，请检查授权或重试'
+        });
         expect(manager.updateServer).toHaveBeenLastCalledWith('local', expect.objectContaining({ name: 'local' }));
         manager.updateServer.mockResolvedValueOnce({ name: 'renamed', ok: false, error: 'offline' });
         expect(await req('servers/local', 'PUT', { ...stdio, name: 'renamed' })).toEqual({
             name: 'renamed',
             status: 'failed',
-            error: 'offline'
+            error: '连接未完成，请检查授权或重试'
         });
         expect(manager.updateServer).toHaveBeenLastCalledWith('local', expect.objectContaining({ name: 'renamed' }), {
             append: true
@@ -264,11 +268,11 @@ describe('MCP real HTTP routes', () => {
 
     it('reconnects and toggles both directions with failed/connected results', async () => {
         expect(await req('servers/local/reconnect', 'POST')).toEqual({ name: 'local', status: 'connected' });
-        manager.reconnectServer.mockResolvedValueOnce({ name: 'local', ok: false, error: 'down' });
+        manager.reconnectServer.mockResolvedValueOnce({ name: 'local', ok: false, error: 'offline' });
         expect(await req('servers/local/reconnect', 'POST')).toEqual({
             name: 'local',
             status: 'failed',
-            error: 'down'
+            error: '连接未完成，请检查授权或重试'
         });
         expect(await req('servers/local/toggle', 'PATCH')).toEqual({
             name: 'local',
@@ -282,8 +286,11 @@ describe('MCP real HTTP routes', () => {
             disabled: false,
             status: 'connected'
         });
-        manager.updateServer.mockResolvedValueOnce({ name: 'local', ok: false, error: 'down' });
-        expect(await req('servers/local/toggle', 'PATCH')).toMatchObject({ status: 'failed', error: 'down' });
+        manager.updateServer.mockResolvedValueOnce({ name: 'local', ok: false, error: 'offline' });
+        expect(await req('servers/local/toggle', 'PATCH')).toMatchObject({
+            status: 'failed',
+            error: '连接未完成，请检查授权或重试'
+        });
         await req('servers/missing/toggle', 'PATCH', undefined, 404);
     });
 
@@ -325,7 +332,7 @@ describe('MCP real HTTP routes', () => {
     });
 
     it('callback HTML escapes errors and requires a resolved state before token exchange', async () => {
-        await callback('?error=%3Cscript%3E', '&lt;script&gt;');
+        await callback('?error=%3Cscript%3E', '请检查授权配置后重试');
         await callback('', '缺少授权码');
         oauth.resolve.mockReturnValueOnce(undefined);
         await callback('?code=code&state=bad', '无效的 state 参数');
@@ -342,7 +349,7 @@ describe('MCP real HTTP routes', () => {
         await callback('?code=code', '无效的 state 参数');
         for (const error of [new Error('<secret>'), '<secret>']) {
             oauth.complete.mockRejectedValueOnce(error);
-            await callback('?code=code&state=state', '&lt;secret&gt;');
+            await callback('?code=code&state=state', '请检查授权配置后重试');
         }
     });
 });
@@ -479,4 +486,33 @@ it('列表隐藏运行态参数与环境，原命令空值保留', async () => {
     );
     await req('servers/local', 'PUT', { ...local, env: {} });
     expect(manager.updateServer).toHaveBeenLastCalledWith('local', expect.objectContaining({ env: {} }));
+});
+
+it('四类连接失败响应均隐藏展开后的地址', async () => {
+    const failure = { name: 'local', ok: false, error: 'https://example.invalid/?token=private-marker' };
+    for (const [route, method, body] of [
+        ['servers', 'POST', { ...stdio, name: 'another' }],
+        ['servers/local', 'PUT', stdio],
+        ['servers/local/reconnect', 'POST', undefined],
+        ['servers/local/toggle', 'PATCH', undefined]
+    ] as const) {
+        if (method === 'PATCH') configs[0]!.disabled = true;
+        const call =
+            route === 'servers'
+                ? manager.addServer
+                : route.endsWith('reconnect')
+                  ? manager.reconnectServer
+                  : manager.updateServer;
+        call.mockResolvedValueOnce(failure);
+        const response = await req(route, method, body);
+        expect(response).toMatchObject({ status: 'failed', error: '连接未完成，请检查授权或重试' });
+        expect(JSON.stringify(response)).not.toContain('private-marker');
+    }
+});
+
+it('管理器直接抛出的连接异常也不透传', async () => {
+    manager.reconnectServer.mockRejectedValueOnce(Error('https://invalid.example/?token=private-marker'));
+    const response = await app.request('/api/mcp/servers/local/reconnect', { method: 'POST' });
+    expect(response.status).toBe(500);
+    expect(await response.text()).not.toContain('private-marker');
 });

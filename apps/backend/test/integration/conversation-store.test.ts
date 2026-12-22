@@ -683,3 +683,36 @@ it('导入同名记录保留每条映射', async () => {
     expect(result.mappings).toHaveLength(2);
     expect(new Set(result.mappings?.map((x) => x.to)).size).toBe(2);
 });
+
+it('旧冷读不能在保存索引失败后重新发布过期缓存', async () => {
+    await fs.mkdir(temp.sessions, { recursive: true });
+    let enter!: () => void, release!: () => void;
+    const entered = new Promise<void>((resolve) => {
+        enter = resolve;
+    });
+    const resume = new Promise<void>((resolve) => {
+        release = resolve;
+    });
+    vi.spyOn(fs, 'readdir').mockImplementationOnce(async () => {
+        enter();
+        await resume;
+        return [];
+    });
+    const cold = store.list();
+    await entered;
+    const rename = fs.rename.bind(fs);
+    vi.spyOn(fs, 'rename').mockImplementation(async (a, b) => {
+        if (String(b) === path.join(temp.sessions, 'index.json')) throw Error('index failed');
+        return rename(a, b);
+    });
+    try {
+        await expect(save('concurrent')).rejects.toThrow('index failed');
+    } finally {
+        release();
+    }
+    await cold;
+    vi.restoreAllMocks();
+    expect((await store.list()).map((m) => m.id)).toContain('concurrent');
+    expect(await store.clear()).toBe(1);
+    expect(await createConversationStore(temp.sessions).list()).toEqual([]);
+});

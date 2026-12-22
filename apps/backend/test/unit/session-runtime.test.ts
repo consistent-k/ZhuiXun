@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { SessionRuntime, subscribeSessionEvents } from '@/modules/chat';
 
@@ -158,4 +158,36 @@ it('自驱投递失败报告给调度器，忙时不向会话塞入可能过期�
     runtime.beginTurn('s', 'user');
     expect(deliver()).toBe('queued');
     expect(runtime.inboxSizeOf('s')).toBe(0);
+});
+
+it.each([true, false])('启动失败退避重试且有界，永久失败 %s', async (permanent) => {
+    vi.useFakeTimers();
+    try {
+        let calls = 0;
+        runtime.setStarter(() => {
+            if (++calls === 1 || permanent) throw Error('unavailable');
+        });
+        expect(runtime.deliver('s', 'text', 'job')).toBe('queued');
+        await vi.advanceTimersByTimeAsync(60000);
+        expect(calls).toBe(permanent ? 4 : 2);
+        expect(runtime.inboxSizeOf('s')).toBe(permanent ? 1 : 0);
+    } finally {
+        vi.useRealTimers();
+    }
+});
+
+it('停止启动器后不再重试', async () => {
+    vi.useFakeTimers();
+    try {
+        const start = vi.fn(() => {
+            throw Error('stop');
+        });
+        runtime.setStarter(start);
+        runtime.deliver('s', 'x', 'job');
+        runtime.setStarter(null);
+        await vi.runAllTimersAsync();
+        expect(start).toHaveBeenCalledOnce();
+    } finally {
+        vi.useRealTimers();
+    }
 });

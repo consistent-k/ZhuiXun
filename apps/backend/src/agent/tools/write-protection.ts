@@ -41,3 +41,19 @@ export function isProtectedWrite(target: string, platform: NodeJS.Platform = pro
         return deny.some((d) => resolved === d || resolved.startsWith(d + path.sep));
     });
 }
+
+// host 允许普通软链，但只写入已核验的真实路径。检查点期间换文件或换链均拒绝。
+// 复用 writeChecked 的无截断打开、句柄身份检查和独占创建。
+export function hostWriteGuard(target: string, identity: string) {
+    const before = fs.lstatSync(identity, { throwIfNoEntry: false });
+    if (before && (!before.isFile() || before.nlink !== 1)) throw Error('拒绝写入硬链接或特殊文件');
+    return {
+        createOnly: !before,
+        async check() {
+            if (writeIdentity(target) !== identity || isProtectedWrite(target)) throw Error('写入路径已经变化');
+            const current = fs.lstatSync(identity, { throwIfNoEntry: false });
+            if (before && (before.dev !== current?.dev || before.ino !== current.ino))
+                throw Error('写入前文件身份已变化');
+        }
+    };
+}

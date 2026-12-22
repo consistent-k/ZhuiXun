@@ -16,6 +16,8 @@ import {
 } from '@/modules/mcp';
 import { createLogger } from '@/platform/logging/index';
 
+// 连接异常可能带完整 URL 和展开后的参数。只向客户端返回固定提示。
+const CONNECTION_FAILURE = '连接未完成，请检查授权或重试';
 const MASK = '••••••••';
 const log = createLogger('MCPOAuth');
 
@@ -73,6 +75,11 @@ function parseServerConfig(body: MCPServerUpsertInput, operation: 'create' | 'up
 
 export function createMCPRouter(getManager: () => MCPRouteManager | undefined, editor: MCPConfigEditor) {
     const mcp = new Hono();
+    // 开发环境的全局错误处理会透传异常消息，MCP 路由不能回显可能含凭据的上游错误。
+    mcp.onError((_error, c) => {
+        log.error('MCP 请求异常', { method: c.req.method });
+        return fail(c, 500, 'MCP 操作失败，请检查服务配置后重试');
+    });
 
     mcp.get('/api/mcp/apps', (c) =>
         ok(
@@ -105,7 +112,7 @@ export function createMCPRouter(getManager: () => MCPRouteManager | undefined, e
                 ok(c, {
                     name: config.name,
                     status: result.ok ? 'connected' : 'failed',
-                    error: result.ok ? undefined : '连接未完成，请检查授权或重试'
+                    error: result.ok ? undefined : CONNECTION_FAILURE
                 })
             );
         });
@@ -149,7 +156,7 @@ export function createMCPRouter(getManager: () => MCPRouteManager | undefined, e
                         : { scope: cfg.oauth.scope, clientId: cfg.oauth.clientId },
                 authenticated: hasTokens,
                 status: st?.status || 'disconnected',
-                error: st?.error ? '连接未完成，请检查授权或重试' : st?.error,
+                error: st?.error ? CONNECTION_FAILURE : st?.error,
                 toolCount: st?.toolCount || 0
             };
         });
@@ -176,7 +183,11 @@ export function createMCPRouter(getManager: () => MCPRouteManager | undefined, e
             }
 
             return put(config, undefined, (result) =>
-                ok(c, { name, status: result.ok ? 'connected' : 'failed', error: result.error })
+                ok(c, {
+                    name,
+                    status: result.ok ? 'connected' : 'failed',
+                    error: result.ok ? undefined : CONNECTION_FAILURE
+                })
             );
         });
     });
@@ -258,7 +269,11 @@ export function createMCPRouter(getManager: () => MCPRouteManager | undefined, e
                         : undefined
             };
             return put(config, oldName, (result) =>
-                ok(c, { name, status: result.ok ? 'connected' : 'failed', error: result.error })
+                ok(c, {
+                    name,
+                    status: result.ok ? 'connected' : 'failed',
+                    error: result.ok ? undefined : CONNECTION_FAILURE
+                })
             );
         });
     });
@@ -293,10 +308,7 @@ export function createMCPRouter(getManager: () => MCPRouteManager | undefined, e
         return ok(c, {
             name,
             status: result.ok ? 'connected' : 'failed',
-            error:
-                manager.getConfigs().find((cfg) => cfg.name === name)?.connectorId && result.error
-                    ? '连接失败，请检查授权'
-                    : result.error
+            error: result.ok ? undefined : CONNECTION_FAILURE
         });
     });
 
@@ -321,7 +333,7 @@ export function createMCPRouter(getManager: () => MCPRouteManager | undefined, e
                     name,
                     disabled: newDisabled,
                     status: result.ok ? 'connected' : 'failed',
-                    error: config.connectorId && result.error ? '连接失败，请检查授权' : result.error
+                    error: result.ok ? undefined : CONNECTION_FAILURE
                 });
             return newDisabled
                 ? disable(name, () => respond({ name, ok: true }))
@@ -392,9 +404,9 @@ export function createMCPRouter(getManager: () => MCPRouteManager | undefined, e
 
             return fail(c, 500, '授权流程异常');
         } catch (error) {
-            const message = error instanceof Error ? error.message : String(error);
+            const message = error instanceof Error ? error.name : 'Error';
             log.error('鉴权失败', { server: name, message });
-            return fail(c, 500, `授权失败: ${message}`);
+            return fail(c, 500, `授权失败，请检查配置后重试`);
         }
     });
 
@@ -434,7 +446,7 @@ export function createMCPRouter(getManager: () => MCPRouteManager | undefined, e
                 <html>
                     <body style="font-family:sans-serif;text-align:center;padding:60px">
                         <h2>❌ 授权失败</h2>
-                        <p>${error}</p>
+                        <p>请检查授权配置后重试。</p>
                         <p>请关闭此页面返回应用。</p>
                     </body>
                 </html>
@@ -485,8 +497,8 @@ export function createMCPRouter(getManager: () => MCPRouteManager | undefined, e
             await completeOAuthFlow(serverName, code, async () => {
                 try {
                     await manager?.reconnectServer(serverName);
-                } catch (reconnectError) {
-                    log.error('鉴权后重连失败', { server: serverName, err: reconnectError });
+                } catch {
+                    log.error('鉴权后重连失败', { server: serverName });
                 }
             });
 
@@ -502,13 +514,13 @@ export function createMCPRouter(getManager: () => MCPRouteManager | undefined, e
                 </html>
             `);
         } catch (error) {
-            const message = error instanceof Error ? error.message : String(error);
+            const message = error instanceof Error ? error.name : 'Error';
             log.error('回调 token 交换失败', { server: serverName, message });
             return c.html(html`
                 <html>
                     <body style="font-family:sans-serif;text-align:center;padding:60px">
                         <h2>❌ Token 交换失败</h2>
-                        <p>${message}</p>
+                        <p>请检查授权配置后重试。</p>
                         <p>请关闭此页面返回应用。</p>
                     </body>
                 </html>

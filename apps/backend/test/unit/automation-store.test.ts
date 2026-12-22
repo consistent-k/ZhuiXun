@@ -198,12 +198,15 @@ it('工具护栏终止的自动化不能标记成功或自动重放', async () =
     expect(settled?.retryAt).toBeUndefined();
 });
 
-it.each(['{', '{}', 'null'])('损坏清单不被恢复操作覆盖 %s', async (raw) => {
-    const file = path.join(dir, 'index.json');
-    await fs.writeFile(file, raw);
-    await expect(store.recoverInterrupted()).rejects.toThrow();
-    expect(await fs.readFile(file, 'utf8')).toBe(raw);
-});
+it.each(['{', '{}', 'null', '{"version":1,"seq":1,"automations":[{"id":"1"}]}'])(
+    '损坏清单不被恢复操作覆盖 %s',
+    async (raw) => {
+        const file = path.join(dir, 'index.json');
+        await fs.writeFile(file, raw);
+        await expect(store.recoverInterrupted()).rejects.toThrow();
+        expect(await fs.readFile(file, 'utf8')).toBe(raw);
+    }
+);
 
 it.each(['pause', 'recover'])('认领后 %s 不再派发', async (cause) => {
     const r = await store.create({ title: 'x', prompt: 'p', schedule: every() });
@@ -254,4 +257,29 @@ it('已删除的绑定会话不能重新创建或触发模型', async () => {
         }
     });
     expect([required, ran, result.retryable]).toEqual([true, false, false]);
+});
+
+it('旧时区记录按本地时区编辑及重新启用', async () => {
+    const schedule = { kind: 'daily' as const, time: '13:00' };
+    const row = await store.create({ title: 'tz', prompt: 'p', schedule, enabled: false });
+    const file = path.join(dir, 'index.json');
+    const data = JSON.parse(await fs.readFile(file, 'utf8'));
+    data.automations[0].schedule.timeZone = 'UTC';
+    await fs.writeFile(file, JSON.stringify(data));
+    store = createAutomationStore(file);
+    await store.setEnabled(row.id, true);
+    expect((await store.update(row.id, { title: 'edited' })).schedule).toEqual(schedule);
+    expect(await fs.readFile(file, 'utf8')).not.toContain('timeZone');
+});
+
+it('工具侧拒绝无绑定任务', async () => {
+    const { createAutomationTools } = await import('@/agent/tools/automation-tools');
+    const { CronCreate } = createAutomationTools(store, 'current');
+    await expect(
+        CronCreate.execute!(
+            { title: 't', prompt: 'p', schedule: every(), sessionId: '' },
+            { toolCallId: 'id', messages: [], context: {} }
+        )
+    ).rejects.toThrow('当前会话');
+    expect(await store.list()).toHaveLength(0);
 });

@@ -75,7 +75,6 @@ function scheduleToForm(s: AutomationSchedule): Partial<FormValues> {
 
 /** 从表单值构造 schedule（已通过校验） */
 function formToSchedule(v: FormValues): AutomationSchedule {
-    const tz = v.timeZone;
     switch (v.kind) {
         case 'after':
             return { kind: 'after', afterSeconds: v.afterSeconds ?? 0 };
@@ -86,16 +85,15 @@ function formToSchedule(v: FormValues): AutomationSchedule {
             return { kind: 'every', everySeconds: (v.everyValue ?? 1) * mul };
         }
         case 'daily':
-            return { kind: 'daily', time: (v.time ?? dayjs()).format('HH:mm'), timeZone: tz };
+            return { kind: 'daily', time: (v.time ?? dayjs()).format('HH:mm') };
         case 'weekly':
             return {
                 kind: 'weekly',
                 time: (v.time ?? dayjs()).format('HH:mm'),
-                weekdays: v.weekdays ?? [],
-                timeZone: tz
+                weekdays: v.weekdays ?? []
             };
         case 'cron':
-            return { kind: 'cron', expression: (v.cronExpr ?? '').trim(), timeZone: tz };
+            return { kind: 'cron', expression: (v.cronExpr ?? '').trim() };
     }
 }
 
@@ -267,10 +265,6 @@ function AutomationForm({
             )}
             {(kind === 'daily' || kind === 'weekly' || kind === 'cron') && (
                 <>
-                    {/* 调度器只按本机时区计算。保留旧字段以便编辑往返，避免暗示自定义时区已经生效。 */}
-                    <Form.Item name="timeZone" hidden>
-                        <Input />
-                    </Form.Item>
                     <Typography.Text type="secondary">
                         按本机时区执行（{Intl.DateTimeFormat().resolvedOptions().timeZone}）
                         {initialValues.timeZone && '，此前填写的自定义时区未生效'}

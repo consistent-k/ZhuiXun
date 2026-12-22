@@ -165,14 +165,22 @@ describe('TaskStore persistence and dependency batches', () => {
         expect(await fs.readdir(temp.tasks)).toEqual(['session-1.json']);
     });
 
-    it.each(['{broken', 'null', '{}'])('preserves corrupt task data %s in a real file', async (raw) => {
-        await fs.mkdir(temp.tasks);
-        await fs.writeFile(path.join(temp.tasks, 'session.json'), raw);
-        const store = createTaskStore(temp.tasks);
-        await expect(store.list('session')).rejects.toThrow();
-        await expect(store.create('session', [{ subject: 'Test' }])).rejects.toThrow();
-        expect(await fs.readFile(path.join(temp.tasks, 'session.json'), 'utf8')).toBe(raw);
-    });
+    it.each(['{broken', 'null', '{}', '{"version":1,"seq":1,"tasks":[{"id":"1"}]}'])(
+        'preserves corrupt task data %s in a real file',
+        async (raw) => {
+            await fs.mkdir(temp.tasks);
+            await fs.writeFile(path.join(temp.tasks, 'session.json'), raw);
+            const store = createTaskStore(temp.tasks);
+            await expect(store.list('session')).rejects.toThrow();
+            await expect(store.create('session', [{ subject: 'Test' }])).rejects.toThrow();
+            expect(await fs.readFile(path.join(temp.tasks, 'session.json'), 'utf8')).toBe(raw);
+            expect(await store.resetCorrupt('session')).toBe(true);
+            const backup = (await fs.readdir(temp.tasks)).find((n) => n.startsWith('session.json.corrupt-'))!;
+            expect(await fs.readFile(path.join(temp.tasks, backup), 'utf8')).toBe(raw);
+            expect(await store.create('session', [{ subject: 'ok' }])).toHaveLength(1);
+            expect(await store.resetCorrupt('session')).toBe(false);
+        }
+    );
 
     it('persists fields, isolates sessions and resumes each session sequence after reopening', async () => {
         const store = createTaskStore(temp.tasks);

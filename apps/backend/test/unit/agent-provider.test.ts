@@ -210,3 +210,17 @@ describe('agent model provider SDK boundaries', () => {
         expect(vi.getTimerCount()).toBe(0);
     });
 });
+
+it('超时包装保留响应来源并去掉解码前长度和编码', async () => {
+    const { createTimeoutFetch } = await import('@/agent/model/provider');
+    const upstream = Object.defineProperties(
+        new Response('ok', { headers: { 'content-length': '222', 'content-encoding': 'gzip' } }),
+        { url: { value: 'https://example.invalid' }, redirected: { value: true }, type: { value: 'cors' } }
+    );
+    vi.stubGlobal('fetch', async () => upstream);
+    const r = await createTimeoutFetch(1000)('https://example.invalid');
+    expect([r.url, r.redirected, r.type]).toEqual([upstream.url, true, 'cors']);
+    expect(r.headers.has('content-length')).toBe(false);
+    expect(r.headers.has('content-encoding')).toBe(false);
+    expect(await r.text()).toBe('ok');
+});

@@ -129,11 +129,13 @@ export class PolicyEngine {
         }
     }
 
-    /** 下推给 Grep 的 Read-deny 排除 glob（异常时返回空，不影响检索本身）。 */
+    /** 父目录检索不携带子项授权；目录用 LS 的子路径探测，避免泄露受限目录名称。 */
     async readFilter(ctx: PolicyContext) {
         const { snapshot } = await this.state();
-        return (file: string) =>
-            !snapshot.baselineInvalid && evaluateRules(snapshot, 'Read', { path: file }, ctx).decision !== 'deny';
+        return (file: string, directory = false) => {
+            const { decision } = evaluateRules(snapshot, directory ? 'LS' : 'Read', { path: file }, ctx);
+            return !snapshot.baselineInvalid && decision !== 'deny' && decision !== 'ask';
+        };
     }
     async grepExcludeGlobs(): Promise<string[]> {
         try {

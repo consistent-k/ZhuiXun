@@ -1,8 +1,10 @@
 import { randomUUID } from 'node:crypto';
+import fs from 'node:fs/promises';
 
 import type { ApiResponse, ConversationMeta, ConversationOrigin } from '@zhuixun/shared';
 import { expect, it } from 'vitest';
 
+import { paths } from '@/config/paths';
 import { createConversationsRouter } from '@/http/routes/conversations';
 import { getConversationStore } from '@/modules/conversations';
 
@@ -61,4 +63,13 @@ it('assigns a creation time on the first PUT and preserves it on later PUTs with
     const updated = await request<ConversationMeta>(path, 'PUT', { title: 'Edited', messages: [] });
     expect(updated).toMatchObject({ title: 'Edited', createdAt: original });
     expect(await request(path)).toMatchObject({ createdAt: original });
+});
+
+it('任务清单恢复入口仅隔离损坏数据', async () => {
+    const id = randomUUID();
+    await fs.mkdir(paths.tasksDir(), { recursive: true });
+    await fs.writeFile(paths.tasksFile(id), '{broken');
+    const endpoint = '/' + id + '/tasks/reset-corrupt';
+    expect(await request(endpoint, 'POST')).toBe(true);
+    expect(await request(endpoint, 'POST')).toBe(false);
 });

@@ -5,16 +5,35 @@ import { expect, it } from 'vitest';
 
 import { paths } from '@/config/paths';
 import { resetCorruptProfiles, resetCorruptRuns, profiles, listRuns } from '@/modules/delegation';
-import { GoalCheckpoints } from '@/modules/goal/checkpoints';
-it('目标恢复失败后拒绝覆盖', async () => {
-    const file = path.join(paths.sessionsDir(), '.goal-checkpoints.json');
-    await fs.mkdir(path.dirname(file), { recursive: true });
-    await fs.writeFile(file, '{');
-    const store = new GoalCheckpoints();
-    expect(await store.load(50)).toEqual([]);
-    store.save([]);
-    expect(await store.flush()).toBe(false);
-    expect(await fs.readFile(file, 'utf8')).toBe('{');
+import { GoalService } from '@/modules/goal';
+it.each([false, true])('目标损坏备份后正常启动，混合记录 %s', async (mixed) => {
+    const dir = paths.sessionsDir();
+    await fs.mkdir(dir, { recursive: true });
+    const file = path.join(dir, '.goal-checkpoints.json');
+    const original = mixed
+        ? JSON.stringify([{ sessionId: 'good', goal: 'old', roundsStarted: 1, maxRounds: 3 }, null])
+        : '{';
+    await fs.writeFile(file, original);
+    const service = new GoalService(
+        {
+            onIdle: () => () => {},
+            onTurnEnd: () => () => {},
+            isBusy: () => false,
+            emit: () => {},
+            deliver: () => 'started'
+        },
+        true
+    );
+    try {
+        await service.start();
+        if (mixed) expect(service.get('good')).toMatchObject({ goal: 'old' });
+        service.arm('new', 'test', 3);
+        expect(await service.readyForRound('new', service.get('new')!.executionId!)).toBe(true);
+        const backups = (await fs.readdir(dir)).filter((n) => n.startsWith('.goal-checkpoints.json.corrupt-'));
+        expect(await Promise.all(backups.map((n) => fs.readFile(path.join(dir, n), 'utf8')))).toContain(original);
+    } finally {
+        await service.dispose();
+    }
 });
 it('显式重置损坏委派文件会保留备份并恢复可读性', async () => {
     const root = path.join(paths.sessionsDir(), '.delegation');
@@ -32,4 +51,14 @@ it('显式重置损坏委派文件会保留备份并恢复可读性', async () =
         await expect(read()).resolves.toBeInstanceOf(Array);
         expect(await reset()).toBe(false);
     }
+});
+
+it.each(['history', 'latest', 'workers'])('委派 %s 损坏行允许显式隔离', async (key) => {
+    const dir = path.join(paths.sessionsDir(), '.delegation');
+    await fs.mkdir(dir, { recursive: true });
+    const file = path.join(dir, 'runs.json');
+    await fs.writeFile(file, JSON.stringify({ history: [], latest: [], [key]: [null] }));
+    await expect(listRuns()).rejects.toThrow(SyntaxError);
+    expect(await resetCorruptRuns()).toBe(true);
+    expect(await listRuns()).toEqual([]);
 });

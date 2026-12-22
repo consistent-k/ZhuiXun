@@ -214,3 +214,29 @@ describe('atomic JSON primitives', () => {
         expect(queue.hasPending('session-a')).toBe(false);
     });
 });
+
+it.skipIf(process.platform === 'win32')('发布后同步目录失败只告警，不误报未写入', async () => {
+    const temp = await createTempData();
+    try {
+        const file = path.join(temp.root, 'value');
+        const warn = vi.spyOn(process, 'emitWarning').mockImplementation(() => {});
+        const open = fs.open.bind(fs);
+        vi.spyOn(fs, 'open').mockImplementation(async (...args) => {
+            const handle = await open(...args);
+            if (args[1] === 'r') vi.spyOn(handle, 'sync').mockRejectedValueOnce(Error('sync'));
+            return handle;
+        });
+        await writeFileAtomic(file, 'async');
+        expect(await fs.readFile(file, 'utf8')).toBe('async');
+        const sync = syncFs.fsyncSync.bind(syncFs);
+        vi.spyOn(syncFs, 'fsyncSync').mockImplementation((fd) => {
+            if (syncFs.fstatSync(fd).isDirectory()) throw Error('sync');
+            sync(fd);
+        });
+        writeFileAtomicSync(file, 'sync');
+        expect(await fs.readFile(file, 'utf8')).toBe('sync');
+        expect(warn).toHaveBeenCalledTimes(2);
+    } finally {
+        await temp.cleanup();
+    }
+});

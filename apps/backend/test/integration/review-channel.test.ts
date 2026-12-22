@@ -104,3 +104,34 @@ it('CLI 保存非 JSON 错误状态', async () => {
     );
     await expect(new Api('http://localhost').request('/mock')).rejects.toThrow('502');
 });
+
+it('CLI 普通请求一分钟超时，长操作可等待超过一分钟', async () => {
+    const { Api } = await import('../../../cli/src/client');
+    vi.useFakeTimers();
+    const timers = vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => {
+        const ctrl = new AbortController();
+        setTimeout(() => ctrl.abort(Error('timeout')), ms);
+        return ctrl.signal;
+    });
+    try {
+        vi.stubGlobal(
+            'fetch',
+            (_: string, init: RequestInit) =>
+                new Promise<Response>((resolve, reject) => {
+                    init.signal?.addEventListener('abort', () => reject(init.signal?.reason));
+                    setTimeout(() => resolve(Response.json({ code: 0, data: true })), 61000);
+                })
+        );
+        const api = new Api('http://localhost');
+        const normal = expect(api.request('/mock')).rejects.toThrow('timeout');
+        const compact = api.post('/api/conversations/session/compact');
+        const stop = api.post('/api/channels/telegram/stop');
+        await vi.advanceTimersByTimeAsync(61000);
+        await normal;
+        expect(await compact).toBe(true);
+        expect(await stop).toBe(true);
+    } finally {
+        timers.mockRestore();
+        vi.useRealTimers();
+    }
+});

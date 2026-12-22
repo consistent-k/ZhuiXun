@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 
 import type { Task, TaskStatus } from '@zhuixun/shared';
+import { z } from 'zod';
 
 import { SerialQueue, writeJsonAtomic } from '@/config/atomic-json';
 import { paths } from '@/config/paths';
@@ -13,6 +14,21 @@ const log = createLogger('Tasks');
 
 /** 序列化版本，便于后续演进任务文件结构 */
 const CURRENT_VERSION = 1;
+const taskData = z.object({
+    version: z.literal(CURRENT_VERSION),
+    seq: z.number().optional(),
+    tasks: z.array(
+        z.object({
+            id: z.string(),
+            subject: z.string(),
+            description: z.string().optional(),
+            activeForm: z.string().optional(),
+            status: z.enum(['pending', 'in_progress', 'completed']),
+            blocks: z.array(z.string()),
+            blockedBy: z.array(z.string())
+        })
+    )
+});
 
 export type { Task, TaskStatus };
 
@@ -163,11 +179,14 @@ export class TaskStore {
         try {
             const raw = await fs.readFile(this.filePath(key), 'utf8');
             const parsed = JSON.parse(raw) as TaskFileData;
-            data = {
-                version: CURRENT_VERSION,
-                seq: checkedSequence(parsed.tasks, parsed.seq, parsed.version),
-                tasks: parsed.tasks
-            };
+            if (typeof parsed?.version === 'number' && parsed.version > CURRENT_VERSION)
+                throw Error('任务清单版本过高，已保留原文件');
+            if (!taskData.safeParse(parsed).success) throw new SyntaxError('任务清单损坏，已保留原文件');
+            try {
+                data = { ...parsed, seq: checkedSequence(parsed.tasks, parsed.seq, parsed.version) };
+            } catch (error) {
+                throw new SyntaxError('任务清单编号异常', { cause: error });
+            }
         } catch (err) {
             if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
                 throw err;
@@ -320,6 +339,23 @@ export class TaskStore {
                 ...countByStatus(data.tasks)
             });
             return { ok: true, tasks: data.tasks.map((t) => structuredClone(t)), failed };
+        });
+    }
+
+    /** 仅显式恢复损坏的清单，不得因读取失败或版本升级删除正常数据。 */
+    async resetCorrupt(sessionId: string) {
+        const key = this.key(sessionId);
+        return this.queue.run(async () => {
+            this.cache.delete(key);
+            try {
+                await this.load(key);
+                return false;
+            } catch (error) {
+                if (!(error instanceof SyntaxError)) throw error;
+                const file = this.filePath(key);
+                await fs.rename(file, file + '.corrupt-' + Date.now());
+                return true;
+            }
         });
     }
 

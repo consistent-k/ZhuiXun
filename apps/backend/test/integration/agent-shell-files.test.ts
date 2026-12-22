@@ -381,3 +381,56 @@ it('超长 Read 限制内容长度', async () => {
     expect(result.content.length).toBeLessThan(31000);
     expect(result.content).toContain('截断');
 });
+
+it.each(['Write', 'Edit'])('%s 不得通过硬链接改写其他目录的文件', async (name) => {
+    const target = await put('project/.ssh/config', 'original');
+    await fsp.link(target, path.join(project, 'linked'));
+    await expect(
+        execute(name, {
+            path: 'linked',
+            content: 'new',
+            file_path: 'linked',
+            old_string: 'original',
+            new_string: 'new'
+        })
+    ).rejects.toThrow();
+    expect(await fsp.readFile(target, 'utf8')).toBe('original');
+});
+it.each(['Write', 'Edit'])('%s 在记录检查点时被换链不得写入', async (name) => {
+    const file = await put('project/local', 'original');
+    const other = await put('project/other', 'original');
+    tools = await createShellTools(skills, {
+        primaryDir: project,
+        checkpoint: {
+            record: async () => {
+                await fsp.unlink(file);
+                await fsp.symlink(other, file);
+            }
+        }
+    });
+    await expect(
+        execute(name, { path: 'local', content: 'new', file_path: 'local', old_string: 'original', new_string: 'new' })
+    ).rejects.toThrow();
+    expect(await fsp.readFile(other, 'utf8')).toBe('original');
+});
+it('悬空链接拒绝创建目标', async () => {
+    const missing = path.join(project, 'missing');
+    await fsp.symlink(missing, path.join(project, 'broken'));
+    await expect(execute('Write', { path: 'broken', content: 'new' })).rejects.toThrow();
+    expect((await fsp.lstat(path.join(project, 'broken'))).isSymbolicLink()).toBe(true);
+    await expect(fsp.stat(missing)).rejects.toMatchObject({ code: 'ENOENT' });
+});
+
+it('检查点期间出现的新文件不能被覆盖', async () => {
+    const target = path.join(project, 'new-file');
+    tools = await createShellTools(skills, {
+        primaryDir: project,
+        checkpoint: {
+            record: async () => {
+                await fsp.writeFile(target, 'other');
+            }
+        }
+    });
+    await expect(execute('Write', { path: 'new-file', content: 'overwrite' })).rejects.toThrow();
+    expect(await fsp.readFile(target, 'utf8')).toBe('other');
+});

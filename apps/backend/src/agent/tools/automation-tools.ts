@@ -5,7 +5,7 @@ import { z } from 'zod';
 /**
  * 自动化任务（定时触发）工具 —— 让模型在对话里创建/查看/编辑/删除定时任务。
  *
- * 与任务清单工具（task-tools）同为 server 工具（含 execute、非阻塞、无需审批）；真源是后端
+ * 与任务清单工具（task-tools）同为 server 工具（变更操作需审批）；真源是后端
  * automation store（跨会话）。**仅挂载在交互式 agent（routed/progressive）**，自动化任务的无人值守
  * 执行轮刻意不挂这些工具（见 createAutomationRunAgent 注释），从构造上杜绝递归自派生。
  */
@@ -51,7 +51,7 @@ export interface AutomationToolHooks {
  * 装配自动化任务工具集。
  * @param port 存储端口（由 modules/chat 装配时注入 AutomationService）
  * @param defaultSessionId 当前会话 id：模型未显式指定 sessionId 时，任务默认绑定到发起它的会话，
- *   到点结果回灌进同一会话（对齐 task-tools 注入 sessionId 的做法）。缺省则不绑定、每次新建会话。
+ *   到点结果回灌进同一会话（对齐 task-tools 注入 sessionId 的做法）。没有当前会话时禁止创建。
  * @param hooks 创建成功后的回调（用于锁本轮工具，§11 决策：会话工具场景只允许一次纯文本回复）。
  */
 export function createAutomationTools(
@@ -71,17 +71,16 @@ export function createAutomationTools(
                 title: z.string().describe('任务标题，简短可读'),
                 prompt: z.string().describe('到点要执行的完整指令，应自包含、可独立执行'),
                 schedule: scheduleSchema,
-                sessionId: z
-                    .string()
-                    .optional()
-                    .describe('绑定到某会话续跑；缺省绑定当前会话，显式传空可改为每次新建会话')
+                sessionId: z.string().optional().describe('仅允许绑定当前会话，建议省略')
             }),
             execute: async ({ sessionId, ...rest }) => {
-                if (sessionId && sessionId !== defaultSessionId) throw Error('不能跨会话创建任务');
+                // 无归属的工具任务无法在当前会话列出、更新或删除。
+                if (!defaultSessionId?.trim() || (sessionId !== undefined && sessionId !== defaultSessionId))
+                    throw Error('只能为当前会话创建任务');
                 const automation = await port.create(
                     {
                         ...rest,
-                        sessionId: (sessionId ?? defaultSessionId) || undefined
+                        sessionId: defaultSessionId
                     } as AutomationCreateRequest,
                     'tool'
                 );
@@ -97,7 +96,9 @@ export function createAutomationTools(
                 filter: z.enum(['enabled', 'inactive', 'all']).optional().describe('筛选，缺省 all')
             }),
             execute: async ({ filter }) => {
-                const automations = (await port.list(filter)).filter((a) => a.sessionId === defaultSessionId);
+                const automations = (await port.list(filter)).filter(
+                    (a) => !!defaultSessionId && a.sessionId === defaultSessionId
+                );
                 return { ok: true, automations };
             }
         }),
