@@ -10,6 +10,7 @@ import type { SkillUpsertInput } from '@/modules/skills/loader';
 import { SkillRegistry } from '@/modules/skills/registry';
 import { readSkillsState } from '@/modules/skills/store';
 
+import { failNextAtomicWrite } from '../helpers/atomic-write';
 import { createTempData } from '../helpers/temp-data';
 import type { TempData } from '../helpers/temp-data';
 
@@ -427,15 +428,7 @@ describe('skills registry mutations', () => {
     it('keeps the toggle queue usable after a disk failure', async () => {
         await addSkill(temp.skills, 'sample');
         await registry.scan();
-        const original = fs.writeFile.bind(fs);
-        let failNextStateWrite = true;
-        vi.spyOn(fs, 'writeFile').mockImplementation(async (...args) => {
-            if (String(args[0]).includes('skills-state.json') && failNextStateWrite) {
-                failNextStateWrite = false;
-                throw new Error('injected state failure');
-            }
-            return original(...args);
-        });
+        failNextAtomicWrite(path.join(temp.skills, 'skills-state.json'), new Error('injected state failure'));
         await expect(registry.toggleSkill('sample')).rejects.toThrow('injected state failure');
         await expect(registry.toggleSkill('sample')).resolves.toBe(true);
         expect(registry.getMetadataById('sample')?.disabled).toBe(true);
