@@ -1,10 +1,4 @@
-import {
-    CheckCircleOutlined,
-    ClockCircleOutlined,
-    PlusOutlined,
-    RightOutlined,
-    SearchOutlined
-} from '@ant-design/icons';
+import { CheckCircleOutlined, ClockCircleOutlined, PlusOutlined, RightOutlined } from '@ant-design/icons';
 import type { GoalArmRequest, GoalView } from '@zhuixun/shared';
 import { useRequest } from 'ahooks';
 import { App, Button, Drawer, Input, Popconfirm, Segmented, Space, Tag, Typography } from 'antd';
@@ -12,6 +6,7 @@ import { useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 
 import { EmptyState, LoadingState, LoadFailure } from '@/components/ContentState';
+import PageSearch from '@/components/PageTabs/PageSearch';
 import { SUCCESS_CODE } from '@/constant/code';
 import { runAutomationApi } from '@/services/automation';
 import { cancelRun } from '@/services/delegation';
@@ -310,22 +305,19 @@ export default function ExecutionList({ history }: { history: boolean }) {
                         ]}
                         onChange={setFilter}
                     />
-                    <Space wrap>
-                        <Input
-                            prefix={<SearchOutlined />}
-                            allowClear
+                    <div className="execution-tools">
+                        <PageSearch
                             aria-label="搜索任务"
                             placeholder="搜索任务或来源"
                             value={query}
                             onChange={(e) => setQuery(e.target.value)}
-                            style={{ width: 180 }}
                         />
                         {!history && (
                             <Button type="primary" icon={<PlusOutlined />} onClick={() => setDraft({ goal: '' })}>
                                 新建任务
                             </Button>
                         )}
-                    </Space>
+                    </div>
                 </div>
                 {error ? (
                     <LoadFailure title="任务同步失败" retry={refresh} />

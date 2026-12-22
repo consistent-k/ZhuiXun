@@ -1,4 +1,4 @@
-import { CloudOutlined, LinkOutlined, SearchOutlined, VideoCameraOutlined } from '@ant-design/icons';
+import { CloudOutlined, LinkOutlined, VideoCameraOutlined } from '@ant-design/icons';
 import type { ConnectorApp, ConnectorStatus } from '@zhuixun/shared';
 import { useRequest } from 'ahooks';
 import { Button, Form, Input, Popconfirm, Segmented, Space, Tag } from 'antd';
@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from 'react';
 
 import { EmptyState, LoadFailure, LoadingState } from '@/components/ContentState';
 import Modal from '@/components/Modal';
+import PageSearch from '@/components/PageTabs/PageSearch';
 import { SUCCESS_CODE } from '@/constant/code';
 import {
     connectorActionApi,
@@ -130,14 +131,13 @@ export function AppCatalog({ refresh }: { refresh: () => void }) {
     return (
         <>
             <div className="connector-catalog-tools">
-                <Input
+                <PageSearch
                     className="connector-catalog-search"
-                    prefix={<SearchOutlined />}
+
                     placeholder="搜索应用、能力…"
                     aria-label="搜索应用"
                     value={query}
                     onChange={(event) => setQuery(event.target.value)}
-                    allowClear
                 />
                 <Segmented
                     aria-label="连接状态"

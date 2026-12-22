@@ -3,6 +3,7 @@ import { Button, Select } from 'antd';
 import { useMemo, useState, useEffect } from 'react';
 
 import PageHeader, { PageTitle } from '@/components/PageHeader';
+import { shortcut } from '@/components/Shortcut/keys';
 import { useBackgroundStreamCount, useSlashCommand } from '@/hooks';
 import { useConversationJump } from '@/stores/conversationJump';
 
@@ -144,7 +145,8 @@ export function ChatArea({
                         type="text"
                         size="small"
                         className="chat-find-btn"
-                        title="查找对话 (⌘/Ctrl + F)"
+                        title={`查找对话（${shortcut('find').title}）`}
+                        aria-keyshortcuts={shortcut('find').aria}
                         aria-label="查找对话"
                         aria-expanded={searching}
                         icon={<SearchOutlined />}

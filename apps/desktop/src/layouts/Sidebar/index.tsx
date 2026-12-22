@@ -31,6 +31,7 @@ import { useLocation, useNavigate } from 'react-router';
 import { useShallow } from 'zustand/react/shallow';
 
 import Modal from '@/components/Modal';
+import { shortcut } from '@/components/Shortcut/keys';
 import { SUCCESS_CODE } from '@/constant/code';
 import { useStreamingConversations } from '@/hooks';
 import { exportConversationsApi, fetchConversationApi, importConversationsApi } from '@/services';
@@ -147,7 +148,7 @@ function BrandMark() {
     return <img className="sidebar-brand-mark" src="/favicon.svg" alt="" />;
 }
 
-/** WorkBuddy 风格的主导航行：图标 + 文案，可选 BETA 标签 / 右侧提示 / 选中态 */
+/** WorkBuddy 风格的主导航行：图标 + 文案，可选 BETA 标签 / 选中态 */
 function NavRow({
     icon,
     label,
@@ -161,7 +162,7 @@ function NavRow({
     label: string;
     onClick: () => void;
     tag?: string;
-    hint?: string;
+    hint?: 'new' | 'settings';
     /** 未读计数角标（如定时任务完成数） */
     badge?: number;
     active?: boolean;
@@ -169,14 +170,19 @@ function NavRow({
     const cls = ['sidebar-nav-row'];
     if (active) cls.push('sidebar-nav-row--active');
     return (
-        <button type="button" className={cls.join(' ')} aria-current={active ? 'page' : undefined} onClick={onClick}>
+        <button
+            type="button"
+            className={cls.join(' ')}
+            aria-keyshortcuts={hint ? shortcut(hint).aria : undefined}
+            aria-current={active ? 'page' : undefined}
+            onClick={onClick}
+        >
             <span className="sidebar-nav-icon">{icon}</span>
             <span className="sidebar-nav-label">{label}</span>
             {badge !== undefined && badge > 0 && (
                 <span className="sidebar-nav-badge">{badge > 99 ? '99+' : badge}</span>
             )}
             {tag && <span className="sidebar-nav-tag">{tag}</span>}
-            {hint && <span className="sidebar-nav-hint">{hint}</span>}
         </button>
     );
 }
@@ -619,12 +625,7 @@ export function Sidebar({
             </div>
 
             <nav className="sidebar-nav">
-                <NavRow
-                    icon={<FormOutlined />}
-                    label="新建对话"
-                    hint={isMac ? '⌘N' : 'Ctrl+N'}
-                    onClick={onNewConversation}
-                />
+                <NavRow icon={<FormOutlined />} label="新建对话" hint="new" onClick={onNewConversation} />
                 <NavRow
                     icon={<ApiOutlined />}
                     label="能力中心"
@@ -648,8 +649,8 @@ export function Sidebar({
                         <Button
                             ref={searchButton}
                             className="sidebar-search-trigger"
-                            title={`搜索会话（${isMac ? '⌘K' : 'Ctrl+K'}）`}
-                            aria-keyshortcuts={isMac ? 'Meta+K' : 'Control+K'}
+                            title={`搜索会话（${shortcut('search').title}）`}
+                            aria-keyshortcuts={shortcut('search').aria}
                             type="text"
                             size="small"
                             aria-label="搜索会话"
@@ -876,7 +877,7 @@ export function Sidebar({
                 <NavRow
                     icon={<SettingOutlined />}
                     label="设置"
-                    hint={isMac ? '⌘,' : 'Ctrl+,'}
+                    hint="settings"
                     onClick={handleNavigateToSettings}
                     active={pathname.startsWith('/settings')}
                 />

@@ -2,6 +2,7 @@ import { useRequest } from 'ahooks';
 import { App, Button, Switch } from 'antd';
 
 import { LoadFailure, LoadingState } from '@/components/ContentState';
+import Shortcut from '@/components/Shortcut';
 
 export function DesktopPreferences() {
     const { message } = App.useApp();
@@ -39,7 +40,7 @@ export function DesktopPreferences() {
                         checked={data.enabled}
                         onChange={(v) => run('quickOpen', v)}
                     />
-                    <span>{window.zhuixun?.platform === 'darwin' ? '⌘ ⇧ Space' : 'Ctrl + Shift + Space'}</span>
+                    <Shortcut action="quickOpen" />
                     {data.enabled && !data.registered && (
                         <Button size="small" disabled={saving} onClick={() => run('quickOpen', true)}>
                             快捷键不可用，重试

@@ -10,11 +10,18 @@ const useStyles = createStyles(({ css }) => {
             '& .zhuixun-typography-secondary': { fontSize: 12, color: colors.muted }
         },
         '&.automations-page': {
-            '& .automations-header .zhuixun-segmented': { WebkitAppRegion: 'no-drag', maxWidth: '100%', fontSize: 14 },
             '& .automations-toolbar .zhuixun-segmented': {
                 maxWidth: '100%',
                 overflowX: 'auto',
                 scrollbarWidth: 'thin'
+            },
+            '& .execution-tools': {
+                display: 'flex',
+                alignItems: 'center',
+                gap: spacing.xs,
+                width: 'min(100%,320px)',
+                '& .zhuixun-input-affix-wrapper': { minWidth: 0, flex: 1 },
+                '& .zhuixun-btn': { flexShrink: 0 }
             },
             '& .execution-row': {
                 display: 'flex',
@@ -74,23 +81,11 @@ const useStyles = createStyles(({ css }) => {
             background: colors.canvas,
             overflow: 'hidden',
 
-            // 表头下方的内容区：作为运行历史抽屉（getContainer={false}）的定位容器，
-            // 让抽屉从表头下方展开，避开表头的窗口拖拽区。
-            '& .automations-content': {
-                position: 'relative',
-                flex: 1,
-                minHeight: 0,
-                display: 'flex',
-                flexDirection: 'column',
-                overflow: 'hidden'
-            },
-
-            // 滚动容器在 header 之外，占满剩余高度
             '& .automations-scroll': {
                 flex: 1,
                 minHeight: 0,
                 overflowY: 'auto',
-                padding: `var(--page-block-inset) ${listPageInset('100%')}`,
+                padding: `var(--page-block-inset) ${listPageInset('100cqi')}`,
                 containerType: 'inline-size',
                 scrollbarWidth: 'thin',
                 scrollbarColor: `${colors['surface-cream-strong']} transparent`
@@ -99,9 +94,9 @@ const useStyles = createStyles(({ css }) => {
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'space-between',
-                gap: 8,
+                gap: spacing.sm,
                 flexWrap: 'wrap',
-                marginBottom: 20
+                marginBottom: spacing.md
             },
             '& .automation-history': {
                 padding: 0,
@@ -174,6 +169,7 @@ const useStyles = createStyles(({ css }) => {
                 '& .zhuixun-switch': { marginRight: 10 }
             },
             '@container (max-width: 700px)': {
+                '& .execution-tools': { width: '100%' },
                 '& .automation-row': { gridTemplateColumns: 'minmax(0,1fr) auto', padding: 16, gap: 12 },
                 '& .automation-info': { gridColumn: '1 / -1' }
             },

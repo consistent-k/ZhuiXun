@@ -96,7 +96,13 @@ export function Runs({ back }: { back: () => void }) {
                     </button>
                 ))
             )}
-            <Drawer open={!!run} title={run?.description} onClose={() => select(undefined)} size="default">
+            <Drawer
+                getContainer={false}
+                open={!!run}
+                title={run?.description}
+                onClose={() => select(undefined)}
+                size="default"
+            >
                 {run && (
                     <Space orientation="vertical" size={16} style={{ width: '100%' }}>
                         <div>

@@ -157,12 +157,6 @@ const useStyles = createStyles(({ css }) => {
                 letterSpacing: '0.5px'
             },
 
-            '& .sidebar-nav-hint': {
-                flex: 'none',
-                color: colors['muted-soft'],
-                fontSize: 12
-            },
-
             // ---- 项目与会话区 ----
             '& .sidebar-section': {
                 // 为搜索退出后返回按钮的键盘焦点环留出空间，避免被分区裁切。
