@@ -4,6 +4,7 @@ import type { ExecutionUsage, JobCreateRequest, JobStatus, JobView } from '@zhui
 
 import { SerialQueue, writeJsonAtomic } from '@/config/atomic-json';
 import { paths } from '@/config/paths';
+import { checkedSequence } from '@/platform/fs/sequence';
 import { createLogger } from '@/platform/logging/index';
 
 const log = createLogger('JobStore');
@@ -83,10 +84,14 @@ export class JobStore {
         try {
             const raw = await fs.readFile(this.file, 'utf8');
             const parsed = JSON.parse(raw) as JobFileData;
-            data = { version: CURRENT_VERSION, seq: parsed.seq ?? 0, jobs: parsed.jobs ?? [] };
+            data = {
+                version: CURRENT_VERSION,
+                seq: checkedSequence(parsed.jobs, parsed.seq, parsed.version),
+                jobs: parsed.jobs
+            };
         } catch (err) {
             if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
-                log.error('读取后台任务文件失败，按空清单处理', { err });
+                throw err;
             }
         }
         // 并发冷读可能比已提交的写入更晚返回，缓存一旦发布，旧读不得覆盖。

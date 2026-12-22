@@ -149,7 +149,10 @@ export async function removeSessionAttachments(sessionId: string): Promise<void>
 
 /** 从 FileUIPart.url 解析出 `{ sid, id }`（匹配 `/api/chat/files/<sid>/<id>`），不匹配返回 null。 */
 export function parseAttachmentRef(url: string): { sid: string; id: string } | null {
-    const m = /\/api\/chat\/files\/([^/?#]+)\/([^/?#]+)/.exec(url);
+    const m =
+        /^(?:https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?)?\/api\/chat\/files\/([^/?#]+)\/([^/?#]+)/.exec(
+            url
+        );
     if (!m) return null;
     // 导入的历史消息可能含截断的百分号编码，单个坏引用不应中断整轮对话。
     try {

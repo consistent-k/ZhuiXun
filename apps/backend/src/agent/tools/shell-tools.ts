@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { spawn, type ChildProcess } from 'node:child_process';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
@@ -38,7 +39,7 @@ import {
     type ShellInvocation
 } from './windows-shell';
 import type { ApplyProposal } from './worker-proposal';
-import { isProtectedWrite } from './write-protection';
+import { fileWrites, writeIdentity, isProtectedWrite } from './write-protection';
 
 const log = createLogger('Shell');
 
@@ -363,6 +364,8 @@ export function buildInvocation(shell: ShellSpec, command: string): ShellInvocat
     return process.platform === 'win32' ? buildWindowsInvocation(shell, command) : { args: ['-c', command] };
 }
 
+// bash-tool 的 Sandbox 接口只传命令，按异步调用隔离取消信号，避免并行命令互相终止。
+const commandSignal = new AsyncLocalStorage<AbortSignal | undefined>();
 class LocalShellSandbox implements Sandbox {
     /**
      * @param cwd 命令执行的工作目录。默认临时 workspace；项目配置了工作目录时指向其主根。
@@ -381,6 +384,8 @@ class LocalShellSandbox implements Sandbox {
         const timeoutMs = resolveShellTimeoutMs();
         const shell = this.shell;
         const decode = this.decode;
+        const signal = commandSignal.getStore();
+        signal?.throwIfAborted();
         const command = unwrapCommand(rawCommand, this.cwd);
         const stdout = createAccumulator();
         const stderr = createAccumulator();
@@ -391,7 +396,9 @@ class LocalShellSandbox implements Sandbox {
             let timer: NodeJS.Timeout | undefined;
             let graceTimer: NodeJS.Timeout | undefined;
 
+            const abort = () => killProcessGroup(child);
             const finish = (exitCode: number): void => {
+                signal?.removeEventListener('abort', abort);
                 if (settled) return;
                 settled = true;
                 if (timer) clearTimeout(timer);
@@ -468,6 +475,8 @@ class LocalShellSandbox implements Sandbox {
                 return;
             }
 
+            signal?.addEventListener('abort', abort, { once: true });
+            if (signal?.aborted) abort();
             child.stdout?.on('data', (chunk: Buffer) => pushChunk(stdout, chunk));
             child.stderr?.on('data', (chunk: Buffer) => pushChunk(stderr, chunk));
 
@@ -498,7 +507,18 @@ class LocalShellSandbox implements Sandbox {
     async readFile(filePath: string): Promise<string> {
         // 错误文案沿用 bash-tool 的约定（它按 "File not found:" 区分不存在）
         try {
-            return await fsp.readFile(filePath, 'utf8');
+            const file = await fsp.open(filePath, 'r');
+            try {
+                if (!(await file.stat()).isFile()) throw Error('只支持普通文件');
+                const buf = Buffer.alloc(MAX_OUTPUT_LENGTH + 1);
+                const { bytesRead } = await file.read(buf);
+                return (
+                    buf.toString('utf8', 0, Math.min(bytesRead, MAX_OUTPUT_LENGTH)) +
+                    (bytesRead > MAX_OUTPUT_LENGTH ? '\n[文件过长，已截断]' : '')
+                );
+            } finally {
+                await file.close();
+            }
         } catch (error) {
             const code = (error as NodeJS.ErrnoException).code;
             if (code === 'ENOENT') {
@@ -540,6 +560,7 @@ export interface CreateShellToolsOptions {
      * 工具说明里告知模型这些目录可用；不改变 cwd（相对路径仍按 primaryDir 解析）。
      */
     additionalDirs?: string[];
+    warnings?: string[];
     /**
      * userDir 下**启用**技能的物理目录名（basename）。只在默认 workspace 模式生效：
      * uploadDirectory.include 会据此收窄，只 seed 这些技能的 .md——否则停用技能的文档会进入
@@ -561,6 +582,7 @@ export interface CreateShellToolsOptions {
     applyProposal?: ApplyProposal;
     /** 追加给 Grep（rg）的排除 glob，由装配点按权限策略的 Read-deny 规则给出。 */
     grepExcludeGlobs?: string[];
+    canRead?: (file: string) => boolean;
 }
 
 /** 目录名是否安全用于拼接进 workspace 路径（防越权删除到 workspace 之外）。 */
@@ -686,7 +708,13 @@ export async function createShellTools(skillsDir: string, options: CreateShellTo
         await privateDirectory(WORKSPACE_DIR);
         await privateDirectory(scratch);
         // 委派仅需要工作区读取，不提供父会话独立的临时目录。
-        boundary = await createBoundary(options.sandbox, cwd, options.delegated ? cwd : scratch, additionalDirs);
+        boundary = await createBoundary(
+            options.sandbox,
+            cwd,
+            options.delegated ? cwd : scratch,
+            additionalDirs,
+            options.warnings
+        );
     }
     const [shell, decode] = await Promise.all([
         boundary ? { bin: '/bin/bash', kind: 'posix' as const } : resolveShell(),
@@ -732,13 +760,17 @@ export async function createShellTools(skillsDir: string, options: CreateShellTo
         ...tools.writeFile,
         execute: async ({ path: filePath, content }) => {
             const target = path.resolve(cwd, filePath);
-            // 升权敏感路径护栏：即便在自动放行/危险模式下也拒绝（.git/.ssh/应用数据目录等）。
-            if (isProtectedWrite(target)) {
-                throw new Error(`拒绝写入受保护路径：${target}（.git / .ssh / 应用数据目录等升权敏感位置不可写）`);
-            }
-            await checkpoint?.record(target);
-            await sandbox.writeFiles([{ path: target, content }]);
-            return { success: true };
+            const identity = writeIdentity(target);
+            return fileWrites.run(identity, async () => {
+                // 升权敏感路径护栏：即便在自动放行/危险模式下也拒绝（.git/.ssh/应用数据目录等）。
+                if (isProtectedWrite(target)) {
+                    throw new Error(`拒绝写入受保护路径：${target}（.git / .ssh / 应用数据目录等升权敏感位置不可写）`);
+                }
+                await checkpoint?.record(target);
+                if (writeIdentity(target) !== identity) throw Error('写入路径已经变化');
+                await sandbox.writeFiles([{ path: target, content }]);
+                return { success: true };
+            });
         }
     };
 
@@ -767,12 +799,20 @@ export async function createShellTools(skillsDir: string, options: CreateShellTo
         ...(canExecute ? { Bash: tools.bash } : {}),
         Read: read,
         Write: write,
-        ...createEditSearchTools(cwd, checkpoint, grepExcludeGlobs, options.applyProposal, boundary)
+        ...createEditSearchTools(cwd, checkpoint, grepExcludeGlobs, options.applyProposal, boundary, options.canRead)
     };
     // 提案由只读证据生成，子任务不获得直接修改或执行命令的工具。
     if (options.delegated) {
         delete local.Write;
         delete local.Edit;
+    }
+    const bash = local.Bash;
+    if (bash?.execute) {
+        const run = bash.execute;
+        local.Bash = {
+            ...bash,
+            execute: (input, opts) => commandSignal.run(opts?.abortSignal, () => run(input, opts))
+        };
     }
     if (boundary)
         for (const [name, t] of Object.entries(local)) {

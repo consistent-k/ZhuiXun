@@ -49,6 +49,15 @@ function parseUpsert(body: unknown): ProjectUpsert | null {
     const b = body as Record<string, unknown>;
     if (typeof b.name !== 'string' || !b.name.trim()) return null;
 
+    if (
+        b.name.length > 200 ||
+        [b.icon, b.color, b.defaultSkillId].some((v) => typeof v === 'string' && v.length > 256) ||
+        (typeof b.instructions === 'string' && b.instructions.length > 50000) ||
+        (Array.isArray(b.roots) && b.roots.length > 64) ||
+        (Array.isArray(b.skillPreset) &&
+            (b.skillPreset.length > 256 || b.skillPreset.some((s) => typeof s !== 'string' || s.length > 256)))
+    )
+        return null;
     const input: ProjectUpsert = { name: b.name.trim() };
     if (typeof b.icon === 'string') input.icon = b.icon;
     if (typeof b.color === 'string') input.color = b.color;
@@ -60,6 +69,7 @@ function parseUpsert(body: unknown): ProjectUpsert | null {
     }
     // roots：工作目录集合。显式传入即整体覆盖（空数组清空）
     const roots = parseRoots(b.roots);
+    if (roots?.some((r) => r.path.length > 4096)) return null;
     if (roots) input.roots = roots;
     if (typeof b.trusted === 'boolean') input.trusted = b.trusted;
     if (typeof b.createdAt === 'number') input.createdAt = b.createdAt;

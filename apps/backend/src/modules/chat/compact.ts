@@ -6,6 +6,7 @@ import { activeModel } from '@/config/model';
 import { getConversationStore, isValidConversationId, type StoredMessage } from '@/modules/conversations';
 import { createLogger } from '@/platform/logging/index';
 
+import { sessionRuntime } from './session-runtime';
 import { getResumableStreamStore } from './stream-store';
 
 const log = createLogger('ContextCompaction');
@@ -47,31 +48,39 @@ export async function compactConversation(id: string, instructions?: string): Pr
     if (getResumableStreamStore().getActiveIds().includes(id)) {
         throw new CompactError(409, '会话正在生成回复，请稍后再压缩');
     }
-    const store = getConversationStore();
-    const conv = await store.get(id);
-    if (!conv) throw new CompactError(404, '会话不存在');
-    const model = activeModel();
-    if (!model || !model.apiKey) {
-        throw new CompactError(400, '未配置激活模型，请先在「设置 → 模型配置」中添加 provider 并选择激活模型');
+    // 后台轮次和准备期没有可恢复流，必须与删除和生成共用预约。
+    const release = sessionRuntime.reserveIdle(id);
+    if (!release) throw new CompactError(409, '会话正在使用');
+    try {
+        const store = getConversationStore();
+        const conv = await store.get(id);
+        if (!conv) throw new CompactError(404, '会话不存在');
+        const model = activeModel();
+        if (!model || !model.apiKey) {
+            throw new CompactError(400, '未配置激活模型，请先在「设置 → 模型配置」中添加 provider 并选择激活模型');
+        }
+
+        const outcome = await forceCompactContext({
+            store,
+            sessionId: id,
+            messages: toUIMessages(conv.messages),
+            model,
+            instructions,
+            snapshot: conv
+        });
+        if (outcome.conflict) throw new CompactError(409, '会话历史已更新，请重新压缩');
+        // 自动压缩允许降级，手动请求则需明确告诉用户摘要未生效，便于保留要求并重试。
+        if (outcome.manualFailure === 'window')
+            throw new CompactError(400, '当前模型的上下文窗口过小，请更换模型后重试');
+        if (outcome.manualFailure === 'summary') throw new CompactError(502, '未能生成有效摘要，请重试或更换模型');
+        if (outcome.manualFailure === 'storage') throw new CompactError(500, '摘要保存失败，请检查本地存储后重试');
+        if (!outcome.marker) return { changed: false };
+
+        const marker: CompactionMarker = outcome.marker;
+        const target = [...conv.messages].reverse().find((m) => m.role === 'assistant');
+        log.info('已手动压缩上下文', { id, ...marker, withInstructions: !!instructions?.trim() });
+        return { changed: true, marker, ...(target ? { messageId: target.id } : {}) };
+    } finally {
+        release();
     }
-
-    const outcome = await forceCompactContext({
-        store,
-        sessionId: id,
-        messages: toUIMessages(conv.messages),
-        model,
-        instructions,
-        snapshot: conv
-    });
-    if (outcome.conflict) throw new CompactError(409, '会话历史已更新，请重新压缩');
-    // 自动压缩允许降级，手动请求则需明确告诉用户摘要未生效，便于保留要求并重试。
-    if (outcome.manualFailure === 'window') throw new CompactError(400, '当前模型的上下文窗口过小，请更换模型后重试');
-    if (outcome.manualFailure === 'summary') throw new CompactError(502, '未能生成有效摘要，请重试或更换模型');
-    if (outcome.manualFailure === 'storage') throw new CompactError(500, '摘要保存失败，请检查本地存储后重试');
-    if (!outcome.marker) return { changed: false };
-
-    const marker: CompactionMarker = outcome.marker;
-    const target = [...conv.messages].reverse().find((m) => m.role === 'assistant');
-    log.info('已手动压缩上下文', { id, ...marker, withInstructions: !!instructions?.trim() });
-    return { changed: true, marker, ...(target ? { messageId: target.id } : {}) };
 }

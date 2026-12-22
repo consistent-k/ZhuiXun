@@ -37,13 +37,13 @@ export class TurnMachine {
 
     /** 任意阶段失败：已在终态时幂等返回。 */
     fail(error: unknown): TurnState {
-        if (this.current.phase === 'failed' || this.current.phase === 'completed') return this.current;
+        if (['failed', 'aborted', 'completed'].includes(this.current.phase)) return this.current;
         return this.to('failed', error instanceof Error ? error.message : String(error));
     }
 
     /** 客户端断开。 */
     abort(): TurnState {
-        if (this.current.phase === 'aborted' || this.current.phase === 'completed') return this.current;
+        if (['failed', 'aborted', 'completed'].includes(this.current.phase)) return this.current;
         return this.to('aborted');
     }
 }

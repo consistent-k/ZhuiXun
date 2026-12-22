@@ -6,6 +6,7 @@ import type { Task, TaskStatus } from '@zhuixun/shared';
 import { SerialQueue, writeJsonAtomic } from '@/config/atomic-json';
 import { paths } from '@/config/paths';
 import { isValidId } from '@/platform/fs/id';
+import { checkedSequence } from '@/platform/fs/sequence';
 import { createLogger } from '@/platform/logging/index';
 
 const log = createLogger('Tasks');
@@ -162,10 +163,14 @@ export class TaskStore {
         try {
             const raw = await fs.readFile(this.filePath(key), 'utf8');
             const parsed = JSON.parse(raw) as TaskFileData;
-            data = { version: CURRENT_VERSION, seq: parsed.seq ?? 0, tasks: parsed.tasks ?? [] };
+            data = {
+                version: CURRENT_VERSION,
+                seq: checkedSequence(parsed.tasks, parsed.seq, parsed.version),
+                tasks: parsed.tasks
+            };
         } catch (err) {
             if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
-                log.error('读取任务文件失败，按空清单处理', { key, err });
+                throw err;
             }
         }
         this.cache.set(key, data);

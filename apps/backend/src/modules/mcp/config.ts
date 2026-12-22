@@ -122,7 +122,24 @@ export async function saveMCPConfig(
     context?: MCPConfigSaveContext
 ): Promise<void> {
     // 读取权限等 I/O 错误必须终止提交，否则运行态解析后的凭据会失去原占位符。
-    const existingRaw = await readJson<{ mcpServers?: Record<string, RawServerConfig> } | null>(configPath, {});
+    const existingRaw = await readJson<{ mcpServers?: Record<string, RawServerConfig> } | null>(
+        configPath,
+        {},
+        { onParseError: 'throw' }
+    ).catch((error) => {
+        if (error instanceof SyntaxError) throw Error('MCP 配置文件已变更，JSON 损坏', { cause: error });
+        throw error;
+    });
+    if (
+        !existingRaw ||
+        typeof existingRaw !== 'object' ||
+        Array.isArray(existingRaw) ||
+        ('mcpServers' in existingRaw &&
+            (!existingRaw.mcpServers ||
+                typeof existingRaw.mcpServers !== 'object' ||
+                Array.isArray(existingRaw.mcpServers)))
+    )
+        throw Error('MCP 配置文件已变更，结构损坏');
 
     const servers: Record<string, unknown> = {};
     for (const [name, cfg] of Object.entries(config.servers)) {

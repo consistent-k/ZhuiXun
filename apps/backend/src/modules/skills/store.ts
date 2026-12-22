@@ -84,12 +84,17 @@ export async function readSkillsState(userDir: string): Promise<SkillsState> {
     try {
         const raw = await fs.readFile(path.join(userDir, STATE_FILE), 'utf-8');
         const parsed = JSON.parse(raw);
+        if (!Array.isArray(parsed?.disabled)) throw new SyntaxError('技能停用配置损坏');
         return {
-            disabled: Array.isArray(parsed?.disabled)
-                ? parsed.disabled.filter((x: unknown) => typeof x === 'string')
-                : []
+            disabled: parsed.disabled.filter((x: unknown) => typeof x === 'string')
         };
-    } catch {
+    } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+            const file = path.join(userDir, STATE_FILE);
+            if (error instanceof SyntaxError)
+                await fs.copyFile(file, file + '.corrupt', fs.constants.COPYFILE_EXCL).catch(() => undefined);
+            throw error;
+        }
         return { disabled: [] };
     }
 }
@@ -159,6 +164,7 @@ export async function importSkillFromZip(
     const blockedDirs = opts.blockedResourceDirs;
     // fflate 的 filter 在解压前收到中央目录大小；先只读元信息，避免 ZIP 炸弹在校验前分配内存。
     // 仅对最终保留的资源解压，保持白名单外文件被忽略的既有语义。
+    const folded = new Set<string>();
     const sizes = new Map<string, number>();
     unzipSync(zipBuffer, {
         filter: ({ name, originalSize }) => {
@@ -174,6 +180,15 @@ export async function importSkillFromZip(
             ) {
                 throw new Error(`技能包含非法路径：${name}`);
             }
+            // ZIP 中两条不同名称在目标文件系统可能是同一文件。
+            const key = name
+                .normalize('NFC')
+                .split('/')
+                .filter(Boolean)
+                .map((part) => part.replace(/[. ]+$/, '').toLowerCase())
+                .join('/');
+            if (key.split('/')[0] !== 'tools' && folded.has(key)) throw Error('技能包路径重复：' + name);
+            folded.add(key);
             sizes.set(name, originalSize);
             return false;
         }
@@ -208,6 +223,7 @@ export async function importSkillFromZip(
             .replace(/[. ]+$/, '')
             .toLowerCase();
         if (topDir === 'tools') return false;
+        if (topDir === 'skill.md') throw Error('技能入口路径重复');
         if (blockedDirs) {
             if (isHiddenPath(rel)) return false; // 跳过 .git/.DS_Store 等隐藏项
             return !blockedDirs.some((d) => rel === d.replace(/\/+$/, '') || rel.startsWith(d));

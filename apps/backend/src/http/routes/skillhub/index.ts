@@ -13,6 +13,7 @@ import {
 import { installMarketSkill } from '@/modules/skills';
 import { mapDetail, mapSearch } from '@/modules/skills';
 import { createLogger } from '@/platform/logging/index';
+import { parseAndValidateUrl } from '@/platform/web/url-policy';
 
 const log = createLogger('SkillHubRoutes');
 
@@ -57,6 +58,21 @@ export function createSkillHubRouter(getRegistry: () => SkillRegistry | undefine
         const body = await c.req.json().catch(() => ({}));
         const patch: { apiBase?: string; maxResults?: number; timeoutMs?: number } = {};
         if (typeof body?.apiBase === 'string') patch.apiBase = body.apiBase.trim();
+        if (patch.apiBase) {
+            try {
+                const url = parseAndValidateUrl(patch.apiBase, { allowedHosts: [], blockedHosts: [] });
+                if (url.protocol !== 'https:' || url.search || url.hash)
+                    return fail(c, 400, '请使用公网 HTTPS 服务地址');
+                if (
+                    url.origin !== 'https://api.skillhub.cn' &&
+                    patch.apiBase !== getSkillhubSettings().apiBase &&
+                    body.confirmSource !== true
+                )
+                    return fail(c, 400, '请确认信任自定义技能来源');
+            } catch {
+                return fail(c, 400, '请使用公网 HTTPS 服务地址');
+            }
+        }
         if (body?.maxResults !== undefined) patch.maxResults = Number(body.maxResults);
         if (body?.timeoutMs !== undefined) patch.timeoutMs = Number(body.timeoutMs);
         try {

@@ -74,6 +74,8 @@ function writeDenyRoots(): string[] {
     const common = [
         home, // 家目录根本身（子目录仍可记忆）
         path.join(home, '.zhuixun'), // 应用自身配置/数据
+        path.join(home, 'Library', 'LaunchAgents'),
+        path.join(home, '.config', 'autostart'),
         path.join(home, '.ssh')
     ];
     if (process.platform === 'win32') {
@@ -110,7 +112,7 @@ function writeDenyRoots(): string[] {
 
 /** Windows 路径大小写不敏感：比较前统一转小写。 */
 function samePath(a: string, b: string): boolean {
-    return process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b;
+    return ['win32', 'darwin'].includes(process.platform) ? a.toLowerCase() === b.toLowerCase() : a === b;
 }
 
 /** Write 目录解析：取 filePath 所在目录，规范化为绝对路径；相对路径 / 命中 denylist 视为不可记忆。 */
@@ -119,7 +121,22 @@ function deriveWriteDir(filePath: string): { safe: boolean; dir?: string; reason
     if (!trimmed || !path.isAbsolute(trimmed)) return { safe: false, reason: 'relative' };
     const dir = path.resolve(path.dirname(trimmed));
     const deny = writeDenyRoots().map((d) => path.resolve(d));
-    if (deny.some((d) => samePath(d, dir))) return { safe: false, dir, reason: 'denylisted' };
+    // macOS 将用户临时工作区放在 /var/folders，避免把本用户的独立临时子目录误判为系统配置。
+    const temp = path.resolve(os.tmpdir());
+    const privateTemp =
+        /^\/(?:private\/)?var\/folders\//.test(temp) &&
+        dir.replace(/^\/private\//, '/').startsWith(temp.replace(/^\/private\//, '/') + path.sep);
+    if (
+        deny.some(
+            (d) =>
+                !(privateTemp && ['/private', '/var'].includes(d)) &&
+                (samePath(d, dir) ||
+                    (d !== path.parse(d).root &&
+                        !samePath(d, os.homedir()) &&
+                        samePath(dir.slice(0, d.length + 1), d + path.sep)))
+        )
+    )
+        return { safe: false, dir, reason: 'denylisted' };
     return { safe: true, dir };
 }
 
@@ -181,6 +198,7 @@ export class PermissionStore {
         try {
             const raw = await fs.readFile(this.filePath, 'utf8');
             const parsed = JSON.parse(raw) as Partial<PermissionData>;
+            if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw Error('权限配置损坏');
             return {
                 data: {
                     version: typeof parsed.version === 'number' ? parsed.version : DEFAULT_DATA.version,
@@ -215,7 +233,10 @@ export class PermissionStore {
 
     private enqueue<T>(fn: (data: PermissionData) => T): Promise<T> {
         return this.queue.run(async () => {
-            const current = await this.load();
+            // 仅使用缓存会漏掉上一次读后发生的文件损坏，写入前重新确认磁盘。
+            const snapshot = await this.read();
+            if (snapshot.failure) throw snapshot.failure;
+            const current = snapshot.data;
             const draft: PermissionData = { ...cloneData(current), version: DATA_VERSION };
             const result = fn(draft);
             await this.persist(draft);

@@ -49,7 +49,13 @@ export async function privateDirectory(dir: string) {
     return fs.realpath(dir);
 }
 
-export async function createBoundary(policy: SandboxPolicy, cwd: string, tmp: string, additional: string[] = []) {
+export async function createBoundary(
+    policy: SandboxPolicy,
+    cwd: string,
+    tmp: string,
+    additional: string[] = [],
+    warnings?: string[]
+) {
     if (policy.mode === 'host') throw Error('本机模式不使用工作区边界');
     if (policy.network === 'allow') throw Error('隔离命令不支持开放网络');
     const requested = [cwd, ...additional, tmp];
@@ -80,6 +86,23 @@ export async function createBoundary(policy: SandboxPolicy, cwd: string, tmp: st
             return r;
         })
     );
+    // 仅合并同权限的只读根；与可写目录相交时不能擅自扩大权限。
+    for (let i = roots.length - 2; i > 0; i--) {
+        if (
+            roots.some(
+                (r, j) =>
+                    j !== i &&
+                    j < roots.length - 1 &&
+                    (j > 0 || policy.mode === 'readonly') &&
+                    inside(r, roots[i]) &&
+                    (r !== roots[i] || j < i)
+            )
+        ) {
+            roots.splice(i, 1);
+            requested.splice(i, 1);
+            warnings?.push('已合并重复或被包含的只读附加目录');
+        }
+    }
     const aliases = [...requested.map((dir) => path.resolve(dir)), ...roots];
     const scratch = roots.at(-1)!;
     // 默认会话的主目录与临时目录相同，此时只读必须优先。其他交叠无法安全表达，拒绝装配。
@@ -173,10 +196,13 @@ export type Boundary = Awaited<ReturnType<typeof createBoundary>>;
 export async function writeChecked(boundary: Boundary, target: string, content: string | Buffer, create: boolean) {
     await boundary.check(target, true);
     const flags = constants.O_WRONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
+    let created = false;
     const handle = await fs.open(target, flags).catch(async (error: NodeJS.ErrnoException) => {
         if (!create || error.code !== 'ENOENT') throw error;
         await boundary.check(target, true);
-        return fs.open(target, flags | constants.O_CREAT | constants.O_EXCL, 0o600);
+        const fresh = await fs.open(target, flags | constants.O_CREAT | constants.O_EXCL, 0o600);
+        created = true;
+        return fresh;
     });
     try {
         await boundary.check(target, true);
@@ -184,8 +210,27 @@ export async function writeChecked(boundary: Boundary, target: string, content: 
         const opened = await handle.stat();
         if (!opened.isFile() || opened.nlink !== 1 || current.dev !== opened.dev || current.ino !== opened.ino)
             throw Error('写入前文件身份已变化');
+        created = false;
         await handle.truncate(0);
         await handle.writeFile(content);
+    } catch (err) {
+        // 只清理本次独占创建且尚未写入的空文件。先解析真实父目录，避免再次经原链接删除其他文件。
+        if (created) {
+            await (async () => {
+                const opened = await handle.stat();
+                const actual = path.join(await fs.realpath(path.dirname(target)), path.basename(target));
+                const current = await fs.lstat(actual);
+                if (
+                    current.isFile() &&
+                    current.nlink === 1 &&
+                    current.size === 0 &&
+                    current.dev === opened.dev &&
+                    current.ino === opened.ino
+                )
+                    await fs.unlink(actual);
+            })().catch(() => undefined);
+        }
+        throw err;
     } finally {
         await handle.close();
     }

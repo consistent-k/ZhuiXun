@@ -72,24 +72,30 @@ export interface ApplyResult {
 /** 应用一批记忆操作（写/删）到对应层 store；单条失败不影响其余。 */
 export async function applyMemoryOps(
     ops: readonly MemoryOp[],
-    ctx: { projectId?: string; sessionId?: string }
+    ctx: { projectId?: string; sessionId?: string; revisions?: Partial<Record<MemoryScope, number>> }
 ): Promise<ApplyResult> {
     let written = 0;
     let deleted = 0;
     for (const op of ops) {
+        const since = ctx.revisions?.[op.scope];
+        if (ctx.revisions && since === undefined) continue;
         const store = getMemoryStore(resolveMemoryRoot(op.scope, ctx.projectId));
         try {
             if (op.action === 'write') {
                 if (!op.content.trim()) continue;
-                await store.write({
-                    name: op.name,
-                    type: op.type,
-                    description: op.description,
-                    content: op.content,
-                    originSessionId: ctx.sessionId
-                });
+                await store.write(
+                    {
+                        name: op.name,
+                        type: op.type,
+                        description: op.description,
+                        content: op.content,
+                        originSessionId: ctx.sessionId
+                    },
+                    false,
+                    since
+                );
                 written++;
-            } else if (await store.delete(op.name)) {
+            } else if (await store.delete(op.name, since)) {
                 deleted++;
             }
         } catch (err) {

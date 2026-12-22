@@ -27,6 +27,7 @@ export interface RewindResult {
 
 /** 单轮 manifest 的一条：某文件在本轮被首次改动前的 pre 状态。 */
 interface ManifestEntry {
+    mode?: number;
     absPath: string;
     /** 改动前文件是否已存在；false 表示本轮新建，回滚时应删除。 */
     existedBefore: boolean;
@@ -129,21 +130,35 @@ export class CheckpointStore {
                 }
                 const manifestPath = path.join(this.turnDir(sid, turnId), 'manifest.json');
                 const manifest = await this.readManifest(sid, turnId);
-                const hash = hashPath(target);
+                // 原子替换链接会毁掉链接本身。对可解析链接按真实目标去重、快照并恢复。
+                const link = await fs.lstat(target).catch((e: NodeJS.ErrnoException) => {
+                    if (e.code !== 'ENOENT') throw e;
+                });
+                let destination = target;
+                if (link?.isSymbolicLink()) {
+                    try {
+                        destination = await fs.realpath(target);
+                    } catch {
+                        manifest[hashPath(target)] = { absPath: target, existedBefore: true, skipped: true };
+                        await writeFileAtomic(manifestPath, JSON.stringify(manifest, null, 2));
+                        return;
+                    }
+                }
+                const hash = hashPath(destination);
                 if (manifest[hash]) return; // 本轮已快照该文件
                 let entry: ManifestEntry;
                 try {
-                    const stat = await fs.stat(target);
+                    const stat = await fs.stat(destination);
                     if (stat.size > MAX_SNAPSHOT_BYTES) {
-                        entry = { absPath: target, existedBefore: true, skipped: true };
+                        entry = { absPath: destination, existedBefore: true, skipped: true };
                     } else {
-                        const content = await fs.readFile(target);
+                        const content = await fs.readFile(destination);
                         await writeFileAtomic(path.join(this.turnDir(sid, turnId), hash), content);
-                        entry = { absPath: target, existedBefore: true };
+                        entry = { absPath: destination, existedBefore: true, mode: stat.mode & 0o777 };
                     }
                 } catch (err) {
                     if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
-                        entry = { absPath: target, existedBefore: false }; // 本轮新建
+                        entry = { absPath: destination, existedBefore: false }; // 本轮新建
                     } else {
                         throw err;
                     }
@@ -182,6 +197,7 @@ export class CheckpointStore {
                     if (!firstByPath.has(entry.absPath)) firstByPath.set(entry.absPath, { turnId, hash, entry });
                 }
             }
+            const failed = new Set<string>();
             const result: RewindResult = { restored: [], deleted: [], skipped: [] };
             for (const [absPath, { turnId, hash, entry }] of firstByPath) {
                 if (entry.skipped) {
@@ -189,6 +205,16 @@ export class CheckpointStore {
                     continue;
                 }
                 if (preview) {
+                    if (
+                        entry.existedBefore &&
+                        !(await fs.stat(path.join(this.turnDir(sid, turnId), hash)).then(
+                            (s) => s.isFile(),
+                            () => false
+                        ))
+                    ) {
+                        result.skipped.push(absPath);
+                        continue;
+                    }
                     // 与真正回滚共享首触顺序，预览绝不能读写用户文件或清理快照。
                     (entry.existedBefore ? result.restored : result.deleted).push(absPath);
                     continue;
@@ -197,20 +223,36 @@ export class CheckpointStore {
                     if (entry.existedBefore) {
                         const snapshot = await fs.readFile(path.join(this.turnDir(sid, turnId), hash));
                         await fs.mkdir(path.dirname(absPath), { recursive: true });
-                        await writeFileAtomic(absPath, snapshot);
+                        await writeFileAtomic(absPath, snapshot, { mode: entry.mode });
                         result.restored.push(absPath);
                     } else {
                         await fs.rm(absPath, { force: true });
                         result.deleted.push(absPath);
                     }
                 } catch (err) {
+                    failed.add(absPath);
                     log.warn('回滚单个文件失败', { sid, path: absPath, err });
                     result.skipped.push(absPath);
                 }
             }
             if (preview) return result;
             // 丢弃已回滚的 turn 快照 + 截断 order
-            await Promise.all(turns.map((t) => fs.rm(this.turnDir(sid, t), { recursive: true, force: true })));
+            // 只保留失败项，重试不能覆盖成功恢复后用户新做的编辑。
+            for (const t of turns) {
+                if (failed.size) {
+                    const manifest = await this.readManifest(sid, t);
+                    const kept = Object.entries(manifest).filter(([, e]) => failed.has(e.absPath));
+                    if (kept.length) {
+                        await writeFileAtomic(
+                            path.join(this.turnDir(sid, t), 'manifest.json'),
+                            JSON.stringify(Object.fromEntries(kept))
+                        );
+                        selected.delete(t);
+                        continue;
+                    }
+                }
+                await fs.rm(this.turnDir(sid, t), { recursive: true, force: true });
+            }
             await writeFileAtomic(this.orderPath(sid), JSON.stringify(order.filter((id) => !selected.has(id))));
             log.info('文件回滚完成', { sid, turnCount: turns.length, ...result });
             return result;

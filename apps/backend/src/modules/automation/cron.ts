@@ -3,7 +3,7 @@
  *
  * 设计取舍：
  * - 相对时间（after/every）一律用传入的 `from`（真实 Date.now()）锚定，不信任模型换算的绝对时间。
- * - daily/weekly/cron 按**服务器本地时区**计算；`timeZone` 字段 P0 预留不生效（单用户桌面场景本地时区即预期）。
+ * - daily/weekly/cron 按**服务器本地时区**计算；`timeZone` 字段 P0 暂不支持，提交时拒绝（单用户桌面场景本地时区即预期）。
  * - cron 为五段 Vixie 方言（分 时 日 月 周），最小粒度 1 分钟；日(dom)与周(dow)都受限时按「任一匹配」。
  */
 import type { AutomationSchedule } from '@zhuixun/shared';
@@ -27,6 +27,7 @@ function parseTimeOfDay(time: string): { h: number; m: number } {
 function parseCronField(field: string, min: number, max: number): Set<number> {
     const allowed = new Set<number>();
     for (const part of field.split(',')) {
+        if (!/^(?:\*|\d+(?:-\d+)?)(?:\/\d+)?$/.test(part)) throw new Error('cron 字段非法');
         const [rangePart, stepPart] = part.split('/');
         const step = stepPart === undefined ? 1 : Number(stepPart);
         if (!Number.isInteger(step) || step <= 0) throw new Error(`cron 步长非法：${part}`);
@@ -51,8 +52,6 @@ function parseCronField(field: string, min: number, max: number): Set<number> {
     return allowed;
 }
 
-// PLACEHOLDER_CRON
-
 interface CronFields {
     minute: Set<number>;
     hour: Set<number>;
@@ -69,15 +68,17 @@ export function parseCron(expression: string): CronFields {
     const fields = expression.trim().split(/\s+/);
     if (fields.length !== 5) throw new Error(`cron 需 5 段（分 时 日 月 周），收到 ${fields.length} 段`);
     const [min, hr, dom, mon, dowRaw] = fields;
-    const dowField = dowRaw.replace(/7/g, '0');
+    // 先展开范围和步长，仅将星期值 7 归一化。
+    const dow = parseCronField(dowRaw, 0, 7);
+    if (dow.delete(7)) dow.add(0);
     return {
         minute: parseCronField(min, 0, 59),
         hour: parseCronField(hr, 0, 23),
         dom: parseCronField(dom, 1, 31),
         month: parseCronField(mon, 1, 12),
-        dow: parseCronField(dowField, 0, 6),
-        domRestricted: dom !== '*',
-        dowRestricted: dowField !== '*'
+        dow,
+        domRestricted: !dom.startsWith('*'),
+        dowRestricted: !dowRaw.startsWith('*')
     };
 }
 
@@ -88,22 +89,28 @@ function cronMatches(f: CronFields, date: Date): boolean {
     if (!f.month.has(date.getMonth() + 1)) return false;
     const domOk = f.dom.has(date.getDate());
     const dowOk = f.dow.has(date.getDay());
-    // 标准 cron：dom 与 dow 都受限时任一命中即可；否则取受限的那个（都不限则恒真）。
+    // 星号开头的字段也可能带步长，需同时满足两个字段。
     if (f.domRestricted && f.dowRestricted) return domOk || dowOk;
-    if (f.domRestricted) return domOk;
-    if (f.dowRestricted) return dowOk;
-    return true;
+    return domOk && dowOk;
 }
 
-/** 从 from 之后找下一个命中的分钟（本地时区）；366 天内无命中返回 undefined（防死循环）。 */
+/** 从 from 之后找下一个命中的分钟（本地时区）；8 年内无命中返回 undefined（防死循环）。 */
 export function nextCronAt(expression: string, from: number): number | undefined {
     const f = parseCron(expression);
     // 对齐到下一整分钟起步。
     const d = new Date(from);
     d.setSeconds(0, 0);
     d.setMinutes(d.getMinutes() + 1);
-    const limit = from + 366 * 24 * 60 * 60 * 1000;
+    const limit = from + 8 * 366 * 24 * 60 * 60 * 1000;
     while (d.getTime() <= limit) {
+        // 跳过不匹配的整天，覆盖跨世纪闰年间隔。
+        if (
+            !f.month.has(d.getMonth() + 1) ||
+            (!(f.domRestricted && f.dowRestricted) && (!f.dom.has(d.getDate()) || !f.dow.has(d.getDay())))
+        ) {
+            d.setHours(24, 0, 0, 0);
+            continue;
+        }
         if (cronMatches(f, d)) return d.getTime();
         d.setMinutes(d.getMinutes() + 1);
     }
@@ -129,7 +136,7 @@ function nextWallClock(from: number, h: number, m: number, weekdays?: number[]):
 
 /**
  * 计算下次触发时间（epoch ms）。周期任务返回下一次；一次性（after/at）返回其唯一触发点。
- * 无法计算（如 cron 366 天内无命中）返回 undefined，调用方应判为非法/终态。
+ * 无法计算（如 cron 8 年内无命中）返回 undefined，调用方应判为非法/终态。
  */
 export function computeNextRunAt(schedule: AutomationSchedule, from: number = Date.now()): number | undefined {
     switch (schedule.kind) {
@@ -154,6 +161,7 @@ export function computeNextRunAt(schedule: AutomationSchedule, from: number = Da
 
 /** 校验触发规则是否可被调度（创建/编辑前置校验，非法抛错）。 */
 export function validateSchedule(schedule: AutomationSchedule): void {
+    if ('timeZone' in schedule && schedule.timeZone !== undefined) throw new Error('暂仅支持本地时区');
     switch (schedule.kind) {
         case 'after':
             if (!(schedule.afterSeconds > 0)) throw new Error('afterSeconds 需为正数');
@@ -169,10 +177,11 @@ export function validateSchedule(schedule: AutomationSchedule): void {
             break;
         case 'weekly':
             parseTimeOfDay(schedule.time);
-            if (!schedule.weekdays?.every((d) => d >= 0 && d <= 6)) throw new Error('weekdays 需在 0-6');
+            if (!schedule.weekdays?.every((d) => Number.isInteger(d) && d >= 0 && d <= 6))
+                throw new Error('weekdays 需在 0-6');
             break;
         case 'cron':
-            parseCron(schedule.expression);
             break;
     }
+    if (!Number.isFinite(computeNextRunAt(schedule))) throw new Error('无法计算下次触发时间');
 }

@@ -75,7 +75,8 @@ export async function channelCommand(api: Api, action = 'status', id?: string, s
     throw new Error('用法：/channel status|start|stop|login|logout [id]');
 }
 
-export async function bindTelegram(api: Api, token: string): Promise<string> {
-    const result = await api.post<{ ok: boolean; info: string[] }>(`${route}/telegram/bind`, { token });
+export async function bindTelegram(api: Api, input: string): Promise<string> {
+    const [ownerId, token] = input.trim().split(/\s+/);
+    const result = await api.post<{ ok: boolean; info: string[] }>(`${route}/telegram/bind`, { token, ownerId });
     return result.info.join('\n') || (result.ok ? '绑定成功' : '绑定失败');
 }

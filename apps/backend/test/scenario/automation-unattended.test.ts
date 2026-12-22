@@ -130,7 +130,7 @@ describe('scenario: unattended automation run', () => {
 });
 
 describe('scenario: automation create locks the turn', () => {
-    it('CronCreate 成功后收走本 turn 全部工具，只允许一次文本确认', async () => {
+    it('CronCreate 在用户审批前暂停本轮', async () => {
         const model = useScript([
             {
                 toolCalls: [
@@ -152,14 +152,14 @@ describe('scenario: automation create locks the turn', () => {
         });
 
         expect(toolSequence(result.chunks)).toEqual(['CronCreate']);
-        // 第一轮有工具；第二轮（prepareStep 锁）工具被清空。
+        expect(approvalOf(result, 'CronCreate')).toBe('requested');
         expect((model.doStreamCalls?.[0]?.tools ?? []).length).toBeGreaterThan(0);
-        expect(model.doStreamCalls?.[1]?.tools ?? []).toHaveLength(0);
+        expect(model.doStreamCalls).toHaveLength(1);
     });
 });
 
 describe('scenario: job / goal tools are mounted in interactive agents', () => {
-    it('JobStart 挂载在交互式 agent 并立即返回任务', async () => {
+    it('JobStart 挂载在交互式 agent 并等待人工确认', async () => {
         setJobService({
             start: async (input: { title?: string; prompt: string; ownerSessionId?: string }) => ({
                 id: '1',
@@ -181,7 +181,7 @@ describe('scenario: job / goal tools are mounted in interactive agents', () => {
         const result = await runScenarioTurn({ messages: [userMessage('后台跑一下')], sessionId: crypto.randomUUID() });
 
         expect(toolSequence(result.chunks)).toEqual(['JobStart']);
-        expect(approvalOf(result, 'JobStart')).toBe('executed');
+        expect(approvalOf(result, 'JobStart')).toBe('requested');
     });
 
     it.each(['routed', 'progressive'] as const)('后台自驱不能重新开启目标并重置轮数 %s', async (agentMode) => {

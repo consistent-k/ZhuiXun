@@ -246,6 +246,8 @@ describe('chat HTTP boundary with fake chat use case, real SDK SSE response', ()
         const response = await app.request('/api/chat/files/conv/file');
         expect(response.status).toBe(200);
         expect(response.headers.get('content-type')).toBe('text/plain');
+        expect(response.headers.get('content-security-policy')).toContain('sandbox');
+        expect(response.headers.get('x-content-type-options')).toBe('nosniff');
         expect(response.headers.get('content-disposition')).toBe(
             `inline; filename="${encodeURIComponent('中文 file.txt')}"`
         );

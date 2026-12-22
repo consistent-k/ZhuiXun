@@ -253,7 +253,12 @@ function mergeOriginalParts(original: UIMessage[], final: UIMessage[]): UIMessag
     const appended = final.filter((m) => !(m.id && origIds.has(m.id)));
     // SDK 续跑可能沿用最后一条 assistant id；不能因为 id 已存在就丢掉本轮新工具调用。
     const finalById = new Map(final.map((m) => [m.id, m]));
-    return [...original.map((m) => (m.role === 'assistant' ? (finalById.get(m.id) ?? m) : m)), ...appended];
+    return [
+        ...original.map((m, i) =>
+            i === original.length - 1 && m.role === 'assistant' ? (finalById.get(m.id) ?? m) : m
+        ),
+        ...appended
+    ];
 }
 
 /**
@@ -532,8 +537,11 @@ export async function runChatTurn(
         endSession = (outcome: SessionTurnOutcome) => {
             if (!trackSession || sessionEnded) return;
             sessionEnded = true;
-            if (approvalConsumed) goalApprovalResolved(chatId);
-            sessionRuntime.endTurn(chatId, origin, outcome);
+            try {
+                if (approvalConsumed) goalApprovalResolved(chatId);
+            } finally {
+                sessionRuntime.endTurn(chatId, origin, outcome);
+            }
         };
         if (trackSession) sessionRuntime.beginTurn(chatId, origin);
 
@@ -545,7 +553,7 @@ export async function runChatTurn(
         // 附件归一化：远端 provider 取不到 localhost，调模型前展开为内联字节；原始消息仍用于落库。
         let dropped: AttachmentFailure[] = [];
         const attachmentNotices: string[] = [];
-        const modelMessages = await normalizeAttachments(
+        const normalized = await normalizeAttachments(
             expandedMessages,
             chatId,
             (message, failures) => {
@@ -557,6 +565,24 @@ export async function runChatTurn(
             }
         );
 
+        // SDK 也校验 file.mediaType，仅放宽门禁仍会在流启动时失败。只在模型副本中补全明确的图片类型。
+        const modelMessages = normalized.map((m) => {
+            if (!m.parts?.some((p) => p.type === 'file' && !p.mediaType)) return m;
+            return {
+                ...m,
+                parts: m.parts.map((p) => {
+                    if (p.type !== 'file' || p.mediaType) return p;
+                    const ext = (
+                        /^data:image\/(png|jpeg|gif|webp)[;,]/i.exec(p.url)?.[1] ??
+                        (!p.url.startsWith('data:')
+                            ? (/\.(png|jpe?g|gif|webp)$/i.exec(p.url.split(/[?#]/)[0])?.[1] ??
+                              /\.(png|jpe?g|gif|webp)$/i.exec(p.filename ?? '')?.[1])
+                            : undefined)
+                    )?.toLowerCase();
+                    return ext ? { ...p, mediaType: 'image/' + (ext === 'jpg' ? 'jpeg' : ext) } : p;
+                })
+            };
+        });
         // 限制来自后端保存的模型配置。检查展开后的实际模型输入，CSV 等已转成文本的附件不受影响。
         if (config.attachmentMode) {
             const unsupported = modelMessages.some((m) =>
@@ -879,65 +905,72 @@ export async function runChatTurn(
                                       )
                                           ? { id: lastMessage.id, parts: lastMessage.parts }
                                           : undefined;
-                                  const saved = await persistTurn(
-                                      store,
-                                      chatId,
-                                      merged,
-                                      {
+                                  try {
+                                      const saved = await persistTurn(
+                                          store,
+                                          chatId,
+                                          merged,
+                                          {
+                                              projectId,
+                                              roots: sourceRoots,
+                                              personaId,
+                                              approvalTurn: approvalTurn ? { ...approvalTurn, pending } : undefined
+                                          },
+                                          false,
+                                          guard && { ...guard, finishing: true }
+                                      );
+                                      if (saved && pending) approvalConsumed = false;
+                                      try {
+                                          await workspaceUpdates;
+                                          if (turnId)
+                                              await updateWorkspace(chatId, turnId, (turn) => {
+                                                  turn.summary.status = pending
+                                                      ? 'waiting'
+                                                      : isAborted || loopGuard.state.stopReason
+                                                        ? 'stopped'
+                                                        : streamFailed
+                                                          ? 'failed'
+                                                          : 'completed';
+                                              });
+                                      } catch (err) {
+                                          log.warn('工作区收尾失败，保留模型结果', { chatId, err });
+                                      }
+                                      unsubscribeWorkspace();
+                                      void runMemoryMaintenance({
+                                          transcript: toTranscript(merged),
                                           projectId,
-                                          roots: sourceRoots,
-                                          personaId,
-                                          approvalTurn: approvalTurn ? { ...approvalTurn, pending } : undefined
-                                      },
-                                      false,
-                                      guard && { ...guard, finishing: true }
-                                  );
-                                  if (saved && pending) approvalConsumed = false;
-                                  await workspaceUpdates;
-                                  if (turnId)
-                                      await updateWorkspace(chatId, turnId, (turn) => {
-                                          turn.summary.status = pending
-                                              ? 'waiting'
-                                              : isAborted || loopGuard.state.stopReason
-                                                ? 'stopped'
-                                                : streamFailed
-                                                  ? 'failed'
-                                                  : 'completed';
+                                          sessionId: chatId
+                                      }).catch((err) => {
+                                          // 维护是后台 best-effort，拒绝必须被观察，不能成为未处理 Promise。
+                                          log.warn('记忆维护失败（忽略）', { chatId, err });
                                       });
-                                  unsubscribeWorkspace();
-                                  void runMemoryMaintenance({
-                                      transcript: toTranscript(merged),
-                                      projectId,
-                                      sessionId: chatId
-                                  }).catch((err) => {
-                                      // 维护是后台 best-effort，拒绝必须被观察，不能成为未处理 Promise。
-                                      log.warn('记忆维护失败（忽略）', { chatId, err });
-                                  });
-                                  if (machine.phase === 'finalizing') machine.to('completed');
-                                  // Stop hooks：fire-and-forget，仅通知 / 记录，不阻止结束
-                                  void hooks
-                                      .stop({
-                                          stopReason: resolveStopReason(loopGuard.state.stopReason, streamFailed),
-                                          lastAssistantText: lastAssistantText(merged)
-                                      })
-                                      .catch((err) => log.warn('Stop hooks 执行失败（忽略）', { chatId, err }));
-                                  // 会话忙闲收尾：onEnd 在正常结束、出错与中断时都会触发（含客户端断开）。
-                                  const outcome = isAborted ? 'aborted' : streamFailed ? 'failed' : 'completed';
-                                  // 后台轮次自行管理忙闲。审批待处理、护栏截停时不能继续派发自驱轮次。
-                                  const stopped = origin === 'goal' && (pending || loopGuard.state.stopReason);
-                                  const finalText =
-                                      lastMessage?.role === 'assistant' ? lastAssistantText([lastMessage]) : '';
-                                  if (origin === 'goal' && lastMessage?.role === 'assistant')
-                                      goalOutput = { message: lastMessage, pending: !!pending };
-                                  result = {
-                                      outcome: stopped && outcome === 'completed' ? 'aborted' : outcome,
-                                      goalDone:
-                                          origin === 'goal' &&
-                                          !stopped &&
-                                          outcome === 'completed' &&
-                                          finalText.trimEnd().split('\n').at(-1)?.trim() === '<goal_done>'
-                                  };
-                                  endSession(outcome);
+                                      if (machine.phase === 'finalizing') machine.to('completed');
+                                      // Stop hooks：fire-and-forget，仅通知 / 记录，不阻止结束
+                                      void hooks
+                                          .stop({
+                                              stopReason: resolveStopReason(loopGuard.state.stopReason, streamFailed),
+                                              lastAssistantText: lastAssistantText(merged)
+                                          })
+                                          .catch((err) => log.warn('Stop hooks 执行失败（忽略）', { chatId, err }));
+                                  } finally {
+                                      // 会话忙闲收尾：onEnd 在正常结束、出错与中断时都会触发（含客户端断开）。
+                                      const outcome = isAborted ? 'aborted' : streamFailed ? 'failed' : 'completed';
+                                      // 后台轮次自行管理忙闲。审批待处理、护栏截停时不能继续派发自驱轮次。
+                                      const stopped = origin === 'goal' && (pending || loopGuard.state.stopReason);
+                                      const finalText =
+                                          lastMessage?.role === 'assistant' ? lastAssistantText([lastMessage]) : '';
+                                      if (origin === 'goal' && lastMessage?.role === 'assistant')
+                                          goalOutput = { message: lastMessage, pending: !!pending };
+                                      result = {
+                                          outcome: stopped && outcome === 'completed' ? 'aborted' : outcome,
+                                          goalDone:
+                                              origin === 'goal' &&
+                                              !stopped &&
+                                              outcome === 'completed' &&
+                                              finalText.trimEnd().split('\n').at(-1)?.trim() === '<goal_done>'
+                                      };
+                                      endSession(outcome);
+                                  }
                               }
                             : undefined,
                         onError: toClientError
@@ -969,8 +1002,11 @@ export async function runChatTurn(
                 }
             },
             onError: (error) => {
-                failTurn(error);
-                endSession('failed');
+                try {
+                    failTurn(error);
+                } finally {
+                    endSession('failed');
+                }
                 return toClientError(error);
             }
         });

@@ -13,10 +13,12 @@ export async function searchConversationBodies(
     const pattern = new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'iu');
     for (const { id } of await store.list()) {
         if (signal.aborted) break;
+        if (hits.length >= 200) return { hits, skipped, truncated: true };
         try {
             const conv = await store.get(id);
             if (!conv) continue;
             for (let i = conv.messages.length - 1; i >= 0; i--) {
+                if (signal.aborted) break;
                 const msg = conv.messages[i];
                 if (msg.role !== 'user' && msg.role !== 'assistant') continue;
                 const text = msg.parts?.length

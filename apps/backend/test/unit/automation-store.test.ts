@@ -47,7 +47,7 @@ describe('AutomationStore', () => {
         const claimed = await store.claim(record.id, runId, record.nextRunAt!);
         expect(claimed?.dispatchStatus).toBe('claimed');
 
-        await store.markRunning(record.id);
+        await store.markRunning(record.id, runId);
         const settled = await store.settle(record.id, runId, {
             outcome: 'succeeded',
             conversationId: 'conv-1',
@@ -115,7 +115,7 @@ describe('AutomationStore', () => {
         const record = await store.create({ title: '中断', prompt: 'p', schedule: every(60) });
         const runId = `${record.id}:${record.nextRunAt}`;
         await store.claim(record.id, runId, record.nextRunAt!);
-        await store.markRunning(record.id);
+        await store.markRunning(record.id, runId);
 
         await store.recoverInterrupted();
         const recovered = await store.get(record.id);
@@ -196,4 +196,62 @@ it('工具护栏终止的自动化不能标记成功或自动重放', async () =
     const settled = await store.settle(record.id, id, result);
     expect(settled?.lifecycleStatus).toBe('failed');
     expect(settled?.retryAt).toBeUndefined();
+});
+
+it.each(['{', '{}', 'null'])('损坏清单不被恢复操作覆盖 %s', async (raw) => {
+    const file = path.join(dir, 'index.json');
+    await fs.writeFile(file, raw);
+    await expect(store.recoverInterrupted()).rejects.toThrow();
+    expect(await fs.readFile(file, 'utf8')).toBe(raw);
+});
+
+it.each(['pause', 'recover'])('认领后 %s 不再派发', async (cause) => {
+    const r = await store.create({ title: 'x', prompt: 'p', schedule: every() });
+    await store.claim(r.id, 'run', r.nextRunAt!);
+    if (cause === 'pause') await store.setEnabled(r.id, false);
+    else await store.recoverInterrupted();
+    expect(await store.markRunning(r.id, 'run')).toBe(false);
+    expect((await store.get(r.id))?.dispatchStatus).toBe('idle');
+});
+
+it('按已有最大编号修复落后的序列', async () => {
+    const record = await store.create({ title: 'x', prompt: 'p', schedule: every() });
+    const file = path.join(dir, 'index.json');
+    await fs.writeFile(file, JSON.stringify({ version: 1, seq: 0, automations: [{ ...record, id: '42' }] }));
+    expect((await createAutomationStore(file).create({ title: 'next', prompt: 'next', schedule: every() })).id).toBe(
+        '43'
+    );
+});
+it.each([false, true])('工具启动状态 %s 决定抛错后的退避', async (started) => {
+    const { dispatchAutomation } = await import('@/modules/automation');
+    const record = await store.create({ title: '例', prompt: 'p', schedule: after(1) });
+    await store.claim(record.id, 'a', record.nextRunAt!);
+    const result = await dispatchAutomation(record, {
+        conversations: { appendMessages: async () => ({}) } as never,
+        runAgent: async (_, options) => {
+            if (started) options.onToolStart?.();
+            throw Error('stream');
+        }
+    });
+    const settled = await store.settle(record.id, 'a', result);
+    expect(Boolean(settled?.retryAt)).toBe(!started);
+});
+it('已删除的绑定会话不能重新创建或触发模型', async () => {
+    const { dispatchAutomation } = await import('@/modules/automation');
+    const record = await store.create({ title: '例', prompt: 'p', schedule: after(1), sessionId: 'deleted' });
+    let ran = false,
+        required = false;
+    const result = await dispatchAutomation(record, {
+        conversations: {
+            appendMessages: async (_: string, __: unknown, meta: { requireExisting: boolean }) => {
+                required = meta.requireExisting;
+                throw Error('deleted');
+            }
+        } as never,
+        runAgent: async () => {
+            ran = true;
+            return { text: '', steps: 0 };
+        }
+    });
+    expect([required, ran, result.retryable]).toEqual([true, false, false]);
 });

@@ -1,4 +1,5 @@
 import { createLogger } from '@/platform/logging/index';
+import { requestUrl } from '@/platform/web/fetcher';
 
 const log = createLogger('SkillHubClient');
 
@@ -49,12 +50,21 @@ export function sanitizeVersion(raw: unknown): string {
 }
 
 async function fetchJson<T>(url: string, cfg: SkillHubClientConfig, signal?: AbortSignal): Promise<T> {
-    const res = await fetch(url, {
-        headers: { 'User-Agent': USER_AGENT, Accept: 'application/json' },
-        signal: signal ?? AbortSignal.timeout(cfg.timeoutMs)
-    });
-    if (!res.ok) throw new Error(`SkillHub 请求失败 HTTP ${res.status}`);
-    return (await res.json()) as T;
+    const res = await requestUrl(
+        url,
+        {
+            allowedHosts: [],
+            blockedHosts: [],
+            httpsOnly: true,
+            userAgent: USER_AGENT,
+            accept: 'application/json',
+            timeoutMs: cfg.timeoutMs,
+            maxBytes: 4194304
+        },
+        signal ?? AbortSignal.timeout(cfg.timeoutMs)
+    );
+    if (res.status < 200 || res.status >= 300) throw new Error(`SkillHub 请求失败 HTTP ${res.status}`);
+    return JSON.parse(res.body.toString()) as T;
 }
 
 /**
@@ -138,15 +148,24 @@ export async function downloadSkillZip(
     const ns = namespaceFromCanonical(namespace);
     if (ns) sp.set('namespace', ns);
     const url = `${trimBase(cfg.apiBase)}/api/v1/download?${sp.toString()}`;
-    const res = await fetch(url, {
-        headers: { 'User-Agent': USER_AGENT },
-        redirect: 'follow',
-        signal: signal ?? AbortSignal.timeout(cfg.timeoutMs + 15000)
-    });
-    if (!res.ok) throw new Error(`SkillHub 下载失败 HTTP ${res.status}`);
-    const buf = new Uint8Array(await res.arrayBuffer());
+    const res = await requestUrl(
+        url,
+        {
+            allowedHosts: [],
+            blockedHosts: [],
+            httpsOnly: true,
+            userAgent: USER_AGENT,
+            binary: true,
+            accept: '*/*',
+            timeoutMs: cfg.timeoutMs + 15000,
+            maxBytes: MAX_DOWNLOAD_BYTES
+        },
+        signal ?? AbortSignal.timeout(cfg.timeoutMs + 15000)
+    );
+    if (res.status < 200 || res.status >= 300) throw new Error(`SkillHub 下载失败 HTTP ${res.status}`);
+    const buf = new Uint8Array(res.body);
     if (buf.length > MAX_DOWNLOAD_BYTES) throw new Error('技能包体积超限');
-    const contentType = res.headers.get('content-type') ?? '';
+    const contentType = res.mime;
     const looksZip = /zip|octet-stream/i.test(contentType) || (buf.length >= 2 && buf[0] === 0x50 && buf[1] === 0x4b);
     if (!looksZip) {
         log.warn('下载结果非 zip', { slug: id, contentType, size: buf.length });

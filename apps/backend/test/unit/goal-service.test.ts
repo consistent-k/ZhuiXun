@@ -329,3 +329,20 @@ it('前轮失败未产生报告时仍识别重试轮审批', async () => {
     expect(h.service.get('s')).toMatchObject({ awaitingApproval: true, canResume: false });
     await h.service.dispose();
 });
+
+it('广播失败仍派发，删除后迟到的 defer 不再广播', () => {
+    let calls = 0;
+    const h = makeService({
+        emit: () => {
+            calls++;
+            throw Error('emit');
+        }
+    });
+    const r = h.service.arm('gone', '目标', 2);
+    expect(h.delivered).toHaveLength(1);
+    h.service.forget('gone');
+    const before = calls;
+    h.service.deferRound('gone', r.executionId!, true);
+    expect(calls).toBe(before);
+    void h.service.dispose();
+});

@@ -178,8 +178,18 @@ export function createSubagentTools(ctx: SubagentContext): ToolSet {
                                         reads.set(path, content);
                                 }
                             const { inputTokens, outputTokens, totalTokens } = step.usage;
-                            completeUsage &&= totalTokens != null;
-                            knownTokens += totalTokens ?? 0;
+                            const used =
+                                totalTokens ??
+                                (inputTokens != null && outputTokens != null ? inputTokens + outputTokens : undefined);
+                            // SDK 的 addTokenCounts 只有两侧都缺报时才返回 undefined，单侧缺报会返回另一侧的部分和。
+                            completeUsage &&=
+                                inputTokens != null &&
+                                outputTokens != null &&
+                                used != null &&
+                                Number.isFinite(used) &&
+                                used >= 0;
+                            if (!completeUsage) limit = '用量缺失，无法继续检查预算';
+                            knownTokens += used ?? 0;
                             row.tokens = completeUsage ? knownTokens : undefined;
                             if (price && inputTokens != null && outputTokens != null && priced) {
                                 knownCost += (inputTokens * price.input + outputTokens * price.output) / 1000000;
@@ -202,7 +212,7 @@ export function createSubagentTools(ctx: SubagentContext): ToolSet {
                         abortSignal: signal
                     });
                     signal.throwIfAborted();
-                    if (result.finishReason !== 'stop' || !result.text.trim())
+                    if (limit || result.finishReason !== 'stop' || !result.text.trim())
                         return fail(
                             limit ||
                                 (result.finishReason === 'length'

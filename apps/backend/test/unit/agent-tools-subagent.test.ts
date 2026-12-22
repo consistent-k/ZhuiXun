@@ -399,3 +399,15 @@ it('超额请求不登记新版本，记录保存失败也不返回成功', asyn
     expect(await execute(f.tools)).toMatchObject({ ok: false, error: expect.stringContaining('6 个') });
     expect(startRun).toHaveBeenCalledTimes(6);
 });
+it('末步用量缺失不能按成功返回', async () => {
+    const f = fixture();
+    const model = new MockLanguageModelV4({
+        doGenerate: async () => ({
+            ...textResult('ok'),
+            usage: { ...usage, inputTokens: { ...usage.inputTokens, total: undefined } }
+        })
+    });
+    vi.mocked(createModel).mockReturnValue(model);
+    expect(await execute(f.tools)).toMatchObject({ ok: false, steps: 1, error: expect.stringContaining('用量缺失') });
+    expect(model.doGenerateCalls).toHaveLength(1);
+});

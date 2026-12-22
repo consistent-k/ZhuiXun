@@ -335,6 +335,19 @@ export class CliConnectorService {
         this.assertAvailable(id);
         if (!cli.allowedCommands.some((prefix) => prefix.every((word, index) => args[index] === word)))
             throw new Error('该命令不属于此连接器开放的操作');
+        // 命令前缀不能约束后续全局选项，仅开放连接器声明的会议参数。
+        if (args[0] === 'meeting') {
+            const flags: Record<string, string[]> = {
+                list: ['--start', '--end', '--page', '--page-size'],
+                get: ['--meeting-id'],
+                cancel: ['--meeting-id'],
+                create: ['--subject', '--start', '--end'],
+                update: ['--meeting-id', '--subject', '--start', '--end']
+            };
+            const allowed = new Set(['--help', ...(flags[args[1]] ?? [])]);
+            if (args.slice(2).some((a) => a.startsWith('-') && !allowed.has(a.split('=')[0])))
+                throw new Error('该参数不属于此连接器开放的操作');
+        }
         const executable = this.executable(id);
         if (!executable) throw new Error('应用组件不可用，请重新安装');
         const result = await this.invoke(id, executable.command, [...executable.args, ...args], {

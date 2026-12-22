@@ -9,7 +9,21 @@
  */
 import type { ChannelContext, ChannelOrigin, ProcessMessageParams } from './types';
 
+// 同一用户的下一条消息必须等上一条回复落库，其他会话仍可并行。
+const tails = new Map<string, Promise<void>>();
 export async function processMessage(params: ProcessMessageParams, ctx: ChannelContext): Promise<void> {
+    const id = ctx.runtime.channelSessionId(params.channelId, params.userId);
+    const task = (tails.get(id) ?? Promise.resolve())
+        .catch(() => undefined)
+        .then(() => (params.abortSignal?.aborted ? undefined : processOne(params, ctx)));
+    tails.set(id, task);
+    try {
+        await task;
+    } finally {
+        if (tails.get(id) === task) tails.delete(id);
+    }
+}
+async function processOne(params: ProcessMessageParams, ctx: ChannelContext): Promise<void> {
     const { channelId, channelName, userId, text, transport, abortSignal, filterReply } = params;
     const { runAgent, runtime } = ctx;
     const log = runtime.createLogger('Channel');

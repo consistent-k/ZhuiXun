@@ -16,6 +16,7 @@ import {
 } from '@/modules/mcp';
 import { createLogger } from '@/platform/logging/index';
 
+const MASK = '••••••••';
 const log = createLogger('MCPOAuth');
 
 // HTTP 层只依赖这些公开能力，测试无需伪造含私有状态的完整 manager。
@@ -129,13 +130,17 @@ export function createMCPRouter(getManager: () => MCPRouteManager | undefined, e
                 connectorId: cfg.connectorId,
                 transport: cfg.transport,
                 command: cfg.command,
-                args: cfg.args,
-                env: cfg.connectorId ? undefined : cfg.env,
+                // 运行态参数和地址可能已展开环境变量。用不可执行的占位文本标记原值。
+                args: cfg.connectorId ? undefined : cfg.args?.map(() => MASK),
+                env:
+                    cfg.connectorId || !cfg.env
+                        ? undefined
+                        : Object.fromEntries(Object.keys(cfg.env).map((k) => [k, ''])),
                 headers:
                     cfg.connectorId || !cfg.headers
                         ? undefined
                         : Object.fromEntries(Object.keys(cfg.headers).map((key) => [key, ''])),
-                url: cfg.connectorId ? undefined : cfg.url,
+                url: cfg.connectorId || !cfg.url ? undefined : MASK,
                 disabled: !!cfg.disabled,
                 authType: cfg.authType || 'none',
                 oauth:
@@ -144,7 +149,7 @@ export function createMCPRouter(getManager: () => MCPRouteManager | undefined, e
                         : { scope: cfg.oauth.scope, clientId: cfg.oauth.clientId },
                 authenticated: hasTokens,
                 status: st?.status || 'disconnected',
-                error: cfg.connectorId && st?.error ? '连接未完成，请检查授权或重试' : st?.error,
+                error: st?.error ? '连接未完成，请检查授权或重试' : st?.error,
                 toolCount: st?.toolCount || 0
             };
         });
@@ -203,20 +208,53 @@ export function createMCPRouter(getManager: () => MCPRouteManager | undefined, e
                 return { response: fail(c, 404, `Server "${oldName}" 不存在`) };
             }
 
+            if (input.url === MASK) input.url = oldConfig.url;
+            const sameCommand =
+                input.transport === 'stdio' && oldConfig.transport === 'stdio' && input.command === oldConfig.command;
+            if (input.args?.includes(MASK)) {
+                // 部分替换参数可能改变凭据接收方，旧参数只允许整组原样保留。
+                if (
+                    !sameCommand ||
+                    input.args.length !== oldConfig.args?.length ||
+                    input.args.some((arg) => arg !== MASK)
+                )
+                    return { response: fail(c, 400, '更改命令后请重新填写全部参数') };
+                input.args = input.args.map((arg, i) => (arg === MASK ? (oldConfig.args?.[i] ?? '') : arg));
+            }
+            const keepEnv = sameCommand && JSON.stringify(input.args ?? []) === JSON.stringify(oldConfig.args ?? []);
+            if (input.env)
+                input.env = Object.fromEntries(
+                    Object.entries(input.env).map(([key, value]) => [
+                        key,
+                        value || (keepEnv ? oldConfig.env?.[key] : '') || ''
+                    ])
+                );
+            else if (keepEnv) input.env = oldConfig.env;
+            // 脱敏空值仅可复用同一来源的凭据，不能随服务迁移。
+            const sameOrigin =
+                input.transport === oldConfig.transport &&
+                input.transport !== 'stdio' &&
+                !!input.url &&
+                !!oldConfig.url &&
+                URL.canParse(input.url) &&
+                URL.canParse(oldConfig.url) &&
+                new URL(input.url).origin !== 'null' &&
+                new URL(input.url).origin === new URL(oldConfig.url).origin;
+            const previous = sameOrigin ? oldConfig : undefined;
             const config: MCPServerConfig = {
                 ...input,
                 headers:
                     headers === undefined
-                        ? oldConfig.headers
+                        ? previous?.headers
                         : Object.fromEntries(
                               Object.entries(headers).map(([key, value]) => [
                                   key,
-                                  value || oldConfig.headers?.[key] || ''
+                                  value || previous?.headers?.[key] || ''
                               ])
                           ),
                 oauth:
                     authType === 'oauth'
-                        ? { ...oauth, clientSecret: oauth?.clientSecret || oldConfig.oauth?.clientSecret }
+                        ? { ...oauth, clientSecret: oauth?.clientSecret || previous?.oauth?.clientSecret }
                         : undefined
             };
             return put(config, oldName, (result) =>

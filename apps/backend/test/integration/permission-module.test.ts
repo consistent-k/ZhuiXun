@@ -299,3 +299,31 @@ describe('permission brokers', () => {
         await expect(broker.resolveBash('git status', { sessionId: 'broker-singleton' })).resolves.toBe('approved');
     });
 });
+it('系统目录子树与代理命令不能记住，损坏权限库不覆盖', async () => {
+    for (const dir of [
+        '/etc/cron.d',
+        path.join(os.homedir(), '.ssh/sub'),
+        path.join(os.homedir(), '.zhuixun/skills'),
+        path.join(os.homedir(), 'Library/LaunchAgents'),
+        path.join(os.homedir(), '.config/autostart')
+    ])
+        expect(
+            (await store.remember({ tool: 'Write', scope: 'permanent', filePath: path.join(dir, 'test') })).skipped
+        ).toBe('denylisted');
+    const { deriveCommandHead } = await import('@/platform/command');
+    for (const command of [
+        'PATH=x git status',
+        'LD_PRELOAD=x git status',
+        'env rm',
+        'timeout 3 rm',
+        'find . -exec echo',
+        'Remove-Item x'
+    ])
+        expect(deriveCommandHead(command).safe).toBe(false);
+    await fs.mkdir(temp.permissions, { recursive: true });
+    await fs.writeFile(file, '{');
+    await expect(
+        createPermissionStore(file).remember({ tool: 'Bash', scope: 'permanent', command: 'git status' })
+    ).rejects.toThrow();
+    expect(await fs.readFile(file, 'utf8')).toBe('{');
+});

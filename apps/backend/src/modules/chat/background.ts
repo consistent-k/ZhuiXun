@@ -101,42 +101,64 @@ function runBackgroundTurn(
                     goalDone = false;
                 } else {
                     const turns = new Set([user.id, ...(goal.rounds ?? []).map((r) => r.turnId)]);
-                    const work = goalDone && goal.requireArtifact ? await workspaceSummaries(req.sessionId, turns) : [];
-                    const report = goalReport(
+                    // 先提取本轮提案，核查依赖异常时仍保留完整待验证链。
+                    const fallback = goalReport(
                         goal,
                         user.id,
                         message,
                         goalDone,
                         !!handle.goalOutput?.pending,
                         initial,
-                        await getTaskStore().list(req.sessionId),
-                        work
+                        initial,
+                        []
                     );
-                    // 未关联清单的 Worker 也只能在审批、写入、回读均成功后交付。
-                    const proposals = [...(goal.rounds?.at(-1)?.proposalIds ?? []), ...(report.proposalIds ?? [])];
-                    if (proposals.length) {
-                        report.proposalIds = await unresolvedProposals(req.sessionId, proposals);
-                        if (goalDone && !report.issue && report.proposalIds.length)
-                            report.issue = '执行助手的提案尚未验证，请核对审批和写入结果';
-                    }
-                    // 登记之后文件可能已被外部移走或清空。复查同一会话的可访问范围和属性，不读取正文。
-                    if (goalDone && goal.requireArtifact && !report.issue) {
-                        // 新登记的交付批次可替换前次失败的文件，仍须整批可访问。
-                        const delivery = [...work].reverse().find((t) => t.artifacts.length);
-                        for (const file of delivery?.artifacts ?? []) {
-                            const info = await inspectFile(req.sessionId, file).catch(() => null);
-                            if (!info?.stat.size) {
-                                report.issue = '交付文件不可用或为空，请核对后重新交付';
-                                break;
+                    fallback.proposalIds = [
+                        ...new Set([...(goal.rounds?.at(-1)?.proposalIds ?? []), ...(fallback.proposalIds ?? [])])
+                    ];
+                    let finalReport = fallback;
+                    try {
+                        const work =
+                            goalDone && goal.requireArtifact ? await workspaceSummaries(req.sessionId, turns) : [];
+                        const report = goalReport(
+                            goal,
+                            user.id,
+                            message,
+                            goalDone,
+                            !!handle.goalOutput?.pending,
+                            initial,
+                            await getTaskStore().list(req.sessionId),
+                            work
+                        );
+                        // 未关联清单的 Worker 也只能在审批、写入、回读均成功后交付。
+                        const proposals = [...(goal.rounds?.at(-1)?.proposalIds ?? []), ...(report.proposalIds ?? [])];
+                        if (proposals.length) {
+                            report.proposalIds = await unresolvedProposals(req.sessionId, proposals);
+                            if (goalDone && !report.issue && report.proposalIds.length)
+                                report.issue = '执行助手的提案尚未验证，请核对审批和写入结果';
+                        }
+                        // 登记之后文件可能已被外部移走或清空。复查同一会话的可访问范围和属性，不读取正文。
+                        if (goalDone && goal.requireArtifact && !report.issue) {
+                            // 新登记的交付批次可替换前次失败的文件，仍须整批可访问。
+                            const delivery = [...work].reverse().find((t) => t.artifacts.length);
+                            for (const file of delivery?.artifacts ?? []) {
+                                const info = await inspectFile(req.sessionId, file).catch(() => null);
+                                if (!info?.stat.size) {
+                                    report.issue = '交付文件不可用或为空，请核对后重新交付';
+                                    break;
+                                }
                             }
                         }
+                        if (
+                            !handle.goalOutput?.pending &&
+                            goal.instruction !== getGoalService().get(req.sessionId)?.instruction
+                        )
+                            report.issue = '用户已更新要求，请按最新要求继续';
+                        finalReport = report;
+                    } catch (err) {
+                        fallback.issue = '验收验证失败，请重新核查本轮提案与交付物';
+                        log.warn('验收核查异常', { err });
                     }
-                    if (
-                        !handle.goalOutput?.pending &&
-                        goal.instruction !== getGoalService().get(req.sessionId)?.instruction
-                    )
-                        report.issue = '用户已更新要求，请按最新要求继续';
-                    getGoalService().report(req.sessionId, goal.executionId, report);
+                    getGoalService().report(req.sessionId, goal.executionId, finalReport);
                 }
             }
             log.info('后台轮次完成', { sessionId: req.sessionId, source: req.source });

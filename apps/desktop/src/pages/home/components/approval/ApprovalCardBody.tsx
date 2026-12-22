@@ -13,11 +13,13 @@ import { useContext, useId, useMemo, useState, type ReactNode } from 'react';
 import type { RememberScope } from '@/types/permission';
 import { previewCommandHead } from '@/utils/commandHead';
 
-import { dirnameOf, formatJson, lineCount, truncateSingleLine } from '../activity/format';
+import { dirnameOf, lineCount, truncateSingleLine } from '../activity/format';
 import { DiffView } from '../activity/presenters/DiffView';
 import { toolDisplayLabel } from '../activity/registry';
 import { ToolLabelContext } from '../tool-label-context';
 
+import { approvalDetailLabel } from './approval-detail';
+import { ApprovalInput } from './ApprovalInput';
 import { approvalFileTarget, assessApproval, RISK_LABEL, type ApprovalRiskLevel } from './risk';
 import useStyles from './styles';
 
@@ -129,6 +131,8 @@ export function ApprovalCardBody({
         onApprove?.(approvalId, remember);
     };
 
+    const rawInput = useMemo(() => JSON.stringify(input, null, 2) ?? '', [input]);
+    const detailLabel = useMemo(() => approvalDetailLabel(rawInput), [rawInput]);
     if (actions === 'none' && status === 'pending' && !isAutomatic) {
         return (
             <div className={cx('approval-inline', styles.toString())} data-approval-id={approvalId}>
@@ -149,31 +153,22 @@ export function ApprovalCardBody({
     }
 
     const renderDetail = () => {
-        if (toolName === 'Bash') {
-            return command ? <pre className="approval-card-command-text">{command}</pre> : null;
-        }
-        if (toolName === 'Edit') {
-            const oldText = readString(record, ['old_string']);
-            const newText = readString(record, ['new_string']);
-            return <DiffView oldText={oldText} newText={newText} />;
-        }
-        if (toolName === 'Write') {
-            const content = readString(record, ['content']);
-            if (!content) return filePath ? <div className="approval-card-path">{filePath}</div> : null;
-            const lines = content.split('\n');
-            const shown =
-                lines.length > 40 ? `${lines.slice(0, 40).join('\n')}\n...（共 ${lines.length} 行）` : content;
-            return <pre className="approval-card-command-text">{shown}</pre>;
-        }
-        if (toolName === 'create_skill' || toolName === 'update_skill') {
-            const name = readString(record, ['name']);
-            return name ? <div className="approval-card-path">技能：{name}</div> : null;
-        }
-        if (toolName === 'WebFetch') {
-            const url = readString(record, ['url']);
-            return url ? <div className="approval-card-path">{url}</div> : null;
-        }
-        return input == null ? null : <pre className="approval-card-command-text">{formatJson(input, 1200)}</pre>;
+        // 摘要可能截断关键参数，详情始终提供完整请求，包括权限声明和正文。
+
+        return (
+            <>
+                {toolName === 'Edit' && (
+                    <DiffView
+                        oldText={readString(record, ['old_string'])}
+                        newText={readString(record, ['new_string'])}
+                    />
+                )}
+                {toolName === 'Write' && (
+                    <pre className="approval-card-command-text">{readString(record, ['content'])}</pre>
+                )}
+                <ApprovalInput raw={rawInput} />
+            </>
+        );
     };
 
     if (actions === 'full' && status === 'pending' && !isAutomatic) {
@@ -207,7 +202,7 @@ export function ApprovalCardBody({
                             icon={detailOpen ? <UpOutlined /> : <DownOutlined />}
                             onClick={() => setDetailOpen((open) => !open)}
                         >
-                            {detailOpen ? '收起' : '详情'}
+                            {detailOpen ? '收起' : detailLabel}
                         </Button>
                         <Button
                             size="small"
@@ -339,7 +334,7 @@ export function ApprovalCardBody({
                         className="approval-card-locate"
                         onClick={() => setDetailOpen(true)}
                     >
-                        查看详情
+                        {detailLabel}
                     </Button>
                 ))}
 

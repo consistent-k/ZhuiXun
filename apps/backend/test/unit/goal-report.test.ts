@@ -88,3 +88,61 @@ it('同一步写入与复核不能互证，后一步重新核对才放行；多�
     m.parts.splice(2, 0, { ...pass, toolCallId: 'other', output: { ...pass.output, result: '无法核验' } });
     expect(verify()).toContain('reviewer');
 });
+it('启动前拒绝不污染预算，实际启动缺报仍阻止后续执行', async () => {
+    const { budgetReason } = await import('@/modules/goal/progress');
+    const call = (id: string, output: unknown) => ({
+        type: 'tool-Task' as const,
+        state: 'output-available' as const,
+        toolCallId: id,
+        input: {},
+        output
+    });
+    const result = goalReport(
+        g,
+        't',
+        {
+            ...message,
+            parts: [
+                call('1', { ok: false }),
+                call('2', { runId: 'r', tokens: 2, cost: { currency: 'CNY', amount: 1 } })
+            ]
+        },
+        false,
+        false,
+        [],
+        [],
+        []
+    );
+    expect(result).toMatchObject({ tokens: 122, agents: 1, missingPrice: false, runIds: ['r'] });
+    expect(
+        budgetReason({ ...g, rounds: [result], limits: { tokens: 500, agents: 2, amount: 3, currency: 'CNY' } })
+    ).toBeUndefined();
+    expect(
+        goalReport(g, 't', { ...message, parts: [call('3', { runId: 'r' })] }, false, false, [], [], [])
+    ).toMatchObject({ tokens: undefined, missingPrice: true });
+});
+it.each(['connector_cli_send', 'write_memory', 'mcp__unknown'])('复审替代旧结论，后续 %s 使复审失效', (name) => {
+    const review = {
+        type: 'tool-Task' as const,
+        state: 'output-available' as const,
+        input: {},
+        toolCallId: '1',
+        output: { role: 'reviewer', ok: true, result: '待修改' }
+    };
+    const m: UIMessage = {
+        ...message,
+        parts: [
+            review,
+            { type: 'step-start' },
+            { ...review, toolCallId: '2', output: { ...review.output, result: '<review_pass>' } },
+            ...message.parts
+        ]
+    };
+    const verify = () => goalReport({ ...g, requireReview: true }, 't', m, true, false, [], [], []);
+    expect(verify().reviewed).toBe(true);
+    m.parts.push(
+        { type: 'step-start' },
+        { type: `tool-${name}`, state: 'output-available', toolCallId: '3', input: {}, output: {} }
+    );
+    expect(verify().issue).toContain('reviewer');
+});

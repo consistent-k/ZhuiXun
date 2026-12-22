@@ -81,3 +81,11 @@ it('一次清空当前实例的面板和在途读取，不影响其他实例', a
     expect(state().summaryErrors).toEqual({});
     expect(localStorage.setItem).toHaveBeenCalledTimes(1);
 });
+it('保留最近修改的 100 个面板', () => {
+    for (let i = 0; i < 100; i++) state().change(String(i), (p) => p);
+    state().change('0', (p) => p);
+    state().change('100', (p) => p);
+    expect(Object.keys(state().panels)).toHaveLength(100);
+    expect(state().panels['one:0']).toBeDefined();
+    expect(state().panels['one:1']).toBeUndefined();
+});

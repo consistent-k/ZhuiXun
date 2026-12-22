@@ -26,18 +26,18 @@ const scheduleSchema = z
         z.object({
             kind: z.literal('daily'),
             time: z.string().describe('每天触发时间，"HH:mm"'),
-            timeZone: z.string().optional()
+            timeZone: z.string().optional().describe('仅支持服务器本地时区，请省略此字段')
         }),
         z.object({
             kind: z.literal('weekly'),
             time: z.string().describe('触发时间，"HH:mm"'),
-            weekdays: z.array(z.number().min(0).max(6)).describe('星期，0=周日…6=周六'),
-            timeZone: z.string().optional()
+            weekdays: z.array(z.number().int().min(0).max(6)).describe('星期，0=周日…6=周六'),
+            timeZone: z.string().optional().describe('仅支持服务器本地时区，请省略此字段')
         }),
         z.object({
             kind: z.literal('cron'),
             expression: z.string().describe('五段 cron：分 时 日 月 周'),
-            timeZone: z.string().optional()
+            timeZone: z.string().optional().describe('仅支持服务器本地时区，请省略此字段')
         })
     ])
     .describe('触发规则');
@@ -77,10 +77,11 @@ export function createAutomationTools(
                     .describe('绑定到某会话续跑；缺省绑定当前会话，显式传空可改为每次新建会话')
             }),
             execute: async ({ sessionId, ...rest }) => {
+                if (sessionId && sessionId !== defaultSessionId) throw Error('不能跨会话创建任务');
                 const automation = await port.create(
                     {
                         ...rest,
-                        sessionId: sessionId ?? defaultSessionId
+                        sessionId: (sessionId ?? defaultSessionId) || undefined
                     } as AutomationCreateRequest,
                     'tool'
                 );
@@ -96,7 +97,7 @@ export function createAutomationTools(
                 filter: z.enum(['enabled', 'inactive', 'all']).optional().describe('筛选，缺省 all')
             }),
             execute: async ({ filter }) => {
-                const automations = await port.list(filter);
+                const automations = (await port.list(filter)).filter((a) => a.sessionId === defaultSessionId);
                 return { ok: true, automations };
             }
         }),
@@ -111,6 +112,11 @@ export function createAutomationTools(
                 enabled: z.boolean().optional()
             }),
             execute: async ({ id, ...patch }) => {
+                if (
+                    !defaultSessionId ||
+                    !(await port.list('all')).some((item) => item.id === id && item.sessionId === defaultSessionId)
+                )
+                    throw Error('任务不属于当前会话');
                 const automation = await port.update(id, patch as AutomationUpdateRequest);
                 return { ok: true, automation };
             }
@@ -120,6 +126,11 @@ export function createAutomationTools(
             description: '按 id 删除一个自动化任务。',
             inputSchema: z.object({ id: z.string().describe('任务 id') }),
             execute: async ({ id }) => {
+                if (
+                    !defaultSessionId ||
+                    !(await port.list('all')).some((item) => item.id === id && item.sessionId === defaultSessionId)
+                )
+                    throw Error('任务不属于当前会话');
                 await port.delete(id);
                 return { ok: true, id };
             }

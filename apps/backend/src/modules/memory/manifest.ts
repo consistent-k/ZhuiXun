@@ -8,7 +8,7 @@ import { MEMORY_INDEX_FILE } from './index-file';
 import type { MemoryManifestItem } from './types';
 
 const log = createLogger('Memory');
-const MANIFEST_FILE_CAP = 200;
+
 const PREVIEW_BYTES = 4096;
 
 interface CacheEntry {
@@ -33,7 +33,7 @@ async function dirMtime(root: string): Promise<number> {
     }
 }
 
-/** 扫描某记忆根，读各 .md 的 frontmatter 生成清单（按 mtime 降序，封顶 200）。带目录 mtime 缓存。 */
+/** 扫描某记忆根，读各 .md 的 frontmatter 生成清单（按 mtime 降序）。带目录 mtime 缓存。 */
 export async function scanManifest(root: string): Promise<MemoryManifestItem[]> {
     const scan = Symbol();
     pending.set(root, scan);
@@ -59,7 +59,9 @@ function copyItems(items: MemoryManifestItem[]): MemoryManifestItem[] {
 async function readManifest(root: string): Promise<MemoryManifestItem[] | undefined> {
     let files: string[];
     try {
-        files = (await fs.readdir(root)).filter((f) => f.endsWith('.md') && f !== MEMORY_INDEX_FILE);
+        files = (await fs.readdir(root)).filter(
+            (f) => f.endsWith('.md') && f.toLowerCase() !== MEMORY_INDEX_FILE.toLowerCase()
+        );
     } catch {
         return undefined;
     }
@@ -68,8 +70,18 @@ async function readManifest(root: string): Promise<MemoryManifestItem[] | undefi
     for (const file of files) {
         const full = path.join(root, file);
         try {
-            const [stat, buf] = await Promise.all([fs.stat(full), fs.readFile(full, 'utf8')]);
-            const fm = readManifestFields(buf.slice(0, PREVIEW_BYTES));
+            const fileHandle = await fs.open(full, 'r');
+            const { stat, preview } = await (async () => {
+                try {
+                    const stat = await fileHandle.stat();
+                    const buffer = Buffer.alloc(PREVIEW_BYTES * 4);
+                    const { bytesRead } = await fileHandle.read(buffer);
+                    return { stat, preview: buffer.toString('utf8', 0, bytesRead) };
+                } finally {
+                    await fileHandle.close();
+                }
+            })();
+            const fm = readManifestFields(preview.slice(0, PREVIEW_BYTES));
             items.push({
                 name: file.replace(/\.md$/u, ''),
                 type: fm.type,
@@ -83,5 +95,5 @@ async function readManifest(root: string): Promise<MemoryManifestItem[] | undefi
     }
 
     items.sort((a, b) => b.mtimeMs - a.mtimeMs);
-    return items.slice(0, MANIFEST_FILE_CAP);
+    return items;
 }

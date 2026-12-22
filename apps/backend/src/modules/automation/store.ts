@@ -11,6 +11,7 @@ import type {
 
 import { SerialQueue, writeJsonAtomic } from '@/config/atomic-json';
 import { paths } from '@/config/paths';
+import { checkedSequence } from '@/platform/fs/sequence';
 import { createLogger } from '@/platform/logging/index';
 
 import { computeNextRunAt, isOneShot, validateSchedule } from './cron';
@@ -141,10 +142,14 @@ export class AutomationStore {
         try {
             const raw = await fs.readFile(this.file, 'utf8');
             const parsed = JSON.parse(raw) as AutomationFileData;
-            data = { version: CURRENT_VERSION, seq: parsed.seq ?? 0, automations: parsed.automations ?? [] };
+            data = {
+                version: CURRENT_VERSION,
+                seq: checkedSequence(parsed.automations, parsed.seq, parsed.version),
+                automations: parsed.automations
+            };
         } catch (err) {
             if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
-                log.error('读取自动化任务文件失败，按空清单处理', { err });
+                throw err;
             }
         }
         // 并发冷读仅能初始化缓存，不能覆盖期间已提交的写入。
@@ -224,6 +229,7 @@ export class AutomationStore {
             if (patch.title !== undefined) r.title = patch.title.trim();
             if (patch.prompt !== undefined) r.prompt = patch.prompt.trim();
             if (patch.schedule !== undefined) r.schedule = patch.schedule;
+            if (patch.enabled && !patch.schedule) validateSchedule(r.schedule);
             if (patch.enabled !== undefined) r.enabled = patch.enabled;
             // 编辑后任务回到可调度态：清退避、重算下次时间（停用则不排）。
             r.lifecycleStatus = r.enabled ? 'active' : 'paused';
@@ -242,6 +248,7 @@ export class AutomationStore {
             const r = data.automations.find((a) => a.id === id);
             if (!r) throw new Error(`任务 ${id} 不存在`);
             const now = Date.now();
+            if (enabled) validateSchedule(r.schedule);
             r.enabled = enabled;
             r.lifecycleStatus = enabled ? 'active' : 'paused';
             r.dispatchAttempts = 0;
@@ -312,7 +319,12 @@ export class AutomationStore {
     async releaseClaim(id: string, runId: string): Promise<void> {
         await this.enqueue((data) => {
             const record = data.automations.find((item) => item.id === id);
-            if (record?.dispatchStatus !== 'claimed' || record.recentRuns[0]?.runId !== runId) return;
+            if (
+                !record ||
+                !['claimed', 'running'].includes(record.dispatchStatus) ||
+                record.recentRuns[0]?.runId !== runId
+            )
+                return;
             record.recentRuns.shift();
             record.dispatchStatus = 'idle';
             record.updatedAt = Date.now();
@@ -320,13 +332,26 @@ export class AutomationStore {
     }
 
     /** 标记开始执行（claimed → running）。 */
-    async markRunning(id: string): Promise<void> {
-        await this.enqueue((data) => {
+    async markRunning(id: string, runId: string): Promise<boolean> {
+        return this.enqueue((data) => {
             const r = data.automations.find((a) => a.id === id);
-            if (r) {
-                r.dispatchStatus = 'running';
-                r.updatedAt = Date.now();
+            // 认领与实际派发之间可能发生停用、改期或恢复。只操作仍属于本次的占用。
+            const run = r?.recentRuns[0];
+            if (!r || r.dispatchStatus !== 'claimed' || !run || run.runId !== runId) return false;
+            if (
+                !r.enabled ||
+                r.lifecycleStatus !== 'active' ||
+                run.outcome !== 'running' ||
+                (r.retryAt ?? r.nextRunAt) !== run.scheduledAt
+            ) {
+                r.dispatchStatus = 'idle';
+                run.outcome = 'stopped';
+                run.endedAt = Date.now();
+                return false;
             }
+            r.dispatchStatus = 'running';
+            r.updatedAt = Date.now();
+            return true;
         });
     }
 

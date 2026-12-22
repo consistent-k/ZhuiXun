@@ -35,6 +35,8 @@ export function createJobTools(port: JobToolPort, defaultSessionId?: string) {
                 ownerSessionId: z.string().optional().describe('结果回到哪个会话；缺省固定为当前会话，一般不用传')
             }),
             execute: async ({ title, prompt, ownerSessionId }) => {
+                if (ownerSessionId !== undefined && ownerSessionId !== defaultSessionId)
+                    throw Error('不能跨会话创建任务');
                 const job = await port.start({
                     title,
                     prompt,
@@ -47,7 +49,9 @@ export function createJobTools(port: JobToolPort, defaultSessionId?: string) {
         JobList: tool({
             description: '列出后台任务及状态（排队/执行中/成功/失败/已取消）。',
             inputSchema: z.object({}),
-            execute: async () => ({ jobs: await port.list() })
+            execute: async () => ({
+                jobs: (await port.list()).filter((job) => job.ownerSessionId === defaultSessionId)
+            })
         }),
 
         JobStatus: tool({
@@ -55,7 +59,9 @@ export function createJobTools(port: JobToolPort, defaultSessionId?: string) {
             inputSchema: z.object({ id: z.string().describe('后台任务 id') }),
             execute: async ({ id }) => {
                 const job = await port.get(id);
-                return job ? { ok: true, job } : { ok: false, error: `后台任务 ${id} 不存在` };
+                return job && job.ownerSessionId === defaultSessionId
+                    ? { ok: true, job }
+                    : { ok: false, error: `后台任务 ${id} 不存在` };
             }
         }),
 
@@ -63,6 +69,8 @@ export function createJobTools(port: JobToolPort, defaultSessionId?: string) {
             description: '取消一个排队中或执行中的后台任务。',
             inputSchema: z.object({ id: z.string().describe('后台任务 id') }),
             execute: async ({ id }) => {
+                if (!defaultSessionId || (await port.get(id))?.ownerSessionId !== defaultSessionId)
+                    throw Error('任务不属于当前会话');
                 const job = await port.cancel(id);
                 return job ? { ok: true, job } : { ok: false, error: `后台任务 ${id} 不存在或已结束` };
             }

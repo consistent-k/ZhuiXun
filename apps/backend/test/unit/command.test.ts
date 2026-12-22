@@ -3,8 +3,8 @@ import { describe, expect, it } from 'vitest';
 import { deriveCommandHead, matchesCommandScope } from '@/platform/command';
 
 describe('command head parsing', () => {
-    it('parses a safe command and skips environment assignments', () => {
-        expect(deriveCommandHead('FOO=bar git status --short')).toEqual({ safe: true, head: 'git status' });
+    it('rejects environment assignments before an otherwise safe command', () => {
+        expect(deriveCommandHead('FOO=bar git status --short').safe).toBe(false);
     });
 
     it('limits the remembered head to the first two subcommands', () => {

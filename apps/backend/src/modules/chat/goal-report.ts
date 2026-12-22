@@ -84,7 +84,10 @@ export function goalReport(
             if (taskId && after.some((t) => t.id === taskId)) ids.add(taskId);
             if (out?.proposal?.proposal_id) proposals.add(out.proposal.proposal_id);
             if (out?.role === 'reviewer') {
-                reviewStep = steps.get(part.toolCallId) ?? 0;
+                // 同步审查有分歧仍拒绝，后续步骤的复审可替代旧结论。
+                const current = steps.get(part.toolCallId) ?? 0;
+                if (current > reviewStep) rejectedReview = false;
+                reviewStep = current;
                 if (
                     out.ok !== true ||
                     typeof out.result !== 'string' ||
@@ -92,7 +95,20 @@ export function goalReport(
                 )
                     rejectedReview = true;
             }
-        } else if (['Write', 'Edit', 'Bash', 'register_artifact'].includes(name))
+        } else if (
+            ![
+                'Read',
+                'Grep',
+                'Glob',
+                'LS',
+                'read_memory',
+                'TaskList',
+                'TaskGet',
+                'JobList',
+                'JobStatus',
+                'CronList'
+            ].includes(name)
+        )
             lastChange = steps.get(part.toolCallId) ?? 0;
     }
     if (reviewStep >= 0) report.reviewed = !rejectedReview && reviewStep > lastChange;

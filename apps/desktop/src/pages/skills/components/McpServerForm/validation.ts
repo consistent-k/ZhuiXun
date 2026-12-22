@@ -8,3 +8,19 @@ export function validateKeys(rows: Array<{ key?: string } | undefined> = [], hea
         seen.add(key);
     }
 }
+
+// 列表只返回变量名。仅同一启动配置下的原有键允许以空值保留。
+export function canRetainEnv(
+    server: { transport: string; env?: Record<string, string>; command?: string; args?: string[] } | null | undefined,
+    key: string | undefined,
+    command: string | undefined,
+    args: string[] = []
+) {
+    return (
+        !!key &&
+        server?.transport === 'stdio' &&
+        Object.hasOwn(server.env ?? {}, key) &&
+        server.command === command &&
+        JSON.stringify(server.args ?? []) === JSON.stringify(args.filter(Boolean))
+    );
+}

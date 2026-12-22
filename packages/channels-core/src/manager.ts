@@ -5,6 +5,7 @@
 import type { Channel, ChannelLogger } from './types';
 
 interface ChannelState {
+    monitor?: Promise<void>;
     channel: Channel;
     abortController: AbortController | null;
     startedAt: number | null;
@@ -64,13 +65,15 @@ export class ChannelManager {
         state.channel.status = 'running';
         this.log.info('启动渠道', { id });
 
-        void state.channel
+        state.monitor = state.channel
             .start({ abortSignal: abortController.signal })
             .catch((err) => {
+                if (state.abortController !== abortController) return;
                 state.channel.status = 'error';
                 this.log.error('渠道运行异常退出', { id, err });
             })
             .finally(() => {
+                if (state.abortController !== abortController) return;
                 state.abortController = null;
                 state.startedAt = null;
                 if (state.channel.status !== 'error') state.channel.status = 'idle';
@@ -82,8 +85,12 @@ export class ChannelManager {
         const state = this.channels.get(id);
         if (!state) throw new Error(`渠道 "${id}" 未注册`);
         if (!state.abortController) return;
-        state.abortController.abort();
+        const current = state.abortController;
+        const monitor = state.monitor;
+        current.abort();
         await state.channel.stop().catch((err) => this.log.error('渠道 stop 异常', { id, err }));
+        await monitor;
+        if (state.abortController && state.abortController !== current) return;
         state.abortController = null;
         state.startedAt = null;
         state.channel.status = 'idle';

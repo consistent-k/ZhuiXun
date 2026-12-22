@@ -15,6 +15,7 @@ import {
     writeJsonAtomicSync
 } from '@/config/atomic-json';
 
+import { failNextAtomicWrite } from '../helpers/atomic-write';
 import { createTempData } from '../helpers/temp-data';
 
 afterEach(() => vi.restoreAllMocks());
@@ -66,7 +67,7 @@ describe('atomic JSON primitives', () => {
                 const file = path.join(temp.root, 'value.json');
                 await fs.writeFile(file, 'old');
                 const failure = new Error(stage);
-                if (stage === 'write') vi.spyOn(fs, 'writeFile').mockRejectedValueOnce(failure);
+                if (stage === 'write') failNextAtomicWrite(file, failure);
                 else vi.spyOn(fs, 'rename').mockRejectedValueOnce(failure);
                 await expect(writeFileAtomic(file, 'new')).rejects.toBe(failure);
                 expect(await fs.readFile(file, 'utf8')).toBe('old');
@@ -81,7 +82,7 @@ describe('atomic JSON primitives', () => {
         const temp = await createTempData();
         try {
             const failure = new Error('write failure');
-            vi.spyOn(fs, 'writeFile').mockRejectedValueOnce(failure);
+            failNextAtomicWrite(path.join(temp.root, 'value'), failure);
             vi.spyOn(fs, 'rm').mockRejectedValueOnce(new Error('cleanup failure'));
             await expect(writeFileAtomic(path.join(temp.root, 'value'), 'new')).rejects.toBe(failure);
         } finally {

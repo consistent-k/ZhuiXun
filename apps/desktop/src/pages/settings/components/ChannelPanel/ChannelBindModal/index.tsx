@@ -155,6 +155,13 @@ export function ChannelBindModal({ channel, onCancel, onTokenSubmit, onSuccess }
                         description="在 Telegram 中搜索 @BotFather，发送 /newbot 创建机器人，复制其返回的 Token 填入下方。"
                     />
                     <Form.Item
+                        name="ownerId"
+                        label="接收消息的 Telegram 用户数字 ID"
+                        rules={[{ required: true, pattern: /^\d+$/, message: '请输入本人用户数字 ID' }]}
+                    >
+                        <Input placeholder="仅响应此用户的私聊" />
+                    </Form.Item>
+                    <Form.Item
                         name="token"
                         label="Bot Token"
                         rules={[{ required: true, whitespace: true, message: '请输入 Bot Token' }]}

@@ -29,6 +29,7 @@ import type { Choice } from './completion';
 import { setLocale as setTranslationLocale } from './i18n';
 import { loadPreferences, savePreferences, themes, locales } from './preferences';
 import type { Preferences } from './preferences';
+import { safeDisplay } from './safe-display';
 import { CommandPalette } from './ui/chat/CommandPalette';
 import { groupParts } from './ui/messages/groupToolParts';
 import { ReasoningPart } from './ui/messages/ReasoningPart';
@@ -448,7 +449,7 @@ function SessionView({
                     if (text.split(/\s+/).length !== 3)
                         throw new Error('请使用 /channel login telegram 并在提示后输入 Token');
                     setSecret('telegram');
-                    setNotice('请输入 Telegram Bot Token');
+                    setNotice('请输入本人 Telegram 数字 ID 和 Bot Token，用空格分隔');
                     return;
                 }
                 {
@@ -716,7 +717,7 @@ function SessionView({
         <Box flexDirection="column">
             <Header version={version} status={busy ? 'streaming' : 'idle'} pendingApproval={!!approval} />
             <Box flexDirection="column" paddingX={1}>
-                {chat.messages.map((message, index) => (
+                {chat.messages.map(safeDisplay).map((message, index) => (
                     <Box key={message.id} flexDirection="column">
                         {index > 0 && <Divider padding={2} />}
                         {message.role === 'user' ? (
@@ -775,16 +776,16 @@ function SessionView({
                 <Text color="yellow">
                     {notice === help && locale === 'en'
                         ? 'Type / for commands or @ for files. ↑/↓ Navigate, Tab Complete, Enter Confirm, Esc Cancel.'
-                        : notice}
+                        : safeDisplay(notice)}
                 </Text>
             )}
-            {chat.error && <Text color="red">{chat.error.message}</Text>}
+            {chat.error && <Text color="red">{safeDisplay(chat.error.message)}</Text>}
             {!busy && approval && (
                 <ThemedBox flexDirection="column" borderColor="warning" paddingX={1}>
                     <ThemedText bold color="warning">
-                        {getToolName(approval)} · 等待审批
+                        {safeDisplay(getToolName(approval))} · 等待审批
                     </ThemedText>
-                    <ThemedText color="textDim">{JSON.stringify(approval.input)}</ThemedText>
+                    <ThemedText color="textDim">{safeDisplay(JSON.stringify(approval.input))}</ThemedText>
                     {approvalMenu &&
                         approvalOptions.map(([value, label], index) => (
                             <ListItem key={value} isFocused={index === approvalSelection}>
@@ -796,9 +797,9 @@ function SessionView({
             )}
             {!busy && !approval && currentQuestion && (
                 <Text color="yellow">
-                    {currentQuestion.question}
+                    {safeDisplay(currentQuestion.question)}
                     {'\n'}
-                    {currentQuestion.options
+                    {safeDisplay(currentQuestion.options)
                         .map(
                             (item, index) =>
                                 `${index + 1}. ${item.label} · ${item.description}${item.preview ? `\n${item.preview}` : ''}`
@@ -808,7 +809,13 @@ function SessionView({
                     {currentQuestion.multiSelect ? '输入编号（逗号分隔）或 =自定义回答' : '输入编号或 =自定义回答'}
                 </Text>
             )}
-            {attachments.length > 0 && <Text dimColor>{attachments.map((item) => '@' + item).join('  ')}</Text>}
+            {attachments.length > 0 && (
+                <Text dimColor>
+                    {safeDisplay(attachments)
+                        .map((item) => '@' + item)
+                        .join('  ')}
+                </Text>
+            )}
             <ThemedBox borderColor="border" paddingX={1}>
                 <ThemedText color="accent">{'> '}</ThemedText>
                 <ThemedText>

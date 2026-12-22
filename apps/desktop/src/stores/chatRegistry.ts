@@ -506,7 +506,6 @@ async function resumeActive(): Promise<void> {
         try {
             const res = await fetchActiveStreamsApi();
             if (res.code !== SUCCESS_CODE || !Array.isArray(res.data?.ids)) {
-                resumeActivePromise = null;
                 return;
             }
             for (const id of res.data.ids) {
@@ -518,9 +517,10 @@ async function resumeActive(): Promise<void> {
             }
         } catch {
             // 首次断网不应永久缓存失败，回到前台或恢复网络后可重新请求。
-            resumeActivePromise = null;
         }
-    })();
+    })().finally(() => {
+        resumeActivePromise = null;
+    });
     return resumeActivePromise;
 }
 

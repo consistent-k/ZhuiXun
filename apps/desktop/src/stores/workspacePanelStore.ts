@@ -133,7 +133,13 @@ export const useWorkspacePanelStore = create<State>()(
                 const instance = get().instance;
                 if (!instance) return;
                 const key = `${instance}:${id}`;
-                set((state) => ({ panels: { ...state.panels, [key]: update(state.panels[key] ?? EMPTY_PANEL) } }));
+                set((state) => {
+                    // 更新后移到末尾，只保留最近使用的 100 个会话。
+                    const panels = { ...state.panels };
+                    delete panels[key];
+                    panels[key] = update(state.panels[key] ?? EMPTY_PANEL);
+                    return { panels: Object.fromEntries(Object.entries(panels).slice(-100)) };
+                });
             },
             openFile: (id, reference, resourceKey) =>
                 get().change(id, (panel) => {
@@ -214,7 +220,7 @@ export const useWorkspacePanelStore = create<State>()(
             merge: (persisted, current) => {
                 const saved = persisted as { width?: number; panels?: Record<string, PanelState> } | undefined;
                 const panels: Record<string, PanelState> = {};
-                for (const [key, panel] of Object.entries(saved?.panels ?? {})) {
+                for (const [key, panel] of Object.entries(saved?.panels ?? {}).slice(-100)) {
                     if (!panel || !Array.isArray(panel.tabs) || typeof panel.active !== 'string') continue;
                     const tabs = panel.tabs.filter(
                         (t) =>

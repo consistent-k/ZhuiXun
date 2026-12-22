@@ -180,7 +180,9 @@ export interface IConversationService {
     clear(beforeRemove?: (ids: readonly string[]) => Promise<void>): Promise<number>;
     exportOne(id: string): Promise<SavedConversation | null>;
     exportAll(): Promise<ConversationExport>;
-    importMany(conversations: unknown): Promise<{ imported: number; remapped: Record<string, string> }>;
+    importMany(
+        conversations: unknown
+    ): Promise<{ imported: number; remapped: Record<string, string>; mappings?: Array<{ from: string; to: string }> }>;
 }
 
 /** history.jsonl 的一行：会话变更事件的 append-only 审计日志 */
@@ -335,20 +337,8 @@ export class ConversationStore {
 
     private async loadIndex(): Promise<ConversationMeta[]> {
         if (this.indexCache) return this.indexCache;
-        let index: ConversationMeta[];
-        try {
-            const raw = await fs.readFile(this.indexPath, 'utf8');
-            const parsed: unknown = JSON.parse(raw);
-            // 回归：合法 JSON 也可能是 null/对象或含坏条目；不能发布到缓存，否则 list 崩溃且删除路径不可信。
-            if (!Array.isArray(parsed) || !parsed.every(isConversationMeta)) throw new Error('会话索引形状无效');
-            index = parsed;
-        } catch (err) {
-            if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
-                log.error('索引读取/解析失败，扫描会话文件重建', { err });
-            }
-            // 首次运行、索引缺失或损坏：扫描 `<id>.json` 重建（不落盘，等下次写操作再持久化，避免读路径与写队列竞争）
-            index = await this.rebuildIndex();
-        }
+        // 会话文件先于索引提交，崩溃后合法索引也可能过期。冷启动以文件为准。
+        const index = await this.rebuildIndex();
         // 并发冷读或重建仅能初始化缓存，不能覆盖期间成功写入的索引。
         return (this.indexCache ??= index);
     }
@@ -380,15 +370,26 @@ export class ConversationStore {
 
     private async persistIndex(metas: ConversationMeta[]): Promise<void> {
         const next = sortMetas(metas);
-        await writeFileAtomic(this.indexPath, JSON.stringify(next, null, 2));
+        try {
+            await writeFileAtomic(this.indexPath, JSON.stringify(next, null, 2));
+        } catch (err) {
+            this.indexCache = null;
+            throw err;
+        }
         this.indexCache = next;
     }
 
     /** 追加一条变更事件到 history.jsonl（append-only 审计日志）；best-effort，失败不影响主写入 */
     private async appendHistory(event: ConversationHistoryEvent): Promise<void> {
         try {
-            await fs.mkdir(this.dir, { recursive: true });
-            await fs.appendFile(this.historyPath, `${JSON.stringify(event)}\n`, 'utf8');
+            await fs.mkdir(this.dir, { recursive: true, mode: 0o700 });
+            // 串行写队列内轮换，只保留当前文件和上一卷。
+            const bytes = await fs.stat(this.historyPath).then(
+                (s) => s.size,
+                () => 0
+            );
+            if (bytes >= 8 * 1024 * 1024) await fs.rename(this.historyPath, this.historyPath + '.1');
+            await fs.appendFile(this.historyPath, `${JSON.stringify(event)}\n`, { encoding: 'utf8', mode: 0o600 });
         } catch (err) {
             log.error('追加历史日志失败（忽略）', { err });
         }
@@ -915,7 +916,9 @@ export class ConversationStore {
      * 导入会话：对每条做形状校验，id 与现有冲突（或非法）则重新生成 uuid，逐条写入。
      * 返回导入成功数与 id 重映射（旧 id → 新 id，仅冲突时出现）。
      */
-    async importMany(conversations: unknown): Promise<{ imported: number; remapped: Record<string, string> }> {
+    async importMany(
+        conversations: unknown
+    ): Promise<{ imported: number; remapped: Record<string, string>; mappings?: Array<{ from: string; to: string }> }> {
         const list = Array.isArray(conversations) ? conversations : [];
         // 先检查整批新版问题，再走共用写队列；避免坏配对导致部分导入，不增加专用保存通道。
         const validated = list
@@ -924,13 +927,18 @@ export class ConversationStore {
             .map((conv) => snapshotPersistedData(conv));
         for (const conv of validated) validateQuestionMessages(conv.messages);
         const remapped: Record<string, string> = Object.create(null);
+        const mappings: Array<{ from: string; to: string }> = [];
         let imported = 0;
         for (const conv of validated) {
             const saved = await this.saveQueued(conv.id, conv, 'import');
+            mappings.push({ from: conv.id, to: saved.id });
             if (saved.id !== conv.id) remapped[conv.id] = saved.id;
             imported++;
         }
-        return { imported, remapped };
+        // 兼容原映射，重复源 ID 的批次额外返回逐条对应关系。
+        return new Set(mappings.map((m) => m.from)).size < imported
+            ? { imported, remapped, mappings }
+            : { imported, remapped };
     }
 }
 

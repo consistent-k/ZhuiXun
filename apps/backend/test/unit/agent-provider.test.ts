@@ -176,7 +176,7 @@ describe('agent model provider SDK boundaries', () => {
         expect(vi.getTimerCount()).toBe(0);
     });
 
-    it('clears the response timeout as soon as headers arrive, even if a stream body is still pending', async () => {
+    it('aborts a stalled body after the last chunk', async () => {
         vi.useFakeTimers();
         let upstreamSignal: AbortSignal | null | undefined;
         let bodyController: ReadableStreamDefaultController<Uint8Array> | undefined;
@@ -194,17 +194,12 @@ describe('agent model provider SDK boundaries', () => {
         );
         const controller = new AbortController();
         const result = await modelFor('openai-compatible').doStream({ prompt, abortSignal: controller.signal });
+        bodyController!.enqueue(new TextEncoder().encode(': keepalive\n\n'));
+        const draining = result.stream.pipeTo(new WritableStream()).catch(() => undefined);
         await vi.advanceTimersByTimeAsync(RESPONSE_TIMEOUT_MS * 2);
-        expect(upstreamSignal?.aborted).toBe(false);
-        expect(vi.getTimerCount()).toBe(0);
-        controller.abort('user stopped after headers');
         expect(upstreamSignal?.aborted).toBe(true);
-        expect(upstreamSignal?.reason).toBe('user stopped after headers');
-        bodyController!.enqueue(new TextEncoder().encode('data: [DONE]\n\n'));
-        bodyController!.close();
-        const chunks = [];
-        for await (const chunk of result.stream) chunks.push(chunk);
-        expect(chunks.some((chunk) => chunk.type === 'stream-start')).toBe(true);
+        expect(upstreamSignal?.reason.name).toBe('TimeoutError');
+        await draining;
     });
 
     it('cleans the timeout when an immediate transport rejection is propagated', async () => {

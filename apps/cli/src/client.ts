@@ -30,13 +30,16 @@ export class Api {
     async request<T>(endpoint: string, init?: RequestInit): Promise<T> {
         const response = await fetch(this.origin + endpoint, {
             ...init,
+            signal: AbortSignal.any([AbortSignal.timeout(60000), ...(init?.signal ? [init.signal] : [])]),
             redirect: 'error',
             headers: {
                 ...this.headers,
                 ...(typeof init?.body === 'string' ? { 'content-type': 'application/json' } : {})
             }
         });
-        const data = (await response.json()) as { code: number; data: T; message?: string };
+        const data = (await response.json().catch(() => {
+            throw Error('HTTP ' + response.status + ' 响应不是 JSON');
+        })) as { code: number; data: T; message?: string };
         if (!response.ok || data.code !== 0) throw new Error(data.message ?? `HTTP ${response.status}`);
         return data.data;
     }

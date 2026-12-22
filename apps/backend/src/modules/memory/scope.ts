@@ -18,7 +18,8 @@ export function sanitizeMemoryName(raw: string): string {
         .replace(/[^a-z0-9._-]+/gu, '-')
         .replace(/^[-.]+|[-.]+$/gu, '')
         .slice(0, 64);
-    // 拒绝纯点等退化值
+    // 大小写不敏感的文件系统上 memory.md 与索引重名。
+    if (slug === 'memory') return '';
     return /[a-z0-9]/u.test(slug) ? slug : '';
 }
 

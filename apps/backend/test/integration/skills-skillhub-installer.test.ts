@@ -17,6 +17,17 @@ let normalizeSkillHubSkillMd: typeof Mapper.normalizeSkillHubSkillMd;
 let root: string;
 let userDir: string;
 let registry: Skills.SkillRegistry;
+// 下载现走逐跳校验的传输层，继续复用离线 ZIP fixture。
+vi.mock('@/platform/web/fetcher', () => ({
+    requestUrl: async (url: string, _policy: unknown, signal: AbortSignal) => {
+        const response = await fetch(url, { signal });
+        return {
+            status: response.status,
+            mime: response.headers.get('content-type') ?? '',
+            body: Buffer.from(await response.arrayBuffer())
+        };
+    }
+}));
 const cfg = { apiBase: 'https://skillhub.invalid', timeoutMs: 1000 };
 const markdown = (extra = '', body = '# Instructions\n\nUse references/guide.md.') =>
     `---\nslug: sample\ndescription: Test skill\n${extra}---\n\n${body}\n`;
@@ -124,7 +135,8 @@ describe('SkillHub installer with real registry and temporary disk', () => {
         const [url, init] = transport.mock.calls[0];
         expect(new URL(String(url)).searchParams.get('namespace')).toBe('@Team');
         expect(init?.signal).toBe(signal);
-        expect(init?.redirect).toBe('follow');
+        // 跳转由共享传输层逐跳核验，不向原生 fetch 传 follow。
+        expect(init?.redirect).toBeUndefined();
         const dir = path.join(userDir, 'team-sample');
         expect((await fs.readdir(dir)).sort()).toEqual([
             'FAQ.txt',
@@ -248,8 +260,8 @@ describe('SkillHub installer with real registry and temporary disk', () => {
 
     it('cleans staging on failed first install and allows a subsequent valid install', async () => {
         serve({ 'SKILL.md': markdown(), 'SKILL.md/child.txt': 'conflicts with staged markdown' });
-        await expect(install()).rejects.toMatchObject({ code: expect.stringMatching(/^(EEXIST|ENOTDIR)$/) });
-        expect(await fs.readdir(userDir)).toEqual([]);
+        await expect(install()).rejects.toThrow('技能入口路径重复');
+        await expect(fs.stat(userDir)).rejects.toMatchObject({ code: 'ENOENT' });
         expect(registry.listMetadata()).toEqual([]);
         serve({ 'SKILL.md': markdown() });
         await expect(install()).resolves.toMatchObject({ id: 'sample' });

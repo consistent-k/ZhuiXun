@@ -86,3 +86,17 @@ export async function changeProfile(id: string | undefined, input?: z.infer<type
         return all;
     });
 }
+
+// 仅显式恢复损坏文件，正常数据与权限错误都不能触发重置。
+export function resetCorruptProfiles() {
+    return queue.run(async () => {
+        try {
+            await profiles();
+            return false;
+        } catch (err) {
+            if (!(err instanceof SyntaxError || err instanceof z.ZodError)) throw err;
+            await fs.rename(file(), file() + '.corrupt-' + Date.now());
+            return true;
+        }
+    });
+}

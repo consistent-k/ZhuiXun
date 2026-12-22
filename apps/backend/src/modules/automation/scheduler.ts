@@ -5,6 +5,20 @@ import { dispatchAutomation, type AutomationDispatchDeps } from './dispatch';
 import { automationEvents } from './events';
 import { MISFIRE_GRACE_MS, type AutomationRecord, type AutomationStore } from './store';
 
+function publish(event: Parameters<typeof automationEvents.emit>[0]) {
+    try {
+        automationEvents.emit(event);
+    } catch (err) {
+        log.warn('调度广播失败', { err });
+    }
+}
+function audit(entry: Parameters<typeof recordAutomationAudit>[0]) {
+    try {
+        recordAutomationAudit(entry);
+    } catch (err) {
+        log.warn('调度审计失败', { err });
+    }
+}
 const log = createLogger('AutomationScheduler');
 
 /** setTimeout 延迟上限（约 24.8 天），超出则到点再重排，避免 32 位溢出立即触发。 */
@@ -16,7 +30,7 @@ const MAX_CONCURRENT = 3;
 export interface AutomationScheduler {
     /** 启动：恢复残留在途任务 + 订阅定义变更 + 排下一次 timer。 */
     start(): Promise<void>;
-    /** 停机：停 timer、退订（在途执行交由其自身 finally 收尾）。 */
+    /** 停机：停 timer、退订、中止派发并等待全部执行结算。 */
     dispose(): Promise<void>;
     /** 定义变更后请求重排 timer（供 service 在 CRUD 后调用，或经 'changed' 事件触发）。 */
     requestReschedule(): void;
@@ -33,6 +47,8 @@ export function createScheduler(store: AutomationStore, dispatchDeps: Automation
     let version = 0;
     let scanning = false;
     let scan: Promise<void> | undefined;
+    let lifetime = new AbortController();
+    const executions = new Set<Promise<void>>();
     const running = new Set<string>();
 
     function clearTimer(): void {
@@ -47,7 +63,10 @@ export function createScheduler(store: AutomationStore, dispatchDeps: Automation
         const current = ++version;
         clearTimer();
         if (disposed || scanning || running.size >= MAX_CONCURRENT) return;
-        const earliest = await store.earliestWake();
+        const earliest = await store.earliestWake().catch((err) => {
+            log.error('无法读取调度清单', { err });
+            return undefined;
+        });
         if (disposed || current !== version || earliest === undefined) return;
         const delay = Math.max(0, Math.min(earliest - Date.now(), MAX_TIMER_DELAY_MS));
         timer = setTimeout(() => {
@@ -58,10 +77,15 @@ export function createScheduler(store: AutomationStore, dispatchDeps: Automation
 
     async function execute(record: AutomationRecord, runId: string): Promise<void> {
         try {
-            await store.markRunning(record.id);
-            const result = await dispatchAutomation(record, dispatchDeps);
+            if (!(await store.markRunning(record.id, runId))) return;
+            // markRunning 落盘期间也可能收到停机。
+            if (disposed) {
+                await store.releaseClaim(record.id, runId);
+                return;
+            }
+            const result = await dispatchAutomation(record, dispatchDeps, lifetime.signal);
             await store.settle(record.id, runId, result);
-            recordAutomationAudit({
+            audit({
                 event: 'settle',
                 automationId: record.id,
                 kind: record.schedule.kind,
@@ -70,7 +94,7 @@ export function createScheduler(store: AutomationStore, dispatchDeps: Automation
                 steps: result.steps,
                 error: result.error
             });
-            automationEvents.emit({
+            publish({
                 type: 'settle',
                 automationId: record.id,
                 title: record.title,
@@ -82,15 +106,17 @@ export function createScheduler(store: AutomationStore, dispatchDeps: Automation
         } catch (error) {
             // dispatchAutomation 已内部兜底，这里仅防御其它意外异常。
             const message = error instanceof Error ? error.message : String(error);
-            await store.settle(record.id, runId, { outcome: 'failed', error: message }).catch(() => undefined);
-            recordAutomationAudit({
+            await store
+                .settle(record.id, runId, { outcome: 'failed', retryable: false, error: message })
+                .catch(() => undefined);
+            audit({
                 event: 'settle',
                 automationId: record.id,
                 runId,
                 outcome: 'failed',
                 error: message
             });
-            automationEvents.emit({
+            publish({
                 type: 'settle',
                 automationId: record.id,
                 title: record.title,
@@ -123,7 +149,7 @@ export function createScheduler(store: AutomationStore, dispatchDeps: Automation
                     const skipped = await store.skipMisfire(record.id, record.nextRunAt);
                     if (skipped) {
                         log.warn('任务错过触发窗口，已跳过', { id: record.id, scheduledAt: record.nextRunAt });
-                        recordAutomationAudit({
+                        audit({
                             event: 'misfire',
                             automationId: record.id,
                             kind: record.schedule.kind,
@@ -131,7 +157,7 @@ export function createScheduler(store: AutomationStore, dispatchDeps: Automation
                             latencyMs: now - record.nextRunAt,
                             missed: 1
                         });
-                        automationEvents.emit({ type: 'changed', automationId: record.id });
+                        publish({ type: 'changed', automationId: record.id });
                     }
                     continue;
                 }
@@ -145,7 +171,7 @@ export function createScheduler(store: AutomationStore, dispatchDeps: Automation
                     break;
                 }
                 running.add(record.id);
-                recordAutomationAudit({
+                audit({
                     event: 'dispatch',
                     automationId: record.id,
                     kind: record.schedule.kind,
@@ -153,8 +179,11 @@ export function createScheduler(store: AutomationStore, dispatchDeps: Automation
                     scheduledAt,
                     latencyMs: now - scheduledAt
                 });
-                automationEvents.emit({ type: 'dispatch', automationId: record.id, runId, scheduledAt });
-                void execute(claimed, runId);
+                publish({ type: 'dispatch', automationId: record.id, runId, scheduledAt });
+                const pending = execute(claimed, runId);
+                executions.add(pending);
+                const release = () => executions.delete(pending);
+                void pending.then(release, release);
             }
         } catch (error) {
             log.error('调度扫描失败', { err: error });
@@ -167,6 +196,7 @@ export function createScheduler(store: AutomationStore, dispatchDeps: Automation
     return {
         async start() {
             disposed = false;
+            if (lifetime.signal.aborted) lifetime = new AbortController();
             await store.recoverInterrupted().catch((err) => log.warn('恢复在途任务失败', { err }));
             if (disposed) return;
             // 仅对定义变更重排；dispatch/settle 事件由 execute 的 finally 自行重排。
@@ -178,11 +208,13 @@ export function createScheduler(store: AutomationStore, dispatchDeps: Automation
         },
         async dispose() {
             disposed = true;
+            lifetime.abort();
             version++;
             clearTimer();
             unsubscribe?.();
             unsubscribe = null;
             await scan;
+            await Promise.allSettled(executions);
         },
         requestReschedule() {
             void reschedule();

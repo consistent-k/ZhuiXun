@@ -608,3 +608,23 @@ describe('MCP manager health checks, backoff and timer ownership', () => {
         }
     );
 });
+it('停机等待在途握手返回并关闭迟到客户端', async () => {
+    const m = manager([remote('delay')]);
+    let release!: (v: FakeClient) => void;
+    const gate = new Promise<FakeClient>((resolve) => {
+        release = resolve;
+    });
+    sdk.createClient.mockReturnValueOnce(gate);
+    const opening = m.connectAll();
+    let stopped = false;
+    const closing = m.disconnectAll().then(() => {
+        stopped = true;
+    });
+    await Promise.resolve();
+    expect(stopped).toBe(false);
+    const c = client();
+    release(c);
+    await Promise.all([opening, closing]);
+    expect(c.close).toHaveBeenCalledOnce();
+    expect(m.getConnectedServers()).toEqual([]);
+});

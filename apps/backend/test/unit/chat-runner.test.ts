@@ -37,7 +37,7 @@ const state = vi.hoisted(() => ({
     appSettings: vi.fn(),
     danger: vi.fn(),
     broker: { resolveBash: vi.fn(), resolveWrite: vi.fn() },
-    policy: { evaluate: vi.fn(), grepExcludeGlobs: vi.fn() },
+    policy: { evaluate: vi.fn(), readFilter: vi.fn(), grepExcludeGlobs: vi.fn() },
     writeDenylisted: vi.fn(),
     audit: vi.fn(),
     recorder: vi.fn(),
@@ -274,6 +274,7 @@ describe('chat runner / routed composition', () => {
         );
         expect(agent.tools).not.toHaveProperty('read_memory');
         expect(state.shell).toHaveBeenCalledWith('/fake/skills', {
+            warnings: ['missing root omitted'],
             primaryDir: '/project',
             additionalDirs: ['/extra'],
             enabledSkillDirs: ['enabled-dir'],
@@ -296,7 +297,7 @@ describe('chat runner / routed composition', () => {
             resolveModelRef: expect.any(Function),
             registry: f.registryPort,
             modelConfig: config,
-            shellTools: await state.shell.mock.results[0].value,
+            shellTools: {},
             sessionId: 'session',
             toolApproval: expect.any(Function)
         });
@@ -469,6 +470,8 @@ describe('chat runner / approval and step callbacks', () => {
         expect(await approval.Edit({ file_path: '/project/old.txt' })).toBe('approved');
         expect(state.broker.resolveWrite).toHaveBeenNthCalledWith(1, '/project/new.txt', ctx);
         expect(state.broker.resolveWrite).toHaveBeenNthCalledWith(2, '/project/old.txt', ctx);
+        for (const name of ['CronCreate', 'CronUpdate', 'CronDelete', 'JobStart', 'JobCancel'])
+            expect(await approval[name]()).toMatchObject({ type: 'user-approval' });
         expect(await approval.create_skill()).toBe('user-approval');
         expect(await approval.update_skill()).toBe('user-approval');
         expect(await approval.connector_cli_tencent_meeting({ args: ['meeting', 'create'] })).toBe('user-approval');

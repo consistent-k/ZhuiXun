@@ -37,6 +37,7 @@ function channelsDir(): string {
 // ---------------------------------------------------------------------------
 
 interface TelegramAccount {
+    ownerId?: string;
     token: string;
     botId?: string;
     botUsername?: string;
@@ -159,7 +160,7 @@ function makeTransport(token: string, log: ChannelLogger): MessageTransport {
 
 interface TgUpdate {
     update_id: number;
-    message?: { from?: { is_bot: boolean }; chat: { id: number }; text?: string };
+    message?: { from?: { id: number; is_bot: boolean }; chat: { id: number; type: string }; text?: string };
 }
 
 // APPEND-TG-2
@@ -177,12 +178,13 @@ export class TelegramChannel implements Channel {
     }
 
     isConfigured(): boolean {
-        return loadAccount() !== null;
+        return !!loadAccount()?.ownerId;
     }
 
     getStatusInfo(): string[] {
         const account = loadAccount();
-        if (!account) return ['❌ 未配置', '请在「设置 → 渠道」填入 Bot Token 绑定'];
+        if (!account?.ownerId)
+            return ['❌ 请重新绑定并指定 Telegram 用户 ID', '请在「设置 → 渠道」填入 Bot Token 绑定'];
         return [
             `Bot: @${account.botUsername ?? account.botId ?? '未知'}`,
             `Token: ${redactToken(account.token)}`,
@@ -191,13 +193,15 @@ export class TelegramChannel implements Channel {
     }
 
     async bind(payload: Record<string, string>): Promise<string[]> {
+        const ownerId = payload.ownerId?.trim();
+        if (!ownerId || !/^\d+$/.test(ownerId)) return ['❌ 请提供 Telegram 用户数字 ID'];
         const token = (payload.token ?? '').trim();
         if (!token) return ['❌ Token 不能为空'];
         try {
             const resp = await tgCall<{ id: number; is_bot: boolean; username?: string }>(token, 'getMe', {}, 15_000);
             if (!resp.ok) return [`❌ Token 验证失败：${resp.description ?? '未知错误'}`];
             if (!resp.result.is_bot) return ['❌ 该 Token 不属于 Bot'];
-            saveAccount({ token, botId: String(resp.result.id), botUsername: resp.result.username });
+            saveAccount({ ownerId, token, botId: String(resp.result.id), botUsername: resp.result.username });
             return [`✅ 绑定成功！Bot: @${resp.result.username ?? resp.result.id}`];
         } catch (err) {
             return [`❌ Token 验证失败：${err instanceof Error ? err.message : String(err)}`];
@@ -213,7 +217,7 @@ export class TelegramChannel implements Channel {
 
     async start(opts: ChannelStartOpts): Promise<void> {
         const account = loadAccount();
-        if (!account) throw new Error('未配置 Telegram Bot Token');
+        if (!account?.ownerId) throw new Error('请重新绑定并指定 Telegram 用户 ID');
         const { token } = account;
         const transport = makeTransport(token, this.log);
         this.log.info('Telegram 监听启动', { bot: account.botUsername });
@@ -246,7 +250,16 @@ export class TelegramChannel implements Channel {
                 await Promise.allSettled(
                     resp.result.map(async (update) => {
                         const msg = update.message;
-                        if (!msg?.text || msg.from?.is_bot) return;
+                        // Bot 可以被陌生用户发现，只有已绑定用户的私聊能够触发工具。
+                        if (
+                            !msg?.text ||
+                            !msg.from ||
+                            msg.from.is_bot ||
+                            msg.chat.type !== 'private' ||
+                            String(msg.from.id) !== account.ownerId ||
+                            msg.chat.id !== msg.from.id
+                        )
+                            return;
                         await this.ctx
                             .processMessage(
                                 {

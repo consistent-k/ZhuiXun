@@ -200,6 +200,8 @@ export function createChatRouter(getRegistry: () => SkillRegistry | undefined) {
         const file = await readAttachment(c.req.param('sid'), c.req.param('id'));
         if (!file) return c.body(null, 404);
         c.header('Content-Type', file.meta.mediaType);
+        c.header('Content-Security-Policy', "sandbox; default-src 'none'");
+        c.header('X-Content-Type-Options', 'nosniff');
         c.header('Content-Disposition', `inline; filename="${encodeURIComponent(file.meta.filename)}"`);
         c.header('Cache-Control', 'private, max-age=3600');
         return c.body(file.data as unknown as ArrayBuffer);

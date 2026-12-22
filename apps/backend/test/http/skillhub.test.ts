@@ -75,7 +75,14 @@ describe('SkillHub real router with offline marketplace boundary', () => {
     it('reads/writes config and reports persistence failure with no network', async () => {
         expect((await req('config')).data).toEqual({ apiBase: 'https://market.test', maxResults: 12, timeoutMs: 1500 });
         expect(
-            (await req('config', 'PUT', { apiBase: ' https://new.test ', maxResults: '20', timeoutMs: '2000' })).data
+            (
+                await req('config', 'PUT', {
+                    apiBase: ' https://new.test ',
+                    confirmSource: true,
+                    maxResults: '20',
+                    timeoutMs: '2000'
+                })
+            ).data
         ).toEqual({ apiBase: 'https://new.test', maxResults: 20, timeoutMs: 2000 });
         const malformed = await app.request('/api/skillhub/config', {
             method: 'PUT',
@@ -200,3 +207,10 @@ describe('SkillHub real router with offline marketplace boundary', () => {
         expect((await req('install', 'POST', { slug: 'demo' }, 502)).message).toBe('upstream down');
     });
 });
+
+it.each(['https://127.0.0.1', 'https://169.254.169.254', 'http://market.test', 'https://user@market.test'])(
+    '拒绝来源 %s',
+    async (apiBase) => {
+        await req('config', 'PUT', { apiBase, confirmSource: true }, 400);
+    }
+);

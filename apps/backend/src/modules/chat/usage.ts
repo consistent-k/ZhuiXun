@@ -30,7 +30,7 @@ export function executionUsage(
         costs: {},
         missingPrice: false,
         tools,
-        agents: children.length,
+        agents: 0,
         runIds: []
     };
     function add(value: AgentRun['cost']) {
@@ -43,7 +43,10 @@ export function executionUsage(
     add(cost);
     for (const child of children) {
         const out = child as { runId?: string; cost?: AgentRun['cost']; tokens?: number } | undefined;
-        if (typeof out?.runId === 'string') result.runIds.push(out.runId);
+        // 启动前拒绝没有运行记录，不应污染已执行任务的预算。
+        if (typeof out?.runId !== 'string' || !out.runId) continue;
+        result.agents++;
+        result.runIds.push(out.runId);
         result.tokens =
             result.tokens != null && out?.tokens != null && Number.isFinite(out.tokens) && out.tokens >= 0
                 ? result.tokens + out.tokens

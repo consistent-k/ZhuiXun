@@ -1,4 +1,5 @@
 import { Hono } from 'hono';
+import { bodyLimit } from 'hono/body-limit';
 import { cors } from 'hono/cors';
 
 import { apiGuard, corsOriginResolver } from '@/http/middleware/auth';
@@ -51,6 +52,12 @@ export function createApp(getServices: () => ServiceContainer | undefined = getC
     const app = new Hono();
 
     app.use('*', httpLogger);
+    app.use('/api/*', async (c, next) =>
+        bodyLimit({
+            onError: (ctx) => ctx.json({ code: 413, message: '请求体过大' }, 413),
+            maxSize: (/upload|import|files|chat\/stream/.test(c.req.path) ? 64 : 4) * 1024 * 1024
+        })(c, next)
+    );
     // CORS 收敛为白名单来源（Electron 渲染进程 + 本地 dev 前端），不再对任意站点下发 ACAO。
     app.use('*', cors({ origin: corsOriginResolver, credentials: true }));
     // /api/* 统一走访问闸（Origin 白名单 + 可选共享 token）。health 在 /health 不受影响。

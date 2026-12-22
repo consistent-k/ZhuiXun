@@ -122,8 +122,18 @@ async function extractXlsx(data: Uint8Array, notify: Notice): Promise<string> {
         if (output) output += '\n\n';
         if (wb.worksheets.length > 1) output += `工作表：${ws.name}\n`;
         let first = true;
-        const width = ws.columnCount;
-        for (let r = 1; r <= ws.rowCount; r++) {
+        // 只在预览窗口内统计列宽，远行不能扩大整张表的输出。
+        let width = 0;
+        const last = Math.min(ws.rowCount, 50000);
+        for (let row = 1, seen = 0; row <= last && seen < remaining; row++) {
+            const current = ws.findRow(row);
+            if (current?.hasValues) {
+                width = Math.max(width, Math.min(current.cellCount, 256));
+                seen++;
+            }
+        }
+        if (last < ws.rowCount) notify('工作表行号超过 50000，已截断');
+        for (let r = 1; r <= last; r++) {
             const values = ws.findRow(r)?.values;
             if (!Array.isArray(values) || !values.some((v) => v != null)) continue;
             if (!remaining) {
@@ -131,6 +141,8 @@ async function extractXlsx(data: Uint8Array, notify: Notice): Promise<string> {
                 return output.trimEnd();
             }
             remaining--;
+
+            if (values.length > 257) notify('工作表超过 256 列，已截断');
             const cells = Array.from({ length: width }, (_, i) => renderCell(values[i + 1]));
             output += (first ? '' : '\n') + toRow(cells);
             if (first) output += '\n| ' + cells.map(() => '---').join(' | ') + ' |';

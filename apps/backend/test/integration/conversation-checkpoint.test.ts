@@ -186,3 +186,40 @@ describe('conversation file checkpoints', () => {
         }
     );
 });
+
+it('回滚保留正常链接与悬空链接', async () => {
+    const dest = await file('dest');
+    const link = dest + '-link';
+    const broken = link + '-missing';
+    await fs.symlink(dest, link);
+    await fs.symlink(dest + '-absent', broken);
+    const recorder = store.recorder(sid, 'turn');
+    await recorder.record(link);
+    await recorder.record(broken);
+    await fs.writeFile(link, 'changed');
+    await store.rewind(sid, 'turn');
+    expect(await fs.readFile(dest, 'utf8')).toBe('before');
+    for (const target of [link, broken]) expect((await fs.lstat(target)).isSymbolicLink()).toBe(true);
+});
+it('恢复失败保留快照，可重试且不重放已成功文件，恢复原权限', async () => {
+    const a = await file('a'),
+        b = await file('b');
+    await fs.chmod(a, 0o664);
+    const recorder = store.recorder(sid, 't');
+    await recorder.record(a);
+    await recorder.record(b);
+    await fs.rm(a);
+    await fs.mkdir(a);
+    expect((await store.rewind(sid, 't')).skipped).toEqual([a]);
+    await fs.rmdir(a);
+    await fs.writeFile(b, 'new');
+    expect((await store.rewind(sid, 't')).restored).toEqual([a]);
+    expect((await fs.stat(a)).mode & 0o777).toBe(0o664);
+    expect(await fs.readFile(b, 'utf8')).toBe('new');
+});
+it('预览识别缺失的快照', async () => {
+    const a = await file('a');
+    await store.recorder(sid, 't').record(a);
+    await fs.rm(path.join(turnRoot('t'), hash(a)));
+    expect((await store.preview(sid, ['t'])).skipped).toEqual([a]);
+});

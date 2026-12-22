@@ -101,7 +101,7 @@ export function Runs({ back }: { back: () => void }) {
                 open={!!run}
                 title={run?.description}
                 onClose={() => select(undefined)}
-                size="default"
+                size="min(378px, 100%)"
             >
                 {run && (
                     <Space orientation="vertical" size={16} style={{ width: '100%' }}>

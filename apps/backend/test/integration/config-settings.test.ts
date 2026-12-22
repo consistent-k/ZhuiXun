@@ -528,3 +528,42 @@ describe('settings preferences and env safety', () => {
         expect(process.env.FIXTURE_C).toBe('from-bootstrap');
     });
 });
+it('导入时地址变化不复用密钥，环境不能重定向配置或命令', async () => {
+    const store = await load({ model: { providers: [provider()] } });
+    store.importSettings({
+        model: { providers: [provider('fixture', { apiKey: '', baseURL: 'https://new.invalid' })] },
+        env: {
+            MCP_CONFIG_PATH: 'x',
+            HOOKS_CONFIG_PATH: 'x',
+            PATH: 'x',
+            NODE_OPTIONS: 'x',
+            LD_PRELOAD: 'x',
+            FIXTURE_A: 'ok'
+        }
+    });
+    expect(store.getSettings().model?.providers[0].apiKey).toBe('');
+    expect(store.getSettings().env).toEqual({ FIXTURE_A: 'ok' });
+});
+it('损坏的设置在后续写入前被完整备份', async () => {
+    const file = process.env.SETTINGS_CONFIG_PATH!;
+    fs.writeFileSync(file, '{broken');
+    vi.resetModules();
+    const copy = vi.spyOn(fs, 'copyFileSync');
+    const store = await import('@/config/settings-store');
+    store.updateAppSettings({ maxAgentSteps: 10 });
+    expect(fs.readFileSync(copy.mock.calls[0][1], 'utf8')).toBe('{broken');
+});
+it('日志刷新新增凭据并清洗序列化参数', async () => {
+    await load({ model: { providers: [provider()] } });
+    const { redact } = await import('@/platform/logging/redact');
+    const store = await import('@/config/settings-store');
+    store.getSettings();
+    expect(redact('synthetic-test-key')).not.toContain('synthetic-test-key');
+    vi.stubEnv('API_TOKEN', 'fixture-new-value');
+    try {
+        expect(redact('fixture-new-value')).not.toContain('fixture-new-value');
+        expect(redact('{"password":"hidden"}')).not.toContain('hidden');
+    } finally {
+        vi.unstubAllEnvs();
+    }
+});

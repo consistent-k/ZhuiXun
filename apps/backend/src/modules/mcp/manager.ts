@@ -39,6 +39,9 @@ export interface MCPServerStatus {
 }
 
 export class MCPClientManager {
+    // shutdown 的外层限时短于默认握手。立即关闭未登记的 transport 以唤醒等待中的 SDK。
+    private openingTransports = new Set<{ close(): Promise<void> }>();
+    private pending = new Set<Promise<MCPConnectResult>>();
     private clients = new Map<string, MCPClient>();
     private connectionAttempts = new Map<string, symbol>();
     private closingConnections = new Map<string, Promise<void>>();
@@ -151,6 +154,8 @@ export class MCPClientManager {
         // 串行累加会轻松超过宿主的退出兜底窗口；并行后整体≈单台最慢的一台。allSettled 保证
         // 任一台抛错不中断其余。
         await Promise.allSettled([
+            ...Array.from(this.openingTransports, (t) => Promise.resolve().then(() => t.close?.())),
+            ...this.pending,
             ...this.closingConnections.values(),
             ...[...this.clients].map(([name, client]) => this.closeOne(name, client))
         ]);
@@ -440,7 +445,14 @@ export class MCPClientManager {
     }
 
     /** 连接单个 server 的内部方法 */
-    private async connectOne(config: MCPServerConfig): Promise<MCPConnectResult> {
+    private connectOne(config: MCPServerConfig) {
+        const task = this.openClient(config);
+        this.pending.add(task);
+        const release = () => this.pending.delete(task);
+        void task.then(release, release);
+        return task;
+    }
+    private async openClient(config: MCPServerConfig): Promise<MCPConnectResult> {
         const { name } = config;
         const closing = this.closingConnections.get(name);
         const superseded = { name, ok: false, error: '连接已被后续操作替换' };
@@ -499,14 +511,34 @@ export class MCPClientManager {
                 });
             }
 
-            const client = (await createMCPClient({
+            // 握手超时必须同时关闭传输，晚到的客户端也不能进入已断开的连接池。
+            let expired = false;
+            let timer: ReturnType<typeof setTimeout>;
+            const deadline = new Promise<never>((_, reject) => {
+                timer = setTimeout(() => {
+                    expired = true;
+                    reject(Error('MCP 握手超时'));
+                }, 30000);
+            });
+            this.openingTransports.add(transport);
+            const opening = createMCPClient({
                 transport,
                 onUncaughtError: (error) =>
                     log.warn('MCP 客户端未捕获错误', {
                         server: config.name,
                         err: config.connectorId ? '应用连接异常' : error
                     })
-            })) as MCPClient;
+            });
+            void opening.then((client) => (expired ? client.close() : undefined)).catch(() => undefined);
+            const client = (await Promise.race([opening, deadline])
+                .finally(() => {
+                    this.openingTransports.delete(transport);
+                    clearTimeout(timer);
+                })
+                .catch(async (error) => {
+                    if (expired) await transport.close();
+                    throw error;
+                })) as MCPClient;
 
             // 等待握手期间可能已删除、禁用或更新配置，旧连接不能重新进入工具列表。
             if (this.connectionAttempts.get(name) !== attempt) {

@@ -18,8 +18,7 @@ import type { ResolvedModel } from '@/config/types';
  * 封装 fetch：
  * 1) 合并 AI SDK 传入的取消信号（init.signal），确保用户点击「停止」时上游请求被正确 abort；
  *    此前无条件覆盖 signal 会丢弃该信号，导致停止无效、上游继续运行。
- * 2) 超时只覆盖「首个响应到达前」：拿到响应后清除定时器，流式响应体不再受超时限制
- *    （避免大 EMR / 多工具轮次的正常长流被中途 abort）。
+ * 2) 首包与每次等待响应块独立计时，长流持续有进展即可继续。
  */
 function createTimeoutFetch(timeoutMs: number): typeof fetch {
     return async (input, init) => {
@@ -30,7 +29,37 @@ function createTimeoutFetch(timeoutMs: number): typeof fetch {
         );
         const signal = init?.signal ? AbortSignal.any([controller.signal, init.signal]) : controller.signal;
         try {
-            return await fetch(input, { ...init, signal });
+            const response = await fetch(input, { ...init, signal });
+            if (!response.body) return response;
+            const reader = response.body.getReader();
+            const body = new ReadableStream<Uint8Array>({
+                async pull(stream) {
+                    // 只计上游读取等待，消费者背压不属于模型超时。
+                    const idle = setTimeout(() => {
+                        const error = new DOMException('模型响应流空闲超时', 'TimeoutError');
+                        controller.abort(error);
+                        stream.error(error);
+                        void reader.cancel(error).catch(() => undefined);
+                    }, timeoutMs);
+                    try {
+                        const item = await reader.read();
+                        if (!signal.aborted) {
+                            if (item.done) stream.close();
+                            else stream.enqueue(item.value);
+                        } else stream.error(signal.reason);
+                    } finally {
+                        clearTimeout(idle);
+                    }
+                },
+                cancel(reason) {
+                    return reader.cancel(reason);
+                }
+            });
+            return new Response(body, {
+                status: response.status,
+                statusText: response.statusText,
+                headers: response.headers
+            });
         } finally {
             clearTimeout(timer);
         }

@@ -7,7 +7,6 @@ import path from 'node:path';
 import { tool, type ToolSet } from 'ai';
 import { z } from 'zod';
 
-import { KeyedSerialQueue } from '@/config/atomic-json';
 import { ripgrepBinaryPath } from '@/config/runtime';
 import { MAX_OUTPUT_LENGTH } from '@/config/shell';
 import type { CheckpointRecorder } from '@/modules/conversations';
@@ -15,10 +14,9 @@ import { createLogger } from '@/platform/logging/index';
 import { commandEnv, writeChecked, type Boundary } from '@/platform/sandbox';
 
 import { versionOf, ProposalConflict, type ApplyProposal } from './worker-proposal';
-import { isProtectedWrite } from './write-protection';
+import { fileWrites, isProtectedWrite, writeIdentity } from './write-protection';
 
 const log = createLogger('EditSearch');
-const edits = new KeyedSerialQueue();
 
 /** Glob 单次返回文件数上限，防超大仓把结果撑爆上下文。 */
 const MAX_GLOB_RESULTS = 1000;
@@ -104,7 +102,7 @@ function runRg(args: string[], cwd: string, limit = MAX_OUTPUT_LENGTH, timeout =
 // --no-follow 仅排除符号链接。先让 rg 按原有 glob 和拒绝规则列出文件，
 // 再逐个校验链接和目录边界。内容检索只传已校验的文件，不能再传目录。
 async function searchDirectory(
-    boundary: Boundary,
+    boundary: { check(file: string): Promise<void> },
     cwd: string,
     root: string,
     filters: string[],
@@ -178,8 +176,14 @@ export function createEditSearchTools(
     checkpoint?: CheckpointRecorder,
     grepExcludeGlobs: string[] = [],
     applyProposal?: ApplyProposal,
-    boundary?: Boundary
+    boundary?: Boundary,
+    canRead?: (file: string) => boolean
 ): ToolSet {
+    // 目录根通过审批不代表子文件都可读。候选项按相同策略复核后才交给 rg。
+    const check = async (file: string) => {
+        await boundary?.check(file);
+        if (canRead && (!canRead(file) || !canRead(await fsp.realpath(file)))) throw Error('文件被读取策略拒绝');
+    };
     return {
         Edit: tool({
             description: [
@@ -203,8 +207,10 @@ export function createEditSearchTools(
                 const { file_path, old_string, new_string, replace_all, expected_version } = input;
                 const target = path.resolve(cwd, file_path);
                 // 同一文件的多个提案必须串行复查版本，避免同时通过旧版本检查。
+                const identity = writeIdentity(target);
                 const perform = () =>
-                    edits.run(target, async () => {
+                    fileWrites.run(identity, async () => {
+                        if (writeIdentity(target) !== identity) throw Error('写入路径已经变化');
                         // 排队期间路径可能已被替换，读写两端都要重新校验。
                         await boundary?.check(target, true);
                         if (isProtectedWrite(target)) {
@@ -241,6 +247,7 @@ export function createEditSearchTools(
                         }
                         await checkpoint?.record(target);
                         await boundary?.check(target, true);
+                        if (writeIdentity(target) !== identity) throw Error('写入路径已经变化');
                         if (expected_version && versionOf(await fsp.readFile(target, 'utf8')) !== expected_version)
                             throw new ProposalConflict('文件已变更，请重新复核');
                         if (boundary) await writeChecked(boundary, target, next, false);
@@ -282,7 +289,7 @@ export function createEditSearchTools(
             execute: async ({ pattern, path: searchPath, glob, ignoreCase, outputMode, contextLines, maxMatches }) => {
                 const mode = outputMode ?? 'content';
                 const args = ['--color', 'never'];
-                if (boundary) args.push('--no-config', '--no-ignore', '--no-follow');
+                if (boundary) args.push('--no-config', '--no-follow');
                 if (ignoreCase) args.push('-i');
                 if (glob) args.push('--glob', glob);
                 // 排除 glob 放在用户 glob 之后：rg 后出现的 glob 优先，模型无法用 glob 参数重新纳入被拒文件
@@ -301,11 +308,12 @@ export function createEditSearchTools(
                     if (contextLines) args.push('-C', String(contextLines));
                 }
                 const root = path.resolve(cwd, searchPath ?? '.');
+                if (canRead) await check(root);
                 args.push('-e', pattern);
                 const { stdout, exitCode, truncated } =
-                    boundary && (await fsp.stat(root)).isDirectory()
+                    (boundary || canRead) && (await fsp.stat(root)).isDirectory()
                         ? await searchDirectory(
-                              boundary,
+                              { check },
                               cwd,
                               await fsp.realpath(root),
                               args.slice(0, filterCount),
@@ -331,9 +339,9 @@ export function createEditSearchTools(
                 const matches: string[] = [];
                 let truncated = false;
                 for await (const m of fsp.glob(pattern, { cwd: root })) {
-                    if (boundary) {
+                    if (boundary || canRead) {
                         try {
-                            await boundary.check(path.resolve(root, m));
+                            await check(path.resolve(root, m));
                         } catch {
                             // 单个受保护条目不应使整个目录的可见结果丢失。
                             continue;
@@ -377,6 +385,7 @@ export function createEditSearchTools(
                     throw error;
                 }
                 const items = entries
+                    .filter((e) => !canRead || canRead(path.join(target, e.name)))
                     .filter((e) => !ignoreHidden || !e.name.startsWith('.'))
                     .map((e) => ({
                         name: e.name,

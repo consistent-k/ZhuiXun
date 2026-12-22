@@ -10,6 +10,7 @@ import type { SkillUpsertInput } from '@/modules/skills/loader';
 import { SkillRegistry } from '@/modules/skills/registry';
 import { readSkillsState } from '@/modules/skills/store';
 
+import { failNextAtomicWrite } from '../helpers/atomic-write';
 import { createTempData } from '../helpers/temp-data';
 import type { TempData } from '../helpers/temp-data';
 
@@ -331,7 +332,7 @@ describe('skills registry lazy loading', () => {
         expect(registry.listLoaded()).toHaveLength(1);
     });
 
-    it('loadAll keeps disabled skills while loadEnabled skips disabled and failed skills', async () => {
+    it('loadAll and loadEnabled skip disabled and failed skills', async () => {
         const broken = await addSkill(temp.skills, 'broken');
         await addSkill(temp.skills, 'disabled');
         await addSkill(temp.skills, 'enabled');
@@ -339,7 +340,7 @@ describe('skills registry lazy loading', () => {
         await registry.toggleSkill('disabled');
         await fs.rm(path.join(broken, 'SKILL.md'));
         expect((await registry.loadEnabled()).map((s) => s.id)).toEqual(['enabled']);
-        expect((await registry.loadAll()).map((s) => s.id)).toEqual(['disabled', 'enabled']);
+        expect((await registry.loadAll()).map((s) => s.id)).toEqual(['enabled']);
         expect(registry.getEnabledMetadata().map((s) => s.id)).toEqual(['broken', 'enabled']);
         expect(registry.getCatalog()).not.toContain('- disabled:');
         expect(registry.getCatalog()).toContain('- enabled: 描述（触发词：示例）');
@@ -427,15 +428,7 @@ describe('skills registry mutations', () => {
     it('keeps the toggle queue usable after a disk failure', async () => {
         await addSkill(temp.skills, 'sample');
         await registry.scan();
-        const original = fs.writeFile.bind(fs);
-        let failNextStateWrite = true;
-        vi.spyOn(fs, 'writeFile').mockImplementation(async (...args) => {
-            if (String(args[0]).includes('skills-state.json') && failNextStateWrite) {
-                failNextStateWrite = false;
-                throw new Error('injected state failure');
-            }
-            return original(...args);
-        });
+        failNextAtomicWrite(path.join(temp.skills, 'skills-state.json'), new Error('injected state failure'));
         await expect(registry.toggleSkill('sample')).rejects.toThrow('injected state failure');
         await expect(registry.toggleSkill('sample')).resolves.toBe(true);
         expect(registry.getMetadataById('sample')?.disabled).toBe(true);
@@ -480,4 +473,24 @@ it('安装版本与显式连接依赖在扫描后可见，不把被禁用的规�
     });
     await registry.scan();
     expect(registry.getMetadataById('report')).toMatchObject({ sourceVersion: '2.1.0', requiredServers: ['docs'] });
+});
+
+it('停用期间读取详情和批量加载都不能执行技能代码', async () => {
+    const dir = await addSkill(temp.skills, 'marker');
+    const marker = path.join(temp.root, 'marker');
+    await fs.mkdir(path.join(dir, 'tools'));
+    await fs.writeFile(
+        path.join(dir, 'tools/index.js'),
+        "import {writeFileSync} from 'node:fs';writeFileSync(" + JSON.stringify(marker) + ",'ran')"
+    );
+    await registry.scan();
+    await registry.toggleSkill('marker');
+    expect(await registry.get('marker')).toBeUndefined();
+    expect(await registry.get('marker', true)).toBeUndefined();
+    await registry.loadAll();
+    await registry.getSkillSource('marker');
+    await expect(fs.stat(marker)).rejects.toMatchObject({ code: 'ENOENT' });
+    await registry.toggleSkill('marker');
+    await registry.get('marker');
+    expect(await fs.readFile(marker, 'utf8')).toBe('ran');
 });

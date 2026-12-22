@@ -594,3 +594,19 @@ describe('normalizeAttachments with the real store and extractor', () => {
         expect(normalized).toBe(assistant);
     });
 });
+it('外部同路径附件不当作本地引用', () => {
+    expect(parseAttachmentRef('https://example.invalid/api/chat/files/sid/file')).toBeNull();
+});
+it('稀疏远列有明确截断提示', async () => {
+    const wb = new ExcelJS.Workbook();
+    wb.addWorksheet('s').getCell('XFD1').value = 'far';
+    const warnings: string[] = [];
+    const text = await extractAttachmentText(
+        binaryType,
+        'far.xlsx',
+        Buffer.from(await wb.xlsx.writeBuffer()),
+        (message) => warnings.push(message)
+    );
+    expect(warnings.join('')).toContain('截断');
+    expect(text!.length).toBeLessThan(3000);
+});

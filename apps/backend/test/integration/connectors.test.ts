@@ -409,6 +409,7 @@ describe('声明式连接器与 CLI 生命周期', () => {
         await vi.waitFor(() => expect(service.view(id).status).toBe('connected'));
         const tools = await createCliConnectorTools(service);
         expect(Object.keys(tools)).toEqual(['connector_cli_tencent_meeting']);
+        await expect(service.execute(id, ['meeting', 'list', '--config', '/tmp/x'])).rejects.toThrow('参数');
         const tool = tools.connector_cli_tencent_meeting!;
         expect(
             await tool.execute!(

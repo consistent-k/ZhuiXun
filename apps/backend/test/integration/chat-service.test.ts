@@ -3,6 +3,7 @@ import path from 'node:path';
 import type { LanguageModelUsage, TextStreamPart, ToolSet, UIMessage, UIMessageChunk } from 'ai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { microcompactMessages, CLEARED_TOOL_OUTPUT } from '@/agent/compaction/microcompact';
 import { WORKSPACE_DIR } from '@/config/shell';
 import type { ResolvedModel } from '@/config/types';
 import { desktopApprovalGrants } from '@/modules/chat/approval-grants';
@@ -11,6 +12,7 @@ import { sessionRuntime } from '@/modules/chat/session-runtime';
 import { TurnMachine } from '@/modules/chat/turn-machine';
 import { ConversationConflictError } from '@/modules/conversations';
 import type { SkillRegistry } from '@/modules/skills';
+import * as workspace from '@/modules/workspace';
 
 const f = vi.hoisted(() => ({
     resolved: vi.fn(),
@@ -809,4 +811,44 @@ it('仅文本模型拒绝不支持的附件，发送前不落库也不调用模�
     ).rejects.toMatchObject({ status: 400 });
     expect(f.append).not.toHaveBeenCalled();
     expect(agent.stream).not.toHaveBeenCalled();
+});
+
+it.each([false, true])('工作区收尾失败后保留结果并释放忙状态 abort=%s', async (aborted) => {
+    const update = vi.spyOn(workspace, 'updateWorkspace').mockRejectedValueOnce(Error('disk'));
+    if (aborted)
+        agent.stream.mockResolvedValue({
+            stream: streamOf([...responseParts().slice(0, 5), part({ type: 'abort', reason: 'cancelled' })])
+        });
+    const turn = await consume({ messages: [user()], sessionId: 'session', origin: 'goal' });
+    expect(update).toHaveBeenCalled();
+    expect(turn.result?.outcome).toBe(aborted ? 'aborted' : 'completed');
+    expect(turn.goalOutput?.message.role).toBe('assistant');
+    expect(sessionRuntime.isBusy('session')).toBe(false);
+});
+it('微压缩仅清理模型输入，保存原工具输出', async () => {
+    agent.tools.Read = { inputSchema: (await import('zod')).z.object({ path: (await import('zod')).z.string() }) };
+    const output = 'original'.repeat(1800);
+    const tool = (id: string): UIMessage => ({
+        id,
+        role: 'assistant',
+        parts: [{ type: 'tool-Read', toolCallId: id, state: 'output-available', input: { path: 'x' }, output }]
+    });
+    f.compact.mockImplementation(async ({ messages }) => ({
+        modelInput: microcompactMessages(messages, { thresholdTokens: 100, keepRecentGroups: 1 }).messages
+    }));
+    await consume({ messages: [user('a'), tool('old'), user('b'), tool('recent'), user()], sessionId: 'session' });
+    expect(JSON.stringify(agent.stream.mock.calls[0][0].prompt)).toContain(CLEARED_TOOL_OUTPUT);
+    expect(f.append.mock.calls.at(-1)![1]).toContainEqual(
+        expect.objectContaining({ id: 'old', parts: [expect.objectContaining({ output })] })
+    );
+});
+it('图片模式兼容历史中无 MIME 的图片 URL', async () => {
+    f.activeModel.mockReturnValue({ ...model, attachmentMode: 'image' });
+    const legacy = {
+        ...user(),
+        id: 'old-img',
+        parts: [{ type: 'file', url: 'https://fixture.invalid/test.png' }]
+    } as UIMessage;
+    await consume({ messages: [legacy, user()], sessionId: 'session' });
+    expect(agent.stream).toHaveBeenCalled();
 });

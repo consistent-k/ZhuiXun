@@ -182,6 +182,16 @@ export interface HooksSettings {
  */
 export const SENSITIVE_ENV_KEYS = ['ZHUIXUN_DANGEROUSLY_SKIP_PERMISSIONS', 'API_AUTH_TOKEN', 'ALLOWED_ORIGINS'];
 
+// settings 可由导入文件写入，不能重定向应用数据、命令搜索或运行时加载路径。
+function reservedEnv(key: string) {
+    const name = key.toUpperCase();
+    return (
+        SENSITIVE_ENV_KEYS.includes(name) ||
+        /^(?:ZHUIXUN_|NODE_|ELECTRON_|LD_|DYLD_|BASH_FUNC_|GIT_|PYTHON|NPM_CONFIG_|XDG_)|(?:_DIRS?|_PATH)$|^(?:HOME|PATH|PATHEXT|USERPROFILE|APPDATA|LOCALAPPDATA|SHELL|COMSPEC|SYSTEMROOT|BASH_ENV|ENV|TMP|TMPDIR|TEMP|PORT|HTTP_PROXY|HTTPS_PROXY|ALL_PROXY|NO_PROXY|__PROTO__|CONSTRUCTOR)$/.test(
+            name
+        )
+    );
+}
 /** 进程级缓存：undefined 表示尚未加载。 */
 let cache: AppSettings | undefined;
 
@@ -198,6 +208,16 @@ function loadSettings(): AppSettings {
     const file = settingsFile();
     try {
         const raw = JSON.parse(fs.readFileSync(file, 'utf-8')) as AppSettings;
+        if (
+            !raw ||
+            typeof raw !== 'object' ||
+            Array.isArray(raw) ||
+            [raw.app, raw.env, raw.channels, raw.skillhub, raw.memory, raw.persona, raw.web, raw.hooks].some(
+                (v) => v !== undefined && (!v || typeof v !== 'object' || Array.isArray(v))
+            ) ||
+            (raw.model && !Array.isArray(raw.model.providers))
+        )
+            throw new SyntaxError('配置结构无效');
         cache = {
             model: raw.model,
             env: raw.env ?? {},
@@ -211,6 +231,11 @@ function loadSettings(): AppSettings {
         };
     } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+            if (!(error instanceof SyntaxError)) throw error;
+            // 备份失败必须停止，不能让后续设置写入覆盖唯一原件。
+            const backup = file + '.corrupt-' + Date.now();
+            fs.copyFileSync(file, backup, fs.constants.COPYFILE_EXCL);
+            fs.chmodSync(backup, 0o600);
             console.warn('[Settings] 读取 settings.json 失败，回落默认配置', {
                 file,
                 err: error instanceof Error ? error.message : error
@@ -221,6 +246,12 @@ function loadSettings(): AppSettings {
     return cache;
 }
 
+// 日志只查询已经加载的缓存，不在写日志时触发配置加载或文件 I/O。
+export function configuredSecrets(): string[] {
+    return (cache?.model?.providers ?? [])
+        .map((p) => p?.apiKey)
+        .filter((key): key is string => typeof key === 'string' && key.length > 0);
+}
 function readSettings(): AppSettings {
     return cache ?? loadSettings();
 }
@@ -420,7 +451,7 @@ export function setActiveModel(ref: string): string {
 export function applyEnvOverlay(env: Record<string, string> | undefined): void {
     if (!env) return;
     for (const [key, value] of Object.entries(env)) {
-        if (SENSITIVE_ENV_KEYS.includes(key)) {
+        if (reservedEnv(key)) {
             console.warn(`[Settings] 忽略 settings.json env 中的敏感键（不注入 process.env）：${key}`);
             continue;
         }
@@ -436,7 +467,7 @@ const ENV_KEY_RULE = /^[A-Z][A-Z0-9_]{0,63}$/;
 
 /** 键名格式合法且不在安全敏感 denylist 时，才允许用户经 settings 面板设置。 */
 export function isValidUserEnvKey(key: string): boolean {
-    return ENV_KEY_RULE.test(key) && !SENSITIVE_ENV_KEYS.includes(key);
+    return ENV_KEY_RULE.test(key) && !reservedEnv(key);
 }
 
 /** 列出 settings.json env 段已配置的键名（排序；只回键名，不回值，对齐 apiKey 的 configured 约定）。 */
@@ -704,7 +735,7 @@ export function updateWebSettings(patch: WebSettings): Required<WebSettings> {
 function filterSensitiveEnv(env: Record<string, string>): Record<string, string> {
     const out: Record<string, string> = {};
     for (const [key, value] of Object.entries(env)) {
-        if (SENSITIVE_ENV_KEYS.includes(key)) {
+        if (reservedEnv(key)) {
             console.warn(`[Settings] 导入时忽略敏感键：${key}`);
             continue;
         }
@@ -736,7 +767,7 @@ export function exportSettings(): AppSettings {
 
 /**
  * 导入配置：**在当前配置上合并**，只改写导入文件里出现的段，其余段原样保留。
- * - model：按 name 并入现有 providers；incoming 的 provider 空 apiKey 时保留目标环境同名 provider 已存密钥；
+ * - model：按 name 并入现有 providers；incoming 的 provider 空 apiKey 时仅在同名且地址和类型不变时保留已存密钥；
  *   activeModel 以 incoming 为准（缺省保留现有）。
  * - env：过滤敏感键后按键合并；空值（导出抹除的占位）保留本机已存值，本机没有则以空值占位等待填写
  *   （env 注入只在启动时生效，导入后需重启才应用）。
@@ -755,7 +786,11 @@ export function importSettings(incoming: AppSettings): void {
             name: p.name,
             kind: p.kind,
             baseURL: p.baseURL,
-            apiKey: p.apiKey ? p.apiKey : (existing?.apiKey ?? ''),
+            apiKey: p.apiKey
+                ? p.apiKey
+                : existing && existing.kind === p.kind && existing.baseURL === p.baseURL
+                  ? existing.apiKey
+                  : '',
             models: p.models ?? [],
             modelMeta: pruneModelMeta(p.models ?? [], p.modelMeta ?? existing?.modelMeta)
         });

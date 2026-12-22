@@ -12,6 +12,7 @@ function isAlive(pid: number): boolean {
     } catch (error) {
         // 只有 ESRCH 证明进程已退出，权限不足时仍视为占用。
         if ((error as NodeJS.ErrnoException).code === 'ESRCH') return false;
+        if ((error as NodeJS.ErrnoException).code === 'EPERM') return true;
         throw error;
     }
 }

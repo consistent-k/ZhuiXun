@@ -180,6 +180,9 @@ export class GoalService {
 
     /** 删除会话时移除目标，防止已开始的异步检查完成后继续唤醒。 */
     forget(sessionId?: string): void {
+        // 迟到的 deferRound 只查 active，必须同时撤销该引用。
+        if (sessionId === undefined) this.active.clear();
+        else this.active.delete(sessionId);
         if (sessionId === undefined) this.waiting.clear();
         else this.waiting.delete(sessionId);
         this.archive = this.archive.filter((r) => sessionId !== undefined && r.sessionId !== sessionId);
@@ -188,9 +191,9 @@ export class GoalService {
             const record = this.goals.get(sessionId);
             this.goals.delete(sessionId);
             // 回滚不切换会话，前端不会重新拉取目标。同步撤下旧目标，避免留下无效的继续按钮。
-            if (record) this.deps.emit({ ...toGoalView(record), status: 'disarmed', canResume: false });
+            if (record) this.publish({ ...toGoalView(record), status: 'disarmed', canResume: false });
         }
-        this.checkpoints?.save(this.history());
+        this.saveProgress();
     }
 
     pause(sessionId: string) {
@@ -325,7 +328,7 @@ export class GoalService {
         // 在本轮结算之后、下一次 idle 之前优先给其他会话让出执行槽。
         queueMicrotask(() => this.drain());
         if (this.goals.get(event.sessionId) !== record) {
-            this.checkpoints?.save(this.history());
+            this.saveProgress();
             return;
         }
         if (record.resolution) {
@@ -367,7 +370,7 @@ export class GoalService {
         // turn-end 先于 idle。直接使用本轮结果，避免延迟回读误取上一轮，续跑只由 idle 触发。
         if (event.outcome !== 'completed')
             this.block(record, event.outcome === 'aborted' ? '本轮被中断' : '本轮执行失败', true);
-        else this.checkpoints?.save(this.history());
+        else this.saveProgress();
     }
 
     private block(record: GoalRecord, note: string, resumable = false, completed = false): void {
@@ -465,10 +468,24 @@ export class GoalService {
         }
     }
 
+    private publish(view: GoalView) {
+        try {
+            this.deps.emit(view);
+        } catch (err) {
+            log.warn('目标广播失败', { err });
+        }
+    }
+    private saveProgress() {
+        try {
+            this.checkpoints?.save(this.history());
+        } catch (err) {
+            log.error('目标检查点异常', { err });
+        }
+    }
     private emit(record: GoalRecord): void {
         record.revision = (record.revision ?? 0) + 1;
-        this.checkpoints?.save(this.history());
-        this.deps.emit(toGoalView(record));
+        this.saveProgress();
+        this.publish(toGoalView(record));
     }
 }
 

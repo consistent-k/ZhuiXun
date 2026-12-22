@@ -372,11 +372,11 @@ describe('ConversationStore persistence', () => {
         await fs.rm(indexFile);
         await fs.mkdir(indexFile);
         await expect(save('second')).rejects.toThrow();
-        expect((await store.list()).map((m) => m.id)).toEqual(['first']);
+        expect((await store.list()).map((m) => m.id).sort()).toEqual(['first', 'second']);
         await fs.rm(indexFile, { recursive: true });
         await save('third');
-        expect((await store.list()).map((m) => m.id).sort()).toEqual(['first', 'third']);
-        await expect(createConversationStore(temp.sessions).list()).resolves.toHaveLength(2);
+        expect((await store.list()).map((m) => m.id).sort()).toEqual(['first', 'second', 'third']);
+        await expect(createConversationStore(temp.sessions).list()).resolves.toHaveLength(3);
     });
 
     it('propagates unreadable root failures and leaves the queue usable', async () => {
@@ -663,4 +663,23 @@ describe('流式会话历史保护', () => {
             ConversationConflictError
         );
     });
+});
+
+it('冷加载恢复遗漏会话且不按过期项目级联', async () => {
+    await save('moved', 'new');
+    await save('missing');
+    await fs.writeFile(
+        path.join(temp.sessions, 'index.json'),
+        JSON.stringify([{ id: 'moved', projectId: 'old', title: 'moved', createdAt: 1, updatedAt: 1 }])
+    );
+    const fresh = createConversationStore(temp.sessions);
+    expect(await fresh.handleProjectRemoval('old', true)).toEqual([]);
+    expect(await fresh.clear()).toBe(2);
+    expect(await createConversationStore(temp.sessions).list()).toEqual([]);
+});
+it('导入同名记录保留每条映射', async () => {
+    const row = { id: 'repeat', title: 'example', messages: [message('one')] };
+    const result = await store.importMany([row, row]);
+    expect(result.mappings).toHaveLength(2);
+    expect(new Set(result.mappings?.map((x) => x.to)).size).toBe(2);
 });

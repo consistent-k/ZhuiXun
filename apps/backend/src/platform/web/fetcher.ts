@@ -17,6 +17,10 @@ const log = createLogger('WebFetch');
 /** 单次抓取的策略（由 settings 映射而来）。 */
 export interface FetchPolicy extends HostPolicy {
     sameOriginOnly?: boolean;
+    httpsOnly?: boolean;
+    binary?: boolean;
+    userAgent?: string;
+    accept?: string;
     timeoutMs: number;
     maxBytes: number;
     proxyUrl?: string;
@@ -173,8 +177,10 @@ function performRequest(
                 {
                     method: 'GET',
                     headers: {
-                        'User-Agent': USER_AGENT,
-                        Accept: 'text/html,application/xhtml+xml,text/plain,application/json;q=0.9,*/*;q=0.1',
+                        'User-Agent': policy.userAgent ?? USER_AGENT,
+                        Accept:
+                            policy.accept ??
+                            'text/html,application/xhtml+xml,text/plain,application/json;q=0.9,*/*;q=0.1',
                         'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
                         'Accept-Encoding': 'gzip, deflate, br'
                     },
@@ -332,6 +338,8 @@ export async function requestUrl(rawUrl: string, policy: FetchPolicy, signal?: A
     let current = parseAndValidateUrl(rawUrl, hostPolicy);
 
     for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
+        // 技能下载允许跳转到对象存储，每跳都必须使用 HTTPS 和已核验的公网 IP。
+        if (policy.httpsOnly && current.protocol !== 'https:') throw new WebAccessError('INVALID_URL', '仅允许 HTTPS');
         const response = await withSlot(async () => {
             const remaining = () => {
                 const ms = deadline - Date.now();
@@ -380,7 +388,7 @@ export async function requestUrl(rawUrl: string, policy: FetchPolicy, signal?: A
             );
         }
 
-        if (response.mime && !ALLOWED_MIME.has(response.mime)) {
+        if (!policy.binary && response.mime && !ALLOWED_MIME.has(response.mime)) {
             throw new WebAccessError(
                 'UNSUPPORTED_CONTENT_TYPE',
                 `不支持的内容类型：${response.mime}（支持 html / 纯文本 / markdown / json）`
