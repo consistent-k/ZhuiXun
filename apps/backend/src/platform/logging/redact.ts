@@ -30,9 +30,8 @@ function secrets(): string[] {
 
 function maskSecrets(text: string): string {
     // 部分 MCP 调用将入参序列化为 JSON 字符串，递归的对象键脱敏看不到这些字段。
-    let out = text.replace(
-        /("(?:api[_-]?key|token|access_token|client_secret|authorization|password|secret)"\s*:\s*)"(?:[^"\\]|\\.)*"/gi,
-        '$1"***REDACTED***"'
+    let out = text.replace(/("([^"\\]*)"\s*:\s*)"(?:[^"\\]|\\.)*"/gu, (field: string, prefix: string, key: string) =>
+        SENSITIVE_KEY.test(key) ? prefix + '"' + REDACTED + '"' : field
     );
     for (const secret of secrets()) {
         if (secret && out.includes(secret)) out = out.split(secret).join(REDACTED);

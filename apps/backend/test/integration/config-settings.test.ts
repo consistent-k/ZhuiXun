@@ -567,3 +567,11 @@ it('日志刷新新增凭据并清洗序列化参数', async () => {
         vi.unstubAllEnvs();
     }
 });
+
+it('序列化 MCP 参数按对象同一套敏感键脱敏', async () => {
+    const { redact } = await import('@/platform/logging/redact');
+    const fields = { refresh_token: 'r-hidden', headers: { Cookie: 'c-hidden' }, normal: 'public' };
+    const output = redact(JSON.stringify(fields));
+    expect(output).not.toContain('hidden');
+    expect(output).toContain('public');
+});

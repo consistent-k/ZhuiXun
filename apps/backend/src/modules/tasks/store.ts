@@ -7,6 +7,7 @@ import { z } from 'zod';
 import { SerialQueue, writeJsonAtomic } from '@/config/atomic-json';
 import { paths } from '@/config/paths';
 import { isValidId } from '@/platform/fs/id';
+import { quarantineCorrupt } from '@/platform/fs/quarantine';
 import { checkedSequence } from '@/platform/fs/sequence';
 import { createLogger } from '@/platform/logging/index';
 
@@ -353,7 +354,7 @@ export class TaskStore {
             } catch (error) {
                 if (!(error instanceof SyntaxError)) throw error;
                 const file = this.filePath(key);
-                await fs.rename(file, file + '.corrupt-' + Date.now());
+                await quarantineCorrupt(file);
                 return true;
             }
         });

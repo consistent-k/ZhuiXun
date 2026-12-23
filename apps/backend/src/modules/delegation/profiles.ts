@@ -8,6 +8,7 @@ import { z } from 'zod';
 import { SerialQueue, writeJsonAtomic } from '@/config/atomic-json';
 import { paths } from '@/config/paths';
 import { resolveModelRef, listProviders } from '@/config/settings-store';
+import { quarantineCorrupt } from '@/platform/fs/quarantine';
 
 export function resolveAgentModel(ref: string) {
     if (!listProviders().some((p) => p.configured && p.models.some((m) => p.name + '/' + m === ref))) return null;
@@ -95,7 +96,7 @@ export function resetCorruptProfiles() {
             return false;
         } catch (err) {
             if (!(err instanceof SyntaxError || err instanceof z.ZodError)) throw err;
-            await fs.rename(file(), file() + '.corrupt-' + Date.now());
+            await quarantineCorrupt(file());
             return true;
         }
     });

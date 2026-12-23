@@ -388,20 +388,39 @@ export function createEditSearchTools(
                     }
                     throw error;
                 }
-                // 目录别名和符号链接也要复核实际目标，不能只判断显示名称。
+                // 普通项复用 readdir 的类型和目录真实路径，仅链接需要单独解析。限并发避免大目录耗尽句柄。
+                const realRoot = canRead ? await fsp.realpath(target) : target;
                 const visible: typeof entries = [];
-                for (const entry of entries) {
-                    if (canRead || boundary) {
+                const allowed = async (entry: (typeof entries)[number]) => {
+                    if (ignoreHidden && entry.name.startsWith('.')) return false;
+                    const file = path.join(target, entry.name);
+                    try {
+                        await boundary?.check(file);
+                        if (!canRead) return true;
+                        const realFile = path.join(realRoot, entry.name);
+                        const link = entry.isSymbolicLink();
+                        const directory = entry.isDirectory() || link;
+                        if (!canRead(file, directory) || !canRead(realFile, directory)) return false;
+                        if (!link) return true;
                         try {
-                            await check(path.join(target, entry.name));
-                        } catch {
-                            continue;
+                            const resolved = await fsp.realpath(file);
+                            return canRead(resolved, (await fsp.stat(resolved)).isDirectory());
+                        } catch (error) {
+                            // 仅悬空链接可按链接本身展示；权限错误、循环链接仍保守隐藏，不返回目标。
+                            if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return false;
+                            return (await fsp.lstat(file)).isSymbolicLink();
                         }
+                    } catch {
+                        return false;
                     }
-                    visible.push(entry);
+                };
+                const batchSize = 32;
+                for (let i = 0; i < entries.length; i += batchSize) {
+                    const batch = entries.slice(i, i + batchSize);
+                    const accepted = await Promise.all(batch.map(allowed));
+                    visible.push(...batch.filter((_, index) => accepted[index]));
                 }
                 const items = visible
-                    .filter((e) => !ignoreHidden || !e.name.startsWith('.'))
                     .map((e) => ({
                         name: e.name,
                         type: e.isDirectory() ? 'dir' : e.isSymbolicLink() ? 'symlink' : 'file'

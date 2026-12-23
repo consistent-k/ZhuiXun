@@ -42,7 +42,7 @@ export function createAutomationRouter(): Hono {
         }
     });
 
-    // PLACEHOLDER_ROUTES
+    router.post('/api/automation/reset-corrupt', async (c) => ok(c, await service.resetCorrupt()));
 
     /** PUT /api/automation/:id — 编辑。 */
     router.put('/api/automation/:id', async (c) => {

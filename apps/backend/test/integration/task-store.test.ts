@@ -350,3 +350,25 @@ describe('TaskStore persistence and dependency batches', () => {
         await expect(store.list('keep')).resolves.toEqual([expect.objectContaining({ id: '1', subject: 'Keep' })]);
     });
 });
+
+it('同毫秒连续恢复不覆盖已隔离的清单', async () => {
+    const temp = await createTempData();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(12345);
+    try {
+        await fs.mkdir(temp.tasks);
+        const store = createTaskStore(temp.tasks);
+        const file = path.join(temp.tasks, 's.json');
+        await fs.writeFile(file + '.corrupt-12345', 'original');
+        for (const raw of ['{first', '{second']) {
+            await fs.writeFile(file, raw);
+            expect(await store.resetCorrupt('s')).toBe(true);
+        }
+        const copies = await Promise.all(
+            (await fs.readdir(temp.tasks)).map((f) => fs.readFile(path.join(temp.tasks, f), 'utf8'))
+        );
+        expect(copies.sort()).toEqual(['original', '{first', '{second']);
+    } finally {
+        clock.mockRestore();
+        await temp.cleanup();
+    }
+});

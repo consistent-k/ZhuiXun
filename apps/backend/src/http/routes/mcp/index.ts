@@ -1,5 +1,5 @@
 import type { MCPServerItem, MCPServerUpsertInput, MCPToolItem } from '@zhuixun/shared';
-import { Hono } from 'hono';
+import { Hono, type HonoRequest } from 'hono';
 import { html } from 'hono/html';
 
 import { oauthCallbackUrl } from '@/config/server';
@@ -33,6 +33,17 @@ type MCPRouteManager = Pick<
     | 'disableServer'
     | 'getServerTools'
 >;
+
+// 只将解析请求体时的语法错误归为 400。连接器抛出的 SyntaxError 仍由路由按 500 处理。
+async function readServerBody(req: HonoRequest) {
+    try {
+        const body = await req.json<MCPServerUpsertInput>();
+        return body && typeof body === 'object' && !Array.isArray(body) ? body : null;
+    } catch (error) {
+        if (error instanceof SyntaxError) return null;
+        throw error;
+    }
+}
 
 function parseServerConfig(body: MCPServerUpsertInput, operation: 'create' | 'update'): MCPServerConfig | string {
     const { name, transport, command, args, env, headers, url, disabled, authType, oauth } = body;
@@ -76,8 +87,14 @@ function parseServerConfig(body: MCPServerUpsertInput, operation: 'create' | 'up
 export function createMCPRouter(getManager: () => MCPRouteManager | undefined, editor: MCPConfigEditor) {
     const mcp = new Hono();
     // 开发环境的全局错误处理会透传异常消息，MCP 路由不能回显可能含凭据的上游错误。
-    mcp.onError((_error, c) => {
-        log.error('MCP 请求异常', { method: c.req.method });
+    mcp.onError((error, c) => {
+        // 上游可能抛出带凭据的异常，日志仅记录已知类别，不透传自定义 name 或 message。
+        const errorType = ['Error', 'SyntaxError', 'TypeError', 'RangeError', 'AbortError', 'TimeoutError'].includes(
+            error.name
+        )
+            ? error.name
+            : 'Error';
+        log.error('MCP 请求异常', { method: c.req.method, errorType });
         return fail(c, 500, 'MCP 操作失败，请检查服务配置后重试');
     });
 
@@ -171,7 +188,9 @@ export function createMCPRouter(getManager: () => MCPRouteManager | undefined, e
             return fail(c, 503, '服务尚未就绪');
         }
 
-        const config = parseServerConfig(await c.req.json<MCPServerUpsertInput>(), 'create');
+        const body = await readServerBody(c.req);
+        if (!body) return fail(c, 400, '请求体应为有效的 JSON 对象');
+        const config = parseServerConfig(body, 'create');
         if (typeof config === 'string') return fail(c, 400, config);
         const { name } = config;
 
@@ -200,7 +219,9 @@ export function createMCPRouter(getManager: () => MCPRouteManager | undefined, e
         }
 
         const oldName = c.req.param('name');
-        const input = parseServerConfig(await c.req.json<MCPServerUpsertInput>(), 'update');
+        const body = await readServerBody(c.req);
+        if (!body) return fail(c, 400, '请求体应为有效的 JSON 对象');
+        const input = parseServerConfig(body, 'update');
         if (typeof input === 'string') return fail(c, 400, input);
         const { name, authType, oauth, headers } = input;
 

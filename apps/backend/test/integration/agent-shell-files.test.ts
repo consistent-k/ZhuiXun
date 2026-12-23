@@ -434,3 +434,27 @@ it('检查点期间出现的新文件不能被覆盖', async () => {
     await expect(execute('Write', { path: 'new-file', content: 'overwrite' })).rejects.toThrow();
     expect(await fsp.readFile(target, 'utf8')).toBe('other');
 });
+
+it('LS 仅展示可读的悬空链接名称，隐藏受限目录和链接', async () => {
+    await fsp.mkdir(path.join(project, 'secrets'));
+    await fsp.symlink('missing', path.join(project, 'broken'));
+    await fsp.symlink('missing', path.join(project, 'hidden'));
+    await fsp.symlink('secrets', path.join(project, 'alias'));
+    tools = await createShellTools(skills, {
+        primaryDir: project,
+        canRead: (file) => !['secrets', 'hidden'].includes(path.basename(file))
+    });
+    const result = await execute('LS', { path: '.' });
+    expect(result).toMatchObject({ entries: [{ name: 'broken', type: 'symlink' }] });
+});
+
+it('LS 使用目录项类型，普通文件无需逐个 stat 或 realpath', async () => {
+    await Promise.all(Array.from({ length: 70 }, (_, i) => put('project/item' + i)));
+    tools = await createShellTools(skills, { primaryDir: project, canRead: () => true });
+    const stat = vi.spyOn(fsp, 'stat'),
+        real = vi.spyOn(fsp, 'realpath');
+    const result = (await execute('LS', { path: '.' })) as { entries: unknown[] };
+    expect(result.entries).toHaveLength(70);
+    expect(stat).not.toHaveBeenCalled();
+    expect(real).toHaveBeenCalledTimes(1);
+});

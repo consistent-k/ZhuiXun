@@ -245,3 +245,20 @@ it('首次读取唤醒时间失败后仍能调度', async () => {
     await scheduler.start();
     expect((await settled).outcome).toBe('succeeded');
 });
+
+it('损坏清单不循环读取，收到变更后可重新调度', async () => {
+    vi.useFakeTimers();
+    try {
+        const wake = vi.spyOn(store, 'earliestWake').mockRejectedValue(new SyntaxError('corrupt'));
+        scheduler = createScheduler(store, deps().deps);
+        await scheduler.start();
+        await vi.advanceTimersByTimeAsync(300000);
+        expect(wake).toHaveBeenCalledOnce();
+        wake.mockResolvedValue(undefined);
+        scheduler.requestReschedule();
+        await vi.advanceTimersByTimeAsync(1);
+        expect(wake).toHaveBeenCalledTimes(2);
+    } finally {
+        vi.useRealTimers();
+    }
+});

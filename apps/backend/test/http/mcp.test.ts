@@ -178,10 +178,12 @@ describe('MCP real HTTP routes', () => {
             const malformed = await app.request(`/api/mcp/${url}`, {
                 method,
                 headers: { 'content-type': 'application/json' },
-                body: '{'
+                body: '{private-marker'
             });
-            expect(malformed.status).toBe(500);
-            expect(((await malformed.json()) as { code: number }).code).toBe(500);
+            expect(malformed.status).toBe(400);
+            const result = await malformed.json();
+            expect(result).toMatchObject({ code: 400 });
+            expect(JSON.stringify(result)).not.toContain('private-marker');
         }
         await req('servers', 'POST', stdio, 409);
         await req('servers/local', 'PUT', remote, 409);
@@ -512,6 +514,13 @@ it('四类连接失败响应均隐藏展开后的地址', async () => {
 
 it('管理器直接抛出的连接异常也不透传', async () => {
     manager.reconnectServer.mockRejectedValueOnce(Error('https://invalid.example/?token=private-marker'));
+    const response = await app.request('/api/mcp/servers/local/reconnect', { method: 'POST' });
+    expect(response.status).toBe(500);
+    expect(await response.text()).not.toContain('private-marker');
+});
+
+it('上游 SyntaxError 仍属于服务端异常，不能当作请求解析错误', async () => {
+    manager.reconnectServer.mockRejectedValueOnce(new SyntaxError('private-marker'));
     const response = await app.request('/api/mcp/servers/local/reconnect', { method: 'POST' });
     expect(response.status).toBe(500);
     expect(await response.text()).not.toContain('private-marker');
