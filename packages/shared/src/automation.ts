@@ -108,4 +108,5 @@ export type AutomationEvent =
           conversationId?: string;
           error?: string;
       }
-    | { type: 'changed'; automationId: string };
+    // 整份清单重置时没有单条任务 id。
+    | { type: 'changed'; automationId?: string };

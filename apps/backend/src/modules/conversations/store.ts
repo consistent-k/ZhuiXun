@@ -348,7 +348,7 @@ export class ConversationStore {
     }
 
     /** 扫描目录重建索引；跳过 `index.json` 与解析失败的单个文件 */
-    private async rebuildIndex(): Promise<ConversationMeta[]> {
+    private async rebuildIndex(cached: readonly ConversationMeta[] = []): Promise<ConversationMeta[]> {
         let files: string[];
         try {
             files = await fs.readdir(this.dir);
@@ -356,7 +356,9 @@ export class ConversationStore {
             if ((err as NodeJS.ErrnoException).code === 'ENOENT') return [];
             throw err;
         }
-        const metas: ConversationMeta[] = [];
+        // 批量操作还须处理正文已移除但仍有关联附件的缓存项；同名文件存在时只认磁盘归属。
+        const names = new Set(files);
+        const metas = cached.filter((m) => !names.has(m.id + '.json'));
         for (const file of files) {
             if (!file.endsWith('.json') || file === 'index.json') continue;
             try {
@@ -823,7 +825,9 @@ export class ConversationStore {
     ): Promise<string[]> {
         if (!projectId) return [];
         return this.queue.run(async () => {
-            const index = await this.loadIndex();
+            // 缓存生成后可能有其他写入者提交会话，级联前按磁盘重新核对归属。
+            const index = await this.rebuildIndex(this.indexCache ?? []);
+            this.indexCache = index;
             const affected = index.filter((m) => m.projectId === projectId).map((m) => m.id);
             if (affected.length === 0) return [];
             // 移出项目和级联删除共用写队列内的成员快照，防止运行中的会话被部分改写。
@@ -870,7 +874,9 @@ export class ConversationStore {
     /** 清空全部会话，返回清除数量 */
     async clear(beforeRemove?: (ids: readonly string[]) => Promise<void>): Promise<number> {
         return this.queue.run(async () => {
-            const index = await this.loadIndex();
+            // 清空前重新扫描有效会话，避免遗漏未进入缓存的文件，也不按过期索引误删目录。
+            const index = await this.rebuildIndex(this.indexCache ?? []);
+            this.indexCache = index;
             const count = index.length;
             // 使用写队列内的同一份索引，任一回放清理失败时保留全部历史。
             await beforeRemove?.(index.map(({ id }) => id));

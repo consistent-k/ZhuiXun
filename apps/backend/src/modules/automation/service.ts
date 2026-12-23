@@ -85,7 +85,13 @@ export class AutomationService {
         return runs.map((r) => toRunView(id, r));
     }
 
-    private changed(id: string): void {
+    async resetCorrupt() {
+        const reset = await this.store.resetCorrupt();
+        if (reset) this.changed();
+        return reset;
+    }
+
+    private changed(id?: string): void {
         automationEvents.emit({ type: 'changed', automationId: id });
     }
 }

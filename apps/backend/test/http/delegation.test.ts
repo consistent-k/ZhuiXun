@@ -155,3 +155,31 @@ it('展示历史超过上限仍能按旧提案查到重试验收结果，清理�
         await clearRuns(id);
     }
 });
+
+it('保存裁剪无关联的历史失败终态，保留未处理提案和旧重试链', async () => {
+    const id = randomUUID(),
+        service = await delegationOptions();
+    const file = path.join(paths.sessionsDir(), '.delegation', 'runs.json');
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    const db = JSON.parse(await fs.readFile(file, 'utf8').catch(() => '{"history":[],"latest":[],"workers":[]}'));
+    const failed = Array.from({ length: 130 }, () => ({ ...row(id), role: 'worker', state: 'failed' }));
+    const proposal = { ...row(id), role: 'worker', state: 'proposed' };
+    const old = { id: randomUUID(), sessionId: id, state: 'denied' };
+    const retry = { id: randomUUID(), sessionId: id, retryOf: old.id, state: 'completed' };
+    db.history.unshift(...failed, proposal);
+    db.workers = [...(db.workers ?? []), old, retry, ...failed, proposal];
+    await fs.writeFile(file, JSON.stringify(db));
+    try {
+        const other = row(id);
+        await service.startRun(other, new AbortController());
+        await service.recordRun({ ...other, state: 'completed' });
+        const saved = JSON.parse(await fs.readFile(file, 'utf8'));
+        expect(
+            saved.workers.filter((w: AgentRun) => w.sessionId === id && w.state === 'failed').length
+        ).toBeLessThanOrEqual(100);
+        expect(saved.workers).toContainEqual(expect.objectContaining({ id: proposal.id }));
+        expect(await unresolvedProposals(id, [old.id, proposal.id])).toEqual([proposal.id]);
+    } finally {
+        await clearRuns(id);
+    }
+});

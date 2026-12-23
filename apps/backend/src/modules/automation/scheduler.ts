@@ -3,7 +3,7 @@ import { createLogger } from '@/platform/logging/index';
 import { recordAutomationAudit } from './audit';
 import { dispatchAutomation, type AutomationDispatchDeps } from './dispatch';
 import { automationEvents } from './events';
-import { MISFIRE_GRACE_MS, type AutomationRecord, type AutomationStore } from './store';
+import { UnsupportedAutomationVersion, MISFIRE_GRACE_MS, type AutomationRecord, type AutomationStore } from './store';
 
 function publish(event: Parameters<typeof automationEvents.emit>[0]) {
     try {
@@ -70,6 +70,11 @@ export function createScheduler(store: AutomationStore, dispatchDeps: Automation
             if (current === version) readFailures = 0;
         } catch (err) {
             if (disposed || current !== version) return;
+            // 数据损坏或版本不兼容不会因计时过去而恢复；等待用户恢复或定义变更。
+            if (err instanceof SyntaxError || err instanceof UnsupportedAutomationVersion) {
+                log.error('自动化清单不可用，已暂停调度，请检查文件或版本', { errorType: err.constructor.name });
+                return;
+            }
             // 磁盘瞬时故障时重读清单，不伪造到期任务。
             const delay = Math.min(60000, 1000 * 2 ** Math.min(readFailures++, 6));
             log.error('无法读取调度清单，稍后重试', { err, delay });
@@ -207,7 +212,11 @@ export function createScheduler(store: AutomationStore, dispatchDeps: Automation
         async start() {
             disposed = false;
             if (lifetime.signal.aborted) lifetime = new AbortController();
-            await store.recoverInterrupted().catch((err) => log.warn('恢复在途任务失败', { err }));
+            await store.recoverInterrupted().catch((err) => {
+                // 下方 reschedule 统一报告不可调度的清单，避免打印 JSON 解析异常中的用户内容。
+                if (!(err instanceof SyntaxError || err instanceof UnsupportedAutomationVersion))
+                    log.warn('恢复在途任务失败', { err });
+            });
             if (disposed) return;
             // 仅对定义变更重排；dispatch/settle 事件由 execute 的 finally 自行重排。
             unsubscribe = automationEvents.subscribe((event) => {

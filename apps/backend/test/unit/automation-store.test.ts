@@ -283,3 +283,49 @@ it('工具侧拒绝无绑定任务', async () => {
     ).rejects.toThrow('当前会话');
     expect(await store.list()).toHaveLength(0);
 });
+
+it.each(['create', 'recover'])('清单缓存后损坏也禁止覆盖 %s', async (op) => {
+    await store.list();
+    const file = path.join(dir, 'index.json');
+    await fs.writeFile(file, '{broken');
+    await expect(
+        op === 'recover' ? store.recoverInterrupted() : store.create({ title: 't', prompt: 'p', schedule: every() })
+    ).rejects.toThrow();
+    expect(await fs.readFile(file, 'utf8')).toBe('{broken');
+});
+it('显式恢复仅隔离坏清单，不重置正常清单和未来版本', async () => {
+    const file = path.join(dir, 'index.json');
+    await fs.writeFile(file, '{broken');
+    expect(await store.resetCorrupt()).toBe(true);
+    const backup = (await fs.readdir(dir)).find((n) => n.startsWith('index.json.corrupt-'))!;
+    expect(await fs.readFile(path.join(dir, backup), 'utf8')).toBe('{broken');
+    await store.create({ title: 't', prompt: 'p', schedule: every() });
+    expect(await store.resetCorrupt()).toBe(false);
+    expect(await store.list()).toHaveLength(1);
+    await fs.writeFile(file, '{"version":2}');
+    await expect(store.resetCorrupt()).rejects.toThrow();
+    expect(await fs.readFile(file, 'utf8')).toBe('{"version":2}');
+});
+
+it('自动化清单恢复入口隔离损坏文件且通知调度器', async () => {
+    const { paths } = await import('@/config/paths');
+    const { createAutomationRouter } = await import('@/http/routes/automation');
+    const { automationEvents } = await import('@/modules/automation');
+    const app = createAutomationRouter();
+    const file = paths.automationsFile();
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    await fs.writeFile(file, '{"version":1,"automations":[null]}');
+    let changes = 0;
+    const off = automationEvents.subscribe((event) => {
+        if (event.type === 'changed') changes++;
+    });
+    try {
+        for (const expected of [true, false]) {
+            const res = await app.request('/api/automation/reset-corrupt', { method: 'POST' });
+            expect(await res.json()).toMatchObject({ code: 0, data: expected });
+        }
+        expect(changes).toBe(1);
+    } finally {
+        off();
+    }
+});

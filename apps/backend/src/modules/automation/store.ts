@@ -12,12 +12,15 @@ import { z } from 'zod';
 
 import { SerialQueue, writeJsonAtomic } from '@/config/atomic-json';
 import { paths } from '@/config/paths';
+import { quarantineCorrupt } from '@/platform/fs/quarantine';
 import { checkedSequence } from '@/platform/fs/sequence';
 import { createLogger } from '@/platform/logging/index';
 
 import { computeNextRunAt, isOneShot, validateSchedule } from './cron';
 
 const log = createLogger('Automation');
+// 新版本文件不能由旧客户端当作损坏数据重置，也无需按瞬时 I/O 错误重试。
+export class UnsupportedAutomationVersion extends Error {}
 // recoverInterrupted 会写回每条任务，必须先校验所有记录。读取旧任务时不按今天重新校验过期日期。
 const localZone = { timeZone: z.string().optional() };
 const records = z.array(
@@ -174,34 +177,59 @@ export class AutomationStore {
         return { version: CURRENT_VERSION, seq: 0, automations: [] };
     }
 
+    private async readDisk(): Promise<AutomationFileData> {
+        let raw: string;
+        try {
+            raw = await fs.readFile(this.file, 'utf8');
+        } catch (error) {
+            if ((error as NodeJS.ErrnoException).code === 'ENOENT') return this.empty();
+            throw error;
+        }
+        const parsed = JSON.parse(raw) as AutomationFileData;
+        if (typeof parsed?.version === 'number' && parsed.version > CURRENT_VERSION)
+            throw new UnsupportedAutomationVersion('自动化清单版本过高，请升级应用');
+        if (!records.safeParse(parsed?.automations).success) throw new SyntaxError('自动化记录损坏，已保留原文件');
+        let seq: number;
+        try {
+            seq = checkedSequence(parsed.automations, parsed.seq, parsed.version);
+        } catch (error) {
+            throw new SyntaxError('自动化清单编号或版本异常，已保留原文件', { cause: error });
+        }
+        // 历史 timeZone 一直未参与计算。仅迁移磁盘记录，新提交仍按本机时区校验。
+        for (const row of parsed.automations) if ('timeZone' in row.schedule) delete row.schedule.timeZone;
+        return { version: CURRENT_VERSION, seq, automations: parsed.automations };
+    }
+
     private async load(): Promise<AutomationFileData> {
         if (this.cache) return this.cache;
-        let data = this.empty();
-        try {
-            const raw = await fs.readFile(this.file, 'utf8');
-            const parsed = JSON.parse(raw) as AutomationFileData;
-            data = {
-                version: CURRENT_VERSION,
-                seq: checkedSequence(parsed.automations, parsed.seq, parsed.version),
-                automations: parsed.automations
-            };
-            if (!records.safeParse(data.automations).success) throw new SyntaxError('自动化记录损坏，已保留原文件');
-            // 历史 timeZone 一直未参与计算。仅迁移磁盘记录，新提交仍按本机时区校验。
-            for (const row of data.automations) if ('timeZone' in row.schedule) delete row.schedule.timeZone;
-        } catch (err) {
-            if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
-                throw err;
-            }
-        }
-        // 并发冷读仅能初始化缓存，不能覆盖期间已提交的写入。
+        const data = await this.readDisk();
         return (this.cache ??= data);
+    }
+
+    /** 仅显式隔离已确认损坏的清单，权限、版本和其他读取错误均保留原文件。 */
+    resetCorrupt() {
+        return this.queue.run(async () => {
+            this.cache = null;
+            try {
+                this.cache = await this.readDisk();
+                return false;
+            } catch (error) {
+                if (!(error instanceof SyntaxError)) throw error;
+                await quarantineCorrupt(this.file);
+                this.cache = this.empty();
+                return true;
+            }
+        });
     }
 
     /** 串行化「读-改-写」：深拷贝草稿，持久化成功后才提交缓存，避免写盘失败留脏缓存。 */
     private enqueue<T>(fn: (data: AutomationFileData) => T): Promise<T> {
         return this.queue.run(async () => {
-            const current = await this.load();
-            const draft: AutomationFileData = JSON.parse(JSON.stringify(current)) as AutomationFileData;
+            // 上次读取后磁盘文件可能已损坏。写队列内重新校验，解析出的独立对象直接作为草稿。
+            const draft = await this.readDisk().catch((error) => {
+                this.cache = null;
+                throw error;
+            });
             // 事务结果与即将发布的缓存分离，避免嵌套规则/台账绕过仓储被修改。
             const result = structuredClone(fn(draft));
             await writeJsonAtomic(this.file, draft);

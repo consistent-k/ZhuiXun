@@ -13,6 +13,7 @@ import {
 import { SerialQueue, writeJsonAtomic } from '@/config/atomic-json';
 import { paths } from '@/config/paths';
 import { type TaskBatchResult, type TaskUpdateInput, getTaskStore } from '@/modules/tasks';
+import { quarantineCorrupt } from '@/platform/fs/quarantine';
 import { createLogger } from '@/platform/logging/index';
 
 const log = createLogger('Delegation');
@@ -124,7 +125,18 @@ async function save(db: Ledger) {
     const history = db.history.filter(
         (r) => pending(r) || r.state === 'applying' || r.state === 'proposed' || ++finished <= 100
     );
-    await writeJsonAtomic(file(), { history, latest: db.latest, workers: db.workers }, { mode: 0o600 });
+    // 只回收已退出历史、无清单或重试引用的失败终态。已完成提案仍可能被旧目标验收，
+    // latest 缺失则会被视为未委派，二者都不能仅因超过展示数量而删除。
+    const retained = new Set(history.map((row) => row.id));
+    for (const row of db.workers ?? []) if (row.retryOf) retained.add(row.retryOf);
+    const workers = db.workers?.filter(
+        (w) =>
+            w.taskId ||
+            w.retryOf ||
+            retained.has(w.id) ||
+            !['failed', 'interrupted', 'canceled', 'conflict', 'denied'].includes(w.state)
+    );
+    await writeJsonAtomic(file(), { history, latest: db.latest, workers }, { mode: 0o600 });
 }
 function retryable(db: Ledger, row: AgentRun) {
     return (
@@ -359,7 +371,7 @@ export function resetCorruptRuns() {
             return false;
         } catch (err) {
             if (!(err instanceof SyntaxError)) throw err;
-            await fs.rename(file(), file() + '.corrupt-' + Date.now());
+            await quarantineCorrupt(file());
             return true;
         }
     });

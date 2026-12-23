@@ -716,3 +716,13 @@ it('旧冷读不能在保存索引失败后重新发布过期缓存', async () =
     expect(await store.clear()).toBe(1);
     expect(await createConversationStore(temp.sessions).list()).toEqual([]);
 });
+
+it.each(['clear', 'cascade'])('索引已缓存后新增的磁盘会话也能清理 %s', async (op) => {
+    await store.list();
+    const other = createConversationStore(temp.sessions);
+    await other.upsert('orphan', { title: 'other', projectId: 'project', messages: [] });
+    await fs.writeFile(path.join(temp.sessions, 'index.json'), '[]');
+    if (op === 'clear') expect(await store.clear()).toBe(1);
+    else expect(await store.handleProjectRemoval('project', true)).toEqual(['orphan']);
+    expect(await createConversationStore(temp.sessions).list()).toEqual([]);
+});
