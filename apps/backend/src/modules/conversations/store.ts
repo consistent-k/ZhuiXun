@@ -843,13 +843,20 @@ export class ConversationStore {
                     await this.persistIndex(index.filter((m) => m.projectId !== projectId));
                     return;
                 }
+                // 缺正文的缓存项仍参与项目清理保护，但不能重新写入可见索引。
+                const missing = new Set<string>();
                 for (const id of affected) {
                     const conv = await this.get(id);
-                    if (!conv) continue;
+                    if (!conv) {
+                        missing.add(id);
+                        continue;
+                    }
                     conv.projectId = undefined;
                     await writeFileAtomic(this.conversationPath(id), JSON.stringify(conv, null, 2));
                 }
-                const next = index.map((m) => (m.projectId === projectId ? { ...m, projectId: undefined } : m));
+                const next = index
+                    .filter((m) => !missing.has(m.id))
+                    .map((m) => (m.projectId === projectId ? { ...m, projectId: undefined } : m));
                 await this.persistIndex(next);
             };
             if (guard) await guard(affected, apply);
@@ -874,22 +881,31 @@ export class ConversationStore {
     /** 清空全部会话，返回清除数量 */
     async clear(beforeRemove?: (ids: readonly string[]) => Promise<void>): Promise<number> {
         return this.queue.run(async () => {
-            // 清空前重新扫描有效会话，避免遗漏未进入缓存的文件，也不按过期索引误删目录。
-            const index = await this.rebuildIndex(this.indexCache ?? []);
-            this.indexCache = index;
-            const count = index.length;
-            // 使用写队列内的同一份索引，任一回放清理失败时保留全部历史。
-            await beforeRemove?.(index.map(({ id }) => id));
+            // 损坏正文无法重建元信息。清空按会话文件名收集，排除索引、隐藏状态文件、目录和链接。
+            const files = await fs.readdir(this.dir, { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
+                if (error.code === 'ENOENT') return [];
+                throw error;
+            });
+            const ids = new Set((this.indexCache ?? []).map((m) => m.id));
+            for (const file of files) {
+                if (!file.name.endsWith('.json')) continue;
+                const id = file.name.slice(0, -5);
+                if (!isValidConversationId(id)) continue;
+                if (file.isFile()) ids.add(id);
+                else ids.delete(id); // 缓存建立后正文也可能被替换为目录或链接。
+            }
+            const snapshot = [...ids];
+            await beforeRemove?.([...snapshot]);
             await Promise.all(
-                index.flatMap((m) => [
-                    fs.rm(this.conversationPath(m.id), { force: true }),
-                    fs.rm(this.uploadsPath(m.id), { recursive: true, force: true }),
-                    getTaskStore().delete(m.id)
+                snapshot.flatMap((id) => [
+                    fs.rm(this.conversationPath(id), { force: true }),
+                    fs.rm(this.uploadsPath(id), { recursive: true, force: true }),
+                    getTaskStore().delete(id)
                 ])
             );
             await this.persistIndex([]);
             await this.appendHistory({ time: dayjs().toISOString(), event: 'clear' });
-            return count;
+            return snapshot.length;
         });
     }
 

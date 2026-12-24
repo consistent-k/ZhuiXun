@@ -25,7 +25,7 @@ function buildGoalRoundPrompt(goal: GoalRecord): string {
         goal.note ? '执行预算提醒：' + goal.note : '',
         goal.criteria ? '验收标准：' + goal.criteria : '',
         goal.requireReview
-            ? '交付前必须将成果交给 reviewer 独立复核。要求它仅在全部达标时最后单独写 <review_pass>，有分歧先修正后再复审。'
+            ? '交付前必须将成果交给 reviewer 独立复核。要求它说明核对范围和依据，仅在全部达标时最后单独写 <review_pass>，有分歧先修正后再复审。'
             : '',
         goal.requireArtifact ? '请使用 register_artifact 登记实际交付文件。' : '',
         goal.instruction ? '用户最新补充：' + goal.instruction : '',

@@ -458,3 +458,23 @@ it('LS 使用目录项类型，普通文件无需逐个 stat 或 realpath', asyn
     expect(stat).not.toHaveBeenCalled();
     expect(real).toHaveBeenCalledTimes(1);
 });
+
+it('LS 按目标类型检查链接名，悬空链接名同时受 Read 与 LS 限制', async () => {
+    await put('project/public');
+    await fsp.mkdir(path.join(project, 'directory'));
+    for (const [name, target] of [
+        ['private', 'public'],
+        ['hidden-read', 'missing'],
+        ['hidden-ls', 'missing'],
+        ['allowed-dir', 'directory']
+    ]) {
+        await fsp.symlink(target, path.join(project, name));
+    }
+    tools = await createShellTools(skills, {
+        primaryDir: project,
+        canRead: (file, directory) =>
+            !(directory ? ['hidden-ls'] : ['private', 'hidden-read', 'allowed-dir']).includes(path.basename(file))
+    });
+    const result = await execute('LS', { path: '.' });
+    expect(result).toMatchObject({ entries: [{ name: 'directory' }, { name: 'allowed-dir' }, { name: 'public' }] });
+});
