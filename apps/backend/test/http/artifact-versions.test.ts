@@ -176,13 +176,13 @@ it('同一路径连续 Write/Edit 逐次建档，重放流不采集外部变化�
     expect(await files()).toHaveLength(4);
     await discardWorkspaceTurns(id, new Set([next]));
     expect(await files()).toHaveLength(1);
-    expect((await readWorkspace(id)).versions?.[0].source).toBe('register');
+    expect((await readWorkspace(id)).versions[0].source).toBe('register');
 });
 
 it('损坏的版本索引不会覆盖原清单或删除快照', async () => {
     const { id, turnId, files } = await fixture();
     const state = await readWorkspace(id);
-    state.versions![0].id = '../broken';
+    state.versions[0].id = '../broken';
     const source = JSON.stringify(state);
     const target = path.join(paths.sessionsDir(), id, 'workspace.json');
     await fs.writeFile(target, source);

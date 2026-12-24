@@ -131,7 +131,7 @@ export default function ReuseDialog({ onClose, currentId }: Props) {
                 const result = await startGoal({ goal: review.prompt, requireArtifact: true });
                 if (result.code !== SUCCESS_CODE || !result.data) throw new Error(result.message || '创建任务失败');
                 if (signal.aborted) return;
-                void navigate('/automations?tab=tasks&task=' + encodeURIComponent(result.data.executionId ?? ''));
+                void navigate('/automations?tab=tasks&task=' + encodeURIComponent(result.data.executionId));
             } else {
                 const id =
                     destination === 'new'

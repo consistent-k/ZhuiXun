@@ -71,14 +71,14 @@ export interface GoalProgress extends GoalOptions {
     /** 同一组交付沿用首次执行 ID，每次重新交付保留独立的执行与验收记录。 */
     deliveryGroup?: string;
     decision?: DeliveryDecision;
-    executionId?: string;
-    createdAt?: number;
+    executionId: string;
+    createdAt: number;
     endedAt?: number;
-    rounds?: GoalRound[];
+    rounds: GoalRound[];
     resolution?: 'completed' | 'stopped' | 'exhausted';
     instruction?: string;
     pausedByUser?: boolean;
-    revision?: number;
+    revision: number;
     inFlight?: boolean;
     awaitingApproval?: boolean;
 }

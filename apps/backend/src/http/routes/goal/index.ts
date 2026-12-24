@@ -22,10 +22,8 @@ export function createGoalRouter(): Hono {
     // 版本检查应紧邻状态变更。请求读取正文或会话记录时可能已有另一窗口完成操作。
     function stale(id: string, query: Record<string, string>) {
         const goal = getGoalService().get(id);
-        return (
-            (query.executionId !== undefined && query.executionId !== goal?.executionId) ||
-            (query.revision !== undefined && query.revision !== String(goal?.revision ?? 0))
-        );
+        // 同一会话可多次启动目标。缺少执行标识或修订号时无法确认操作对应哪次执行。
+        return !goal || query.executionId !== goal.executionId || query.revision !== String(goal.revision);
     }
 
     router.get('/api/task-center', async (c) => {
@@ -37,9 +35,9 @@ export function createGoalRouter(): Hono {
             .history()
             .find((g) => g.executionId === c.req.param('executionId'));
         if (!r) return fail(c, 404, '目标记录已失效');
-        const ids = new Set(r.rounds?.flatMap((x) => x.taskIds));
-        const runs = new Set(r.rounds?.flatMap((x) => x.runIds));
-        const turns = new Set(r.rounds?.map((x) => x.turnId));
+        const ids = new Set(r.rounds.flatMap((x) => x.taskIds));
+        const runs = new Set(r.rounds.flatMap((x) => x.runIds));
+        const turns = new Set(r.rounds.map((x) => x.turnId));
         const [tasks, all, work] = await Promise.all([
             getTaskStore().list(r.sessionId),
             listRuns(),
@@ -84,7 +82,7 @@ export function createGoalRouter(): Hono {
             !(await profiles()).some((p) => p.id === 'reviewer' && p.enabled)
         )
             return fail(c, 409, '请先在能力中心启用审查助手');
-        const turns = new Set(goal.rounds?.map((r) => r.turnId));
+        const turns = new Set(goal.rounds.map((r) => r.turnId));
         const work = await workspaceSummaries(goal.sessionId, turns);
         const check = await checkDelivery(goal, work);
         if (check.evidence !== evidence) return fail(c, 409, '交付文件已变化，请刷新后重新核对');

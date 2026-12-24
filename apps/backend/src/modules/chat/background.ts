@@ -61,7 +61,7 @@ function runBackgroundTurn(
             const goal = req.source === 'goal' ? getGoalService().get(req.sessionId) : null;
             if (
                 req.source === 'goal' &&
-                (!goal?.executionId || !(await getGoalService().readyForRound(req.sessionId, goal.executionId)))
+                (!goal || !(await getGoalService().readyForRound(req.sessionId, goal.executionId)))
             ) {
                 outcome = 'aborted';
                 return;
@@ -71,7 +71,7 @@ function runBackgroundTurn(
             const conversation = isValidConversationId(req.sessionId) ? await store.get(req.sessionId) : null;
             // 完成通知可能在原会话删除之后才获投递，不能因此创建只有通知的空会话。
             if (req.source === 'job' && !conversation) return;
-            if (goal?.executionId && (!conversation || conversation.approvalTurn?.pending)) {
+            if (goal && (!conversation || conversation.approvalTurn?.pending)) {
                 getGoalService().deferRound(req.sessionId, goal.executionId, !!conversation);
                 outcome = 'aborted';
                 return;
@@ -95,13 +95,13 @@ function runBackgroundTurn(
             // 流内 error/abort 不一定抛出异常，不能仅凭消费结束就判为成功。
             outcome = handle.result?.outcome ?? 'failed';
             goalDone = handle.result?.goalDone ?? false;
-            if (goal?.executionId) {
+            if (goal) {
                 const message = handle.goalOutput?.message;
                 if (!message) {
                     outcome = 'failed';
                     goalDone = false;
                 } else {
-                    const turns = new Set([user.id, ...(goal.rounds ?? []).map((r) => r.turnId)]);
+                    const turns = new Set([user.id, ...goal.rounds.map((r) => r.turnId)]);
                     // 先提取本轮提案，核查依赖异常时仍保留完整待验证链。
                     const fallback = goalReport(
                         goal,
@@ -114,7 +114,7 @@ function runBackgroundTurn(
                         []
                     );
                     fallback.proposalIds = [
-                        ...new Set([...(goal.rounds?.at(-1)?.proposalIds ?? []), ...(fallback.proposalIds ?? [])])
+                        ...new Set([...(goal.rounds.at(-1)?.proposalIds ?? []), ...(fallback.proposalIds ?? [])])
                     ];
                     let finalReport = fallback;
                     try {
@@ -131,7 +131,7 @@ function runBackgroundTurn(
                             work
                         );
                         // 未关联清单的 Worker 也只能在审批、写入、回读均成功后交付。
-                        const proposals = [...(goal.rounds?.at(-1)?.proposalIds ?? []), ...(report.proposalIds ?? [])];
+                        const proposals = [...(goal.rounds.at(-1)?.proposalIds ?? []), ...(report.proposalIds ?? [])];
                         if (proposals.length) {
                             report.proposalIds = await unresolvedProposals(req.sessionId, proposals);
                             if (goalDone && !report.issue && report.proposalIds.length)

@@ -29,7 +29,7 @@ function buildGoalRoundPrompt(goal: GoalRecord): string {
             : '',
         goal.requireArtifact ? '请使用 register_artifact 登记实际交付文件。' : '',
         goal.instruction ? '用户最新补充：' + goal.instruction : '',
-        goal.rounds?.at(-1)?.issue ? '上轮检查未通过，请修正后再验收：' + goal.rounds.at(-1)?.issue : '',
+        goal.rounds.at(-1)?.issue ? '上轮检查未通过，请修正后再验收：' + goal.rounds.at(-1)?.issue : '',
         '遇到相同失败请调整计划、换用其他已授权的方法。无法继续时说明阻塞原因，末行单独写 <goal_wait>。不要重复有副作用的操作。',
         '</goal_round>'
     ].join('\n');
@@ -109,8 +109,7 @@ export class GoalService {
                 const canResume = !reason && entry.roundsStarted < entry.maxRounds;
                 this.goals.set(entry.sessionId, {
                     ...entry,
-                    revision: (entry.revision ?? 0) + 1,
-                    executionId: entry.executionId ?? randomUUID(),
+                    revision: entry.revision + 1,
                     status: 'blocked',
                     canResume: canResume && !entry.awaitingApproval,
                     note: entry.awaitingApproval
@@ -168,6 +167,7 @@ export class GoalService {
             ...options,
             ...redelivery,
             executionId: randomUUID(),
+            revision: 0,
             createdAt: Date.now(),
             rounds: [],
             sessionId,
@@ -337,11 +337,11 @@ export class GoalService {
             !r ||
             r.executionId !== executionId ||
             (r.resolution && r.resolution !== 'stopped') ||
-            r.rounds?.some((x) => x.turnId === round.turnId)
+            r.rounds.some((x) => x.turnId === round.turnId)
         )
             return;
         this.reports.set(r, round);
-        r.rounds = [...(r.rounds ?? []), round];
+        r.rounds = [...r.rounds, round];
         // 停止后续轮次不取消已经发出的请求。保留在途轮次的成本与交付摘要，不重新启动。
         if (r.resolution === 'stopped') r.endedAt = round.endedAt;
     }
@@ -415,7 +415,7 @@ export class GoalService {
         }
         if (
             issue &&
-            (last?.needsInput || record.rounds?.at(-2)?.issue === issue || record.roundsStarted >= record.maxRounds)
+            (last?.needsInput || record.rounds.at(-2)?.issue === issue || record.roundsStarted >= record.maxRounds)
         ) {
             this.block(record, issue, true);
             return;
@@ -541,7 +541,7 @@ export class GoalService {
         }
     }
     private emit(record: GoalRecord): void {
-        record.revision = (record.revision ?? 0) + 1;
+        record.revision++;
         this.saveProgress();
         this.publish(toGoalView(record));
     }

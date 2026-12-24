@@ -2,7 +2,17 @@ import { expect, it } from 'vitest';
 
 import { deliveryLabel, rows, finished, usage } from '@/pages/automations/center';
 it('运行、历史分组互斥，按开始或结束时间排序，保留各来源的原始标识', () => {
-    const goal = { goal: '调研', sessionId: 's', maxRounds: 3, roundsStarted: 1, status: 'blocked' as const };
+    const goal = {
+        goal: '调研',
+        sessionId: 's',
+        maxRounds: 3,
+        executionId: 'a3a65981-c698-48b4-ae4f-75fe17520c71',
+        revision: 1,
+        createdAt: 1,
+        rounds: [],
+        roundsStarted: 1,
+        status: 'blocked' as const
+    };
     const data = rows({
         jobs: [{ id: 'j', title: '整理', prompt: '整理', createdAt: 2, status: 'running' }],
         automations: [
@@ -39,7 +49,17 @@ it('运行、历史分组互斥，按开始或结束时间排序，保留各来�
 });
 
 it('区分执行结束、要求补交与人工验收通过', () => {
-    const base = { goal: '报告', sessionId: 's', maxRounds: 3, roundsStarted: 1, status: 'blocked' as const };
+    const base = {
+        goal: '报告',
+        sessionId: 's',
+        maxRounds: 3,
+        executionId: 'a3a65981-c698-48b4-ae4f-75fe17520c71',
+        revision: 1,
+        createdAt: 1,
+        rounds: [],
+        roundsStarted: 1,
+        status: 'blocked' as const
+    };
     const done = { ...base, resolution: 'completed' as const };
     const decision = { feedback: '', evidence: 'v1', files: ['报告'], at: 100 };
     expect(deliveryLabel(base)).toBeUndefined();

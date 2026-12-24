@@ -72,19 +72,17 @@ export function GoalBanner() {
             >
                 {label}
             </Tag>
-            {goal.executionId && (
-                <Button
-                    size="small"
-                    type="text"
-                    onClick={() =>
-                        navigate(
-                            '/automations?tab=' + (goal.resolution ? 'history' : 'tasks') + '&task=' + goal.executionId
-                        )
-                    }
-                >
-                    详情
-                </Button>
-            )}
+            <Button
+                size="small"
+                type="text"
+                onClick={() =>
+                    navigate(
+                        '/automations?tab=' + (goal.resolution ? 'history' : 'tasks') + '&task=' + goal.executionId
+                    )
+                }
+            >
+                详情
+            </Button>
             <Tooltip title={goal.goal}>
                 <span className="goal-banner-text">{goal.goal}</span>
             </Tooltip>

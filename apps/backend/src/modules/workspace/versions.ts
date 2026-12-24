@@ -11,7 +11,7 @@ import { getPolicyEngine, inspectProjectEdit } from '@/modules/permission';
 import { getProjectStore, primaryRootPath } from '@/modules/projects';
 import { createLogger } from '@/platform/logging/index';
 
-import { artifactId } from './artifacts';
+import { artifactId } from './artifact-id';
 import { fingerprint, inspectFile, readTicketContent, resolveFile, ticketFor, WorkspaceError } from './files';
 import { mutateWorkspace, readWorkspace, type SavedVersion, versionPath } from './store';
 
@@ -50,7 +50,7 @@ async function snapshot(
         await mutateWorkspace(id, async (state) => {
             if (!turnId || !isRegistered(state.turns, ref) || !state.turns.some((t) => t.summary.turnId === turnId))
                 throw missing();
-            const versions = state.versions ?? [];
+            const versions = state.versions;
             history = versions.filter((v) => v.path === ref.path);
             if (history[0]?.digest === hash) return false;
             const v: SavedVersion = {
@@ -241,7 +241,7 @@ export async function artifactVersions(id: string, key: string, fileId: string, 
         const { data, info } = await readTicketContent(id, fileId, true);
         if (info.real !== ref.path) throw changed();
         const text = info.preview === 'text' || info.preview === 'markdown';
-        const versions = (state.versions ?? []).filter((v) => v.path === ref.path);
+        const versions = state.versions.filter((v) => v.path === ref.path);
         if (action.action === 'list') {
             const history = await snapshot(id, ref, data, 'external');
             await recheck();
@@ -259,9 +259,9 @@ export async function artifactVersions(id: string, key: string, fileId: string, 
         if (action.action === 'clear') {
             await recheck();
             await mutateWorkspace(id, (state) => {
-                const current = state.versions?.find((v) => v.path === ref.path);
+                const current = state.versions.find((v) => v.path === ref.path);
                 if (current?.id !== action.latest || current.digest !== digest(data)) throw changed();
-                state.versions = state.versions?.filter((v) => v.path !== ref.path || v.id === current.id);
+                state.versions = state.versions.filter((v) => v.path !== ref.path || v.id === current.id);
             });
             return { ok: true };
         }

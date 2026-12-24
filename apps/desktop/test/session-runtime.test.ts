@@ -4,7 +4,17 @@ import { useSessionRuntimeStore as store } from '@/stores/sessionRuntimeStore';
 
 const api = vi.hoisted(() => ({ fetchGoalApi: vi.fn(), disarmGoalApi: vi.fn() }));
 vi.mock('@/services', () => api);
-const active = { sessionId: 'a', goal: '测试', status: 'running' as const, roundsStarted: 2, maxRounds: 5 };
+const active = {
+    sessionId: 'a',
+    goal: '测试',
+    status: 'running' as const,
+    executionId: 'a3a65981-c698-48b4-ae4f-75fe17520c71',
+    revision: 1,
+    createdAt: 1,
+    rounds: [],
+    roundsStarted: 2,
+    maxRounds: 5
+};
 beforeEach(() => {
     vi.resetAllMocks();
     store.getState().reset();

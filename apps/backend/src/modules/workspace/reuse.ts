@@ -9,7 +9,8 @@ import { KeyedSerialQueue, writeFileAtomic } from '@/config/atomic-json';
 import { paths } from '@/config/paths';
 import { getProjectStore } from '@/modules/projects';
 
-import { artifactId, listArtifacts } from './artifacts';
+import { artifactId } from './artifact-id';
+import { listArtifacts } from './artifacts';
 import { inspectFile, WorkspaceError } from './files';
 import { updateWorkspace } from './store';
 
@@ -83,9 +84,9 @@ export async function relocateArtifact(id: string, newPath: string) {
             throw new WorkspaceError(404, '原成果已移除');
         if (!turn.summary.artifacts.some((r) => r.kind === 'workspace' && r.path === info.real)) {
             turn.summary.artifacts.push({ kind: 'workspace', path: info.real, name, turnId });
-            (turn.registeredAt ??= {})[key] = Date.now();
+            turn.registeredAt[key] = Date.now();
         }
-        (turn.replacements ??= {})[id] = key;
+        turn.replacements[id] = key;
         registered = true;
     });
     if (!registered) throw new WorkspaceError(404, '来源轮次已移除');

@@ -6,7 +6,7 @@ import { inspectFile } from '@/modules/workspace';
 
 /** 对齐自驱检查：最近一次有登记的批次为本次交付；仅核对文件身份与范围，不读取内容。 */
 export async function checkDelivery(goal: GoalView, work: WorkspaceSummary[]): Promise<DeliveryCheck> {
-    const round = goal.rounds?.at(-1);
+    const round = goal.rounds.at(-1);
     const delivery = [...work].reverse().find((turn) => turn.artifacts.length);
     const files = delivery?.artifacts ?? [];
     // revision 由决定接口单独核对。签收本身会增加 revision，不能因此误报文件变化。

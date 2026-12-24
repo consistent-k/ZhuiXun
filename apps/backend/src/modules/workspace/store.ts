@@ -9,6 +9,8 @@ import { paths } from '@/config/paths';
 import { isValidConversationId } from '@/modules/conversations';
 import { createLogger } from '@/platform/logging/index';
 
+import { artifactId } from './artifact-id';
+
 const log = createLogger('WorkspaceVersions');
 
 export interface SavedVersion extends ArtifactVersion {
@@ -33,10 +35,10 @@ const versionIndex = z
     .max(1000)
     .refine((items) => new Set(items.map((v) => v.id)).size === items.length);
 export interface WorkspaceTurn {
-    replacements?: Record<string, string>;
+    replacements: Record<string, string>;
     taskId?: string;
-    registeredAt?: Record<string, number>;
-    presentation?: Record<string, ArtifactPatch>;
+    registeredAt: Record<string, number>;
+    presentation: Record<string, ArtifactPatch>;
     summary: WorkspaceSummary;
     cwd: string;
     roots: string[];
@@ -45,8 +47,8 @@ export interface WorkspaceTurn {
     files: string[];
 }
 interface WorkspaceState {
-    versions?: SavedVersion[];
-    version: 1;
+    versions: SavedVersion[];
+    version: 2;
     turns: WorkspaceTurn[];
 }
 const writes = new KeyedSerialQueue();
@@ -66,12 +68,29 @@ export function versionPath(id: string, version: string) {
 export async function readWorkspace(id: string): Promise<WorkspaceState> {
     try {
         const state = JSON.parse(await fs.readFile(statePath(id), 'utf8')) as WorkspaceState;
-        if (state.version !== 1 || !Array.isArray(state.turns)) throw new Error('工作区快照格式不正确');
-        if (state.versions !== undefined && !versionIndex.safeParse(state.versions).success)
-            throw new Error('成果版本索引损坏，已保留原文件');
+        if (state.version !== 2 || !Array.isArray(state.turns)) throw new Error('工作区快照格式不正确');
+        if (!versionIndex.safeParse(state.versions).success) throw new Error('成果版本索引损坏，已保留原文件');
+        // 成果必须有自己的登记时间和轮次。会话更新时间会因改名等无关操作改变，不能用于成果排序。
+        for (const turn of state.turns) {
+            const { summary, registeredAt, presentation, replacements } = turn;
+            if (
+                ![registeredAt, presentation, replacements].every(
+                    (value) => value && typeof value === 'object' && !Array.isArray(value)
+                )
+            )
+                throw new Error('成果索引格式不正确');
+            for (const ref of summary.artifacts) {
+                if (ref.kind !== 'workspace') continue;
+                if (
+                    ref.turnId !== summary.turnId ||
+                    !Number.isSafeInteger(registeredAt[artifactId(id, summary.turnId, ref.path)])
+                )
+                    throw new Error('成果登记信息不完整');
+            }
+        }
         return state;
     } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { version: 1, turns: [] };
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { version: 2, turns: [], versions: [] };
         throw error;
     }
 }
@@ -89,8 +108,8 @@ export function mutateWorkspace(
         // 保留紧凑 JSON 与私有权限；原子替换和失败清理由同一实现保证。
         await writeFileAtomic(statePath(id), JSON.stringify(state), { mode: 0o600 });
         // 索引提交成功后才回收失去引用的快照，避免写入失败导致历史正文丢失。
-        if (previous && previous !== state.versions) {
-            const retained = new Set(state.versions?.map((v) => v.id));
+        if (previous !== state.versions) {
+            const retained = new Set(state.versions.map((v) => v.id));
             for (const v of previous)
                 if (!retained.has(v.id)) {
                     await fs.rm(versionPath(id, v.id), { force: true }).catch(() => log.warn('未能清理过期成果快照'));
@@ -116,6 +135,9 @@ export async function beginWorkspace(
             return;
         }
         state.turns.push({
+            registeredAt: {},
+            presentation: {},
+            replacements: {},
             taskId,
             cwd,
             roots,
@@ -171,7 +193,7 @@ function filterWorkspaceTurns(id: string, keep: (turnId: string) => boolean) {
         const retained = state.turns.filter((turn) => keep(turn.summary.turnId));
         if (retained.length === state.turns.length) return false;
         state.turns = retained;
-        if (state.versions?.length) {
+        if (state.versions.length) {
             const valid = new Set(state.turns.map((t) => t.summary.turnId));
             const paths = new Set(
                 state.turns.flatMap((t) => t.summary.artifacts.filter((a) => a.kind === 'workspace').map((a) => a.path))

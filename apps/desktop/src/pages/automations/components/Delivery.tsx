@@ -107,14 +107,14 @@ export function Delivery({
     const files = [...data.work].reverse().find((w) => w.artifacts.length)?.artifacts;
     const go = (g: GoalView) =>
         navigate(
-            '/automations?tab=' + (g.resolution ? 'history' : 'tasks') + '&task=' + encodeURIComponent(g.executionId!)
+            '/automations?tab=' + (g.resolution ? 'history' : 'tasks') + '&task=' + encodeURIComponent(g.executionId)
         );
     const submit = (action: 'accept' | 'revise') =>
         act(async () => {
-            const result = await decideDelivery(goal.executionId!, {
+            const result = await decideDelivery(goal.executionId, {
                 action,
                 evidence: check!.evidence,
-                revision: goal.revision ?? 0,
+                revision: goal.revision,
                 feedback: feedback.trim()
             });
             if (result.code === SUCCESS_CODE && result.data && action === 'revise') void go(result.data);
@@ -138,7 +138,7 @@ export function Delivery({
                         人工验收 <Tag>{deliveryLabel(goal) ?? '执行未完成'}</Tag>
                     </h4>
                     {check.issue && <Alert type="warning" title={check.issue} showIcon />}
-                    <p>{goal.rounds?.at(-1)?.summary || '请根据原会话和交付文件核对结果'}</p>
+                    <p>{goal.rounds.at(-1)?.summary || '请根据原会话和交付文件核对结果'}</p>
                     <Input.TextArea
                         placeholder="验收说明，要求重新交付时请填写修改意见"
                         rows={3}

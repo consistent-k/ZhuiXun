@@ -9,7 +9,7 @@ import { z } from 'zod';
 
 import { paths } from '@/config/paths';
 
-import { artifactId } from './artifacts';
+import { artifactId } from './artifact-id';
 import { inspectFile, WorkspaceError } from './files';
 import { readWorkspace, updateWorkspace } from './store';
 import { captureArtifact } from './versions';
@@ -84,7 +84,7 @@ export function createWorkspaceTools(sessionId?: string, turnId?: string): ToolS
                     await updateWorkspace(sessionId, turnId, (turn) => {
                         if (!turn.summary.artifacts.some((a) => a.kind === 'workspace' && a.path === normalized.path))
                             turn.summary.artifacts.push(normalized);
-                        (turn.registeredAt ??= {})[artifactId(sessionId, turnId, normalized.path)] = Date.now();
+                        turn.registeredAt[artifactId(sessionId, turnId, normalized.path)] = Date.now();
                     });
                     await captureArtifact(sessionId, turnId, normalized.path, 'register');
                     return { ok: true, artifact: normalized };

@@ -256,3 +256,24 @@ it('移除会话期间不能重新登记位置或回写成果元数据', async (
     });
     expect(await list()).toEqual([entry]);
 });
+
+it.each(['版本号', '轮次', '登记时间', '版本索引'])(
+    '缺少当前格式要求的%s时拒绝读取和写回，不补造数据',
+    async (field) => {
+        const doc = await prepare();
+        await doc.register();
+        const [entry] = await list();
+        const file = path.join(paths.sessionsDir(), doc.conversationId, 'workspace.json');
+        const data = JSON.parse(await fs.readFile(file, 'utf8'));
+        expect(data.version).toBe(2);
+        if (field === '版本号') data.version = 1;
+        if (field === '轮次') delete data.turns[0].summary.artifacts[0].turnId;
+        if (field === '登记时间') delete data.turns[0].registeredAt[entry.id];
+        if (field === '版本索引') delete data.versions;
+        const raw = JSON.stringify(data);
+        await fs.writeFile(file, raw);
+        expect(await list()).toEqual([]);
+        await expect(beginWorkspace(doc.conversationId, randomUUID(), '/workspace', [], true)).rejects.toThrow();
+        expect(await fs.readFile(file, 'utf8')).toEqual(raw);
+    }
+);

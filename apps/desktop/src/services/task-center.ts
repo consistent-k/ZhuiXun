@@ -12,9 +12,9 @@ export const controlGoal = (goal: GoalView, action: 'pause' | 'resume' | 'disarm
             '/' +
             action +
             '?executionId=' +
-            encodeURIComponent(goal.executionId ?? '') +
+            encodeURIComponent(goal.executionId) +
             '&revision=' +
-            (goal.revision ?? 0),
+            goal.revision,
         { data: { instruction, executionId: goal.executionId } }
     );
 export const cancelJob = (id: string) => request.post('/api/jobs/' + encodeURIComponent(id) + '/cancel');

@@ -30,7 +30,7 @@ function Evidence({
 }) {
     const { data, error, refresh } = useRequest(
         async () => {
-            const r = await getDetail(goal.executionId!);
+            const r = await getDetail(goal.executionId);
             if (r.code !== SUCCESS_CODE || !r.data) throw Error();
             return r.data;
         },
@@ -264,15 +264,13 @@ function Detail({
                     ) : (
                         g.instruction && <p>{g.instruction}</p>
                     )}
-                    {g.executionId && (
-                        <Evidence
-                            key={(g.resolution ?? g.status) + String(g.inFlight) + (g.decision?.action ?? '')}
-                            goal={g}
-                            act={act}
-                            group={group}
-                        />
-                    )}
-                    {!!g.rounds?.length && (
+                    <Evidence
+                        key={(g.resolution ?? g.status) + String(g.inFlight) + (g.decision?.action ?? '')}
+                        goal={g}
+                        act={act}
+                        group={group}
+                    />
+                    {!!g.rounds.length && (
                         <section>
                             <h4>执行过程</h4>
                             {g.rounds.map((r, i) => (

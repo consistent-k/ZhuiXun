@@ -10,7 +10,7 @@ import { createGoalRouter } from '@/http/routes/goal';
 import { getConversationStore } from '@/modules/conversations';
 import { GoalService, setGoalService, type GoalTurnEndEvent } from '@/modules/goal';
 import { getPolicyEngine } from '@/modules/permission';
-import { beginWorkspace, updateWorkspace } from '@/modules/workspace';
+import { beginWorkspace, createWorkspaceTools } from '@/modules/workspace';
 
 async function fixture() {
     let finish!: (event: GoalTurnEndEvent) => void;
@@ -43,8 +43,9 @@ async function fixture() {
         });
         await beginWorkspace(sessionId, turnId, dir, [], true, goal.executionId);
         await fs.writeFile(file, '输出');
-        await updateWorkspace(sessionId, turnId, (t) =>
-            t.summary.artifacts.push({ kind: 'workspace', name: '报告', path: file, turnId })
+        await createWorkspaceTools(sessionId, turnId).register_artifact.execute!(
+            { path: file, name: '报告' },
+            { toolCallId: randomUUID(), messages: [], context: {} }
         );
         service.report(sessionId, goal.executionId!, {
             turnId,

@@ -1,33 +1,21 @@
-import { createHash } from 'node:crypto';
-
 import type { ArtifactEntry, ArtifactPatch } from '@zhuixun/shared';
 
 import { getConversationStore, isValidConversationId } from '@/modules/conversations';
 import { getProjectStore } from '@/modules/projects';
 import { createLogger } from '@/platform/logging/index';
 
+import { artifactId } from './artifact-id';
 import { WorkspaceError } from './files';
 import { mutateWorkspace, readWorkspace, type WorkspaceTurn } from './store';
 
 const log = createLogger('Artifacts');
-
-/** 按交付轮次区分同一路径。ID 仅定位登记记录，不能用于读取文件。 */
-export function artifactId(conversationId: string, turnId: string, path: string) {
-    return (
-        conversationId +
-        '.' +
-        createHash('sha256')
-            .update(JSON.stringify([turnId, path]))
-            .digest('hex')
-    );
-}
 
 function* registered(id: string, turns: WorkspaceTurn[]) {
     for (const turn of turns) {
         const { conversationId, turnId, artifacts } = turn.summary;
         if (conversationId !== id) continue;
         for (const ref of artifacts) {
-            if (ref.kind !== 'workspace' || (ref.turnId && ref.turnId !== turnId)) continue;
+            if (ref.kind !== 'workspace' || ref.turnId !== turnId) continue;
             yield { key: artifactId(id, turnId, ref.path), turn, turnId, ref };
         }
     }
@@ -43,17 +31,17 @@ async function entriesFor(id: string): Promise<ArtifactEntry[]> {
     const entries: ArtifactEntry[] = [];
     for (const { key, turn, turnId, ref } of registered(id, turns)) {
         if (!valid.has(turnId)) continue;
-        const display = turn.presentation?.[key];
+        const display = turn.presentation[key];
         entries.push({
             id: key,
             linkedProjectId: display?.linkedProjectId,
-            replacementId: turn.replacements?.[key],
+            replacementId: turn.replacements[key],
             conversationId: id,
             conversationTitle: conversation.title,
             projectId: conversation.projectId,
             turnId,
             taskId: turn.taskId,
-            updatedAt: turn.registeredAt?.[key] ?? conversation.updatedAt,
+            updatedAt: turn.registeredAt[key],
             title: display?.title ?? ref.name,
             favorite: display?.favorite ?? false,
             reference: { kind: 'workspace', path: ref.path, name: ref.name, turnId }
@@ -88,7 +76,7 @@ export async function patchArtifact(key: string, patch: ArtifactPatch) {
         for (const item of registered(id, state.turns)) {
             if (item.key !== key) continue;
             if (!conversation.messages.some((m) => m.role === 'user' && m.id === item.turnId)) throw missing;
-            const display = (item.turn.presentation ??= {});
+            const display = item.turn.presentation;
             display[key] = { ...display[key], ...patch };
             return;
         }
