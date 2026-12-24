@@ -6,13 +6,16 @@ import { Fragment, memo } from 'react';
 
 import { useChatStore } from '@/stores';
 import { useComposerDraftStore } from '@/stores/composerDraftStore';
+import { useWorkspacePanelStore } from '@/stores/workspacePanelStore';
 
 import { useChatMessages, useChatRun } from '../chat-context';
 import { rowGroups, type visibleRows } from '../ChatTranscript/history';
 import { CompactionDivider } from '../CompactionDivider';
 import { MessageRow } from '../MessageItem';
+import { FileReference } from '../WorkspacePanel/FileReference';
 
 import useStyles from './styles';
+import { registeredFiles } from './turn-artifacts';
 
 const starters = [
     {
@@ -61,6 +64,23 @@ function ConversationStarters() {
     );
 }
 
+/** 只挂在该轮首条回复下，历史消息跨组渲染时避免重复展示。 */
+function TurnArtifacts({ turnId }: { turnId: string }) {
+    const id = useChatStore((state) => state.currentConversationId);
+    const summary = useWorkspacePanelStore((state) =>
+        id ? state.summaries[id]?.find((turn) => turn.turnId === turnId) : undefined
+    );
+    const files = registeredFiles(summary, id, turnId);
+    if (!files.length) return null;
+    return (
+        <div className="turn-artifacts">
+            {files.map((file) => (
+                <FileReference key={file.path} reference={file} />
+            ))}
+        </div>
+    );
+}
+
 interface GroupProps {
     rows: ReturnType<typeof visibleRows<UIMessage>>;
     isStreaming: boolean;
@@ -92,6 +112,7 @@ const MessageGroup = memo(
                         // 停止提示的按钮只在最后一条上出现，其余行固定 false，避免 status 变化让历史行重渲染
                         busy={isLast && (isStreaming || pendingInteractionCount > 0)}
                     />
+                    {request && turnId && <TurnArtifacts turnId={turnId} />}
                     {manualCompaction && <CompactionDivider marker={manualCompaction} manual />}
                 </Fragment>
             );

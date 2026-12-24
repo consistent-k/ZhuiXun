@@ -91,15 +91,52 @@ export default createStyles(({ css, token, prefixCls }) =>
             '& .workspace-muted, & .workspace-empty': { color: token.colorTextSecondary, fontSize: 13 },
             '& .workspace-empty': { padding: 24 },
             '& .workspace-file-preview': { display: 'flex', flexDirection: 'column', minHeight: 0, flex: 1 },
+            '& .workspace-file-preview.is-expanded': {
+                position: 'fixed',
+                inset: 0,
+                zIndex: 900,
+                background: token.colorBgContainer
+            },
+            '& .workspace-source-controls': {
+                position: 'sticky',
+                top: 0,
+                left: 0,
+                zIndex: 1,
+                display: 'flex',
+                alignItems: 'center',
+                gap: 6,
+                flexWrap: 'wrap',
+                padding: '6px 10px',
+                background: token.colorBgContainer,
+                ['& > .' + prefixCls + '-input-affix-wrapper']: { flex: 1, minWidth: 110 },
+                '& small': { whiteSpace: 'nowrap' }
+            },
+            '& .workspace-document': {
+                lineHeight: 1.75,
+                '& table': { borderCollapse: 'collapse' },
+                '& th': { background: token.colorFillQuaternary },
+                '& td, & th': {
+                    padding: '4px 10px',
+                    minWidth: 64,
+                    maxWidth: 360,
+                    border: '1px solid ' + token.colorBorderSecondary,
+                    whiteSpace: 'pre-wrap'
+                },
+                '& pre': { whiteSpace: 'pre-wrap' }
+            },
+            '& .syntax-keyword': { color: token.colorPrimary },
+            '& .syntax-string': { color: token.colorSuccessText },
+            '& .syntax-comment': { color: token.colorTextTertiary },
             '& .workspace-file-size': { color: token.colorTextSecondary, fontVariantNumeric: 'tabular-nums' },
             '& .workspace-preview-actions': {
                 display: 'flex',
-                gap: 8,
+                gap: 6,
+                flexWrap: 'wrap',
                 alignItems: 'center',
-                padding: '10px 12px',
+                padding: '8px 10px',
                 borderBottom: `1px solid ${token.colorBorderSecondary}`,
                 '& > span:first-child': {
-                    flex: 1,
+                    flex: '1 1 80px',
                     overflow: 'hidden',
                     textOverflow: 'ellipsis',
                     whiteSpace: 'nowrap',
@@ -155,11 +192,33 @@ export default createStyles(({ css, token, prefixCls }) =>
                 whiteSpace: 'nowrap',
                 fontVariantNumeric: 'tabular-nums'
             },
-            '& .workspace-pdf canvas': {
+            '& .workspace-thumbnails': {
+                display: 'flex',
+                gap: 8,
+                justifyContent: 'center',
+                padding: 6,
+                overflow: 'auto',
+                '& button': {
+                    border: '1px solid ' + token.colorBorder,
+                    background: token.colorFillQuaternary,
+                    color: token.colorText,
+                    cursor: 'pointer',
+                    borderRadius: 6,
+                    fontSize: 12
+                },
+                '& button[aria-current]': { borderColor: token.colorPrimary, color: token.colorPrimary },
+                '& canvas': { display: 'block', maxWidth: 56, maxHeight: 56, margin: '4px auto' }
+            },
+            '& .workspace-pdf .workspace-preview-content canvas': {
                 display: 'block',
                 margin: '12px auto',
                 maxWidth: 'none',
                 boxShadow: `0 0 0 1px ${token.colorBorderSecondary}`
+            },
+            '& .workspace-image img, & .workspace-pdf .workspace-preview-content canvas': {
+                cursor: 'grab',
+                touchAction: 'none',
+                '&:active': { cursor: 'grabbing' }
             },
             '& .workspace-image img': { display: 'block', objectFit: 'contain' }
         }

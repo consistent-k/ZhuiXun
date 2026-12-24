@@ -71,7 +71,7 @@ import {
 import { buildPersonaSection } from '@/modules/persona';
 import type { SkillRegistry } from '@/modules/skills';
 import { getTaskStore } from '@/modules/tasks';
-import { createWorkspaceTools } from '@/modules/workspace';
+import { artifactWriteRecorder, createWorkspaceTools } from '@/modules/workspace';
 import { createLogger } from '@/platform/logging/index';
 import type { SandboxPolicy } from '@/platform/sandbox';
 import { buildPrefixedToolName } from '@/platform/tool-naming';
@@ -392,7 +392,8 @@ async function createShellToolsSafely(
     registry: SkillRegistry,
     workspace?: AgentWorkspace,
     checkpoint?: CheckpointRecorder,
-    sessionId?: string
+    sessionId?: string,
+    turnId?: string
 ): Promise<ToolSet> {
     try {
         // 默认工作区模式下，只把「启用」技能的文档与脚本等资源 seed 进 workspace，并清理停用技能的残留目录：
@@ -409,6 +410,7 @@ async function createShellToolsSafely(
             enabledSkillDirs: enabled,
             disabledSkillDirs: disabled,
             checkpoint,
+            recordAfterWrite: artifactWriteRecorder(sessionId, turnId),
             applyProposal: sessionId ? proposalHandler(sessionId) : undefined,
             // Read-deny 规则下推为 rg 排除 glob：目录检索不能绕过单文件 deny（路径本身由审批管线拦截）
             grepExcludeGlobs: await getPolicyEngine().grepExcludeGlobs(),
@@ -604,7 +606,7 @@ export async function createRoutedAgent(
     // 保持 MCP「后展开者覆盖」的既有语义不变，同时让 shell 名字先占位。
     // 文件检查点记录器（绑定 sessionId + 本轮 turnId）：Write/Edit 改动前快照 pre 状态，供回滚。
     const checkpoint = getCheckpointStore().recorder(sessionId, turnId);
-    const shellTools = await createShellToolsSafely(registry, workspace, checkpoint, sessionId);
+    const shellTools = await createShellToolsSafely(registry, workspace, checkpoint, sessionId, turnId);
     const review =
         runtime?.approvalMode === 'auto-review' ? bindProjectEditReview(shellTools, workspace?.reviewRoot) : undefined;
     const shellToolNames = Object.keys(shellTools);
@@ -872,7 +874,7 @@ export async function createProgressiveAgent(
     const checkpoint = getCheckpointStore().recorder(sessionId, turnId);
     // shell 工具池：Bash/Read/Write/Edit 本轮不 eager 挂载（保持渐进模式初始工具最少），仅作为
     // load_skill 解析技能 allowed-tools 的候选池——技能声明了才会被注入进 liveTools。
-    const shellTools = await createShellToolsSafely(registry, workspace, checkpoint, sessionId);
+    const shellTools = await createShellToolsSafely(registry, workspace, checkpoint, sessionId, turnId);
     const review =
         runtime?.approvalMode === 'auto-review' ? bindProjectEditReview(shellTools, workspace?.reviewRoot) : undefined;
 

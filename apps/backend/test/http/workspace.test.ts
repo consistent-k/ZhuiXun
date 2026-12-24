@@ -205,3 +205,25 @@ it('删除后迟到的工具回调不能重建会话目录', async () => {
     expect(update).not.toHaveBeenCalled();
     await expect(fs.stat(path.join(paths.sessionsDir(), id))).rejects.toMatchObject({ code: 'ENOENT' });
 });
+
+it.each(['docx', 'xlsx'])('识别 Office 格式 %s 并拒绝伪装文件、超限内容', async (ext) => {
+    const name = 'office.' + ext;
+    const target = path.join(root, name);
+    await fs.writeFile(target, 'not an Office document');
+    const file = (await resolve(name)).body.data;
+    expect(file.preview).toBe(ext);
+    expect(file.limit).toBe(20 * 1024 ** 2);
+    expect((await content(file)).status).toBe(415);
+    await fs.truncate(target, file.limit + 1);
+    const large = (await resolve(name)).body.data;
+    expect(large.tooLarge).toBe(true);
+    expect((await content(large)).status).toBe(413);
+});
+
+it('HTML 只以普通文本送达静态预览器', async () => {
+    await fs.writeFile(path.join(root, 'report.html'), '<b>safe</b>');
+    const file = (await resolve('report.html')).body.data;
+    expect(file.preview).toBe('text');
+    expect(file.mediaType).toBe('text/plain');
+    expect((await content(file)).headers.get('content-type')).toContain('text/plain');
+});

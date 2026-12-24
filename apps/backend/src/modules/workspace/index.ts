@@ -9,9 +9,14 @@ import { z } from 'zod';
 
 import { paths } from '@/config/paths';
 
+import { artifactId } from './artifacts';
 import { inspectFile, WorkspaceError } from './files';
 import { readWorkspace, updateWorkspace } from './store';
+import { captureArtifact } from './versions';
 
+export { artifactVersions } from './versions';
+
+export { listArtifacts, patchArtifact } from './artifacts';
 export {
     approveFile,
     revokeWorkspaceAccess,
@@ -56,7 +61,7 @@ async function loadIdentity(file: string) {
     return { workspaceInstanceId: id };
 }
 
-/** 两种主 agent 共用显式交付登记；工具本身不读取文件正文。 */
+/** 两种主 agent 共用显式交付登记；版本库仅在无需审批时自动存档。 */
 export function createWorkspaceTools(sessionId?: string, turnId?: string): ToolSet {
     if (!sessionId || !turnId) return {};
     return {
@@ -73,13 +78,15 @@ export function createWorkspaceTools(sessionId?: string, turnId?: string): ToolS
                 };
                 try {
                     const info = await inspectFile(sessionId, reference);
-                    // 仅创建占位文件时不能声称交付成功。复用已授权范围内的文件属性，不额外读取正文。
+                    // 仅创建占位文件时不能声称交付成功。登记先校验属性，再由版本模块独立检查读取权限。
                     if (info.stat.size === 0) return { ok: false, error: '交付文件为空，请写入内容后重新登记。' };
                     const normalized = { ...reference, path: info.real };
                     await updateWorkspace(sessionId, turnId, (turn) => {
                         if (!turn.summary.artifacts.some((a) => a.kind === 'workspace' && a.path === normalized.path))
                             turn.summary.artifacts.push(normalized);
+                        (turn.registeredAt ??= {})[artifactId(sessionId, turnId, normalized.path)] = Date.now();
                     });
+                    await captureArtifact(sessionId, turnId, normalized.path, 'register');
                     return { ok: true, artifact: normalized };
                 } catch (error) {
                     if (error instanceof WorkspaceError) return { ok: false, error: error.message };
@@ -128,7 +135,14 @@ export async function observeWorkspacePart(id: string, turnId: string, part: Tex
     });
 }
 
+/** 异步消息流只更新摘要。快照在 Write/Edit 执行完、释放写锁之前记录，避免重放旧结果时误记当前文件。 */
+export function artifactWriteRecorder(sessionId?: string, turnId?: string) {
+    if (!sessionId || !turnId) return;
+    return (absolutePath: string) => captureArtifact(sessionId, turnId, absolutePath, 'agent');
+}
+
 /** 服务端快照对账：过滤已经被回滚/重新生成移除的轮次。 */
 export async function workspaceSummaries(id: string, validTurns: Set<string>) {
     return (await readWorkspace(id)).turns.filter((t) => validTurns.has(t.summary.turnId)).map((t) => t.summary);
 }
+export { listTemplates, saveTemplate, templateInput, relocateArtifact } from './reuse';

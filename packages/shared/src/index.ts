@@ -84,7 +84,16 @@ export type { ModelMeta, ModelConfigView, ProviderKind, ProviderView } from './m
 export type { AgentMode, AppSettingsView, AppSettingsPatch } from './app';
 export type { PersonaConfigView, PersonaCreateInput, PersonaKind, PersonaUpdateInput, PersonaView } from './persona';
 export type { WebApprovalPolicy, WebSettingsPatch, WebSettingsView } from './web';
-export type { WorkspaceFileReference, WorkspaceSummary, WorkspaceFileView } from './workspace';
+export type {
+    ArtifactVersion,
+    ArtifactHistory,
+    ArtifactVersionAction,
+    ArtifactEntry,
+    ArtifactPatch,
+    WorkspaceFileReference,
+    WorkspaceSummary,
+    WorkspaceFileView
+} from './workspace';
 
 export type {
     ConnectorApp,
@@ -128,3 +137,5 @@ export type { AgentProfile, AgentRun } from './delegation';
 
 export type { ExecutionUsage } from './execution';
 export type { SandboxStatus } from './sandbox';
+export type { DeliveryDecision, DeliveryRequest, DeliveryCheck } from './delivery';
+export type { ArtifactTemplate, ArtifactTemplateInput } from './artifact-reuse';

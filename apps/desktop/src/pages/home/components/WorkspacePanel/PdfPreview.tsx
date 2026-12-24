@@ -5,6 +5,7 @@ import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { useEffect, useRef, useState } from 'react';
 
 import { pdfSize } from './pdf-size';
+import PdfNavigation from './PdfNavigation';
 import { readingPosition, rememberPosition } from './reading-state';
 import { useMediaScroll } from './useMediaScroll';
 
@@ -36,6 +37,7 @@ export default function PdfPreview({ blob, positionKey }: { blob: Blob; position
         setZoom(next);
     };
     const changePage = (next: number) => {
+        if (next === page && !error) return;
         setError('');
         setRendered('');
         setPage(next);
@@ -153,6 +155,7 @@ export default function PdfPreview({ blob, positionKey }: { blob: Blob; position
                     </div>
                 </div>
             )}
+            {document && <PdfNavigation pdf={document} page={page} jump={changePage} />}
             <div className="workspace-preview-content" ref={viewport} aria-busy={!ready && !error}>
                 {error ? (
                     <Alert type="error" title="PDF 预览失败" description={error} />

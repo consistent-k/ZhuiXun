@@ -280,6 +280,7 @@ describe('chat runner / routed composition', () => {
             enabledSkillDirs: ['enabled-dir'],
             disabledSkillDirs: ['disabled-dir'],
             checkpoint: { checkpoint: 'test-recorder' },
+            recordAfterWrite: expect.any(Function),
             applyProposal: expect.any(Function),
             grepExcludeGlobs: ['!**/.env']
         });
@@ -438,6 +439,7 @@ describe('chat runner / approval and step callbacks', () => {
                 primaryDir: '/project',
                 scratchDir: '/tmp/session',
                 delegated: true,
+                recordAfterWrite: undefined,
                 sandbox: { mode: 'readonly', network: 'deny' }
             });
             expect(state.subagent.mock.lastCall?.[0].shellTools).toEqual(fail ? {} : child);
@@ -698,6 +700,7 @@ describe('chat runner / progressive live tools and history', () => {
         expect(state.recorder).toHaveBeenCalledWith('session', 'turn');
         expect(agent.instructions).toContain('CATALOG: all enabled skills');
         expect(agent.instructions).toContain('本模式默认没有 Bash/Read/Write');
+        expect(state.shell.mock.calls[0][1].recordAfterWrite).toBeTypeOf('function');
     });
 
     it('实际执行 load_skill 后 prepareCall 与初始 tools 保持同一引用，立即可调新工具', async () => {

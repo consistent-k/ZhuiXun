@@ -21,6 +21,16 @@ export const goalOptions = z.object({
 const number = z.number().nonnegative();
 export const progressSchema = goalOptions.extend({
     executionId: z.string().optional(),
+    deliveryGroup: z.uuid().optional(),
+    decision: z
+        .object({
+            action: z.enum(['accept', 'revise']),
+            feedback: z.string().max(2000),
+            at: number,
+            evidence: z.string().regex(/^[a-f0-9]{64}$/),
+            files: z.array(z.string())
+        })
+        .optional(),
     createdAt: number.optional(),
     endedAt: number.optional(),
     resolution: z.enum(['completed', 'stopped', 'exhausted']).optional(),

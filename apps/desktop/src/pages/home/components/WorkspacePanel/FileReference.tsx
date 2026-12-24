@@ -10,7 +10,7 @@ import { useChatStore } from '@/stores';
 import { useWorkspacePanelStore } from '@/stores/workspacePanelStore';
 
 import { beginFileOpen, endFileOpen, isCurrentFileOpen } from './file-opening';
-import { FileTurnContext, parseFileReference } from './file-reference';
+import { FileTurnContext, parseFileReference, StandalonePreview } from './file-reference';
 
 /** 文件入口先解析合法身份，打开标签后由预览器处理读取确认。 */
 export function FileReference({
@@ -81,6 +81,7 @@ export function FileLink(props: ComponentProps) {
     const turnId = useContext(FileTurnContext);
     const href = typeof props.href === 'string' ? props.href : '';
     const ref = parseFileReference(href, turnId);
+    if (useContext(StandalonePreview) && ref) return <span>{props.children}</span>;
     if (ref) return <FileReference reference={ref}>{props.children}</FileReference>;
     return (
         <a href={href} target="_blank" rel="noreferrer">

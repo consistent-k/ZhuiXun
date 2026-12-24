@@ -5,6 +5,7 @@ import {
     DeleteOutlined,
     ApiOutlined,
     ClockCircleOutlined,
+    FileDoneOutlined,
     ClearOutlined,
     FolderOutlined,
     FormOutlined,
@@ -294,7 +295,8 @@ export function Sidebar({
                         centered: true,
                         content: (
                             <span style={{ overflowWrap: 'anywhere' }}>
-                                「{conv.title || '未命名会话'}」的记录和附件将永久删除，无法恢复。
+                                「{conv.title || '未命名会话'}
+                                」的记录、附件、成果登记和历史版本将永久删除。关联模板将失去这些引用，请先下载需要保留的版本。
                             </span>
                         ),
                         okText: '删除会话',
@@ -639,6 +641,12 @@ export function Sidebar({
                     active={pathname.startsWith('/automations')}
                     badge={unseenAutomations}
                 />
+                <NavRow
+                    icon={<FileDoneOutlined />}
+                    label="成果"
+                    onClick={() => navigate('/artifacts')}
+                    active={pathname === '/artifacts'}
+                />
             </nav>
 
             <div className="sidebar-section">
@@ -700,7 +708,7 @@ export function Sidebar({
                                             modal.confirm({
                                                 title: '清空所有会话',
                                                 centered: true,
-                                                content: `将永久删除全部 ${conversations.length} 个会话及其附件，无法恢复。项目会保留。`,
+                                                content: `将永久删除全部 ${conversations.length} 个会话及其附件、成果登记和历史版本。请先下载需要保留的成果。项目会保留，模板引用将失效。`,
                                                 okText: '清空会话',
                                                 cancelText: '取消',
                                                 okButtonProps: { danger: true },

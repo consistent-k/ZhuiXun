@@ -83,6 +83,7 @@ function runBackgroundTurn(
                     messages,
                     sessionId: req.sessionId,
                     origin: req.source,
+                    goalExecutionId: goal?.executionId,
                     manageSession: false
                 },
                 registry

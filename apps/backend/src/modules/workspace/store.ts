@@ -1,13 +1,42 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
-import type { WorkspaceSummary } from '@zhuixun/shared';
+import type { ArtifactPatch, ArtifactVersion, WorkspaceSummary } from '@zhuixun/shared';
+import { z } from 'zod';
 
 import { KeyedSerialQueue, writeFileAtomic } from '@/config/atomic-json';
 import { paths } from '@/config/paths';
 import { isValidConversationId } from '@/modules/conversations';
+import { createLogger } from '@/platform/logging/index';
 
-interface WorkspaceTurn {
+const log = createLogger('WorkspaceVersions');
+
+export interface SavedVersion extends ArtifactVersion {
+    path: string;
+    digest: string;
+    turnId: string;
+}
+
+// 成果版本损坏时拒绝读改写，避免索引已提交后清理非法路径又抛错，误删新写的正文。
+const versionIndex = z
+    .array(
+        z.object({
+            id: z.uuid(),
+            path: z.string().min(1),
+            turnId: z.string().min(1),
+            source: z.enum(['register', 'agent', 'external', 'baseline', 'restore', 'edit']),
+            size: z.int().nonnegative(),
+            createdAt: z.int().nonnegative(),
+            digest: z.string().regex(/^[a-f0-9]{64}$/)
+        })
+    )
+    .max(1000)
+    .refine((items) => new Set(items.map((v) => v.id)).size === items.length);
+export interface WorkspaceTurn {
+    replacements?: Record<string, string>;
+    taskId?: string;
+    registeredAt?: Record<string, number>;
+    presentation?: Record<string, ArtifactPatch>;
     summary: WorkspaceSummary;
     cwd: string;
     roots: string[];
@@ -16,6 +45,7 @@ interface WorkspaceTurn {
     files: string[];
 }
 interface WorkspaceState {
+    versions?: SavedVersion[];
     version: 1;
     turns: WorkspaceTurn[];
 }
@@ -27,11 +57,18 @@ function statePath(id: string): string {
     return path.join(paths.sessionsDir(), id, 'workspace.json');
 }
 
+export function versionPath(id: string, version: string) {
+    if (!/^[a-f0-9-]{36}$/.test(version)) throw new Error('非法成果版本');
+    return path.join(path.dirname(statePath(id)), 'artifact-' + version + '.bin');
+}
+
 /** 只读会话附属快照；不把读取错误当作空数据覆盖。 */
 export async function readWorkspace(id: string): Promise<WorkspaceState> {
     try {
         const state = JSON.parse(await fs.readFile(statePath(id), 'utf8')) as WorkspaceState;
         if (state.version !== 1 || !Array.isArray(state.turns)) throw new Error('工作区快照格式不正确');
+        if (state.versions !== undefined && !versionIndex.safeParse(state.versions).success)
+            throw new Error('成果版本索引损坏，已保留原文件');
         return state;
     } catch (error) {
         if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { version: 1, turns: [] };
@@ -40,18 +77,37 @@ export async function readWorkspace(id: string): Promise<WorkspaceState> {
 }
 
 /** 每会话串行读改写，rename 成功后才发布，防止旧快照覆盖新工具结果。 */
-function mutateWorkspace(id: string, mutate: (state: WorkspaceState) => void | false): Promise<void> {
+export function mutateWorkspace(
+    id: string,
+    mutate: (state: WorkspaceState) => void | false | Promise<void | false>
+): Promise<void> {
     return writes.run(id, async () => {
         const state = await readWorkspace(id);
         // 已删除或回滚的轮次可能还有迟到更新，不能重新创建空的会话目录。
-        if (mutate(state) === false) return;
+        const previous = state.versions;
+        if ((await mutate(state)) === false) return;
         // 保留紧凑 JSON 与私有权限；原子替换和失败清理由同一实现保证。
         await writeFileAtomic(statePath(id), JSON.stringify(state), { mode: 0o600 });
+        // 索引提交成功后才回收失去引用的快照，避免写入失败导致历史正文丢失。
+        if (previous && previous !== state.versions) {
+            const retained = new Set(state.versions?.map((v) => v.id));
+            for (const v of previous)
+                if (!retained.has(v.id)) {
+                    await fs.rm(versionPath(id, v.id), { force: true }).catch(() => log.warn('未能清理过期成果快照'));
+                }
+        }
     });
 }
 
 /** 建立轮次上下文；审批续跑不重置已有摘要。 */
-export async function beginWorkspace(id: string, turnId: string, cwd: string, roots: string[], temporary: boolean) {
+export async function beginWorkspace(
+    id: string,
+    turnId: string,
+    cwd: string,
+    roots: string[],
+    temporary: boolean,
+    taskId?: string
+) {
     await mutateWorkspace(id, (state) => {
         const existing = state.turns.find((t) => t.summary.turnId === turnId);
         if (existing) {
@@ -60,6 +116,7 @@ export async function beginWorkspace(id: string, turnId: string, cwd: string, ro
             return;
         }
         state.turns.push({
+            taskId,
             cwd,
             roots,
             temporary,
@@ -114,6 +171,13 @@ function filterWorkspaceTurns(id: string, keep: (turnId: string) => boolean) {
         const retained = state.turns.filter((turn) => keep(turn.summary.turnId));
         if (retained.length === state.turns.length) return false;
         state.turns = retained;
+        if (state.versions?.length) {
+            const valid = new Set(state.turns.map((t) => t.summary.turnId));
+            const paths = new Set(
+                state.turns.flatMap((t) => t.summary.artifacts.filter((a) => a.kind === 'workspace').map((a) => a.path))
+            );
+            state.versions = state.versions.filter((v) => valid.has(v.turnId) && paths.has(v.path));
+        }
     });
 }
 

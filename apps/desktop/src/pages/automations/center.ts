@@ -111,3 +111,8 @@ export function usage(g: Pick<GoalView, 'limits'> & { rounds?: (ExecutionUsage &
         ...(rounds.some((r) => r.missingPrice) ? ['费用统计不完整'] : [])
     ].join(' · ');
 }
+
+export function deliveryLabel(goal: GoalView) {
+    if (goal.decision) return goal.decision.action === 'accept' ? '已验收' : '已要求修改';
+    if (goal.resolution === 'completed') return '待验收';
+}

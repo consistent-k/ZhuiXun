@@ -15,6 +15,7 @@ import { memo, useMemo, useState, type ReactNode } from 'react';
 import { attachmentWarnings } from '@/chat/attachment-label';
 import { versions } from '@/chat/revisions';
 import { SUCCESS_CODE } from '@/constant/code';
+import ReviewSuggestion from '@/pages/artifacts/ReviewSuggestion';
 import { previewRewindApi, rewindConversationApi } from '@/services';
 import { useChatStore } from '@/stores';
 import { chatRegistry } from '@/stores/chatRegistry';
@@ -357,6 +358,9 @@ export const MessageRow = memo(function MessageRow({
                                 >
                                     复制
                                 </Button>
+                            )}
+                            {request && !revision && !busy && !streaming && !reason && text.trim() && (
+                                <ReviewSuggestion key={message.id} prompt={messageText(request)} answer={text} />
                             )}
                             {isUser && currentConversationId && text.trim() && (
                                 <Button

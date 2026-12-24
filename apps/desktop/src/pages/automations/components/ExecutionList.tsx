@@ -13,12 +13,21 @@ import { cancelRun } from '@/services/delegation';
 import { getCenter, getDetail, controlGoal, cancelJob } from '@/services/task-center';
 import dayjs from '@/utils/dayjs';
 
-import { rows, finished, labels, usage, type Row } from '../center';
+import { deliveryLabel, rows, finished, labels, usage, type Row } from '../center';
 
+import { Delivery } from './Delivery';
 import GoalEditor from './GoalEditor';
 const date = (value: number) => (value ? dayjs(value).format('MM-DD HH:mm') : '时间未知');
 const polling = { pollingInterval: 4000, pollingWhenHidden: false, pollingErrorRetryCount: 2 };
-function Evidence({ goal, act }: { goal: GoalView; act: (f: () => Promise<{ code: number }>) => Promise<void> }) {
+function Evidence({
+    goal,
+    act,
+    group
+}: {
+    group: GoalView[];
+    goal: GoalView;
+    act: (f: () => Promise<{ code: number }>) => Promise<void>;
+}) {
     const { data, error, refresh } = useRequest(
         async () => {
             const r = await getDetail(goal.executionId!);
@@ -59,14 +68,12 @@ function Evidence({ goal, act }: { goal: GoalView; act: (f: () => Promise<{ code
                     ))}
                 </section>
             )}
-            {data.work.some((w) => w.artifacts.length || w.sources.length) && (
+            <Delivery goal={goal} group={group} data={data} act={act} refresh={refresh} />
+            {data.work.some((w) => w.sources.length) && (
                 <section>
-                    <h4>交付文件与来源</h4>
+                    <h4>参考来源</h4>
                     {data.work.map((w) => (
                         <div key={w.turnId}>
-                            {w.artifacts.map((a, i) => (
-                                <p key={i}>{a.name}</p>
-                            ))}
                             {w.sources.map((x) => (
                                 <p key={x.id}>
                                     {x.name}
@@ -75,14 +82,24 @@ function Evidence({ goal, act }: { goal: GoalView; act: (f: () => Promise<{ code
                             ))}
                         </div>
                     ))}
-                    <small>在原会话中打开文件和来源</small>
+                    <small>在原会话中打开来源</small>
                 </section>
             )}
         </>
     );
 }
 type Draft = Omit<GoalArmRequest, 'sessionId'>;
-function Detail({ row, refresh, copy }: { row: Row; refresh: () => void; copy: (draft: Draft) => void }) {
+function Detail({
+    row,
+    refresh,
+    copy,
+    group
+}: {
+    group: GoalView[];
+    row: Row;
+    refresh: () => void;
+    copy: (draft: Draft) => void;
+}) {
     const { message } = App.useApp();
     const navigate = useNavigate();
     const g = row.goal;
@@ -248,7 +265,12 @@ function Detail({ row, refresh, copy }: { row: Row; refresh: () => void; copy: (
                         g.instruction && <p>{g.instruction}</p>
                     )}
                     {g.executionId && (
-                        <Evidence key={(g.resolution ?? g.status) + String(g.inFlight)} goal={g} act={act} />
+                        <Evidence
+                            key={(g.resolution ?? g.status) + String(g.inFlight) + (g.decision?.action ?? '')}
+                            goal={g}
+                            act={act}
+                            group={group}
+                        />
                     )}
                     {!!g.rounds?.length && (
                         <section>
@@ -359,7 +381,7 @@ export default function ExecutionList({ history }: { history: boolean }) {
                                             : 'default'
                                 }
                             >
-                                {labels[r.state]}
+                                {r.goal ? (deliveryLabel(r.goal) ?? labels[r.state]) : labels[r.state]}
                             </Tag>
                             <RightOutlined />
                         </button>
@@ -371,6 +393,17 @@ export default function ExecutionList({ history }: { history: boolean }) {
                     <Detail
                         key={selected.key}
                         row={selected}
+                        group={(data ?? [])
+                            .flatMap(({ goal }) =>
+                                goal &&
+                                selected.goal &&
+                                goal.sessionId === selected.goal.sessionId &&
+                                (goal.deliveryGroup ?? goal.executionId) ===
+                                    (selected.goal.deliveryGroup ?? selected.goal.executionId)
+                                    ? [goal]
+                                    : []
+                            )
+                            .reverse()}
                         refresh={refresh}
                         copy={(v) => {
                             select();

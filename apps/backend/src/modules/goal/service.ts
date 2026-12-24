@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
-import type { GoalView, GoalOptions, GoalRound } from '@zhuixun/shared';
+import type { GoalView, GoalOptions, GoalRound, DeliveryDecision } from '@zhuixun/shared';
 
 import { getAppSettings } from '@/config/settings-store';
 import { createLogger } from '@/platform/logging/index';
@@ -141,7 +141,13 @@ export class GoalService {
     }
 
     /** 武装（重新武装会从第 0 轮开始）。maxRounds 缺省取应用设置，硬上限 50。 */
-    arm(sessionId: string, goal: string, maxRounds?: number, options: GoalOptions = {}): GoalView {
+    arm(
+        sessionId: string,
+        goal: string,
+        maxRounds?: number,
+        options: GoalOptions = {},
+        redelivery?: { deliveryGroup: string; instruction: string }
+    ): GoalView {
         const text = goal.trim();
         if (!text) throw new Error('目标不能为空');
         const configured = getAppSettings().goalMaxRounds;
@@ -160,6 +166,7 @@ export class GoalService {
         this.archive = this.archive.slice(0, 100);
         const record: GoalRecord = {
             ...options,
+            ...redelivery,
             executionId: randomUUID(),
             createdAt: Date.now(),
             rounds: [],
@@ -265,6 +272,57 @@ export class GoalService {
                 .slice(0, 100)
         ];
     }
+    /** 决定只接受一次。异步核验后再检查执行版本，防止多窗口重复启动补交。 */
+    async decideDelivery(executionId: string, revision: number, decision: DeliveryDecision) {
+        const record = [...this.goals.values(), ...this.archive].find((r) => r.executionId === executionId);
+        if (
+            !record ||
+            record.revision !== revision ||
+            record.decision ||
+            record.inFlight ||
+            record.awaitingApproval ||
+            !record.resolution ||
+            record.resolution === 'stopped'
+        )
+            return null;
+        const { sessionId, goal, maxRounds, limits, criteria, requireReview, requireArtifact } = record;
+        const current = this.goals.get(sessionId);
+        const revise = decision.action === 'revise';
+        // 同一会话仍在改写文件或回滚时，不允许在上一次读取的证据上签收。
+        if (this.deps.isBusy(sessionId) || this.active.has(sessionId) || (current && !current.resolution)) return null;
+        if (!revise && record.resolution !== 'completed') return null;
+        record.decision = decision;
+        record.revision = revision + 1;
+        let result: GoalView;
+        if (revise) {
+            // 完整保留原执行，按用户确认的原额度启动新任务。旧文件授权不会传递。
+            result = this.arm(
+                sessionId,
+                goal,
+                maxRounds,
+                { limits, criteria, requireReview, requireArtifact },
+                {
+                    deliveryGroup: record.deliveryGroup ?? executionId,
+                    instruction: '请根据以下验收反馈修订上次交付，重新登记所有交付文件：\n' + decision.feedback
+                }
+            );
+        } else {
+            this.saveProgress();
+            result = toGoalView(record);
+        }
+        if ((await this.checkpoints?.flush()) === false) {
+            // 人工签收依赖持久化成功。失败时允许重试；重交任务另由 readyForRound 在调用模型前阻断。
+            if (!revise && record.decision === decision) {
+                delete record.decision;
+                record.revision++;
+                this.saveProgress();
+            }
+            throw new Error('验收状态无法保存，请刷新后核对');
+        }
+        if (!revise && record === this.goals.get(sessionId)) this.publish(toGoalView(record));
+        return result;
+    }
+
     amend(sessionId: string, executionId: string, instruction: string) {
         const r = this.goals.get(sessionId);
         if (!r || r.executionId !== executionId || r.resolution || r.roundsStarted >= r.maxRounds) return null;

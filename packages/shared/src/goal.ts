@@ -1,5 +1,6 @@
 import type { AutomationRunView } from './automation';
 import type { AgentRun } from './delegation';
+import type { DeliveryCheck, DeliveryDecision } from './delivery';
 import type { ExecutionUsage } from './execution';
 import type { JobView } from './job';
 import type { Task } from './task';
@@ -67,6 +68,9 @@ export interface GoalOptions {
     requireArtifact?: boolean;
 }
 export interface GoalProgress extends GoalOptions {
+    /** 同一组交付沿用首次执行 ID，每次重新交付保留独立的执行与验收记录。 */
+    deliveryGroup?: string;
+    decision?: DeliveryDecision;
     executionId?: string;
     createdAt?: number;
     endedAt?: number;
@@ -85,6 +89,7 @@ export interface TaskCenterView {
     automations: (AutomationRunView & { title: string })[];
 }
 export interface GoalDetail {
+    delivery?: DeliveryCheck;
     tasks: Task[];
     runs: AgentRun[];
     work: WorkspaceSummary[];

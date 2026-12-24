@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 
-import { rows, finished, usage } from '@/pages/automations/center';
+import { deliveryLabel, rows, finished, usage } from '@/pages/automations/center';
 it('运行、历史分组互斥，按开始或结束时间排序，保留各来源的原始标识', () => {
     const goal = { goal: '调研', sessionId: 's', maxRounds: 3, roundsStarted: 1, status: 'blocked' as const };
     const data = rows({
@@ -36,4 +36,14 @@ it('运行、历史分组互斥，按开始或结束时间排序，保留各来�
             ]
         })
     ).toContain('CNY 1 · USD 0.1 · 费用统计不完整');
+});
+
+it('区分执行结束、要求补交与人工验收通过', () => {
+    const base = { goal: '报告', sessionId: 's', maxRounds: 3, roundsStarted: 1, status: 'blocked' as const };
+    const done = { ...base, resolution: 'completed' as const };
+    const decision = { feedback: '', evidence: 'v1', files: ['报告'], at: 100 };
+    expect(deliveryLabel(base)).toBeUndefined();
+    expect(deliveryLabel(done)).toBe('待验收');
+    expect(deliveryLabel({ ...done, decision: { ...decision, action: 'revise' } })).toBe('已要求修改');
+    expect(deliveryLabel({ ...done, decision: { ...decision, action: 'accept' } })).toBe('已验收');
 });
