@@ -55,6 +55,7 @@ export function goalReport(
         const out = part.output as
             | {
                   role?: string;
+                  runId?: string;
                   ok?: boolean;
                   success?: boolean;
                   isError?: boolean;
@@ -88,10 +89,14 @@ export function goalReport(
                 const current = steps.get(part.toolCallId) ?? 0;
                 if (current > reviewStep) rejectedReview = false;
                 reviewStep = current;
+                // 仅有通过标记不能证明已复核，必须能追溯到子任务并有独立的复核说明。
+                const lines = typeof out.result === 'string' ? out.result.trim().split('\n') : [];
                 if (
                     out.ok !== true ||
-                    typeof out.result !== 'string' ||
-                    out.result.trim().split('\n').at(-1)?.trim() !== '<review_pass>'
+                    typeof out.runId !== 'string' ||
+                    !out.runId.trim() ||
+                    lines.pop()?.trim() !== '<review_pass>' ||
+                    !lines.some((line) => line.trim() && line.trim() !== '<review_pass>')
                 )
                     rejectedReview = true;
             }

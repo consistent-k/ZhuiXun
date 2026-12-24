@@ -401,17 +401,18 @@ export function createEditSearchTools(
                         await boundary?.check(file);
                         if (!canRead) return true;
                         const realFile = path.join(realRoot, entry.name);
-                        const link = entry.isSymbolicLink();
-                        const directory = entry.isDirectory() || link;
-                        if (!canRead(file, directory) || !canRead(realFile, directory)) return false;
-                        if (!link) return true;
+                        // 链接名与目标必须按同一类型检查，否则文件链接会漏掉 Read 规则。
+                        const visibleName = (directory: boolean) =>
+                            canRead(file, directory) && canRead(realFile, directory);
+                        if (!entry.isSymbolicLink()) return visibleName(entry.isDirectory());
                         try {
                             const resolved = await fsp.realpath(file);
-                            return canRead(resolved, (await fsp.stat(resolved)).isDirectory());
+                            const directory = (await fsp.stat(resolved)).isDirectory();
+                            return visibleName(directory) && canRead(resolved, directory);
                         } catch (error) {
                             // 仅悬空链接可按链接本身展示；权限错误、循环链接仍保守隐藏，不返回目标。
                             if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return false;
-                            return (await fsp.lstat(file)).isSymbolicLink();
+                            return visibleName(false) && visibleName(true) && (await fsp.lstat(file)).isSymbolicLink();
                         }
                     } catch {
                         return false;

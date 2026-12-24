@@ -552,7 +552,9 @@ describe('ConversationStore import, export and removal', () => {
         await fs.rm(path.join(temp.sessions, 'b.json'));
         expect((await store.handleProjectRemoval('p', false)).sort()).toEqual(['a', 'b']);
         await expect(store.get('a')).resolves.toMatchObject({ messages: [message('m1', 'hello', 11)] });
-        expect((await store.list(null)).map((m) => m.id).sort()).toEqual(['a', 'b']);
+        expect((await store.list(null)).map((m) => m.id)).toEqual(['a']);
+        const metas = JSON.parse(await fs.readFile(path.join(temp.sessions, 'index.json'), 'utf8')) as { id: string }[];
+        expect(metas.map((m) => m.id).sort()).toEqual(['a', 'other']);
         await store.updateProjectId('a', 'p');
         await fs.mkdir(path.join(temp.sessions, 'a', 'uploads'), { recursive: true });
         await fs.writeFile(path.join(temp.sessions, 'a', 'uploads', 'asset'), 'attachment');
@@ -560,7 +562,7 @@ describe('ConversationStore import, export and removal', () => {
         await expect(store.handleProjectRemoval('p', true)).resolves.toEqual(['a']);
         await expect(fs.stat(path.join(temp.sessions, 'a'))).rejects.toMatchObject({ code: 'ENOENT' });
         await expect(fs.stat(path.join(taskTemp.tasks, 'a.json'))).rejects.toMatchObject({ code: 'ENOENT' });
-        expect((await store.list()).map((m) => m.id).sort()).toEqual(['b', 'other']);
+        expect((await store.list()).map((m) => m.id).sort()).toEqual(['other']);
     });
 
     it('deletes idempotently and clears only indexed conversations with their owned directories', async () => {
@@ -725,4 +727,23 @@ it.each(['clear', 'cascade'])('索引已缓存后新增的磁盘会话也能清�
     if (op === 'clear') expect(await store.clear()).toBe(1);
     else expect(await store.handleProjectRemoval('project', true)).toEqual(['orphan']);
     expect(await createConversationStore(temp.sessions).list()).toEqual([]);
+});
+
+it('清空时删除损坏的会话与附件、任务，保留非会话文件', async () => {
+    await save('broken');
+    await fs.mkdir(path.join(temp.sessions, 'broken', 'uploads'), { recursive: true });
+    await createTaskStore(taskTemp.tasks).create('broken', [{ subject: 'task' }]);
+    await fs.writeFile(path.join(temp.sessions, 'broken.json'), '{');
+    await fs.writeFile(path.join(temp.sessions, 'invalid.json'), '{}');
+    await fs.writeFile(path.join(temp.sessions, '.goal-checkpoints.json'), '{}');
+    const before = vi.fn(async () => {});
+    expect(await createConversationStore(temp.sessions).clear(before)).toBe(2);
+    expect(before).toHaveBeenCalledWith(expect.arrayContaining(['broken', 'invalid']));
+    for (const file of [
+        path.join(taskTemp.tasks, 'broken.json'),
+        ...['broken', 'broken.json', 'invalid.json'].map((name) => path.join(temp.sessions, name))
+    ])
+        await expect(fs.stat(file)).rejects.toMatchObject({ code: 'ENOENT' });
+    expect(await fs.readFile(path.join(temp.sessions, '.goal-checkpoints.json'), 'utf8')).toBe('{}');
+    expect(await fs.readFile(path.join(temp.sessions, 'index.json'), 'utf8')).toBe('[]');
 });
