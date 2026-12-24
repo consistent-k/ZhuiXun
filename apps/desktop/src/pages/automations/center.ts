@@ -37,14 +37,14 @@ export function rows(data: TaskCenterView) {
     const result: Row[] = [];
     for (const g of data.goals)
         result.push({
-            key: g.executionId ?? g.sessionId,
+            key: g.executionId,
             title: g.goal,
             source: '自主任务',
             session: g.sessionId,
             state: goalState(g),
-            at: g.createdAt ?? g.lastRoundAt ?? 0,
+            at: g.createdAt,
             end: g.endedAt,
-            detail: g.resolution === 'completed' ? g.rounds?.at(-1)?.summary : (g.note ?? g.rounds?.at(-1)?.issue),
+            detail: g.resolution === 'completed' ? g.rounds.at(-1)?.summary : (g.note ?? g.rounds.at(-1)?.issue),
             goal: g
         });
     for (const j of data.jobs)
@@ -86,8 +86,8 @@ export function rows(data: TaskCenterView) {
         });
     return result.sort((a, b) => (b.end ?? b.at) - (a.end ?? a.at));
 }
-export function usage(g: Pick<GoalView, 'limits'> & { rounds?: (ExecutionUsage & { elapsedMs: number })[] }) {
-    const rounds = g.rounds ?? [];
+export function usage(g: Pick<GoalView, 'limits'> & { rounds: (ExecutionUsage & { elapsedMs: number })[] }) {
+    const { rounds } = g;
     if (!rounds.length) return '首轮结束后显示用量';
     const total = (key: 'tokens' | 'tools' | 'agents' | 'elapsedMs') => rounds.reduce((n, r) => n + (r[key] ?? 0), 0);
     const amount = (currency: 'CNY' | 'USD') => rounds.reduce((n, r) => n + (r.costs[currency] ?? 0), 0);
@@ -110,4 +110,9 @@ export function usage(g: Pick<GoalView, 'limits'> & { rounds?: (ExecutionUsage &
             ),
         ...(rounds.some((r) => r.missingPrice) ? ['费用统计不完整'] : [])
     ].join(' · ');
+}
+
+export function deliveryLabel(goal: GoalView) {
+    if (goal.decision) return goal.decision.action === 'accept' ? '已验收' : '已要求修改';
+    if (goal.resolution === 'completed') return '待验收';
 }

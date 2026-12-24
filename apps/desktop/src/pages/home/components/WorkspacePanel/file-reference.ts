@@ -1,6 +1,8 @@
 import type { WorkspaceFileReference } from '@zhuixun/shared';
 import { createContext } from 'react';
 
+/** 任务抽屉与当前聊天会话无关，不把预览里的本地路径交给聊天跳转。 */
+export const StandalonePreview = createContext(false);
 export const FileTurnContext = createContext<string | undefined>(undefined);
 
 /** 仅识别明确文件链接；普通代码文本和外网链接不转为本地路径。 */

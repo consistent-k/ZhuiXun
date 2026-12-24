@@ -2,7 +2,17 @@ import type { UIMessage } from 'ai';
 import { it, expect } from 'vitest';
 
 import { goalReport } from '@/modules/chat/goal-report';
-const g = { goal: '整理', sessionId: 's', status: 'running' as const, maxRounds: 3, roundsStarted: 1 };
+const g = {
+    goal: '整理',
+    sessionId: 's',
+    status: 'running' as const,
+    maxRounds: 3,
+    executionId: 'a3a65981-c698-48b4-ae4f-75fe17520c71',
+    revision: 1,
+    createdAt: 1,
+    rounds: [],
+    roundsStarted: 1
+};
 const message: UIMessage = {
     id: 'a',
     role: 'assistant',

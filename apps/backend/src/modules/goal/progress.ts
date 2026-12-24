@@ -20,39 +20,47 @@ export const goalOptions = z.object({
 });
 const number = z.number().nonnegative();
 export const progressSchema = goalOptions.extend({
-    executionId: z.string().optional(),
-    createdAt: number.optional(),
+    executionId: z.uuid(),
+    deliveryGroup: z.uuid().optional(),
+    decision: z
+        .object({
+            action: z.enum(['accept', 'revise']),
+            feedback: z.string().max(2000),
+            at: number,
+            evidence: z.string().regex(/^[a-f0-9]{64}$/),
+            files: z.array(z.string())
+        })
+        .optional(),
+    createdAt: number,
     endedAt: number.optional(),
     resolution: z.enum(['completed', 'stopped', 'exhausted']).optional(),
     instruction: z.string().optional(),
-    revision: number.int().optional(),
+    revision: number.int(),
     awaitingApproval: z.boolean().optional(),
-    rounds: z
-        .array(
-            z.object({
-                turnId: z.string(),
-                endedAt: number,
-                elapsedMs: number,
-                summary: z.string(),
-                tokens: number.optional(),
-                tools: number,
-                agents: number,
-                runIds: z.array(z.string()),
-                taskIds: z.array(z.string()),
-                issue: z.string().optional(),
-                needsInput: z.boolean().optional(),
-                pendingApproval: z.boolean().optional(),
-                proposalIds: z.array(z.string()).optional(),
-                reviewed: z.boolean().optional(),
-                missingPrice: z.boolean(),
-                costs: z.object({ CNY: number.optional(), USD: number.optional() })
-            })
-        )
-        .optional()
+    rounds: z.array(
+        z.object({
+            turnId: z.string(),
+            endedAt: number,
+            elapsedMs: number,
+            summary: z.string(),
+            tokens: number.optional(),
+            tools: number,
+            agents: number,
+            runIds: z.array(z.string()),
+            taskIds: z.array(z.string()),
+            issue: z.string().optional(),
+            needsInput: z.boolean().optional(),
+            pendingApproval: z.boolean().optional(),
+            proposalIds: z.array(z.string()).optional(),
+            reviewed: z.boolean().optional(),
+            missingPrice: z.boolean(),
+            costs: z.object({ CNY: number.optional(), USD: number.optional() })
+        })
+    )
 });
 // 不同币种不能直接相加。无法确定剩余额度时必须暂停，不能当作用量为零。
 export function budgetReason(goal: GoalView, ratio = 1) {
-    const { limits, rounds = [] } = goal;
+    const { limits, rounds } = goal;
     if (!limits) return;
     const message = (name: string) =>
         ratio === 1 ? '已达' + name + '上限' : name + '已用至少 80%，请优先核对交付结果';

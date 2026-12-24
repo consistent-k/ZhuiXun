@@ -1,4 +1,10 @@
-import { CloseOutlined, FileTextOutlined, LoadingOutlined, PaperClipOutlined } from '@ant-design/icons';
+import {
+    CloseOutlined,
+    SnippetsOutlined,
+    FileTextOutlined,
+    LoadingOutlined,
+    PaperClipOutlined
+} from '@ant-design/icons';
 import { Sender, Suggestion, type SuggestionProps } from '@ant-design/x';
 import { useRequest } from 'ahooks';
 import { App, Button, Image, Tooltip, Upload } from 'antd';
@@ -8,6 +14,7 @@ import { formatFileSize } from '@/chat/file-size';
 import Shortcut from '@/components/Shortcut';
 import { SUCCESS_CODE } from '@/constant/code';
 import { parseSlashCommand, useDangerMode } from '@/hooks';
+import ReuseDialog from '@/pages/artifacts/ReuseDialog';
 import { fetchCommandsApi, resolveAttachmentUrl, uploadChatFileApi, type UploadedAttachment } from '@/services';
 import { useChatStore, useProjectStore } from '@/stores';
 import {
@@ -117,6 +124,7 @@ export function InputBox({ expanding, onSend, onStop, disabled, loading, blocked
     // Sender 是非受控组件时，发送后不会自动清空文本框；显式接管 value，发送成功后手动清空
 
     // 拖拽文件悬停高亮
+    const [reuse, setReuse] = useState(false);
     const [dragOver, setDragOver] = useState(false);
     // 后端以 --dangerously-skip-permissions 启动时，所有命令免确认直接执行——常驻红色 Tag 提示用户
     const dangerMode = useDangerMode();
@@ -420,6 +428,23 @@ export function InputBox({ expanding, onSend, onStop, disabled, loading, blocked
                             <div className="input-box-toolbar">
                                 <div className="input-box-toolbar-leading">
                                     {attachButton}
+                                    <Tooltip title="引用成果、版本或选区">
+                                        <Button
+                                            className="input-box-attach-button"
+                                            type="text"
+                                            aria-label="引用成果"
+                                            disabled={!currentConversationId || disabled || blocked || loading}
+                                            icon={<SnippetsOutlined />}
+                                            onClick={() => setReuse(true)}
+                                        />
+                                    </Tooltip>
+                                    {reuse && currentConversationId && (
+                                        <ReuseDialog
+                                            currentId={currentConversationId}
+                                            key={currentConversationId}
+                                            onClose={() => setReuse(false)}
+                                        />
+                                    )}
                                     <ApprovalModePicker
                                         disabled={disabled || loading || blocked}
                                         dangerMode={dangerMode}

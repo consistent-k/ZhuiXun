@@ -106,6 +106,7 @@ export interface ChatTurnInput {
      * 用于会话忙闲登记与唤醒预算重置；缺省按真人输入（user）。
      */
     origin?: SessionEventSource;
+    goalExecutionId?: string;
     /**
      * 内部字段：是否由 runChatTurn 登记会话忙闲。后台轮次由 background.ts 提前同步登记，
      * 这里传 false 避免重复计数；HTTP 路径缺省 true。
@@ -628,7 +629,8 @@ export async function runChatTurn(
                 turnId,
                 workspace.primaryDir ?? workspace.temporaryDir!,
                 [workspace.primaryDir, ...(workspace.additionalDirs ?? [])].filter((r): r is string => !!r),
-                !workspace.primaryDir
+                !workspace.primaryDir,
+                origin === 'goal' ? input.goalExecutionId : undefined
             );
         }
 

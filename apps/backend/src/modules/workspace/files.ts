@@ -91,6 +91,12 @@ export async function inspectFile(id: string, ref: WorkspaceFileReference) {
     } else if (['.png', '.jpg', '.jpeg', '.webp', '.gif'].includes(ext)) {
         preview = 'image';
         mediaType = ext === '.jpg' || ext === '.jpeg' ? 'image/jpeg' : `image/${ext.slice(1)}`;
+    } else if (ext === '.xlsx' || ext === '.docx') {
+        preview = ext === '.xlsx' ? 'xlsx' : 'docx';
+        mediaType =
+            preview === 'xlsx'
+                ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+                : 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
     } else if (ext === '.pdf') {
         preview = 'pdf';
         mediaType = 'application/pdf';
@@ -131,6 +137,7 @@ interface FileTicket {
     version: string;
     expires: number;
     approved: boolean;
+    historyApproved?: boolean;
 }
 const tickets = new Map<string, FileTicket>();
 const pending = new Set<{ id: string; ref: WorkspaceFileReference }>();
@@ -180,7 +187,7 @@ export async function resolveFile(id: string, reference: WorkspaceFileReference)
         approvalRequired: info.approvalRequired
     };
 }
-function ticketFor(id: string, fileId: string) {
+export function ticketFor(id: string, fileId: string) {
     const ticket = tickets.get(fileId);
     if (!ticket || ticket.id !== id || ticket.expires < Date.now())
         throw new WorkspaceError(410, '文件访问已过期，请刷新');
@@ -188,26 +195,33 @@ function ticketFor(id: string, fileId: string) {
 }
 
 /** 用户点击确认后仅授权这一个文件版本；策略 deny 始终优先。 */
-export async function approveFile(id: string, fileId: string) {
+export async function approveFile(id: string, fileId: string, history = false) {
     const ticket = ticketFor(id, fileId);
     const info = await inspectFile(id, ticket.ref);
     if (info.version !== ticket.version) throw new WorkspaceError(409, '文件已变化，请重新预览并确认');
     ticketFor(id, fileId).approved = true;
+    ticket.historyApproved = history;
 }
 
 /** 使用同一文件句柄校验身份并有界读取，拒绝符号链接替换和增长后的超限。 */
 export async function readFileContent(id: string, fileId: string) {
+    return readTicketContent(id, fileId, false);
+}
+
+/** 版本库可保存不可预览的普通文件，正文仍只经有界读取获得。 */
+export async function readTicketContent(id: string, fileId: string, snapshot: boolean) {
     const ticket = ticketFor(id, fileId);
     const info = await inspectFile(id, ticket.ref);
     if (info.version !== ticket.version) throw new WorkspaceError(409, '文件已变化，请刷新预览');
     if (info.approvalRequired && !ticket.approved) throw new WorkspaceError(428, '请先确认读取该文件');
-    if (info.preview === 'unsupported') throw new WorkspaceError(415, '暂不支持该文件类型的预览');
+    if (!snapshot && info.preview === 'unsupported') throw new WorkspaceError(415, '暂不支持该文件类型的预览');
     if (info.stat.size > info.limit) throw new WorkspaceError(413, '文件超过预览大小限制');
     const handle = await fs.open(info.real, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
     try {
         if (fingerprint(await handle.stat()) !== info.version) throw new WorkspaceError(409, '文件已变化，请刷新预览');
         // 打开句柄后再次验证目录和权限，避免目录符号链接在初次校验后被切换。
         const rechecked = await inspectFile(id, ticket.ref);
+        if (rechecked.approvalRequired && !ticket.approved) throw new WorkspaceError(428, '请先确认读取该文件');
         if (rechecked.real !== info.real || rechecked.version !== info.version)
             throw new WorkspaceError(409, '文件已变化');
         const bytes = Buffer.alloc(info.stat.size + 1);
@@ -224,6 +238,11 @@ export async function readFileContent(id: string, fileId: string) {
             if (data.includes(0)) throw new WorkspaceError(415, '文件包含二进制内容，不能按文本预览');
         } else if (info.preview === 'pdf' && !data.subarray(0, 5).equals(Buffer.from('%PDF-')))
             throw new WorkspaceError(415, '不是有效的 PDF 文件');
+        if (
+            (info.preview === 'docx' || info.preview === 'xlsx') &&
+            (data.length < 22 || data.readUInt32LE(0) !== 0x04034b50)
+        )
+            throw new WorkspaceError(415, '文件不是可预览的 Office 文档');
         ticketFor(id, fileId);
         return { data, info };
     } finally {

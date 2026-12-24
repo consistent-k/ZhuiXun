@@ -6,7 +6,27 @@ const useStyles = createStyles(({ css }) => {
         '&.message-list': {
             display: 'flex',
             flexDirection: 'column',
-            gap: spacing.md
+            gap: spacing.md,
+            '& .turn-artifacts': {
+                display: 'flex',
+                flexWrap: 'wrap',
+                gap: spacing.sm,
+                '& .workspace-file-reference': {
+                    display: 'inline-flex',
+                    gap: spacing.sm,
+                    alignItems: 'center',
+                    maxWidth: '100%',
+                    padding: '6px 8px 6px 12px',
+                    border: '1px solid ' + colors.hairline,
+                    borderRadius: rounded.lg,
+                    background: colors['surface-soft']
+                },
+                '& .workspace-file-reference > span:nth-child(2)': {
+                    whiteSpace: 'nowrap',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis'
+                }
+            }
         },
 
         '&.message-list-placeholder': {

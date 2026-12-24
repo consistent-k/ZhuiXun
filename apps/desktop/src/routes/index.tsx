@@ -1,6 +1,7 @@
 import { createHashRouter, redirect } from 'react-router';
 
 import { BasicLayout } from '@/layouts';
+import ArtifactsPage from '@/pages/artifacts';
 import AutomationsPage from '@/pages/automations';
 import HomePage from '@/pages/home';
 import OnboardingPage from '@/pages/onboarding';
@@ -42,6 +43,7 @@ const router = createHashRouter([
             { path: '/skill-market/skills/:slug', element: <SkillMarketDetailPage /> },
             // 自动化任务：定时/周期无人值守任务管理，常驻侧栏
             { path: '/automations', element: <AutomationsPage /> },
+            { path: '/artifacts', element: <ArtifactsPage /> },
             // 设置
             { path: '/settings', element: <SettingsPage /> }
         ]

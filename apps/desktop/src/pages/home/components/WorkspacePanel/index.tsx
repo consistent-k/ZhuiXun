@@ -216,6 +216,9 @@ function PanelContents({ id }: { id: string }) {
     const panel = useConversationPanel(id);
     const summaries = useWorkspaceSummaries(id);
     const active = panel.tabs.find((tab) => tab.id === panel.active);
+    // 同一路径在多轮登记时复用标签，但正文和授权必须随来源轮次重新解析。
+    // 仅切换行号不重建读取周期，避免重复确认同一引用。
+    const previewKey = active && JSON.stringify([id, active.id, active.reference.turnId, fileKey(active.reference)]);
     const changed =
         active?.reference.kind === 'workspace'
             ? summaries
@@ -302,7 +305,7 @@ function PanelContents({ id }: { id: string }) {
             />
             <div className="workspace-active-content">
                 {active ? (
-                    <Alert.ErrorBoundary key={active.id}>
+                    <Alert.ErrorBoundary key={previewKey}>
                         <FileTurnContext.Provider value={active.reference.turnId}>
                             <FilePreview id={id} tab={active} changed={changed} />
                         </FileTurnContext.Provider>

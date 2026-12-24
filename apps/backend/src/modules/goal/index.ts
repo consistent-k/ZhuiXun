@@ -3,3 +3,4 @@ export { goalApprovalResolved, forgetSessionGoals, getGoalService, setGoalServic
 export { GoalService, MAX_GOAL_ROUNDS, type GoalRecord, type GoalServiceDeps, type GoalTurnEndEvent } from './service';
 
 export { goalOptions } from './progress';
+export { checkDelivery } from './delivery';

@@ -582,6 +582,8 @@ export interface CreateShellToolsOptions {
      * 某文件前快照其 pre 状态，供 `POST /api/conversations/:id/rewind` 回滚。不传则不记检查点。
      */
     checkpoint?: CheckpointRecorder;
+    /** 在同路径写锁内等待成果快照，避免下一次写入覆盖尚未读取的内容。 */
+    recordAfterWrite?: (absolutePath: string) => Promise<void>;
     applyProposal?: ApplyProposal;
     /** 追加给 Grep（rg）的排除 glob，由装配点按权限策略的 Read-deny 规则给出。 */
     grepExcludeGlobs?: string[];
@@ -776,6 +778,7 @@ export async function createShellTools(skillsDir: string, options: CreateShellTo
                 const destination = boundary ? target : identity;
                 await fsp.mkdir(path.dirname(destination), { recursive: true });
                 await writeChecked(guard, destination, content, true);
+                await options.recordAfterWrite?.(identity);
                 return { success: true };
             });
         }
@@ -806,7 +809,15 @@ export async function createShellTools(skillsDir: string, options: CreateShellTo
         ...(canExecute ? { Bash: tools.bash } : {}),
         Read: read,
         Write: write,
-        ...createEditSearchTools(cwd, checkpoint, grepExcludeGlobs, options.applyProposal, boundary, options.canRead)
+        ...createEditSearchTools(
+            cwd,
+            checkpoint,
+            grepExcludeGlobs,
+            options.applyProposal,
+            boundary,
+            options.canRead,
+            options.recordAfterWrite
+        )
     };
     // 提案由只读证据生成，子任务不获得直接修改或执行命令的工具。
     if (options.delegated) {

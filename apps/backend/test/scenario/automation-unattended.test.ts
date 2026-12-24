@@ -205,6 +205,10 @@ describe('scenario: job / goal tools are mounted in interactive agents', () => {
             sessionId: 's',
             goal: '目标',
             status: 'armed' as const,
+            executionId: 'a3a65981-c698-48b4-ae4f-75fe17520c71',
+            revision: 1,
+            createdAt: 1,
+            rounds: [],
             roundsStarted: 0,
             maxRounds: 5
         }));

@@ -177,7 +177,8 @@ export function createEditSearchTools(
     grepExcludeGlobs: string[] = [],
     applyProposal?: ApplyProposal,
     boundary?: Boundary,
-    canRead?: (file: string, directory?: boolean) => boolean
+    canRead?: (file: string, directory?: boolean) => boolean,
+    recordAfterWrite?: (absolutePath: string) => Promise<void>
 ): ToolSet {
     // 目录根通过审批不代表子文件都可读。候选项按相同策略复核后才交给 rg。
     const check = async (file: string) => {
@@ -258,6 +259,8 @@ export function createEditSearchTools(
                         await writeChecked(guard, boundary ? target : identity, next, false);
                         if (expected_version && (await fsp.readFile(target, 'utf8')) !== next)
                             throw new ProposalConflict('写入后校验失败，请复核文件');
+                        // 与 Write 共用写锁，提案通过回读校验之后才能记录本次成功编辑。
+                        await recordAfterWrite?.(identity);
                         log.info('Edit 文件', { path: target, replacements: replace_all ? occurrences : 1 });
                         return { success: true, path: target, replacements: replace_all ? occurrences : 1 };
                     });

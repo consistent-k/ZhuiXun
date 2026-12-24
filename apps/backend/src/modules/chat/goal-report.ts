@@ -36,7 +36,7 @@ export function goalReport(
             parts.filter((p) => getToolName(p) === 'Task').map((p) => p.output)
         )
     };
-    const ids = new Set(goal.rounds?.flatMap((r) => r.taskIds));
+    const ids = new Set(goal.rounds.flatMap((r) => r.taskIds));
     for (const task of after) if (!before.some((t) => t.id === task.id)) ids.add(task.id);
     let failure = false;
     let rejectedReview = false;
@@ -119,7 +119,7 @@ export function goalReport(
         report.needsInput = true;
         report.issue = '等待用户确认，请打开原会话处理';
     } else if (!done && failure) report.issue = '工具调用未成功，请检查原因并调整方案';
-    else if (!done && !parts.length && summary && goal.rounds?.at(-1)?.summary === report.summary) {
+    else if (!done && !parts.length && summary && goal.rounds.at(-1)?.summary === report.summary) {
         report.needsInput = true;
         report.issue = '等待用户确认，连续两轮没有新的进展';
     } else if (done) {

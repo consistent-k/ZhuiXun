@@ -1,4 +1,4 @@
-import type { GoalArmRequest, GoalView, GoalDetail, TaskCenterView } from '@zhuixun/shared';
+import type { GoalArmRequest, GoalView, GoalDetail, TaskCenterView, DeliveryRequest } from '@zhuixun/shared';
 
 import request from '@/utils/request';
 export const getCenter = () => request.get<TaskCenterView>('/api/task-center', { hideError: true });
@@ -12,9 +12,12 @@ export const controlGoal = (goal: GoalView, action: 'pause' | 'resume' | 'disarm
             '/' +
             action +
             '?executionId=' +
-            encodeURIComponent(goal.executionId ?? '') +
+            encodeURIComponent(goal.executionId) +
             '&revision=' +
-            (goal.revision ?? 0),
+            goal.revision,
         { data: { instruction, executionId: goal.executionId } }
     );
 export const cancelJob = (id: string) => request.post('/api/jobs/' + encodeURIComponent(id) + '/cancel');
+
+export const decideDelivery = (id: string, data: DeliveryRequest) =>
+    request.post<GoalView>('/api/task-center/' + encodeURIComponent(id) + '/decision', { data });

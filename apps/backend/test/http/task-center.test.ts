@@ -34,12 +34,16 @@ it('独立建档，按版本控制，汇总列表与历史不修改既有自动�
     expect((await getConversationStore().get(g.sessionId))?.title).toBe('检查');
     const url = '/api/goal/' + g.sessionId + '/';
     expect((await post(url + 'disarm?executionId=' + randomUUID())).status).toBe(409);
-    expect((await post(url + 'pause?executionId=' + g.executionId)).status).toBe(200);
+    const target = (action: string) =>
+        url + action + '?executionId=' + g.executionId + '&revision=' + service.get(g.sessionId)!.revision;
+    expect((await post(url + 'pause?executionId=' + g.executionId)).status).toBe(409);
+    expect((await post(target('pause'))).status).toBe(200);
     expect((await post(url + 'disarm?executionId=' + g.executionId + '&revision=' + g.revision)).status).toBe(409);
-    expect((await post(url + 'amend', { executionId: g.executionId, instruction: '增加引用' })).status).toBe(200);
+    expect((await post(target('amend'), { executionId: g.executionId, instruction: '增加引用' })).status).toBe(200);
     expect((await app.request('/api/task-center')).status).toBe(200);
     expect((await app.request('/api/task-center/' + g.executionId)).status).toBe(200);
-    expect((await post(url + 'disarm')).status).toBe(200);
+    expect((await post(url + 'disarm')).status).toBe(409);
+    expect((await post(target('disarm'))).status).toBe(200);
     await service.dispose();
     await service.start();
     expect(service.history().find((x) => x.executionId === g.executionId)).toMatchObject({

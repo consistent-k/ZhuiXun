@@ -11,7 +11,20 @@ it.each([false, true])('目标损坏备份后正常启动，混合记录 %s', as
     await fs.mkdir(dir, { recursive: true });
     const file = path.join(dir, '.goal-checkpoints.json');
     const original = mixed
-        ? JSON.stringify([{ sessionId: 'good', goal: 'old', roundsStarted: 1, maxRounds: 3 }, null])
+        ? JSON.stringify([
+              {
+                  executionId: 'a3a65981-c698-48b4-ae4f-75fe17520c71',
+                  revision: 1,
+                  createdAt: 1,
+                  rounds: [],
+                  sessionId: 'good',
+                  goal: 'old',
+                  roundsStarted: 1,
+                  maxRounds: 3
+              },
+              { sessionId: 'incomplete', goal: 'incomplete', roundsStarted: 0, maxRounds: 3 },
+              null
+          ])
         : '{';
     await fs.writeFile(file, original);
     const service = new GoalService(
@@ -26,6 +39,7 @@ it.each([false, true])('目标损坏备份后正常启动，混合记录 %s', as
     );
     try {
         await service.start();
+        expect(service.get('incomplete')).toBeNull();
         if (mixed) expect(service.get('good')).toMatchObject({ goal: 'old' });
         service.arm('new', 'test', 3);
         expect(await service.readyForRound('new', service.get('new')!.executionId!)).toBe(true);
