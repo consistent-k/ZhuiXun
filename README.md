@@ -6,6 +6,20 @@
 
 桌面版和 CLI 共用 `~/.zhuixun` 中的设置和会话。
 
+## 下载与安装
+
+发布后可在 [GitHub Releases](https://github.com/consistent-k/ZhuiXun/releases) 下载桌面版。若列表为空，说明还没有公开版本，可按下方「快速开始」从源码运行。
+
+| 平台                 | 下载文件                      | 使用方式                                     |
+| -------------------- | ----------------------------- | -------------------------------------------- |
+| macOS · Apple 芯片   | `ZhuiXun-<版本>-arm64.dmg`    | 打开磁盘映像，将追寻拖到「应用程序」         |
+| Windows x64          | `ZhuiXun-Setup-<版本>.exe`    | 运行安装程序，可选择安装目录                 |
+| Windows x64 免安装版 | `ZhuiXun-<版本>-portable.exe` | 直接运行，无需安装。会话与配置仍写入用户目录 |
+
+以上桌面包内置运行环境，普通对话无需另装 Node.js 或 pnpm。部分 MCP 服务和技能脚本可能需要额外工具。首次打开后按引导配置模型，已有用户可在「设置 → 模型配置」修改。
+
+当前 macOS 使用临时签名，未公证，Windows 未配置代码签名证书。请先核对下载来源和对应平台的 `SHA256SUMS-*.txt`。首次发布范围不含 Intel Mac 和 Linux。
+
 ## 执行权限与沙盒
 
 输入框的权限菜单决定本轮如何审批、在哪里执行。默认使用「请求批准」，切换权限不会修改其他会话。
@@ -89,6 +103,7 @@ JSON 支持树形浏览和搜索，CSV 支持表格筛选、排序和分页。Ma
 ```
 ZhuiXun/
 ├── apps/
+│   ├── cli/                   # 终端客户端 zhuixun
 │   ├── desktop/               # Electron 桌面应用
 │   │   ├── electron/          # 主进程 + preload（main.ts / preload.ts）
 │   │   ├── src/               # 渲染进程源代码（React）
@@ -97,18 +112,20 @@ ZhuiXun/
 │   └── backend/               # Node.js 后端（Hono），bundle 为 dist/server.js
 │       ├── src/               # 后端源代码（server.ts 导出 startServer）
 │       └── tsup.config.ts     # 后端打包配置（单文件 ESM）
-├── packages/                  # 内部渠道包（channels-core / channel-*）
+├── packages/                  # 共享契约、国际化及渠道包（shared / i18n / channels-core / channel-*）
 ├── pnpm-workspace.yaml        # pnpm 工作区配置
 ├── settings.example.json / .mcp.example.json   # 配置模板（复制后填写，不进 git）
 └── package.json               # 根 package.json
 ```
 
-> 注：跨 HTTP 的契约 DTO 统一放在 `packages/shared`（纯类型、零运行时、构建时擦除）；后端内部 domain/落盘类型刻意不收。Electron 主进程 `import` 后端 bundle 在进程内起 HTTP，渲染进程仍只经 `localhost:31001` 访问。
+> 注：跨 HTTP 的契约 DTO 统一放在 `packages/shared`（纯类型、零运行时、构建时擦除）；后端内部 domain/落盘类型刻意不收。Electron 主进程 `import` 后端 bundle 在进程内起 HTTP，渲染进程通过本机 HTTP 访问，默认端口 31001 被占用时由主进程选择可用端口并通过 preload 提供。
 
 ## 环境要求
 
-- **Node.js >= 24**（后端与工具链要求）
-- **pnpm >= 12**
+以下要求适用于从源码开发和打包。
+
+- **Node.js >= 26.15.1**（与根目录 package.json 及 CI 对齐）
+- **pnpm >= 12**，仓库固定使用 `pnpm@12.21.0`
 - Xcode Command Line Tools（macOS）
 
 ## 快速开始
@@ -117,7 +134,7 @@ ZhuiXun/
 
 ```bash
 # 在项目根目录执行
-pnpm install
+pnpm install --frozen-lockfile
 ```
 
 ### 2. 配置密钥（自托管）
@@ -127,8 +144,8 @@ pnpm install
 ```bash
 # settings.json：模型 providers 与 activeModel + env 段（PORT、日志等）
 mkdir -p ~/.zhuixun
-cp settings.example.json ~/.zhuixun/settings.json   # 按需填写；模型配置也可在应用「设置」里填
-cp .mcp.example.json ~/.zhuixun/.mcp.json           # 按需修改 MCP 服务命令与参数
+cp -n settings.example.json ~/.zhuixun/settings.json   # 按需填写；模型配置也可在应用「设置」里填
+cp -n .mcp.example.json ~/.zhuixun/.mcp.json           # 按需修改 MCP 服务命令与参数
 ```
 
 两个文件都是可选的：不拷贝也能启动，模型在「设置 → 模型配置」里填，MCP server 在「能力中心 → 连接器」里增删（写回 `~/.zhuixun/.mcp.json`）。路径可用 `SETTINGS_CONFIG_PATH` / `MCP_CONFIG_PATH` 覆盖，二者均不进版本库。启动时 `config/bootstrap-settings` 把 `settings.json` 的 `env` 段注入 `process.env`（**已存在的真实环境变量优先，不被覆盖**），`.mcp.json` 内只写 `${VAR}` 占位符，运行时解析为对应的 `process.env` 值。
@@ -139,7 +156,7 @@ cp .mcp.example.json ~/.zhuixun/.mcp.json           # 按需修改 MCP 服务命
 
 ```bash
 # 根目录一键起：bundle 后端 → concurrently(后端 bundle:watch + desktop vite，vite 自动拉起 Electron)
-pnpm start
+pnpm dev  # 等价于 pnpm start
 ```
 
 > 后端由 Electron 主进程在进程内启动（dev 与 prod 一致）。vite-plugin-electron 负责构建 main/preload 并在改动时重启 Electron，渲染进程走 vite HMR；后端产物由 `bundle:watch` 维护。改后端源码后需重启 `pnpm start`（后端 bundle 与 Electron 进程未做联动热替换）。也可只跑后端做接口调试：`pnpm dev:backend`（tsx watch，端口 31001）。
@@ -175,7 +192,7 @@ macOS 关闭主窗口后可从 Dock 恢复，Windows 可从系统托盘恢复。
 
 | 命令 | 产物 | 可在哪台机器上执行 |
 | --- | --- | --- |
-| `pnpm package` | 当前系统对应平台、当前 CPU 架构 | 任意 |
+| `pnpm package` | 当前系统对应平台、当前 CPU 架构 | macOS 或 Windows |
 | `pnpm package:mac` | macOS `.dmg` + `.zip`（架构同本机，Apple 芯片即 arm64） | 仅 macOS |
 | `pnpm package:mac:universal` | macOS 通用包（arm64 + x64 合一，体积约翻倍） | 仅 macOS |
 | `pnpm package:win` | Windows x64 NSIS 安装包 `Setup.exe` + 免安装 `portable.exe` | Windows，或 macOS / Linux 交叉 |
@@ -204,26 +221,22 @@ pnpm exec electron-builder --mac --dir       # 只产出未打包目录，最快
 
 注意：
 
-- **macOS 包只能在 macOS 上构建**（依赖 `hdiutil` / 系统签名工具）；Windows 包可从 macOS 交叉构建，首次会自动下载 NSIS 工具链。同时出两端最省事的是在 Mac 上跑 `pnpm package:all`，正式发布建议走 CI matrix（mac + windows runner 各出各的）。
-- **当前未配置 Apple Developer ID / Windows 证书**：macOS 首次打开需「右键→打开」或在「系统设置→隐私与安全性」放行；Windows 会出现 SmartScreen 提示。本机若装有开发者证书，electron-builder 会自动拿来签名。
+- 正式包在对应系统原生构建。打包钩子会复制构建机的 ripgrep，跨系统或跨架构打包可能带入无法运行的文件。首次发布请使用下方双平台工作流。
+- 当前 macOS 显式使用 ad-hoc 签名，Windows 未配置发布证书，系统可能显示安全提示。发布前需在测试机上验证实际安装体验。
 - **macOS 必须保持 ad-hoc 签名**（`electron-builder.yml` 的 `mac.identity: "-"`）：没有证书时 electron-builder 默认**跳过签名**，产物会保留 Electron 自带的二进制签名（`Identifier=Electron`、`Info.plist=not bound`），macOS 会因此**拒绝应用发送系统通知**（`UNErrorDomain 1`），且 `Notification.isSupported()` 仍为 true、不会报错。`CSC_IDENTITY_AUTO_DISCOVERY=false` 会重新触发这个问题，除非你本来就不需要系统通知。
 - **Linux** 目前未在 `electron-builder.yml` 中配置 `linux` 目标；需要时补 `linux: { target: [AppImage, deb], icon: build/icon.png }` 后用 `--linux` 构建（需在 Linux 或 Docker 中执行）。
 - 版本号取自 `apps/desktop/package.json` 的 `version`，发版前先改这里。
 
 #### GitHub 发版
 
-默认发布仓库与客户端更新源为 `consistent-k/ZhuiXun`。首次使用时，将本地 `origin` 指向实际 GitHub 仓库并启用 Actions。客户端默认从公有仓库读取更新。若仓库地址不同，请同步调整 [打包配置](./apps/desktop/electron-builder.yml) 和 [客户端更新渠道](./apps/desktop/electron/update-channels.ts) 中的 owner/repo。工作流使用 GitHub 提供的 `GITHUB_TOKEN`。
+[Desktop release](https://github.com/consistent-k/ZhuiXun/actions/workflows/release.yml) 支持两种入口。普通主干 CI 只构建和测试代码，不生成安装包。
 
-1. 更新 `apps/desktop/package.json` 的 `version`，并在 [CHANGELOG.md](./CHANGELOG.md) 新建对应版本段。首发可使用当前的 `2.0.0`。
-2. 提交并推送包含上述变更和工作流的分支。在 GitHub 的 **Actions → Desktop release → Run workflow** 可以先运行检查和打包，安装包可从该次运行的 **Artifacts** 下载。
-3. 给要发版的提交打同版本标签并推送。以 `2.0.0` 为例：
+| 操作 | 结果 |
+| --- | --- |
+| 在 Actions 中手动运行工作流，选择待验收分支 | 检查版本说明、运行 `pnpm verify`，在 macOS arm64 和 Windows x64 原生打包。测试包见本次运行的 Artifacts，不创建 Release |
+| 推送与桌面版本一致的稳定版标签 | 重新执行上述检查与打包，校验附件后创建 GitHub Release 草稿。维护者验收后手动发布 |
 
-    ```bash
-    git tag -a v2.0.0 -m "追寻 v2.0.0"
-    git push origin v2.0.0
-    ```
-
-4. 构建通过后，到 **Releases** 检查草稿中的说明和附件，点击 **Publish release**。附件包含 macOS Apple 芯片版、Windows x64 安装版和免安装版，以及客户端读取的 `latest.yml`、`latest-mac.yml` 和差分更新文件。发布后 Windows 安装版可从应用内下载更新，macOS 检测到更新后打开下载页。
+首次发布候选版本为 `2.0.0`。请按 [桌面版发布清单](docs/desktop-release.md) 先试包、再验收和打标签。发布说明来自 [CHANGELOG.md](CHANGELOG.md)。
 
 ### 5. 配置 AI 模型
 
