@@ -19,6 +19,7 @@ const useStyles = createStyles(({ css }) => {
                 display: 'flex',
                 flexDirection: 'column',
                 width: '100%',
+                minWidth: 0,
                 maxWidth: 560,
                 maxHeight: 'calc(100dvh - 80px)',
                 padding: spacing.xl,
@@ -53,6 +54,7 @@ const useStyles = createStyles(({ css }) => {
 
             '& .onboarding-page-body': {
                 flex: 1,
+                minWidth: 0,
                 minHeight: 0,
                 overflowY: 'auto',
                 paddingInline: spacing.xxs,

@@ -69,12 +69,19 @@ export function historyStart(messages: readonly Row[], first: number) {
     return first === 0 || (first < messages.length && messages[first].role === 'user') ? first : earlierStart(messages);
 }
 
-export function waitingForOutput(last?: Pick<UIMessage, 'role' | 'parts'>) {
-    if (last?.role !== 'assistant') return true;
-    return !last.parts.some((p) => {
-        if (p.type === 'text' || p.type === 'reasoning') return p.text.length > 0;
-        return p.type === 'file' || 'toolCallId' in p;
-    });
+export function generationPhase(last?: Pick<UIMessage, 'role' | 'parts'>) {
+    // 新一步等待响应时，上一段已结束的推理或工具结果不能继续充当运行状态。
+    if (last?.role === 'assistant') {
+        const part = last.parts.at(-1);
+        if (part?.type === 'reasoning' && part.state !== 'done') return '正在推理';
+        if (part?.type === 'text' && part.text && part.state !== 'done') return '正在回复';
+        if (part && 'toolCallId' in part) {
+            if (part.state === 'input-streaming') return '正在准备工具参数';
+            if (part.state === 'input-available' || (part.state === 'approval-responded' && part.approval.approved))
+                return '正在执行工具';
+        }
+    }
+    return '等待模型响应';
 }
 
 /** 固定在原消息下标上分组。向前翻页时已有行的 React 父节点不变，滚动锚点和展开状态都能保留。 */

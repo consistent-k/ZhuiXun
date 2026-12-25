@@ -3,18 +3,22 @@ import { expect, it } from 'vitest';
 
 import { formatFileSize } from '@/chat/file-size';
 import { approvalFileTarget } from '@/pages/home/components/approval/risk';
-import { historyStart, rowGroups, waitingForOutput } from '@/pages/home/components/ChatTranscript/history';
+import { historyStart, rowGroups, generationPhase } from '@/pages/home/components/ChatTranscript/history';
 import { appendDraft, canReplaceReply, messageText } from '@/pages/home/components/MessageItem/actions';
 
 const text = { type: 'text', text: '原文' } as const;
 const tool = { type: 'tool-Read', toolCallId: 'read', state: 'input-available', input: { path: 'notes.txt' } } as const;
 const reply = (...parts: UIMessage['parts']): UIMessage => ({ id: 'a', role: 'assistant', parts });
 
-it('首字提示只在尚无可读正文、思考或工具时展示', () => {
-    expect(waitingForOutput({ role: 'user', parts: [text] })).toBe(true);
-    expect(waitingForOutput(reply({ type: 'step-start' }, { type: 'text', text: '' }))).toBe(true);
-    for (const item of [reply(text), reply({ type: 'reasoning', text: '分析' }), reply(tool)])
-        expect(waitingForOutput(item)).toBe(false);
+it('生成状态跟随最新一步，已完成的推理和工具不遮挡等待提示', () => {
+    expect(generationPhase({ role: 'user', parts: [text] })).toBe('等待模型响应');
+    expect(generationPhase(reply({ type: 'reasoning', text: '', state: 'streaming' }))).toBe('正在推理');
+    expect(generationPhase(reply(text))).toBe('正在回复');
+    expect(generationPhase(reply(tool))).toBe('正在执行工具');
+    expect(generationPhase(reply({ ...tool, state: 'input-streaming' }))).toBe('正在准备工具参数');
+    expect(generationPhase(reply({ ...tool, state: 'output-available', output: {} }, { type: 'step-start' }))).toBe(
+        '等待模型响应'
+    );
 });
 
 it('编辑保留原草稿且不重复相同文字', () => {

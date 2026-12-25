@@ -41,6 +41,9 @@ export const TaskListCard = memo(function TaskListCard({ toolName, state, output
 
     const data = (output ?? {}) as TaskToolOutput;
     const running = state === 'input-streaming' || state === 'input-available';
+    // SDK 校验异常含完整输入与堆栈，默认收起，避免盖过后续成功的任务进度。
+    const action = toolName === 'TaskCreate' ? '创建' : toolName === 'TaskList' ? '查询' : '更新';
+    const invalidInput = /InvalidToolInputError|Invalid input for tool|TypeValidationError/i.test(errorText ?? '');
     const failed = state === 'output-error';
 
     const tasks = useMemo<Task[]>(() => (output as TaskToolOutput | undefined)?.tasks ?? [], [output]);
@@ -60,11 +63,27 @@ export const TaskListCard = memo(function TaskListCard({ toolName, state, output
                         {doneCount}/{tasks.length}
                     </span>
                 )}
-                <span className="task-list-card-tool">{toolName}</span>
+                <span className="task-list-card-tool" title={toolName}>
+                    {failed || data.ok === false
+                        ? '操作记录'
+                        : running
+                          ? '更新中'
+                          : doneCount && doneCount === tasks.length
+                            ? '全部完成'
+                            : '本轮进度'}
+                </span>
             </div>
 
             {failed ? (
-                <div className="task-list-card-warn">任务更新失败{errorText ? `：${errorText}` : ''}</div>
+                <div className="task-list-card-warn">
+                    任务{action}失败{invalidInput && '，工具参数格式不正确'}
+                    {errorText && (
+                        <details>
+                            <summary>错误详情</summary>
+                            <div>{errorText}</div>
+                        </details>
+                    )}
+                </div>
             ) : running && tasks.length === 0 ? (
                 <div className="task-list-card-empty">
                     <LoadingOutlined /> 正在更新任务清单...

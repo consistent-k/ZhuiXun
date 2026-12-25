@@ -1,3 +1,4 @@
+import type { Task } from '@zhuixun/shared';
 import type { UIMessage } from 'ai';
 import { it, expect } from 'vitest';
 
@@ -180,4 +181,51 @@ it.each([
         ]
     };
     expect(goalReport({ ...g, requireReview: true }, '1', m, true, false, [], [], []).issue).toContain('reviewer');
+});
+
+it('复核后批量登记完成与验收依据保留结论，变更任务范围或写入成果仍须复审', () => {
+    const completed = [task, { ...task, id: '2' }].map((t) => ({ ...t, status: 'completed' as const }));
+    const updates = completed.map((t) => ({
+        taskId: t.id,
+        status: 'completed',
+        acceptance: '已核对算式',
+        activeForm: '核对完成'
+    }));
+    const m: UIMessage = {
+        ...message,
+        parts: [
+            {
+                type: 'tool-Task',
+                toolCallId: 'review',
+                state: 'output-available',
+                input: {},
+                output: { role: 'reviewer', runId: 'r', ok: true, result: '已核对算式\n<review_pass>' }
+            },
+            { type: 'step-start' },
+            {
+                type: 'tool-TaskUpdate',
+                toolCallId: 'finish',
+                state: 'output-available',
+                input: { updates },
+                output: { ok: true, failed: [] }
+            },
+            ...message.parts
+        ]
+    };
+    const verify = (after: Task[] = completed) =>
+        goalReport({ ...g, requireReview: true }, 't', m, true, false, completed, after, []);
+    expect(verify()).toMatchObject({ reviewed: true, taskIds: ['1', '2'] });
+    expect(verify().issue).toBeUndefined();
+    expect(verify([task])).toMatchObject({ issue: '关联清单尚未全部完成' });
+    Object.assign(updates[1], { description: '改为核对其他数据' });
+    expect(verify().issue).toContain('reviewer');
+    updates.splice(1, 1, { ...updates[0], taskId: '2' });
+    m.parts.unshift({
+        type: 'tool-Edit',
+        toolCallId: 'write',
+        state: 'output-available',
+        input: {},
+        output: { success: true }
+    });
+    expect(verify().issue).toContain('reviewer');
 });

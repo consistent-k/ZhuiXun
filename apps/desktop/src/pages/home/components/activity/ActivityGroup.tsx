@@ -8,7 +8,7 @@ import { ChatScrollContext } from '../chat-scroll-context';
 
 import useStyles from './ActivityGroup/styles';
 import { formatDuration } from './format';
-import { CATEGORY_LABEL, summarizeWork, type ToolItem } from './model';
+import { CATEGORY_LABEL, readInput, readString, summarizeWork, type ToolItem } from './model';
 import { TimelineToolItem } from './TimelineToolItem';
 
 interface ActivityGroupProps {
@@ -81,7 +81,13 @@ export const ActivityGroup = memo(function ActivityGroup({ items, streaming }: A
     ]
         .filter(Boolean)
         .join(' · ');
-    const counts = countsText(summary);
+    // 折叠时只展示文件名，长路径、命令和正文留在展开详情中。
+    const single = items.length === 1 ? items[0] : undefined;
+    const filename =
+        single && ['Read', 'Write', 'Edit'].includes(single.toolName) && summary.allSettled
+            ? readString(readInput(single), ['path', 'file_path']).split(/[\\/]/).at(-1)
+            : undefined;
+    const counts = single && filename ? CATEGORY_LABEL[single.category] + ' · ' + filename : countsText(summary);
 
     return (
         <div className={cx('activity-group', (hasPending || attention) && 'has-attention', styles.toString())}>
@@ -97,7 +103,11 @@ export const ActivityGroup = memo(function ActivityGroup({ items, streaming }: A
                 <ToolOutlined className="activity-group-icon" />
                 <span className="activity-group-label">{label}</span>
                 {durationMs != null && <span className="activity-group-duration">· {formatDuration(durationMs)}</span>}
-                {counts && <span className="activity-group-counts">{counts}</span>}
+                {counts && (
+                    <span className="activity-group-counts" title={counts}>
+                        {counts}
+                    </span>
+                )}
                 {anyRunning && !hasPending && summary.running && (
                     <span className="activity-group-running" title={summary.running.detail}>
                         {summary.running.detail}

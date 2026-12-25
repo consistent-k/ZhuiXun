@@ -133,3 +133,20 @@ describe('agent mode prompt contracts', () => {
         expect(buildRuntimeContext()).toBe('## 当前日期\n2026-10-26（星期一）');
     });
 });
+
+it('空目录省略技能加载教程但保留写入限制和清单工具', () => {
+    for (const instructions of [buildRoutedInstructions('', 'Read'), buildProgressiveInstructions('')]) {
+        expect(instructions).not.toContain('不要将加载与这些业务调用并行发出');
+        expect(instructions).toContain('禁止通过文件工具或 Bash 写入技能');
+        expect(instructions).toContain('TaskUpdate');
+    }
+});
+
+it('渐进模式只在目录有技能时说明加载路径，空目录提示可用的替代模式', () => {
+    const empty = buildProgressiveInstructions('');
+    expect(empty).not.toContain('load_skill');
+    expect(empty).toContain('无法通过技能获得 Bash/Read/Write/Edit');
+    expect(empty).toContain('Routed');
+    expect(empty).toContain('禁止通过文件工具或 Bash 写入技能');
+    expect(buildProgressiveInstructions('CATALOG')).toContain('用 load_skill 加载声明对应工具的技能');
+});

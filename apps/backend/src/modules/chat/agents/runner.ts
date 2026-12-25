@@ -559,7 +559,7 @@ export async function createRoutedAgent(
     const turnFlags = runtime?.turnFlags ?? createTurnFlags();
     const isolated = !!workspace?.sandbox && workspace.sandbox.mode !== 'host';
     const effectiveRuntime: AgentRuntimeOptions = { ...runtime, turnFlags };
-    const catalog = registry.getCatalog();
+    const catalog = registry.getCatalog({ omitEmpty: true });
     // 桌面端允许自建/修改技能：走 registry 的用户技能通道，不依赖 shell cwd（见 skill-tools 注释）
     const metaTools = createSkillTools(registry, {
         documentsOnly: isolated,
@@ -858,7 +858,7 @@ export async function createProgressiveAgent(
     const turnFlags = runtime?.turnFlags ?? createTurnFlags();
     const isolated = !!workspace?.sandbox && workspace.sandbox.mode !== 'host';
     const effectiveRuntime: AgentRuntimeOptions = { ...runtime, turnFlags };
-    const catalog = registry.getCatalog();
+    const catalog = registry.getCatalog({ omitEmpty: true });
 
     // 单一「活跃工具集」。关键：streamText 整轮持有这个对象的引用，工具循环每一步都实时
     // 从它读取可调用工具（filterActiveTools / getOwn 都直接读闭包里的同一引用）。因此只要

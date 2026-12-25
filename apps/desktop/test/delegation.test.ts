@@ -28,3 +28,49 @@ it('旧错误、空结论和预算终止不显示为成功', () => {
         });
     }
 });
+
+it('清单按回复使用最新快照，保留阻塞记录和批量更新的部分失败', () => {
+    const create = {
+        type: 'tool-TaskCreate' as const,
+        toolCallId: 'a',
+        state: 'output-available' as const,
+        input: {},
+        output: { ok: true, tasks: [{ id: '1', status: 'pending' }] }
+    };
+    const update = { ...create, type: 'tool-TaskUpdate' as const, toolCallId: 'b' };
+    const timeline = buildTimeline([
+        create,
+        { ...update, output: { ok: false, message: '依赖未完成' } },
+        {
+            ...update,
+            toolCallId: 'c',
+            output: {
+                ok: true,
+                tasks: [{ id: '1', status: 'completed' }],
+                failed: [{ taskId: '2', message: '任务不存在' }]
+            }
+        }
+    ]);
+    expect(timeline).toMatchObject([
+        { kind: 'task', key: 'a', part: { output: { tasks: [{ status: 'completed' }] } } },
+        { kind: 'task', part: { output: { message: '依赖未完成' } } },
+        { kind: 'task', part: { output: { message: '任务不存在' } } }
+    ]);
+    expect(create.output.tasks[0].status).toBe('pending');
+});
+it('连续的历史思考合并展示，流式思考、正文和工具调用保持独立', () => {
+    const thought = { type: 'reasoning' as const, text: '记录', state: 'done' as const };
+    const nodes = buildTimeline([
+        thought,
+        { type: 'step-start' },
+        thought,
+        { ...thought, state: 'streaming' },
+        { type: 'text', text: '回答' },
+        thought,
+        { type: 'tool-Read', toolCallId: 'a', input: {}, state: 'output-available', output: {} },
+        thought
+    ]);
+    expect(nodes.map((n) => n.kind)).toEqual(['reasoning', 'reasoning', 'text', 'reasoning', 'work', 'reasoning']);
+    expect(nodes[0]).toMatchObject({ count: 2, part: { text: '记录\n\n---\n\n记录' } });
+    expect(thought.text).toBe('记录');
+});

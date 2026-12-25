@@ -11,10 +11,35 @@ import { useChatActions, useChatMessages, useChatRun } from '../chat-context';
 import { ChatScrollContext, type ChatScrollControl } from '../chat-scroll-context';
 import { MessageList } from '../MessageList';
 
-import { earlierStart, historyStart, initialHistory, savePosition, waitingForOutput } from './history';
+import { earlierStart, historyStart, initialHistory, savePosition, generationPhase } from './history';
 import { around } from './search';
 import { SearchBar } from './SearchBar';
 import useStyles from './styles';
+
+// 仅让状态行每秒更新，避免定时刷新整段聊天。计时从本次观察到生成开始，不推测后台运行时长。
+function GenerationProgress({ visible, phase, onStop }: { visible: boolean; phase: string; onStop: () => void }) {
+    const [seconds, setSeconds] = useState(0);
+    useEffect(() => {
+        const start = Date.now();
+        const timer = setInterval(() => setSeconds(Math.floor((Date.now() - start) / 1000)), 1000);
+        return () => clearInterval(timer);
+    }, []);
+    if (!visible) return null;
+    return (
+        <div className="chat-transcript-notice chat-waiting">
+            <LoadingOutlined spin aria-hidden />
+            <span role="status">{phase}</span>
+            <span role="timer">
+                {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, '0')}
+            </span>
+            {seconds >= 30 && (
+                <Button size="small" type="link" onClick={onStop}>
+                    停止生成
+                </Button>
+            )}
+        </div>
+    );
+}
 
 interface ChatTranscriptProps {
     /** 会话内独立保存历史阅读位置 */
@@ -97,8 +122,13 @@ export function ChatTranscript({
             const term = location.query.toLowerCase();
             const marks = new Highlight();
             while (node) {
-                const i = node.textContent?.toLowerCase().indexOf(term) ?? -1;
-                if (i >= 0 && i + term.length <= (node.textContent?.length ?? 0)) {
+                // 命中数按消息计，消息内同一文本节点的重复关键词也应全部标出。
+                const value = (node.textContent ?? '').toLowerCase();
+                for (
+                    let i = value.indexOf(term);
+                    i >= 0 && i + term.length <= (node.textContent?.length ?? 0);
+                    i = value.indexOf(term, i + term.length)
+                ) {
                     const range = new Range();
                     range.setStart(node, i);
                     range.setEnd(node, i + term.length);
@@ -128,6 +158,8 @@ export function ChatTranscript({
     }, [end]);
     const [bottomRequest, setBottomRequest] = useState(0);
     const goLatest = () => {
+        // 离开历史窗口时同步退出定位，否则查找栏仍显示已卸载的命中项。
+        if (searching) closeSearch();
         setLocation(null);
         setLimit(undefined);
         setFirst(earlierStart(messages));
@@ -193,22 +225,19 @@ export function ChatTranscript({
     }, [start, scrollRef]);
 
     const lastMessage = messages.at(-1);
-    const waiting = loading && !pendingInteractionCount && !isCompacting && !retrying && waitingForOutput(lastMessage);
+    // 等待审批时流可能已暂停。保持同轮计时器挂载，隐藏提示行，避免恢复后重算 30 秒。
+    const paused = pendingInteractionCount > 0 || isCompacting || !!retrying;
+    const turnId = messages.findLast((m) => m.role === 'user')?.id;
     // 只有后端确认当前轮停止才提供恢复入口，避免把断网、待审批或旧轮次误当作可继续。
     const stopped =
         !loading &&
         !error &&
         !pendingInteractionCount &&
         summary?.status === 'stopped' &&
-        summary.turnId === messages.findLast((m) => m.role === 'user')?.id &&
+        summary.turnId === turnId &&
         !(lastMessage?.metadata as { stopReason?: string } | undefined)?.stopReason;
     // 进度只使用当前轮实际任务，不用经过时间估算模型的完成比例。
-    const tasks =
-        summary &&
-        summary.turnId === messages.findLast((m) => m.role === 'user')?.id &&
-        (loading || pendingInteractionCount > 0)
-            ? summary.tasks
-            : [];
+    const tasks = summary && summary.turnId === turnId && (loading || pendingInteractionCount > 0) ? summary.tasks : [];
     const done = tasks.filter((t) => t.status === 'completed').length;
     const active = tasks.find((t) => t.status === 'in_progress');
     const previousLast = useRef(lastMessage?.id);
@@ -278,12 +307,6 @@ export function ChatTranscript({
                             </div>
                         )}
                     </ChatScrollContext.Provider>
-                    {!end && waiting && (
-                        <div className="chat-transcript-notice chat-waiting" role="status">
-                            <LoadingOutlined spin />
-                            正在准备回复
-                        </div>
-                    )}
                     {!end && stopped && (
                         <div className="chat-transcript-notice" role="status">
                             <span>已停止生成</span>
@@ -315,6 +338,14 @@ export function ChatTranscript({
                     )}
                 </div>
             </div>
+            {(loading || paused) && (
+                <GenerationProgress
+                    key={turnId}
+                    visible={loading && !paused}
+                    phase={generationPhase(lastMessage)}
+                    onStop={actions.stop}
+                />
+            )}
             {(end !== undefined || !isAtBottom) && (
                 <Button
                     className="chat-transcript-back-bottom"

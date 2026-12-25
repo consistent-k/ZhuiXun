@@ -41,8 +41,12 @@ const useStyles = createStyles(({ css }) => {
             },
 
             '& .task-list-card-warn': {
-                color: colors.warning
+                color: colors.warning,
+                overflowWrap: 'anywhere'
             },
+
+            '& .task-list-card-warn summary': { cursor: 'pointer', color: colors.muted },
+            '& .task-list-card-warn details div': { whiteSpace: 'pre-wrap', maxHeight: 180, overflow: 'auto' },
 
             '& .task-list-card-list': {
                 listStyle: 'none',
@@ -80,7 +84,8 @@ const useStyles = createStyles(({ css }) => {
                 color: colors.primary
             },
             '& .task-list-card-icon--blocked': {
-                color: colors.warning
+                color: colors.warning,
+                overflowWrap: 'anywhere'
             },
             '& .task-list-card-icon--pending': {
                 color: colors['muted-soft']

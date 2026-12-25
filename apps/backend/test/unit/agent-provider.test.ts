@@ -224,3 +224,22 @@ it('超时包装保留响应来源并去掉解码前长度和编码', async () =
     expect(r.headers.has('content-encoding')).toBe(false);
     expect(await r.text()).toBe('ok');
 });
+
+it.each([
+    ['https://openrouter.ai/api/v1', undefined, undefined],
+    ['https://openrouter.ai/api/v1/', 'none', 'none'],
+    ['https://model.example.invalid/v1', undefined, undefined]
+])('兼容端点仅透传显式指定的推理强度 %s %s', async (baseURL, effort, expected) => {
+    const fake = vi.fn<typeof fetch>(async () => Response.json(compatibleBody()));
+    vi.stubGlobal('fetch', fake);
+    const model = createModel({
+        ...configured('openai-compatible'),
+        baseURL: baseURL!,
+        modelName: 'openrouter/free'
+    }) as LanguageModelV4;
+    await model.doGenerate({
+        prompt,
+        providerOptions: effort ? { openaiCompatible: { reasoning: { effort } } } : undefined
+    });
+    expect(JSON.parse(fake.mock.calls[0][1]?.body as string).reasoning?.effort).toBe(expected);
+});

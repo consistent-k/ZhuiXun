@@ -13,11 +13,19 @@ import { cancelRun } from '@/services/delegation';
 import { getCenter, getDetail, controlGoal, cancelJob } from '@/services/task-center';
 import dayjs from '@/utils/dayjs';
 
-import { deliveryLabel, rows, finished, labels, usage, type Row } from '../center';
+import { displayLabels, displayState, matchesTask, rows, finished, usage, type Row } from '../center';
 
 import { Delivery } from './Delivery';
 import GoalEditor from './GoalEditor';
 const date = (value: number) => (value ? dayjs(value).format('MM-DD HH:mm') : '时间未知');
+const statusColors: Partial<Record<keyof typeof displayLabels, string>> = {
+    running: 'processing',
+    failed: 'error',
+    waiting: 'warning',
+    pendingReview: 'warning',
+    accept: 'success',
+    revise: 'processing'
+};
 const polling = { pollingInterval: 4000, pollingWhenHidden: false, pollingErrorRetryCount: 2 };
 function Evidence({
     goal,
@@ -129,7 +137,7 @@ function Detail({
             <section>
                 <h3>{row.title}</h3>
                 <small>
-                    {row.source} · {labels[row.state]} · {date(row.at)}
+                    {row.source} · {displayLabels[displayState(row)]} · {date(row.at)}
                     {row.end ? ' — ' + date(row.end) : ''}
                 </small>
                 {row.detail && g?.resolution !== 'completed' && <p>{row.detail}</p>}
@@ -276,7 +284,8 @@ function Detail({
                             {g.rounds.map((r, i) => (
                                 <div key={r.turnId}>
                                     <small>
-                                        第 {i + 1} 轮 · {date(r.endedAt)} · {r.tokens ?? '未知'} Token
+                                        第 {i + 1} 轮 · {date(r.endedAt)} ·{' '}
+                                        {r.tokens?.toLocaleString('zh-CN') ?? '未知'} Token
                                     </small>
                                     <p>{r.summary || '未返回文字摘要'}</p>
                                     {r.issue && <p>{r.issue}</p>}
@@ -292,7 +301,15 @@ function Detail({
 export default function ExecutionList({ history }: { history: boolean }) {
     const [params, setParams] = useSearchParams();
     const [query, setQuery] = useState('');
-    const [filter, setFilter] = useState('all');
+    const options = history
+        ? (['pendingReview', 'accept', 'revise', 'done', 'failed', 'stopped'] as const)
+        : (['running', 'queued', 'waiting', 'paused'] as const);
+    const filter = options.find((key) => key === params.get('filter')) ?? 'all';
+    const setFilter = (value: string) =>
+        setParams(
+            { tab: history ? 'history' : 'tasks', ...(value === 'all' ? {} : { filter: value }) },
+            { replace: true }
+        );
     const [draft, setDraft] = useState<Draft>();
     const { data, error, refresh } = useRequest(async () => {
         const r = await getCenter();
@@ -301,14 +318,18 @@ export default function ExecutionList({ history }: { history: boolean }) {
     }, polling);
     const list = data?.filter((r) => finished(r) === history);
     const term = query.trim().toLocaleLowerCase();
-    const visible = list?.filter(
-        (r) =>
-            (filter === 'all' || r.state === filter) &&
-            (!term || [r.title, r.source, r.detail].some((x) => x?.toLocaleLowerCase().includes(term)))
-    );
+    const visible = list?.filter((r) => matchesTask(r, filter, term));
+    const pending = data?.filter((r) => displayState(r) === 'pendingReview').length ?? 0;
     const selected = data?.find((r) => r.key === params.get('task'));
-    const select = (key?: string, tab = history ? 'history' : 'tasks') =>
-        setParams({ tab, ...(key ? { task: key } : {}) }, { replace: true });
+    const select = (key?: string) =>
+        setParams(
+            {
+                tab: history ? 'history' : 'tasks',
+                ...(filter !== 'all' ? { filter } : {}),
+                ...(key ? { task: key } : {})
+            },
+            { replace: true }
+        );
     return (
         <>
             <div className="automations-scroll">
@@ -318,17 +339,14 @@ export default function ExecutionList({ history }: { history: boolean }) {
                         value={filter}
                         options={[
                             { value: 'all', label: '全部' },
-                            ...(history
-                                ? (['done', 'failed', 'stopped'] as const)
-                                : (['running', 'queued', 'waiting', 'paused'] as const)
-                            ).map((value) => ({ value, label: labels[value] }))
+                            ...options.map((value) => ({ value, label: displayLabels[value] }))
                         ]}
                         onChange={setFilter}
                     />
                     <div className="execution-tools">
                         <PageSearch
                             aria-label="搜索任务"
-                            placeholder="搜索任务或来源"
+                            placeholder={history ? '搜索任务、状态或验收意见' : '搜索任务或来源'}
                             value={query}
                             onChange={(e) => setQuery(e.target.value)}
                         />
@@ -339,6 +357,11 @@ export default function ExecutionList({ history }: { history: boolean }) {
                         )}
                     </div>
                 </div>
+                {!history && pending > 0 && !error && (
+                    <Button type="link" onClick={() => setParams({ tab: 'history', filter: 'pendingReview' })}>
+                        查看 {pending} 项待验收交付 <RightOutlined />
+                    </Button>
+                )}
                 {error ? (
                     <LoadFailure title="任务同步失败" retry={refresh} />
                 ) : !visible ? (
@@ -358,32 +381,23 @@ export default function ExecutionList({ history }: { history: boolean }) {
                         }
                     />
                 ) : (
-                    visible.map((r) => (
-                        <button type="button" key={r.key} className="execution-row" onClick={() => select(r.key)}>
-                            <div>
-                                <Typography.Text ellipsis>{r.title}</Typography.Text>
-                                <small>
-                                    {r.source} · {date(r.end ?? r.at)}
-                                    {r.goal ? ' · ' + r.goal.roundsStarted + '/' + r.goal.maxRounds + ' 轮' : ''}
-                                </small>
-                                {r.detail && <small>{r.detail}</small>}
-                            </div>
-                            <Tag
-                                color={
-                                    r.state === 'running'
-                                        ? 'processing'
-                                        : r.state === 'failed'
-                                          ? 'error'
-                                          : r.state === 'waiting'
-                                            ? 'warning'
-                                            : 'default'
-                                }
-                            >
-                                {r.goal ? (deliveryLabel(r.goal) ?? labels[r.state]) : labels[r.state]}
-                            </Tag>
-                            <RightOutlined />
-                        </button>
-                    ))
+                    visible.map((r) => {
+                        const state = displayState(r);
+                        return (
+                            <button type="button" key={r.key} className="execution-row" onClick={() => select(r.key)}>
+                                <div>
+                                    <Typography.Text ellipsis>{r.title}</Typography.Text>
+                                    <small>
+                                        {r.source} · {date(r.end ?? r.at)}
+                                        {r.goal ? ' · ' + r.goal.roundsStarted + '/' + r.goal.maxRounds + ' 轮' : ''}
+                                    </small>
+                                    {r.detail && <small>{r.detail}</small>}
+                                </div>
+                                <Tag color={statusColors[state]}>{displayLabels[state]}</Tag>
+                                <RightOutlined />
+                            </button>
+                        );
+                    })
                 )}
             </div>
             <Drawer getContainer={false} size="default" open={!!selected} title="任务详情" onClose={() => select()}>
@@ -416,9 +430,8 @@ export default function ExecutionList({ history }: { history: boolean }) {
                     close={() => setDraft(undefined)}
                     created={(id) => {
                         setDraft(undefined);
-                        setFilter('all');
                         setQuery('');
-                        select(id, 'tasks');
+                        setParams({ tab: 'tasks', task: id }, { replace: true });
                         refresh();
                     }}
                 />

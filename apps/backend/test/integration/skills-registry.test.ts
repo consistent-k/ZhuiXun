@@ -124,6 +124,7 @@ describe('skills registry discovery', () => {
         await registry.scan();
         expect(registry.listMetadata()).toEqual([]);
         expect(registry.getCatalog()).toContain('暂无可用技能');
+        expect(registry.getCatalog({ omitEmpty: true })).toBe('');
         await fs.mkdir(path.join(external, 'not-skill'), { recursive: true });
         await fs.writeFile(path.join(external, 'regular.txt'), 'not a directory');
         await fs.symlink(path.join(external, 'missing'), path.join(external, 'broken-link'));
@@ -342,6 +343,7 @@ describe('skills registry lazy loading', () => {
         expect((await registry.loadEnabled()).map((s) => s.id)).toEqual(['enabled']);
         expect((await registry.loadAll()).map((s) => s.id)).toEqual(['enabled']);
         expect(registry.getEnabledMetadata().map((s) => s.id)).toEqual(['broken', 'enabled']);
+        expect(registry.getCatalog({ omitEmpty: true })).toBe(registry.getCatalog());
         expect(registry.getCatalog()).not.toContain('- disabled:');
         expect(registry.getCatalog()).toContain('- enabled: 描述（触发词：示例）');
     });

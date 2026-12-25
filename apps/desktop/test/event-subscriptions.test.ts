@@ -37,9 +37,9 @@ afterEach(() => {
     vi.unstubAllGlobals();
 });
 const cases = [
-    { event: 'automation', path: '/api/automation/events', subscribe: subscribeAutomationEvents },
-    { event: 'channel', path: '/api/channels/events', subscribe: subscribeChannelEvents },
-    { event: 'session', path: '/api/session/events', subscribe: subscribeSessionEvents }
+    { event: 'automation', path: '/api/session/events?scope=all', subscribe: subscribeAutomationEvents },
+    { event: 'channel', path: '/api/session/events?scope=all', subscribe: subscribeChannelEvents },
+    { event: 'session', path: '/api/session/events?scope=all', subscribe: subscribeSessionEvents }
 ];
 
 describe.each(cases)('$event event subscription', ({ event, path, subscribe }) => {
@@ -183,4 +183,68 @@ describe.each(cases)('$event event subscription', ({ event, path, subscribe }) =
         if (body) expect(response.bodyUsed).toBe(true);
         stop();
     });
+});
+
+it('多域共享连接，按事件分发，最后一个消费者离开时才断开', () => {
+    const channel = vi.fn();
+    const session = vi.fn();
+    const stopChannel = subscribeChannelEvents(channel);
+    const stopSession = subscribeSessionEvents(session);
+    const stopSecond = subscribeSessionEvents(vi.fn());
+    expect(FakeEventSource.instances).toHaveLength(1);
+    const source = FakeEventSource.instances[0];
+    source.emit('session', '{}');
+    expect(session).toHaveBeenCalledOnce();
+    expect(channel).not.toHaveBeenCalled();
+    stopSession();
+    stopSecond();
+    source.emit('session', '{}');
+    source.emit('channel', '{}');
+    expect(session).toHaveBeenCalledOnce();
+    expect(channel).toHaveBeenCalledOnce();
+    expect(source.close).not.toHaveBeenCalled();
+    stopChannel();
+    expect(source.close).toHaveBeenCalledOnce();
+});
+
+it('旧连接 503 响应体取消未完成时，新订阅独立接收事件', async () => {
+    settings.headers = { 'x-zhuixun-token': 'synthetic-test-token' };
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => {
+        release = resolve;
+    });
+    const cancel = vi.fn(() => pending);
+    const fetch = vi
+        .fn()
+        .mockResolvedValueOnce(new Response(new ReadableStream({ cancel }), { status: 503 }))
+        .mockResolvedValueOnce(
+            new Response(
+                new ReadableStream({
+                    start(controller) {
+                        controller.enqueue(new TextEncoder().encode('event: channel\ndata: {"ok":true}\n\n'));
+                    }
+                })
+            )
+        );
+    vi.stubGlobal('fetch', fetch);
+    const oldError = vi.fn();
+    const stop = subscribeSessionEvents(vi.fn(), oldError);
+    await vi.waitFor(() => expect(cancel).toHaveBeenCalledOnce());
+    const receive = vi.fn();
+    const error = vi.fn();
+    const next = subscribeChannelEvents(receive, error);
+    const direct = vi.fn();
+    const stopDirect = subscribeChannelEvents(direct);
+    release();
+    try {
+        await vi.waitFor(() => expect(oldError).toHaveBeenCalledOnce());
+        expect(error).not.toHaveBeenCalled();
+        await vi.waitFor(() => expect(receive).toHaveBeenCalledWith({ ok: true }));
+        expect(direct).toHaveBeenCalledOnce();
+        expect(fetch).toHaveBeenCalledTimes(2);
+    } finally {
+        stop();
+        next();
+        stopDirect();
+    }
 });

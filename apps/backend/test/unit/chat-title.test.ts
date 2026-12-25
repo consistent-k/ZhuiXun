@@ -132,3 +132,12 @@ describe('generateConversationTitle', () => {
         }
     );
 });
+
+it('标题请求不根据模型别名强制设置推理参数', async () => {
+    await generateConversationTitle('示例', {
+        ...model,
+        modelName: 'openrouter/free',
+        baseURL: 'https://openrouter.ai/api/v1'
+    });
+    expect(boundaries.generateText.mock.calls[0][0].providerOptions).toBeUndefined();
+});

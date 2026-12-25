@@ -75,10 +75,24 @@ export function goalReport(
         )
             failure = true;
         if (name === 'TaskUpdate') {
-            const updates = (part.input as { updates?: Array<{ taskId: string }> } | undefined)?.updates;
+            const updates = (part.input as { updates?: Array<{ taskId: string; status?: string }> } | undefined)
+                ?.updates;
             if (Array.isArray(updates))
                 for (const item of updates)
                     if (item?.taskId && after.some((t) => t.id === String(item.taskId))) ids.add(String(item.taskId));
+            // 复核后常会批量登记完成与验收依据，这不改变成果。混入任务内容或依赖变更仍须复审。
+            // 先收集关联清单，工具失败与未完成项仍由统一验收逻辑拦截。
+            if (
+                Array.isArray(updates) &&
+                updates.length &&
+                updates.every(
+                    (item) =>
+                        item?.taskId &&
+                        item.status === 'completed' &&
+                        Object.keys(item).every((key) => ['taskId', 'status', 'acceptance', 'activeForm'].includes(key))
+                )
+            )
+                continue;
         }
         if (name === 'Task') {
             const taskId = (part.input as { taskId?: string } | undefined)?.taskId;
