@@ -17,13 +17,14 @@ import { SearchBar } from './SearchBar';
 import useStyles from './styles';
 
 // 仅让状态行每秒更新，避免定时刷新整段聊天。计时从本次观察到生成开始，不推测后台运行时长。
-function GenerationProgress({ phase, onStop }: { phase: string; onStop: () => void }) {
+function GenerationProgress({ visible, phase, onStop }: { visible: boolean; phase: string; onStop: () => void }) {
     const [seconds, setSeconds] = useState(0);
     useEffect(() => {
         const start = Date.now();
         const timer = setInterval(() => setSeconds(Math.floor((Date.now() - start) / 1000)), 1000);
         return () => clearInterval(timer);
     }, []);
+    if (!visible) return null;
     return (
         <div className="chat-transcript-notice chat-waiting">
             <LoadingOutlined spin aria-hidden />
@@ -224,22 +225,19 @@ export function ChatTranscript({
     }, [start, scrollRef]);
 
     const lastMessage = messages.at(-1);
-    const showProgress = loading && !pendingInteractionCount && !isCompacting && !retrying;
+    // 等待审批时流可能已暂停。保持同轮计时器挂载，隐藏提示行，避免恢复后重算 30 秒。
+    const paused = pendingInteractionCount > 0 || isCompacting || !!retrying;
+    const turnId = messages.findLast((m) => m.role === 'user')?.id;
     // 只有后端确认当前轮停止才提供恢复入口，避免把断网、待审批或旧轮次误当作可继续。
     const stopped =
         !loading &&
         !error &&
         !pendingInteractionCount &&
         summary?.status === 'stopped' &&
-        summary.turnId === messages.findLast((m) => m.role === 'user')?.id &&
+        summary.turnId === turnId &&
         !(lastMessage?.metadata as { stopReason?: string } | undefined)?.stopReason;
     // 进度只使用当前轮实际任务，不用经过时间估算模型的完成比例。
-    const tasks =
-        summary &&
-        summary.turnId === messages.findLast((m) => m.role === 'user')?.id &&
-        (loading || pendingInteractionCount > 0)
-            ? summary.tasks
-            : [];
+    const tasks = summary && summary.turnId === turnId && (loading || pendingInteractionCount > 0) ? summary.tasks : [];
     const done = tasks.filter((t) => t.status === 'completed').length;
     const active = tasks.find((t) => t.status === 'in_progress');
     const previousLast = useRef(lastMessage?.id);
@@ -340,7 +338,14 @@ export function ChatTranscript({
                     )}
                 </div>
             </div>
-            {showProgress && <GenerationProgress phase={generationPhase(lastMessage)} onStop={actions.stop} />}
+            {(loading || paused) && (
+                <GenerationProgress
+                    key={turnId}
+                    visible={loading && !paused}
+                    phase={generationPhase(lastMessage)}
+                    onStop={actions.stop}
+                />
+            )}
             {(end !== undefined || !isAtBottom) && (
                 <Button
                     className="chat-transcript-back-bottom"

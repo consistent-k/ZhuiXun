@@ -133,13 +133,11 @@ describe('generateConversationTitle', () => {
     );
 });
 
-it('免费路由标题请求关闭可选推理，给正文保留输出预算', async () => {
+it('标题请求不根据模型别名强制设置推理参数', async () => {
     await generateConversationTitle('示例', {
         ...model,
         modelName: 'openrouter/free',
         baseURL: 'https://openrouter.ai/api/v1'
     });
-    expect(boundaries.generateText.mock.calls[0][0].providerOptions).toEqual({
-        openaiCompatible: { reasoning: { effort: 'none' } }
-    });
+    expect(boundaries.generateText.mock.calls[0][0].providerOptions).toBeUndefined();
 });

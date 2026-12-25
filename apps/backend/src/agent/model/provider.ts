@@ -11,7 +11,7 @@ import {
     type SystemModelMessage
 } from 'ai';
 
-import { isOpenRouterFree, RESPONSE_TIMEOUT_MS } from '@/config/model';
+import { RESPONSE_TIMEOUT_MS } from '@/config/model';
 import type { ResolvedModel } from '@/config/types';
 
 /**
@@ -115,15 +115,6 @@ export function createModel(model: ResolvedModel): LanguageModel {
             // 对兼容网关容易出现不兼容；前者只按通用 chat/completions 协议对接。
             const compatible = createOpenAICompatible({
                 name: 'openai-compatible',
-                // 免费路由可能随机选中长推理模型。只为官方免费路由设置默认强度，保留调用方的显式设置。
-                ...(isOpenRouterFree(model)
-                    ? {
-                          transformRequestBody: (body: Record<string, unknown>) =>
-                              body.reasoning === undefined && body.reasoning_effort === undefined
-                                  ? { ...body, reasoning: { effort: 'low' } }
-                                  : body
-                      }
-                    : {}),
                 baseURL: model.baseURL,
                 apiKey: model.apiKey,
                 fetch: timeoutFetch

@@ -206,3 +206,45 @@ it('多域共享连接，按事件分发，最后一个消费者离开时才断�
     stopChannel();
     expect(source.close).toHaveBeenCalledOnce();
 });
+
+it('旧连接 503 响应体取消未完成时，新订阅独立接收事件', async () => {
+    settings.headers = { 'x-zhuixun-token': 'synthetic-test-token' };
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => {
+        release = resolve;
+    });
+    const cancel = vi.fn(() => pending);
+    const fetch = vi
+        .fn()
+        .mockResolvedValueOnce(new Response(new ReadableStream({ cancel }), { status: 503 }))
+        .mockResolvedValueOnce(
+            new Response(
+                new ReadableStream({
+                    start(controller) {
+                        controller.enqueue(new TextEncoder().encode('event: channel\ndata: {"ok":true}\n\n'));
+                    }
+                })
+            )
+        );
+    vi.stubGlobal('fetch', fetch);
+    const oldError = vi.fn();
+    const stop = subscribeSessionEvents(vi.fn(), oldError);
+    await vi.waitFor(() => expect(cancel).toHaveBeenCalledOnce());
+    const receive = vi.fn();
+    const error = vi.fn();
+    const next = subscribeChannelEvents(receive, error);
+    const direct = vi.fn();
+    const stopDirect = subscribeChannelEvents(direct);
+    release();
+    try {
+        await vi.waitFor(() => expect(oldError).toHaveBeenCalledOnce());
+        expect(error).not.toHaveBeenCalled();
+        await vi.waitFor(() => expect(receive).toHaveBeenCalledWith({ ok: true }));
+        expect(direct).toHaveBeenCalledOnce();
+        expect(fetch).toHaveBeenCalledTimes(2);
+    } finally {
+        stop();
+        next();
+        stopDirect();
+    }
+});

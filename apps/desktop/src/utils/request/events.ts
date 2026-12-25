@@ -1,8 +1,8 @@
 import { API_BASE_URL, authHeaders } from './index';
 
 type Listener = { event: string; receive: (value: unknown) => void; error?: (err: unknown) => void };
-const listeners = new Set<Listener>();
-let close: (() => void) | undefined;
+type Connection = { listeners: Set<Listener>; close?: () => void };
+let active: Connection | undefined;
 
 // 每个页面只占用一条 SSE，避免两个标签页的常驻订阅阻塞历史消息请求。
 export function subscribeJsonEvents<T>(
@@ -11,16 +11,20 @@ export function subscribeJsonEvents<T>(
     onError?: (error: unknown) => void
 ): () => void {
     const listener: Listener = { event: expectedEvent, receive: (value) => onEvent(value as T), error: onError };
-    listeners.add(listener);
-    close ??= connect();
+    const connection: Connection = active ?? { listeners: new Set() };
+    connection.listeners.add(listener);
+    if (!active) {
+        active = connection;
+        connection.close = connect(connection);
+    }
     return () => {
-        if (!listeners.delete(listener) || listeners.size) return;
-        close?.();
-        close = undefined;
+        if (!connection.listeners.delete(listener) || connection.listeners.size) return;
+        if (active === connection) active = undefined;
+        connection.close?.();
     };
 }
 
-function dispatch(name: string, data: string) {
+function dispatch({ listeners }: Connection, name: string, data: string) {
     let value: unknown;
     try {
         value = JSON.parse(data);
@@ -37,7 +41,7 @@ function dispatch(name: string, data: string) {
     }
 }
 
-function connect() {
+function connect(connection: Connection) {
     const url = `${API_BASE_URL}/api/session/events?scope=all`;
     const headers = authHeaders();
     const hasAuthToken = Object.keys(headers).length > 0;
@@ -45,7 +49,7 @@ function connect() {
     if (!hasAuthToken && typeof EventSource !== 'undefined') {
         const es = new EventSource(url);
         for (const name of ['automation', 'channel', 'session']) {
-            es.addEventListener(name, (e) => dispatch(name, (e as MessageEvent).data));
+            es.addEventListener(name, (e) => dispatch(connection, name, (e as MessageEvent).data));
         }
         es.onerror = () => {};
         return () => es.close();
@@ -60,7 +64,8 @@ function connect() {
             });
             // fetch 对 HTTP 错误会正常 resolve，结束或缺失的响应体也需要通知上层重连。
             if (!resp.ok) {
-                await resp.body?.cancel();
+                // 收到失败状态后立即退役这条连接，响应体的异步清理不能阻塞新订阅。
+                void resp.body?.cancel().catch(() => {});
                 throw new Error(`Event stream HTTP ${resp.status}`);
             }
             if (!resp.body) throw new Error('Event stream has no body');
@@ -81,18 +86,22 @@ function connect() {
                         else if (line.startsWith('data:')) data += line.slice(5).trim();
                     }
                     if (controller.signal.aborted) return;
-                    if (data && eventName !== 'ping') dispatch(eventName, data);
+                    if (data && eventName !== 'ping') dispatch(connection, eventName, data);
                 }
             }
         } catch (err) {
-            // 同步抛错时也要等 connect 返回后再清理。
-            await Promise.resolve();
-            if (controller.signal.aborted) return;
+            if (active !== connection) return;
+            active = undefined;
             controller.abort();
-            const failed = [...listeners];
-            listeners.clear();
-            close = undefined;
-            for (const listener of failed) listener.error?.(err);
+            const failed = [...connection.listeners];
+            connection.listeners.clear();
+            for (const listener of failed) {
+                try {
+                    listener.error?.(err);
+                } catch {
+                    /* 继续通知其他订阅者重连 */
+                }
+            }
         }
     })();
 

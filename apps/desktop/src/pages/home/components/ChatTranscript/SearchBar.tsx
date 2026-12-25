@@ -27,8 +27,9 @@ export function SearchBar({
     const target = hits[index];
     // 空关键词时仅提供问题导航，不改变打开查找之前的阅读位置。
     useLayoutEffect(() => {
-        if ((query.trim() || offset !== null) && target != null) jump(target, query);
-        else jump(-1, '');
+        // 未选择问题时不触发定位，避免清空关键词后的 effect 覆盖“跳到开头”。
+        if (!query.trim() && offset === null) return;
+        jump(target ?? -1, target == null ? '' : query);
     }, [target, query, jump, offset]);
     const move = (by: number) => {
         if (!hits.length) return;
@@ -53,6 +54,7 @@ export function SearchBar({
                 allowClear
                 value={query}
                 onChange={(e) => {
+                    if (!e.target.value.trim()) jump(-1, '');
                     setQuery(e.target.value);
                     setOffset(null);
                 }}
@@ -86,9 +88,9 @@ export function SearchBar({
                 aria-label="跳到开头"
                 disabled={!messages.length}
                 onClick={() => {
-                    setOffset(0);
+                    setOffset(null);
                     setQuery('');
-                    if (!query.trim() && offset === 0) jump(hits[0] ?? 0, '');
+                    jump(0, '');
                 }}
             />
             {[-1, 1].map((by) => {

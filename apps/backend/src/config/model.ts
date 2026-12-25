@@ -26,12 +26,3 @@ export function modelByRef(ref: string): ResolvedModel | null {
  * AI SDK 默认不设超时会导致前端无限 loading，这里作兜底。响应头返回后不再限制流式体。
  */
 export const RESPONSE_TIMEOUT_MS = 60_000;
-
-/** 兼容网关也可能注册同名模型，不能将 OpenRouter 参数发给其他端点。 */
-export function isOpenRouterFree(model: ResolvedModel): boolean {
-    return (
-        model.kind === 'openai-compatible' &&
-        model.modelName === 'openrouter/free' &&
-        /^https:\/\/openrouter\.ai\/api\/v1\/?$/i.test(model.baseURL)
-    );
-}

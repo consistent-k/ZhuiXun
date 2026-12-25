@@ -226,10 +226,10 @@ it('超时包装保留响应来源并去掉解码前长度和编码', async () =
 });
 
 it.each([
-    ['https://openrouter.ai/api/v1', undefined, 'low'],
+    ['https://openrouter.ai/api/v1', undefined, undefined],
     ['https://openrouter.ai/api/v1/', 'none', 'none'],
     ['https://model.example.invalid/v1', undefined, undefined]
-])('免费路由默认推理强度仅发给官方端点且保留显式覆盖 %s %s', async (baseURL, effort, expected) => {
+])('兼容端点仅透传显式指定的推理强度 %s %s', async (baseURL, effort, expected) => {
     const fake = vi.fn<typeof fetch>(async () => Response.json(compatibleBody()));
     vi.stubGlobal('fetch', fake);
     const model = createModel({
