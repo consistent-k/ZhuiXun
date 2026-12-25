@@ -29,10 +29,10 @@ export function OnboardingPage() {
     const [saving, setSaving] = useState(false);
     const [current, setCurrent] = useState(0);
     // 模型步骤是否已就绪（已存在激活模型或本次创建并激活成功），作为离开模型步骤的闸口
-    const [modelReady, setModelReady] = useState(false);
+    const [modelState, setModelState] = useState<'loading' | 'new' | 'saved' | 'active'>('loading');
 
     // 推进被模型闸口拦截：停留在模型步骤且尚未就绪时，下一步 / 完成不可点
-    const nextBlocked = current === MODEL_STEP && (!modelReady || saving);
+    const nextBlocked = current === MODEL_STEP && (modelState !== 'active' || saving);
 
     useLayoutEffect(() => {
         // 模型表单较长。切换步骤后从标题开始阅读，避免沿用上一页滚动位置。
@@ -42,7 +42,7 @@ export function OnboardingPage() {
 
     const changeStep = (step: number) => {
         // 重新进入配置页必须等待本次探测，避免沿用上次激活结果。
-        setModelReady(false);
+        setModelState('loading');
         setCurrent(step);
     };
 
@@ -90,7 +90,7 @@ export function OnboardingPage() {
                     tabIndex={-1}
                 >
                     {current === 0 && <WelcomeStep />}
-                    {current === 1 && <ModelStep onReady={setModelReady} onSaving={setSaving} />}
+                    {current === 1 && <ModelStep onState={setModelState} onSaving={setSaving} />}
                     {current === 2 && <PreferenceStep />}
                     {current === 3 && <DoneStep />}
                 </div>
@@ -99,9 +99,22 @@ export function OnboardingPage() {
                     <Button disabled={current === 0 || saving} onClick={() => changeStep(current - 1)}>
                         上一步
                     </Button>
-                    <Button type="primary" disabled={nextBlocked} onClick={handleNext}>
-                        {current === LAST_STEP ? '进入应用' : '下一步'}
-                    </Button>
+                    {/* 矮窗口下表单底部不可见。将提交放在固定页脚，校验仍由原表单负责。 */}
+                    {current === MODEL_STEP && modelState === 'new' ? (
+                        <Button
+                            key="save"
+                            type="primary"
+                            form="onboarding-model-form"
+                            htmlType="submit"
+                            loading={saving}
+                        >
+                            保存并激活
+                        </Button>
+                    ) : (
+                        <Button key="next" type="primary" disabled={nextBlocked} onClick={handleNext}>
+                            {current === LAST_STEP ? '进入应用' : '下一步'}
+                        </Button>
+                    )}
                 </div>
             </div>
         </div>

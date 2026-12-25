@@ -1,7 +1,7 @@
 import { Think } from '@ant-design/x';
 import { memo, useContext, useEffect, useRef, useState } from 'react';
 
-import { firstLine, formatDuration, lastLine, truncateSingleLine } from '../activity/format';
+import { formatDuration, lastLine, truncateSingleLine } from '../activity/format';
 import { ChatScrollContext } from '../chat-scroll-context';
 import { StreamingMarkdown } from '../StreamingMarkdown';
 
@@ -13,6 +13,7 @@ interface ThinkingBlockProps {
     /** 该 reasoning part 是否已完成（state === 'done'） */
     done: boolean;
     interrupted?: boolean;
+    count?: number;
 }
 
 /**
@@ -22,7 +23,7 @@ interface ThinkingBlockProps {
  * 正文只在展开时挂载，避免长思考逐 chunk 重解析 Markdown。
  * 用户手动展开后不再被任何自动策略收起（本组件没有自动收起）。
  */
-export const ThinkingBlock = memo(function ThinkingBlock({ text, done, interrupted }: ThinkingBlockProps) {
+export const ThinkingBlock = memo(function ThinkingBlock({ text, done, interrupted, count = 1 }: ThinkingBlockProps) {
     const { styles, cx } = useStyles();
     const { stopScroll } = useContext(ChatScrollContext);
     const [expanded, setExpanded] = useState(false);
@@ -40,11 +41,13 @@ export const ThinkingBlock = memo(function ThinkingBlock({ text, done, interrupt
     const label = interrupted
         ? '思考已中断'
         : done
-          ? durationMs != null
-              ? `已思考 ${formatDuration(durationMs)}`
-              : '已思考'
+          ? count > 1
+              ? `已思考 ${count} 次`
+              : durationMs != null
+                ? `已思考 ${formatDuration(durationMs)}`
+                : '已思考'
           : '思考中…';
-    const summaryText = truncateSingleLine(done ? firstLine(text) : lastLine(text), 100);
+    const summaryText = done ? '' : truncateSingleLine(lastLine(text), 100);
 
     const handleExpand = (next: boolean) => {
         stopScroll();
@@ -57,7 +60,7 @@ export const ThinkingBlock = memo(function ThinkingBlock({ text, done, interrupt
                 title={
                     <span className="thinking-title">
                         <span className={cx('thinking-label', !done && 'is-running')}>{label}</span>
-                        {!expanded && summaryText && <span className="thinking-summary">{summaryText}</span>}
+                        {!expanded && !done && summaryText && <span className="thinking-summary">{summaryText}</span>}
                     </span>
                 }
                 loading={!done}

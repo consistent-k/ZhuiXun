@@ -1,6 +1,7 @@
 import { generateText } from 'ai';
 
 import { createModel } from '@/agent/model/provider';
+import { isOpenRouterFree } from '@/config/model';
 import type { ResolvedModel } from '@/config/types';
 import { createLogger } from '@/platform/logging/index';
 
@@ -73,6 +74,10 @@ export async function generateConversationTitle(firstUserText: string, model: Re
             prompt: `用户提问：${input}`,
             // 标题本身仅十余字，但推理型模型会先消耗输出预算做思考，预算过小会导致思考占满、正文为空。
             // 放宽上限留出思考空间；非推理模型生成完短标题即停，不会多花 token。
+            // 标题无需推理，避免免费路由把短输出预算耗尽。其他兼容端点不一定支持该字段。
+            ...(isOpenRouterFree(model)
+                ? { providerOptions: { openaiCompatible: { reasoning: { effort: 'none' } } } }
+                : {}),
             maxOutputTokens: 512,
             temperature: 0.3
         });

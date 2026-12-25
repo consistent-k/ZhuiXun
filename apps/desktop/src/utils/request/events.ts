@@ -1,30 +1,52 @@
 import { API_BASE_URL, authHeaders } from './index';
 
-/**
- * 订阅后端命名 JSON 事件：无 token 优先原生重连，有 token（或无 EventSource）走 fetch。
- * 三个业务 service 共用传输、解析和取消；fetch 错误交回调用方，避免与 hook 重复重连。
- * 解析范围维持现有 Hono 单行 JSON/LF 记录契约，非法 JSON/消费者异常不终止订阅。
- */
+type Listener = { event: string; receive: (value: unknown) => void; error?: (err: unknown) => void };
+const listeners = new Set<Listener>();
+let close: (() => void) | undefined;
+
+// 每个页面只占用一条 SSE，避免两个标签页的常驻订阅阻塞历史消息请求。
 export function subscribeJsonEvents<T>(
-    path: string,
-    expectedEvent: string,
+    expectedEvent: 'automation' | 'channel' | 'session',
     onEvent: (event: T) => void,
     onError?: (error: unknown) => void
 ): () => void {
-    const url = `${API_BASE_URL}${path}`;
+    const listener: Listener = { event: expectedEvent, receive: (value) => onEvent(value as T), error: onError };
+    listeners.add(listener);
+    close ??= connect();
+    return () => {
+        if (!listeners.delete(listener) || listeners.size) return;
+        close?.();
+        close = undefined;
+    };
+}
+
+function dispatch(name: string, data: string) {
+    let value: unknown;
+    try {
+        value = JSON.parse(data);
+    } catch {
+        return;
+    }
+    for (const listener of listeners) {
+        if (listener.event !== name) continue;
+        try {
+            listener.receive(value);
+        } catch {
+            /* 单个订阅异常不能中断其他消费者 */
+        }
+    }
+}
+
+function connect() {
+    const url = `${API_BASE_URL}/api/session/events?scope=all`;
     const headers = authHeaders();
     const hasAuthToken = Object.keys(headers).length > 0;
 
     if (!hasAuthToken && typeof EventSource !== 'undefined') {
         const es = new EventSource(url);
-        const handler = (e: MessageEvent) => {
-            try {
-                onEvent(JSON.parse(e.data) as T);
-            } catch {
-                /* 忽略解析失败 */
-            }
-        };
-        es.addEventListener(expectedEvent, handler as EventListener);
+        for (const name of ['automation', 'channel', 'session']) {
+            es.addEventListener(name, (e) => dispatch(name, (e as MessageEvent).data));
+        }
         es.onerror = () => {};
         return () => es.close();
     }
@@ -59,16 +81,18 @@ export function subscribeJsonEvents<T>(
                         else if (line.startsWith('data:')) data += line.slice(5).trim();
                     }
                     if (controller.signal.aborted) return;
-                    if (eventName !== expectedEvent || !data) continue;
-                    try {
-                        onEvent(JSON.parse(data) as T);
-                    } catch {
-                        /* 忽略解析失败 */
-                    }
+                    if (data && eventName !== 'ping') dispatch(eventName, data);
                 }
             }
         } catch (err) {
-            if (!controller.signal.aborted) onError?.(err);
+            // 同步抛错时也要等 connect 返回后再清理。
+            await Promise.resolve();
+            if (controller.signal.aborted) return;
+            controller.abort();
+            const failed = [...listeners];
+            listeners.clear();
+            close = undefined;
+            for (const listener of failed) listener.error?.(err);
         }
     })();
 

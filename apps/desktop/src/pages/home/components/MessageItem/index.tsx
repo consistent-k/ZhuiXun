@@ -495,6 +495,7 @@ function renderAssistantParts(
                 <ThinkingBlock
                     key={node.key}
                     text={node.part.text}
+                    count={node.count}
                     done={!streaming || node.part.state === 'done'}
                     interrupted={!streaming && node.part.state === 'streaming'}
                 />

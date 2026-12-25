@@ -103,7 +103,9 @@ const useStyles = createStyles(({ css }) => {
             fontSize: typography['body-sm'].fontSize
         },
 
-        '& .chat-waiting': { justifyContent: 'flex-start', marginTop: spacing.xs, minHeight: 32 },
+        '& .chat-waiting': { marginTop: 0, minHeight: 32, flexShrink: 0, fontVariantNumeric: 'tabular-nums' },
+        // 窄窗中悬浮按钮不能挡住计时与停止操作。
+        '& .chat-waiting + .chat-transcript-back-bottom': { bottom: spacing.md + 32 },
         // 回到底部：悬浮在滚动区右下角，不参与内容布局
         '& .chat-transcript-back-bottom': {
             position: 'absolute',

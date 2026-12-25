@@ -133,3 +133,11 @@ describe('agent mode prompt contracts', () => {
         expect(buildRuntimeContext()).toBe('## 当前日期\n2026-10-26（星期一）');
     });
 });
+
+it('空目录省略技能加载教程但保留写入限制和清单工具', () => {
+    for (const instructions of [buildRoutedInstructions('', 'Read'), buildProgressiveInstructions('')]) {
+        expect(instructions).not.toContain('不要将加载与这些业务调用并行发出');
+        expect(instructions).toContain('禁止通过文件工具或 Bash 写入技能');
+        expect(instructions).toContain('TaskUpdate');
+    }
+});

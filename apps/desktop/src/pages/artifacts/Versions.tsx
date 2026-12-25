@@ -1,5 +1,5 @@
 import type { ArtifactEntry, ArtifactHistory, ArtifactVersion, ArtifactVersionAction } from '@zhuixun/shared';
-import { Alert, App, Button, Flex, Input, Select, Typography } from 'antd';
+import { Alert, App, Button, Flex, Input, Select, theme, Typography } from 'antd';
 import { useEffect, useMemo, useState } from 'react';
 
 import { formatFileSize } from '@/chat/file-size';
@@ -124,6 +124,8 @@ export default function Versions({ entry, onClose, suggestion }: Props) {
     };
     const proposed = edit ? replaceRange(base, edit.range, edit.value) : base;
     const diff = useMemo(() => changes(loaded?.currentText ?? '', proposed), [loaded?.currentText, proposed]);
+    // 历史恢复后可能出现内容相同的不同版本。二进制没有正文，不能据此禁用恢复。
+    const unchanged = loaded?.currentText !== undefined && proposed === loaded.currentText;
     const latest = loaded?.versions[0];
     const isCurrent = selected === latest?.id;
     const confirm = (action: Exclude<ArtifactVersionAction, { action: 'read' | 'list' }>) => {
@@ -286,27 +288,7 @@ export default function Versions({ entry, onClose, suggestion }: Props) {
                                     </Button>
                                 </Flex>
                             )}
-                            {(!isCurrent || edit) && (
-                                <div>
-                                    <Typography.Text strong>
-                                        与当前文件相比{diff.block ? '（按块）' : ''} · 删除 {diff.removed} 行，新增{' '}
-                                        {diff.added} 行
-                                    </Typography.Text>
-                                    <pre
-                                        style={{
-                                            whiteSpace: 'pre-wrap',
-                                            overflowWrap: 'anywhere',
-                                            maxHeight: 240,
-                                            overflowY: 'auto'
-                                        }}
-                                    >
-                                        {diff.lines.join('\n')}
-                                    </pre>
-                                    {diff.added + diff.removed > diff.lines.length && (
-                                        <Typography.Text type="secondary">仅展示前 300 行变更</Typography.Text>
-                                    )}
-                                </div>
-                            )}
+                            {(!isCurrent || edit) && <VersionDiff diff={diff} editing={!!edit} />}
                         </>
                     ) : (
                         <Typography.Text>此格式可恢复历史文件，不支持文本编辑。</Typography.Text>
@@ -320,7 +302,7 @@ export default function Versions({ entry, onClose, suggestion }: Props) {
                                 <Button
                                     type="primary"
                                     loading={busy}
-                                    disabled={proposed === loaded.currentText}
+                                    disabled={unchanged}
                                     onClick={() =>
                                         confirm({ action: 'edit', version: selected, text: proposed, confirmed: true })
                                     }
@@ -333,6 +315,7 @@ export default function Versions({ entry, onClose, suggestion }: Props) {
                                 <Button
                                     type="primary"
                                     loading={busy}
+                                    disabled={unchanged}
                                     onClick={() => confirm({ action: 'restore', version: selected, confirmed: true })}
                                 >
                                     恢复此版本
@@ -341,11 +324,65 @@ export default function Versions({ entry, onClose, suggestion }: Props) {
                         )}
                     </Flex>
                     <Typography.Text type="secondary">
-                        每个成果最多 {loaded.maxCount} 个版本，每个会话最多 {formatFileSize(loaded.maxBytes)}
+                        已保存 {loaded.versions.length} / {loaded.maxCount} 个版本，每个会话最多{' '}
+                        {formatFileSize(loaded.maxBytes)}
                         ，超限时自动清理最旧记录。
                     </Typography.Text>
                 </Flex>
             )}
         </Modal>
+    );
+}
+
+function VersionDiff({ diff, editing }: { diff: ReturnType<typeof changes>; editing: boolean }) {
+    const { token } = theme.useToken();
+    if (!diff.added && !diff.removed)
+        return <Typography.Text type="secondary">与当前文件内容相同，无需覆盖</Typography.Text>;
+    return (
+        <div>
+            <Flex align="center" gap="small" wrap>
+                <Typography.Text strong>
+                    {editing ? '保存后' : '恢复后'}的变化{diff.block ? '（按块）' : ''}
+                </Typography.Text>
+                <Typography.Text type="danger">删除 {diff.removed} 行</Typography.Text>
+                <Typography.Text type="success">新增 {diff.added} 行</Typography.Text>
+            </Flex>
+            <pre
+                aria-label="与当前文件的差异"
+                tabIndex={0}
+                style={{
+                    whiteSpace: 'pre-wrap',
+                    overflowWrap: 'anywhere',
+                    maxHeight: 240,
+                    overflowY: 'auto',
+                    borderRadius: token.borderRadius,
+                    border: '1px solid ' + token.colorBorderSecondary,
+                    lineHeight: 1.65
+                }}
+            >
+                {diff.lines.map((line, index) => {
+                    // 主题将成功、失败的背景统一成了中性色，按语义色着色并保留正负号。
+                    const color = line.startsWith('+') ? token.colorSuccess : token.colorError;
+                    return (
+                        <span
+                            key={index}
+                            style={{
+                                display: 'block',
+                                padding: '2px 10px',
+                                background: 'color-mix(in srgb, ' + color + ' 12%, transparent)',
+                                color: token.colorText,
+                                borderInlineStart: '3px solid ' + color
+                            }}
+                        >
+                            {line}
+                            {'\n'}
+                        </span>
+                    );
+                })}
+            </pre>
+            {diff.added + diff.removed > diff.lines.length && (
+                <Typography.Text type="secondary">仅展示前 300 行变更</Typography.Text>
+            )}
+        </div>
     );
 }

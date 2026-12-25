@@ -1,6 +1,8 @@
 import { Hono } from 'hono';
 import { streamSSE } from 'hono/streaming';
 
+import { automationEvents } from '@/modules/automation';
+import { channelEvents } from '@/modules/channels';
 import { subscribeSessionEvents } from '@/modules/chat';
 import { createLogger } from '@/platform/logging/index';
 
@@ -21,14 +23,24 @@ export function createSessionRouter(): Hono {
     /** GET /api/session/events — SSE：轮次起止 / 后台投递 / Job / Goal 状态。 */
     router.get('/api/session/events', (c) => {
         return streamSSE(c, async (stream) => {
-            const unsubscribe = subscribeSessionEvents((event) => {
-                void stream.writeSSE({ event: 'session', data: JSON.stringify(event) });
-            });
-            stream.onAbort(() => unsubscribe());
+            const publish = (event: string) => (payload: unknown) => {
+                void stream.writeSSE({ event, data: JSON.stringify(payload) });
+            };
+            const stops = [subscribeSessionEvents(publish('session'))];
+            // 多标签下三条常驻 SSE 会占满同源 HTTP/1.1 连接，按需合流并保留原单域接口。
+            if (c.req.query('scope') === 'all') {
+                stops.push(
+                    channelEvents.subscribe(publish('channel')),
+                    automationEvents.subscribe(publish('automation'))
+                );
+            }
+            const unsubscribe = () => stops.splice(0).forEach((stop) => stop());
+            stream.onAbort(unsubscribe);
             log.info('会话事件 SSE 已连接');
             try {
-                while (!c.req.raw.signal.aborted) {
+                while (stops.length && !c.req.raw.signal.aborted) {
                     await stream.sleep(SSE_PING_MS);
+                    if (!stops.length) break;
                     await stream.writeSSE({ event: 'ping', data: String(Date.now()) });
                 }
             } finally {

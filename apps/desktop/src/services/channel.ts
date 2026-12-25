@@ -80,5 +80,5 @@ export function subscribeChannelEvents(
     onEvent: (event: ChannelMessageEvent) => void,
     onError?: (err: unknown) => void
 ): () => void {
-    return subscribeJsonEvents('/api/channels/events', 'channel', onEvent, onError);
+    return subscribeJsonEvents('channel', onEvent, onError);
 }

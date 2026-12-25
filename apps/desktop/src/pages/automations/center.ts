@@ -112,7 +112,30 @@ export function usage(g: Pick<GoalView, 'limits'> & { rounds: (ExecutionUsage & 
     ].join(' · ');
 }
 
+export const displayLabels = { ...labels, pendingReview: '待验收', accept: '已验收', revise: '已要求修改' };
+
+function deliveryState(goal: GoalView) {
+    if (goal.decision) return goal.decision.action;
+    if (goal.resolution === 'completed') return 'pendingReview';
+}
+
 export function deliveryLabel(goal: GoalView) {
-    if (goal.decision) return goal.decision.action === 'accept' ? '已验收' : '已要求修改';
-    if (goal.resolution === 'completed') return '待验收';
+    const state = deliveryState(goal);
+    return state && displayLabels[state];
+}
+
+// 历史列表、筛选器与详情使用同一状态，避免“已完成”掩盖仍待人工验收的交付。
+export function displayState(row: Row) {
+    return (row.goal && deliveryState(row.goal)) || row.state;
+}
+
+export function matchesTask(row: Row, filter: string, term: string) {
+    const state = displayState(row);
+    return (
+        (filter === 'all' || filter === state) &&
+        (!term ||
+            [row.title, row.source, row.detail, displayLabels[state], row.goal?.decision?.feedback].some((value) =>
+                value?.toLocaleLowerCase().includes(term)
+            ))
+    );
 }

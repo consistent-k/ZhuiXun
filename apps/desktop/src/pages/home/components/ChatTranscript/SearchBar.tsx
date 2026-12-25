@@ -27,9 +27,9 @@ export function SearchBar({
     const target = hits[index];
     // 空关键词时仅提供问题导航，不改变打开查找之前的阅读位置。
     useLayoutEffect(() => {
-        if (query.trim() && target != null) jump(target, query);
+        if ((query.trim() || offset !== null) && target != null) jump(target, query);
         else jump(-1, '');
-    }, [target, query, jump]);
+    }, [target, query, jump, offset]);
     const move = (by: number) => {
         if (!hits.length) return;
         const next =
@@ -39,7 +39,7 @@ export function SearchBar({
                     : hits.length - 1
                 : (index + by + hits.length) % hits.length;
         setOffset(next);
-        if (!query.trim() || index === next) jump(hits[next], query);
+        if (offset === next) jump(hits[next], query);
     };
     return (
         <div className="transcript-search" role="search" aria-label="查找当前对话">
@@ -70,7 +70,13 @@ export function SearchBar({
                 }}
             />
             <span role="status">
-                {query.trim() ? (hits.length ? `${index + 1} / ${hits.length}` : '无匹配') : `${hits.length} 个问题`}
+                {query.trim()
+                    ? hits.length
+                        ? `${index + 1} / ${hits.length}`
+                        : '无匹配'
+                    : offset !== null && hits.length
+                      ? `问题 ${index + 1} / ${hits.length}`
+                      : `${hits.length} 个问题`}
             </span>
             <Button
                 type="text"
@@ -79,7 +85,11 @@ export function SearchBar({
                 title="跳到开头"
                 aria-label="跳到开头"
                 disabled={!messages.length}
-                onClick={() => jump(0, '')}
+                onClick={() => {
+                    setOffset(0);
+                    setQuery('');
+                    if (!query.trim() && offset === 0) jump(hits[0] ?? 0, '');
+                }}
             />
             {[-1, 1].map((by) => {
                 const name = (by === 1 ? '下一' : '上一') + (query.trim() ? '条匹配' : '个问题');

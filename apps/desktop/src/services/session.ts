@@ -21,5 +21,5 @@ export function subscribeSessionEvents(
     onEvent: (event: SessionEvent) => void,
     onError?: (err: unknown) => void
 ): () => void {
-    return subscribeJsonEvents('/api/session/events', 'session', onEvent, onError);
+    return subscribeJsonEvents('session', onEvent, onError);
 }

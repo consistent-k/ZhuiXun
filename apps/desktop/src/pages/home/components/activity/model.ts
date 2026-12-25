@@ -41,7 +41,7 @@ export interface ToolItem {
 }
 
 export type TimelineNode =
-    | { kind: 'reasoning'; key: string; part: ReasoningUIPart }
+    | { kind: 'reasoning'; key: string; part: ReasoningUIPart; count: number }
     | { kind: 'text'; key: string; part: TextUIPart }
     | { kind: 'file'; key: string; part: FileUIPart }
     | { kind: 'work'; key: string; items: ToolItem[] }
@@ -50,18 +50,6 @@ export type TimelineNode =
 
 /** 任务清单工具（后端 agent/tools/task-tools.ts） */
 export const TASK_TOOLS: ReadonlySet<string> = new Set(['TaskCreate', 'TaskUpdate', 'TaskList']);
-
-/**
- * 内联任务卡片精简策略：标题栏 TaskPanel 已承载「当前」清单，会话流里只保留有独立价值的两类：
- * - TaskCreate：初始计划成形，值得在时间线留痕；
- * - 失败更新（output-error 或 execute 回软错误 ok:false，如被阻塞/成环）：面板不展示失败，需在此可见。
- */
-export function shouldShowTaskCard(part: AnyToolPart, toolName: string): boolean {
-    if (toolName === 'TaskCreate') return true;
-    if (part.state === 'output-error') return true;
-    const output = 'output' in part ? part.output : undefined;
-    return isSoftFailure(output) && output !== undefined;
-}
 
 /** 是否为业务软失败（工具 execute 正常返回，但业务上未生效） */
 export function isSoftFailure(output: unknown): boolean {
@@ -217,6 +205,7 @@ export function readString(record: Record<string, unknown>, keys: readonly strin
 export function buildTimeline(parts: UIMessage['parts'] = []): TimelineNode[] {
     const nodes: TimelineNode[] = [];
     let bucket: ToolItem[] = [];
+    let checklist: Extract<TimelineNode, { kind: 'task' }> | undefined;
 
     const flush = () => {
         if (bucket.length === 0) return;
@@ -239,7 +228,12 @@ export function buildTimeline(parts: UIMessage['parts'] = []): TimelineNode[] {
             flush();
             // 不能用 part.id：AI SDK 的 reasoning id 形如 reasoning-0，同一消息多个 step 会重复，
             // 直接当 key 会触发 "two children with the same key"；parts 顺序稳定，用 index 唯一。
-            nodes.push({ kind: 'reasoning', key: `reasoning:${index}`, part });
+            // 成功的清单更新没有独立卡片，相邻已结束的思考合为一栏，保留正文与中断状态边界。
+            const previous = nodes.at(-1);
+            if (part.state !== 'streaming' && previous?.kind === 'reasoning' && previous.part.state !== 'streaming') {
+                previous.part = { ...previous.part, text: previous.part.text + '\n\n---\n\n' + part.text };
+                previous.count++;
+            } else nodes.push({ kind: 'reasoning', key: `reasoning:${index}`, part, count: 1 });
             return;
         }
         if (part.type === 'file') {
@@ -256,10 +250,37 @@ export function buildTimeline(parts: UIMessage['parts'] = []): TimelineNode[] {
             return;
         }
         if (TASK_TOOLS.has(toolName)) {
-            // 隐藏的成功更新不打断当前工具组
-            if (!shouldShowTaskCard(part, toolName)) return;
-            flush();
-            nodes.push({ kind: 'task', key: part.toolCallId, part });
+            // 三种清单工具均返回全量快照；仅显示创建结果会把已完成的清单停在 0/N。
+            // 只更新同一回复里的视图节点，不改存储消息，不把失败提示覆盖掉。
+            const output =
+                'output' in part ? (part.output as { tasks?: unknown; failed?: unknown } | undefined) : undefined;
+            if (part.state === 'output-available' && Array.isArray(output?.tasks) && !isSoftFailure(output)) {
+                if (checklist) checklist.part = part;
+                else if (output.tasks.length) {
+                    flush();
+                    checklist = { kind: 'task', key: part.toolCallId, part };
+                    nodes.push(checklist);
+                }
+                if (Array.isArray(output.failed) && output.failed.length) {
+                    flush();
+                    nodes.push({
+                        kind: 'task',
+                        key: part.toolCallId + ':failed',
+                        part: {
+                            ...part,
+                            output: {
+                                ok: false,
+                                message: output.failed
+                                    .map((f) => (typeof f?.message === 'string' ? f.message : '部分任务更新失败'))
+                                    .join('；')
+                            }
+                        }
+                    });
+                }
+            } else if (part.state === 'output-error' || isSoftFailure(output) || toolName === 'TaskCreate') {
+                flush();
+                nodes.push({ kind: 'task', key: part.toolCallId, part });
+            }
             return;
         }
 

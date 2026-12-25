@@ -10,7 +10,7 @@ import { endpointRules, providerEndpoints } from '@/utils/provider-endpoint';
 interface ModelStepProps {
     /** 向父级上报模型是否就绪（已存在激活模型或本次创建并激活成功），用于控制推进闸口 */
     onSaving: (saving: boolean) => void;
-    onReady: (ready: boolean) => void;
+    onState: (state: 'new' | 'saved' | 'active') => void;
 }
 
 interface ModelFormValues {
@@ -32,7 +32,7 @@ const KIND_OPTIONS = [
  * 引导第二步（必填闸口）：配置并激活一个模型 provider。
  * 挂载时探测后端已有激活模型，有则直接放行；否则需填写并保存后才放行。
  */
-export function ModelStep({ onReady, onSaving }: ModelStepProps) {
+export function ModelStep({ onState, onSaving }: ModelStepProps) {
     const { message } = App.useApp();
     const [form] = Form.useForm<ModelFormValues>();
     const addresses = useRef({ ...providerEndpoints });
@@ -54,7 +54,7 @@ export function ModelStep({ onReady, onSaving }: ModelStepProps) {
                     : '';
             setActive(ref);
             setSelected(ref);
-            onReady(!!ref);
+            onState(ref ? 'active' : 'new');
         }
     });
 
@@ -86,7 +86,7 @@ export function ModelStep({ onReady, onSaving }: ModelStepProps) {
 
     const selectModel = (ref: string) => {
         setSelected(ref);
-        onReady(!!ref && ref === active);
+        onState(!ref ? 'new' : ref === active ? 'active' : 'saved');
     };
 
     const save = async (values?: ModelFormValues) => {
@@ -110,6 +110,7 @@ export function ModelStep({ onReady, onSaving }: ModelStepProps) {
                 ref = `${values.name}/${model}`;
                 mutate({ ...data, data: { ...data.data, providers: [...providers, res.data] } });
                 setSelected(ref);
+                onState('saved');
                 form.resetFields();
                 addresses.current = { ...providerEndpoints };
                 previousKind.current = 'openai';
@@ -117,7 +118,7 @@ export function ModelStep({ onReady, onSaving }: ModelStepProps) {
             const result = await setActiveModelApi(ref);
             if (result.code !== SUCCESS_CODE) return;
             setActive(ref);
-            onReady(true);
+            onState('active');
             message.success('已激活模型');
         } finally {
             submitting.current = false;
@@ -143,7 +144,9 @@ export function ModelStep({ onReady, onSaving }: ModelStepProps) {
                     ]}
                 />
             ) : (
-                <p className="onboarding-step-desc">保存并激活模型后，就能使用它开始对话。</p>
+                <p className="onboarding-step-desc">
+                    选择服务商使用的接口类型。使用 OpenRouter 等兼容服务时，请选择「OpenAI 兼容接口」。
+                </p>
             )}
 
             {selected ? (
@@ -166,6 +169,7 @@ export function ModelStep({ onReady, onSaving }: ModelStepProps) {
                 </>
             ) : (
                 <Form
+                    id="onboarding-model-form"
                     form={form}
                     layout="vertical"
                     autoComplete="off"
@@ -181,6 +185,7 @@ export function ModelStep({ onReady, onSaving }: ModelStepProps) {
                     <Form.Item
                         name="name"
                         label="服务商名称"
+                        extra="用于本地区分不同配置，例如 work 或 personal。"
                         rules={[
                             { required: true, message: '请输入服务商名称' },
                             { pattern: /^[a-zA-Z0-9_-]+$/, message: '仅支持字母、数字、下划线和连字符' },
@@ -229,9 +234,6 @@ export function ModelStep({ onReady, onSaving }: ModelStepProps) {
                     >
                         <Input placeholder="输入服务商提供的模型名称" />
                     </Form.Item>
-                    <Button type="primary" htmlType="submit" loading={saving}>
-                        保存并激活
-                    </Button>
                 </Form>
             )}
         </div>

@@ -60,5 +60,5 @@ export function subscribeAutomationEvents(
     onEvent: (event: AutomationEvent) => void,
     onError?: (err: unknown) => void
 ): () => void {
-    return subscribeJsonEvents('/api/automation/events', 'automation', onEvent, onError);
+    return subscribeJsonEvents('automation', onEvent, onError);
 }

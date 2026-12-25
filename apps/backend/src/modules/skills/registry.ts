@@ -363,9 +363,10 @@ export class SkillRegistry {
         return Array.from(this.skills.values());
     }
 
-    getCatalog(): string {
+    getCatalog(options?: { omitEmpty?: boolean }): string {
         // 停用的技能不进 catalog（模型看不到、不会被路由到）
-        return formatSkillCatalog(Array.from(this.metadata.values()).filter((s) => !s.disabled));
+        const enabled = Array.from(this.metadata.values()).filter((s) => !s.disabled);
+        return options?.omitEmpty && !enabled.length ? '' : formatSkillCatalog(enabled);
     }
 
     getEnabledMetadata(): SkillMetadata[] {

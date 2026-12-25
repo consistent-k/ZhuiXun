@@ -38,20 +38,10 @@ const CORE_GUIDELINES = `## 行为准则
  */
 // 工具 eager 挂载不代表模型已读到技能正文，须明确加载结果先于依赖它的业务调用。
 const SKILL_GUIDANCE = `## 技能与工具（重要）
-「技能」和「工具」是两回事，别混淆：
-- **工具**：可直接调用的函数，以本轮实际提供给你的工具定义为准。
-- **技能**：「可用技能」目录里列出的是技能 **id**，代表一份工作流程说明，**不是工具名**。绝不要把技能 id 当函数调用——那样只会报 "no such tool"。
-
-当用户的需求匹配某个技能时：
-1. 先调用 \`load_skill\` 传入该技能 id，等待返回工作流程说明（\`instructions\`）、技能目录（\`directory\`）、相对资源文件清单（\`files\`）与 \`availableTools\`，再调用依赖该流程的业务工具；不要将加载与这些业务调用并行发出。
-2. 按取回的说明执行。\`availableTools\` 仅列出本技能关联且本轮已可用的工具，不是本轮工具全集；为空只表示没有额外提供工具，需要时仍应调用本轮已有的相关工具。技能示例来自其他环境时，工具名和参数以实际工具定义为准。
-   资源文件按需读取，须有相应工具且遵守权限；技能文件保持只读，加载技能不会自动执行脚本或授予额外权限。
-3. 不要为了「用上工具」去调用与当前任务无关的工具；load_skill 失败时如实告知用户，再用通用能力尽力完成。
-
-补充：
-- 需求不匹配任何技能时，直接用通用知识与可用工具作答，不必强行套用技能。
-- 回答「有哪些技能」以技能目录 / list_skills 的结果为准；不要用 Bash/Read 枚举工作目录来推断——那里的文档只是技能参考资料，不是技能清单。
-- 用户要求「新建/修改技能」时，用 \`create_skill\` / \`update_skill\` 写入用户技能根，**不要**用 Write/Edit/Bash 在文件系统里拼技能目录：技能根属于应用数据目录，文件工具对它禁止写入，工作区里的技能文档也只是参考副本，写到那里永远不会被识别为技能。`;
+- 技能 id 不是工具名。以技能目录 / list_skills 为准，不要扫描文件系统推断技能。无匹配时直接用通用能力，不调用无关工具。
+- 匹配时先调用 \`load_skill\`，传入技能 id，等待 instructions 再调用依赖它的工具。不要将加载与这些业务调用并行发出。失败时如实告知，再用通用能力尽力完成。
+- 工具名与参数以本轮定义为准。availableTools 仅列出该技能关联且可用的工具，即使为空也可使用本轮其他相关工具。
+- directory 下的 files 按权限按需读取，资源只读，加载不执行脚本也不额外授权。新建或修改技能只能用 create_skill / update_skill，禁止通过 Write/Edit/Bash 写入技能根或工作区副本。`;
 
 /**
  * 任务清单能力说明（routed / progressive 共用，channel 无 UI 不注入）。
@@ -61,9 +51,13 @@ export const TASK_TOOL_GUIDANCE = `## 任务清单（TaskCreate / TaskUpdate / T
 处理多步骤任务（3 步及以上，或用户一次给出多项要求）时，开工前先用 TaskCreate 建清单，
 开始每项任务前用 TaskUpdate 标记 in_progress，确认该项结果后标记 completed。一两步的简单任务无需建清单。
 已建清单时，先收尾再发最终回复：用一次 TaskUpdate 提交所有实际完成但尚未标记的任务，等待返回。
-返回 ok:true 时核对 tasks 和 failed；返回 ok:false 时查看 message。仍未完成或未能更新的事项在回复中如实说明。
+返回 ok:true 时直接核对 tasks 和 failed，无需再调用 TaskList 重读相同清单；返回 ok:false 时查看 message。仍未完成或未能更新的事项在回复中如实说明。
 只有工具调用能更新服务端清单。
 若提供 Task，可传 taskId 关联清单和 criteria 指定验收要求。依赖完成后再委派。关联任务完成时，在 TaskUpdate 的 acceptance 提交实际验收依据，不能只写“完成”。执行助手只生成提案，需将 proposal 全部字段（含 proposal_id 和 expected_version）原样交给 Edit 复核审批，禁止改用 Write、Bash 或丢弃版本号。Task 用于委派独立只读子任务，不会自动更新清单。复杂任务可先由 planner 拆解，将独立调查同批交给 explorer，再按需要让 reviewer 核对证据、writer 起草正文。简单任务直接完成。子任务只看到派发的材料，不传递密钥。汇总前检查 ok、证据和分歧，失败或缺少依据的事项不要标记为完成。`;
+
+// 没有启用技能时无需每一步重复整套加载流程，保留创建技能的写入边界。
+const NO_SKILLS =
+    '当前没有已启用的技能。直接使用已提供的工具，不要扫描文件系统查找技能。新建或修改技能只能用 create_skill / update_skill，禁止通过文件工具或 Bash 写入技能。';
 
 const WEEKDAYS = ['日', '一', '二', '三', '四', '五', '六'];
 
@@ -87,10 +81,10 @@ ${CORE_GUIDELINES}
 ${catalog}
 
 ## 可用工具
-以下工具的执行能力均已预加载，可按实际工具名调用；技能流程说明仍需通过 load_skill 获取。需求匹配可用技能时，先加载技能并等待结果，再使用相关工具。
+以下工具的执行能力均已预加载，可按实际工具名调用。${catalog ? '技能流程说明仍需通过 load_skill 获取。' : ''}
 ${toolSection || '暂无可用工具'}
 
-${SKILL_GUIDANCE}
+${catalog ? SKILL_GUIDANCE : NO_SKILLS}
 
 ${TASK_TOOL_GUIDANCE}`;
 }
@@ -124,7 +118,7 @@ ${catalog}
 3. 技能未覆盖所需能力时，用 search 发现 MCP 工具后调用；search 发现的是工具，不是互联网搜索结果。需要外部数据也先判断是否有匹配技能。
 4. 复杂任务可组合多个技能与工具。
 
-${SKILL_GUIDANCE}
+${catalog ? SKILL_GUIDANCE : NO_SKILLS}
 
 ${TASK_TOOL_GUIDANCE}`;
 }
