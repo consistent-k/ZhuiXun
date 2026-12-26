@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { AutomationStore } from '@/modules/automation';
 import { AUTOMATION_CREATE_LIMIT, createAutomationStore, MISFIRE_GRACE_MS } from '@/modules/automation';
@@ -328,4 +328,59 @@ it('自动化清单恢复入口隔离损坏文件且通知调度器', async () =
     } finally {
         off();
     }
+});
+
+it('升级旧任务时阻止依赖交互式 Bash，换用固定提醒后时间跟随调度，用户内容保留', async () => {
+    const { dispatchAutomation, toView } = await import('@/modules/automation');
+    const prompt = '现在是 16:30，步骤：1) 用 Bash 执行：osascript -e \'display notification "喝水"\'';
+    const base = { title: '提醒 {{time}}', prompt, schedule: every() };
+    await expect(store.create(base)).rejects.toThrow('内置 Bash');
+    const old = await store.create({ ...base, prompt: '总结 Bash 的使用注意事项' });
+    await expect(store.update(old.id, { prompt })).rejects.toThrow('固定提醒');
+    const updated = await store.update(old.id, {
+        reminder: 'both',
+        prompt: '{{time}} 喝水',
+        schedule: { kind: 'daily', time: '16:31' }
+    });
+    expect(toView(updated).reminder).toBe('both');
+    const payloads: unknown[] = [];
+    const notify = vi.fn(async () => true);
+    const deps = {
+        notify,
+        runAgent: vi.fn(),
+        conversations: { appendMessages: async (_: string, items: unknown[]) => payloads.push(...items) } as never
+    };
+    expect(await dispatchAutomation({ ...old, prompt }, deps)).toMatchObject({ outcome: 'failed', retryable: false });
+    expect(await dispatchAutomation(updated, deps)).toMatchObject({ outcome: 'succeeded', delivery: 'both' });
+    expect(deps.runAgent).not.toHaveBeenCalled();
+    expect(notify).toHaveBeenCalledWith({ title: '提醒 16:31', body: '16:31 喝水' });
+    expect(payloads).toMatchObject([
+        { metadata: { source: 'reminder' }, content: '提醒 16:31' },
+        { content: '16:31 喝水' }
+    ]);
+});
+
+it('系统异常保留会话，写入失败不会再次投递；AI 自报未完成不能误判成功', async () => {
+    const { dispatchAutomation } = await import('@/modules/automation');
+    const task = await store.create({ title: '通知', prompt: '整理', schedule: after() });
+    const appendMessages = vi.fn().mockResolvedValue({});
+    const deps = {
+        notify: vi.fn().mockRejectedValue(Error('ipc')),
+        runAgent: vi.fn().mockResolvedValue({ text: '[AUTOMATION_FAILED] 无法查询', steps: 1 }),
+        conversations: { appendMessages } as never
+    };
+    expect(await dispatchAutomation({ ...task, reminder: 'both' }, deps)).toMatchObject({
+        delivery: 'fallback',
+        retryable: false
+    });
+    expect(await dispatchAutomation(task, deps)).toMatchObject({ outcome: 'failed', retryable: false });
+    expect(appendMessages.mock.calls.at(-1)?.[1][0].content).toContain('无法查询');
+    deps.notify.mockResolvedValue(true);
+    appendMessages.mockRejectedValue(Error('disk'));
+    expect(await dispatchAutomation({ ...task, reminder: 'both' }, deps)).toMatchObject({
+        delivery: 'system',
+        outcome: 'failed',
+        retryable: false
+    });
+    expect(deps.notify).toHaveBeenCalledTimes(2);
 });

@@ -852,3 +852,19 @@ it('图片模式兼容历史中无 MIME 的图片 URL', async () => {
     await consume({ messages: [legacy, user()], sessionId: 'session' });
     expect(agent.stream).toHaveBeenCalled();
 });
+
+it('待确认操作未能持久化时不能在工作区留下不可恢复的 waiting', async () => {
+    f.append.mockResolvedValueOnce(undefined).mockRejectedValueOnce(Error('disk'));
+    agent.stream.mockResolvedValue({
+        stream: streamOf([
+            ...responseParts().slice(0, 2),
+            part({ type: 'tool-call', toolCallId: 'ask', toolName: 'askUserQuestion', input: { questions: [] } }),
+            ...responseParts().slice(-2)
+        ])
+    });
+    const turn = await consume({ messages: [user()], sessionId: 'session' });
+    expect(f.append.mock.calls[1][2].approvalTurn.pending).toBeDefined();
+    expect(turn.result?.outcome).toBe('failed');
+    expect(turn.chunks.some((c) => c.type === 'error')).toBe(true);
+    expect((await workspace.workspaceSummaries('session', new Set(['user']))).at(-1)?.status).toBe('failed');
+});

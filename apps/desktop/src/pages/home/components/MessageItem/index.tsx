@@ -98,6 +98,9 @@ export const MessageRow = memo(function MessageRow({
     const pendingQuestionIds = usePendingQuestionIds();
     const currentConversationId = useChatStore((s) => s.currentConversationId);
     const isUser = message.role === 'user';
+    const source = (message.metadata as { source?: string } | undefined)?.source;
+    const scheduled = source === 'reminder' || source === 'automation';
+    const author = source === 'reminder' ? '固定提醒' : source === 'automation' ? '定时任务' : '你';
     const timeline = useMemo(() => (isUser ? [] : buildTimeline(message.parts)), [isUser, message.parts]);
 
     /** 回滚到本条用户消息：还原该轮及其后 Write/Edit 触碰的文件，并把对话截断到此。 */
@@ -288,7 +291,7 @@ export const MessageRow = memo(function MessageRow({
                 <div className="message-item-main">
                     <div className="message-item-author">
                         {!isUser && <img src="/favicon.svg" width={24} height={24} alt="" />}
-                        <span>{isUser ? '你' : '追寻'}</span>
+                        <span>{isUser ? author : source === 'reminder' ? '提醒内容' : '追寻'}</span>
                         {history.length > 0 && !streaming && (
                             <div className="reply-versions">
                                 <Button
@@ -359,10 +362,10 @@ export const MessageRow = memo(function MessageRow({
                                     复制
                                 </Button>
                             )}
-                            {request && !revision && !busy && !streaming && !reason && text.trim() && (
+                            {!scheduled && request && !revision && !busy && !streaming && !reason && text.trim() && (
                                 <ReviewSuggestion key={message.id} prompt={messageText(request)} answer={text} />
                             )}
-                            {isUser && currentConversationId && text.trim() && (
+                            {!scheduled && isUser && currentConversationId && text.trim() && (
                                 <Button
                                     type="text"
                                     size="small"
@@ -374,24 +377,30 @@ export const MessageRow = memo(function MessageRow({
                                     编辑
                                 </Button>
                             )}
-                            {request && !revision && isLast && !busy && !reason && canReplaceReply(message) && (
-                                <Popconfirm
-                                    title="重新生成回复？"
-                                    description="原回答将保留在历史版本中。"
-                                    okText="重新生成"
-                                    cancelText="取消"
-                                    onConfirm={() => actions.regenerate(message.id)}
-                                >
-                                    <Button
-                                        type="text"
-                                        size="small"
-                                        className="message-item-action-btn"
-                                        icon={<ReloadOutlined />}
+                            {!scheduled &&
+                                request &&
+                                !revision &&
+                                isLast &&
+                                !busy &&
+                                !reason &&
+                                canReplaceReply(message) && (
+                                    <Popconfirm
+                                        title="重新生成回复？"
+                                        description="原回答将保留在历史版本中。"
+                                        okText="重新生成"
+                                        cancelText="取消"
+                                        onConfirm={() => actions.regenerate(message.id)}
                                     >
-                                        重新生成
-                                    </Button>
-                                </Popconfirm>
-                            )}
+                                        <Button
+                                            type="text"
+                                            size="small"
+                                            className="message-item-action-btn"
+                                            icon={<ReloadOutlined />}
+                                        >
+                                            重新生成
+                                        </Button>
+                                    </Popconfirm>
+                                )}
                             {isUser && currentConversationId && (
                                 <Button
                                     className="message-item-action-btn"

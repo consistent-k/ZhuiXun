@@ -62,10 +62,13 @@ async function findAvailablePort(start: number, host: string): Promise<number> {
  *   RunningBackend.port 返回，调用方（Electron 主进程）据此告知前端真实地址。
  * - 连续多个端口都被占用才**抛出**，由调用方决定如何提示；serve() 处保留 EADDRINUSE 兜底。
  */
-export async function startServer(channelPlugins?: Readonly<Record<string, string>>): Promise<RunningBackend> {
+export async function startServer(
+    channelPlugins?: Readonly<Record<string, string>>,
+    notify?: Parameters<typeof initializeServices>[1]
+): Promise<RunningBackend> {
     const instance = await claimBackendInstance();
     try {
-        const backend = await startListening(channelPlugins);
+        const backend = await startListening(channelPlugins, notify);
         try {
             await instance.publish(backend.port, getContainer()?.runtime.instanceId);
         } catch (error) {
@@ -84,7 +87,10 @@ export async function startServer(channelPlugins?: Readonly<Record<string, strin
     }
 }
 
-async function startListening(channelPlugins?: Readonly<Record<string, string>>): Promise<RunningBackend> {
+async function startListening(
+    channelPlugins?: Readonly<Record<string, string>>,
+    notify?: Parameters<typeof initializeServices>[1]
+): Promise<RunningBackend> {
     // 先确定真正可用的端口：决定后写回 process.env.PORT，使 port() / oauthCallbackUrl() 等
     // 后续读取者（含 initializeServices 内的 MCP OAuth 回调注册）都反映真实端口。
     const basePort = port();
@@ -95,7 +101,7 @@ async function startListening(channelPlugins?: Readonly<Record<string, string>>)
     process.env.PORT = String(PORT);
 
     try {
-        await initializeServices(channelPlugins);
+        await initializeServices(channelPlugins, notify);
         log.info('Services initialized');
     } catch (error) {
         // 不抛：仍监听端口，让 /health 返回 503 暴露故障。

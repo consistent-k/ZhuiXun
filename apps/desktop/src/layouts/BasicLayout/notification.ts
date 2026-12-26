@@ -1,3 +1,8 @@
+// 窗口在后台时，用户即便停留在任务中心也看不到结算结果。
+export function viewingAutomations(pathname: string, foreground: boolean) {
+    return foreground && pathname.startsWith('/automations');
+}
+
 export async function deliverNotice(
     send: () => Promise<boolean>,
     foreground: () => boolean,

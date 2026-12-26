@@ -115,15 +115,29 @@ export default function RunHistoryDrawer({ automation, onClose }: RunHistoryDraw
                 <>
                     <ul className="automation-history" aria-label="运行记录">
                         {current?.runs.map((run) => {
+                            const partial =
+                                run.delivery === 'fallback' || (run.delivery === 'system' && run.outcome === 'failed');
                             const outcome = outcomeTag(run.outcome);
                             return (
                                 <li key={run.runId}>
                                     <div className="automation-title">
                                         <span>计划时间 {dayjs(run.scheduledAt).format('YYYY-MM-DD HH:mm:ss')}</span>
-                                        <Tag color={outcome.color}>{outcome.text}</Tag>
+                                        <Tag color={partial ? 'warning' : outcome.color}>
+                                            {partial ? '部分送达' : outcome.text}
+                                        </Tag>
                                     </div>
                                     <div className="automation-history-meta">
-                                        耗时 {duration(run.startedAt, run.endedAt)} · 步数 {run.steps ?? '—'}
+                                        耗时 {duration(run.startedAt, run.endedAt)}{' '}
+                                        {run.delivery
+                                            ? ' · ' +
+                                              {
+                                                  both: '系统已展示，已写入会话',
+                                                  system: '系统已展示',
+                                                  chat: '已写入会话',
+                                                  fallback: '仅写入会话',
+                                                  failed: '未送达'
+                                              }[run.delivery]
+                                            : ' · 步数 ' + (run.steps ?? '—')}
                                     </div>
                                     {run.error && <div className="automation-last-error">{run.error}</div>}
                                 </li>

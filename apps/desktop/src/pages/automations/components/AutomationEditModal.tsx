@@ -15,10 +15,17 @@ interface AutomationEditModalProps {
     editing: AutomationView | null;
     onCancel: () => void;
     /** 提交回调：返回构造好的 title/prompt/schedule/enabled */
-    onSubmit: (values: { title: string; prompt: string; schedule: AutomationSchedule; enabled: boolean }) => void;
+    onSubmit: (values: {
+        reminder: AutomationView['reminder'];
+        title: string;
+        prompt: string;
+        schedule: AutomationSchedule;
+        enabled: boolean;
+    }) => void;
 }
 
 interface FormValues {
+    reminder: NonNullable<AutomationView['reminder']>;
     title: string;
     prompt: string;
     kind: AutomationKind;
@@ -129,11 +136,18 @@ function AutomationForm({
 }: Pick<AutomationEditModalProps, 'saving' | 'editing' | 'onSubmit'> & { id: string }) {
     const { message } = App.useApp();
     const [form] = Form.useForm<FormValues>();
+    const mode = Form.useWatch('reminder', form) ?? editing?.reminder ?? 'off';
+    const fixed = mode !== 'off';
     const kind = Form.useWatch('kind', form);
     // Form 与弹窗内容一起挂载，字段在 StrictMode 重新注册时也能从初始值恢复。
     const initialValues: Partial<FormValues> = editing
-        ? { title: editing.title, prompt: editing.prompt, ...scheduleToForm(editing.schedule) }
-        : { kind: 'daily', everyUnit: 'minute', everyValue: 30 };
+        ? {
+              reminder: editing.reminder ?? 'off',
+              title: editing.title,
+              prompt: editing.prompt,
+              ...scheduleToForm(editing.schedule)
+          }
+        : { reminder: 'off', kind: 'daily', everyUnit: 'minute', everyValue: 30 };
 
     const handleFinish = (v: FormValues) => {
         if (v.kind === 'cron') {
@@ -148,6 +162,7 @@ function AutomationForm({
             return;
         }
         onSubmit({
+            reminder: v.reminder,
             title: v.title.trim(),
             prompt: v.prompt.trim(),
             schedule: formToSchedule(v),
@@ -167,18 +182,41 @@ function AutomationForm({
             onFinish={handleFinish}
         >
             <Form.Item
+                name="reminder"
+                label="执行方式"
+                extra={
+                    fixed
+                        ? '客户端运行时直接投递，不调用模型。系统通知未确认展示时会保留会话提醒。'
+                        : '由模型执行并回写会话。无人值守时无法调用内置 Bash，简单提醒请选择固定提醒。'
+                }
+            >
+                <Select
+                    options={[
+                        { value: 'off', label: 'AI 自动化' },
+                        { value: 'both', label: '固定提醒 · 系统通知和会话' },
+                        { value: 'system', label: '固定提醒 · 仅系统通知' },
+                        { value: 'chat', label: '固定提醒 · 仅会话' }
+                    ]}
+                />
+            </Form.Item>
+            <Form.Item
                 name="title"
                 label="任务名称"
                 rules={[{ required: true, whitespace: true, message: '请输入任务名称' }]}
             >
-                <Input placeholder="如：每天早晨汇总今日日程" maxLength={120} />
+                <Input placeholder={fixed ? '如：喝水提醒' : '如：每天早晨汇总今日日程'} maxLength={120} />
             </Form.Item>
             <Form.Item
                 name="prompt"
-                label="执行指令"
-                rules={[{ required: true, whitespace: true, message: '请输入执行指令' }]}
+                label={fixed ? '提醒内容' : '执行指令'}
+                extra={'可用 {{time}} 引用本次计划时间，调整触发规则后会自动更新。'}
+                rules={[{ required: true, whitespace: true, message: fixed ? '请输入提醒内容' : '请输入执行指令' }]}
             >
-                <Input.TextArea rows={4} placeholder="描述任务内容和期望的输出格式" />
+                <Input.TextArea
+                    rows={fixed ? 2 : 4}
+                    maxLength={fixed ? 4096 : undefined}
+                    placeholder={fixed ? '如：现在是 {{time}}，起来喝杯水吧。' : '描述任务内容和期望的输出格式'}
+                />
             </Form.Item>
             <div className="modal-form-grid">
                 <Form.Item name="kind" label="触发方式" rules={[{ required: true }]}>

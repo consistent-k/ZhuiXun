@@ -18,6 +18,12 @@ export interface AutomationToolPort {
     delete(id: string): Promise<void>;
 }
 
+const reminder = z
+    .enum(['both', 'system', 'chat', 'off'])
+    .optional()
+    .describe(
+        '固定提醒用 both（桌面通知和会话，默认首选）、system（仅桌面，失败回退会话）、chat（仅会话）。需模型处理的任务用 off。'
+    );
 const scheduleSchema = z
     .discriminatedUnion('kind', [
         z.object({ kind: z.literal('after'), afterSeconds: z.number().positive().describe('多少秒后触发一次') }),
@@ -62,14 +68,17 @@ export function createAutomationTools(
     return {
         CronCreate: tool({
             description: [
-                '创建一个定时/周期自动化任务：到点后系统会无人值守地按 prompt 自动跑一轮并把结果存进会话。',
+                '创建定时任务。喝水、会议等固定提醒必须设置 reminder，直接由客户端投递，不调用模型；prompt 只填给用户看的正文。AI 自动化没有内置 Bash，不能执行 osascript。',
                 '适合「每天早上汇总」「10 分钟后提醒我」「每周一整理」这类用户明确要求定时/周期执行的诉求。',
                 '相对时间（after/every）由服务端按真实当前时间锚定，你只需给出秒数，不要自己换算成绝对时间。',
                 '创建成功后本轮工具会被收起：请只用一句话确认任务已创建（标题与触发时间），不要再调用其它工具。'
             ].join(''),
             inputSchema: z.object({
                 title: z.string().describe('任务标题，简短可读'),
-                prompt: z.string().describe('到点要执行的完整指令，应自包含、可独立执行'),
+                reminder,
+                prompt: z
+                    .string()
+                    .describe('固定提醒正文或独立可执行的 AI 任务指令。标题与正文不要写死时间，需显示时用 {{time}}。'),
                 schedule: scheduleSchema,
                 sessionId: z.string().optional().describe('仅允许绑定当前会话，建议省略')
             }),
@@ -104,10 +113,12 @@ export function createAutomationTools(
         }),
 
         CronUpdate: tool({
-            description: '按 id 编辑自动化任务：改标题 / 指令 / 触发规则 / 启停。schedule 变更后下次运行时间会重算。',
+            description:
+                '按 id 编辑自动化任务：改标题 / 指令 / 触发规则 / 启停。schedule 变更后下次运行时间会重算。改为系统通知时设置 reminder=both，并把脚本替换为纯文字正文。',
             inputSchema: z.object({
                 id: z.string().describe('任务 id'),
                 title: z.string().optional(),
+                reminder,
                 prompt: z.string().optional(),
                 schedule: scheduleSchema.optional(),
                 enabled: z.boolean().optional()

@@ -228,18 +228,25 @@ function extractLatestUserMessageId(messages: UIMessage[]): string | undefined {
 
 /** 近 N 条消息转为抽取用的纯文本转写（丢弃无文本消息）。 */
 function toTranscript(messages: UIMessage[], limit = 12): TranscriptMessage[] {
-    return messages
-        .slice(-limit)
-        .map((m) => {
-            const parts = (m.parts ?? []) as Array<{ type?: string; text?: string }>;
-            const content = parts
-                .filter((p) => p.type === 'text')
-                .map((p) => p.text ?? '')
-                .join('')
-                .trim();
-            return { role: m.role === 'assistant' ? ('assistant' as const) : ('user' as const), content };
-        })
-        .filter((m) => m.content.length > 0);
+    return (
+        messages
+            .slice(-limit)
+            // 自动派发记录不是用户表达的长期偏好。
+            .filter(
+                (m) =>
+                    !['automation', 'reminder'].includes((m.metadata as { source?: string } | undefined)?.source ?? '')
+            )
+            .map((m) => {
+                const parts = (m.parts ?? []) as Array<{ type?: string; text?: string }>;
+                const content = parts
+                    .filter((p) => p.type === 'text')
+                    .map((p) => p.text ?? '')
+                    .join('')
+                    .trim();
+                return { role: m.role === 'assistant' ? ('assistant' as const) : ('user' as const), content };
+            })
+            .filter((m) => m.content.length > 0)
+    );
 }
 
 /**
@@ -921,6 +928,11 @@ export async function runChatTurn(
                                           false,
                                           guard && { ...guard, finishing: true }
                                       );
+                                      // 没有落库的审批无法续跑，不能留下没有审批卡的 waiting 摘要。
+                                      if (pending && !saved) {
+                                          streamFailed = true;
+                                          throw new Error('未能保存待确认操作，请重新提交请求');
+                                      }
                                       if (saved && pending) approvalConsumed = false;
                                       try {
                                           await workspaceUpdates;

@@ -69,6 +69,7 @@ const AutomationsPage = () => {
 
     const handleSubmit = async (values: {
         title: string;
+        reminder: AutomationView['reminder'];
         prompt: string;
         schedule: AutomationSchedule;
         enabled: boolean;
