@@ -276,8 +276,8 @@ importers:
         specifier: 4.0.149
         version: 4.0.149(zod@4.6.7)
       '@ai-sdk/mcp':
-        specifier: ^2.0.99
-        version: 2.0.99(zod@4.6.7)
+        specifier: ^2.0.122
+        version: 2.0.122(zod@4.6.7)
       '@ai-sdk/openai':
         specifier: ^4.0.144
         version: 4.0.144(zod@4.6.7)
@@ -608,8 +608,8 @@ packages:
     peerDependencies:
       zod: ^3.25.76 || ^4.1.8
 
-  '@ai-sdk/mcp@2.0.99':
-    resolution: {integrity: sha512-9yDWp5WABLMRNKYuLrLIXGtJpIkjwXAdJyYUSu5XpD0cqtuM11LGqk3gb5XGiShco3RT/79W8CkqXskegTtWKw==}
+  '@ai-sdk/mcp@2.0.122':
+    resolution: {integrity: sha512-rqYzyeIV1+2HIAHkFkBupYKPGoRuWO5zIlAv07eNk5fWe6j6xlHSIt85/KtVkcXm8/yetwhhIe1YPaThEoRexg==}
     engines: {node: '>=22'}
     peerDependencies:
       zod: ^3.25.76 || ^4.1.8
@@ -3418,6 +3418,10 @@ packages:
 
   cross-spawn@7.0.6:
     resolution: {integrity: sha512-uV2QOWP2nWzsy2aMp8aRibhi9dlzF5Hgh5SHaB9OiTGEyDTiJJyx0uy51QXdyWbtAHNua4XJzUKca3OzKUd3vA==}
+    engines: {node: '>= 8'}
+
+  cross-spawn@7.1.2:
+    resolution: {integrity: sha512-8BPK2r+sKWC8sDinRwLwrFMq2lXTBBwzYYEB9LiCznfMurOi4FOvQflq3XOLGG+HPdMSVpe+k/s96+AtDEOgPg==}
     engines: {node: '>= 8'}
 
   css-line-break@2.1.0:
@@ -6567,11 +6571,11 @@ snapshots:
       pkce-challenge: 5.0.1
       zod: 4.6.7
 
-  '@ai-sdk/mcp@2.0.99(zod@4.6.7)':
+  '@ai-sdk/mcp@2.0.122(zod@4.6.7)':
     dependencies:
-      '@ai-sdk/provider': 4.0.38
-      '@ai-sdk/provider-utils': 5.0.81(zod@4.6.7)
-      cross-spawn: 7.0.6
+      '@ai-sdk/provider': 4.0.43
+      '@ai-sdk/provider-utils': 5.0.99(zod@4.6.7)
+      cross-spawn: 7.1.2
       pkce-challenge: 5.0.1
       zod: 4.6.7
 
@@ -9430,6 +9434,12 @@ snapshots:
     optional: true
 
   cross-spawn@7.0.6:
+    dependencies:
+      path-key: 3.1.1
+      shebang-command: 2.0.0
+      which: 2.0.2
+
+  cross-spawn@7.1.2:
     dependencies:
       path-key: 3.1.1
       shebang-command: 2.0.0
