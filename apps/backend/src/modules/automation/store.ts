@@ -23,10 +23,12 @@ const log = createLogger('Automation');
 export class UnsupportedAutomationVersion extends Error {}
 // recoverInterrupted 会写回每条任务，必须先校验所有记录。读取旧任务时不按今天重新校验过期日期。
 const localZone = { timeZone: z.string().optional() };
+const reminderMode = z.enum(['off', 'both', 'system', 'chat']);
 const records = z.array(
     z.object({
         title: z.string(),
         prompt: z.string(),
+        reminder: reminderMode.optional(),
         enabled: z.boolean(),
         sessionId: z.string().optional(),
         lifecycleStatus: z.enum(['active', 'completed', 'failed', 'paused']),
@@ -80,6 +82,7 @@ export interface AutomationRunRecord {
     startedAt?: number;
     endedAt?: number;
     outcome: AutomationRunOutcome;
+    delivery?: AutomationRunView['delivery'];
     conversationId?: string;
     error?: string;
     steps?: number;
@@ -94,6 +97,7 @@ export interface AutomationRecord {
     id: string;
     title: string;
     prompt: string;
+    reminder?: AutomationView['reminder'];
     schedule: AutomationView['schedule'];
     sessionId?: string;
     enabled: boolean;
@@ -113,6 +117,7 @@ export interface AutomationRecord {
 export interface AutomationSettleInput {
     retryable?: boolean;
     outcome: AutomationRunOutcome;
+    delivery?: AutomationRunView['delivery'];
     conversationId?: string;
     error?: string;
     steps?: number;
@@ -125,12 +130,32 @@ interface AutomationFileData {
     automations: AutomationRecord[];
 }
 
+// 只检查明确要求调用内置命令的指令，不能把文中提到 Bash 的分析任务一律拦截。
+export function validateAutomationContent({
+    title,
+    prompt,
+    reminder
+}: Pick<AutomationView, 'title' | 'prompt' | 'reminder'>) {
+    if (!title || !prompt) throw new Error('任务标题和内容不能为空');
+    if (reminder !== undefined && !reminderMode.safeParse(reminder).success) throw new Error('提醒方式无效');
+    if (reminder && reminder !== 'off' && (title.length > 256 || prompt.length > 4096))
+        throw new Error('提醒标题最多 256 字，正文最多 4096 字');
+    if (
+        /(?:^|[。；;：:\n]|\d+[.)、])\s*(?:请)?(?:先)?(?:用|使用|调用|通过)\s*Bash\s*(?:执行|运行)|(?:^|[：:\n])\s*osascript\s+-e\s+['"]display notification/iu.test(
+            prompt
+        )
+    ) {
+        throw new Error('自动化无法使用内置 Bash。发送通知请选固定提醒，正文只填写提醒内容，不要填脚本。');
+    }
+}
+
 /** domain → 前端视图。 */
 export function toView(r: AutomationRecord): AutomationView {
     return {
         id: r.id,
         title: r.title,
         prompt: r.prompt,
+        reminder: r.reminder,
         schedule: structuredClone(r.schedule),
         enabled: r.enabled,
         lifecycleStatus: r.lifecycleStatus,
@@ -139,6 +164,7 @@ export function toView(r: AutomationRecord): AutomationView {
         nextRunAt: r.nextRunAt,
         lastRunAt: r.lastRunAt,
         lastError: r.lastError,
+        lastDelivery: r.recentRuns[0]?.delivery,
         createdAt: r.createdAt,
         updatedAt: r.updatedAt
     };
@@ -153,6 +179,7 @@ export function toRunView(automationId: string, run: AutomationRunRecord): Autom
         startedAt: run.startedAt,
         endedAt: run.endedAt,
         outcome: run.outcome,
+        delivery: run.delivery,
         conversationId: run.conversationId,
         error: run.error,
         usage: run.usage,
@@ -270,6 +297,7 @@ export class AutomationStore {
                 id: String(data.seq),
                 title,
                 prompt,
+                reminder: input.reminder,
                 schedule: input.schedule,
                 sessionId: input.sessionId,
                 enabled,
@@ -281,6 +309,7 @@ export class AutomationStore {
                 updatedAt: now,
                 recentRuns: []
             };
+            validateAutomationContent(record);
             data.automations.push(record);
             log.info('AutomationCreate', { id: record.id, kind: input.schedule.kind, nextRunAt: record.nextRunAt });
             return record;
@@ -297,6 +326,8 @@ export class AutomationStore {
             const now = Date.now();
             if (patch.title !== undefined) r.title = patch.title.trim();
             if (patch.prompt !== undefined) r.prompt = patch.prompt.trim();
+            if (patch.reminder !== undefined) r.reminder = patch.reminder;
+            validateAutomationContent(r);
             if (patch.schedule !== undefined) r.schedule = patch.schedule;
             if (patch.enabled && !patch.schedule) validateSchedule(r.schedule);
             if (patch.enabled !== undefined) r.enabled = patch.enabled;
@@ -435,6 +466,7 @@ export class AutomationStore {
             // 重复结算或过期运行不能释放新一轮的占用。
             if (!run || run.outcome !== 'running') return r;
             run.outcome = result.outcome;
+            run.delivery = result.delivery;
             run.endedAt = now;
             run.conversationId = result.conversationId;
             run.error = result.error;

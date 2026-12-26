@@ -12,7 +12,7 @@ import { chatRegistry } from '@/stores/chatRegistry';
 import { Sidebar } from '../Sidebar';
 
 import { ProjectCreateModal } from './components/ProjectCreateModal';
-import { deliverNotice } from './notification';
+import { deliverNotice, viewingAutomations } from './notification';
 import { desktopShortcut } from './shortcuts';
 import useStyles from './styles';
 
@@ -158,8 +158,20 @@ const BasicLayout = () => {
                     refreshHistory(event.conversationId);
                 }
 
-                // 正在管理页时列表/抽屉已经实时反映，不再累加角标/弹通知，避免重复打扰。
-                if (!pathname.startsWith('/automations')) {
+                // 后台窗口即使停留在管理页也看不到列表更新；只有前台管理页可省略普通完成提示。
+                const foreground = document.visibilityState === 'visible' && document.hasFocus();
+                const managing = viewingAutomations(pathname, foreground);
+                // 固定提醒已由主进程投递，多个窗口收到结算事件也不能再发一轮系统通知。
+                if (event.delivery) {
+                    if (!managing) useAutomationStore.getState().noteSettle();
+                    if (event.error || event.delivery === 'chat') {
+                        const level = event.error ? 'error' : 'success';
+                        if (foreground) showInAppNotice(level, event.title, event.error);
+                        else pendingNoticesRef.current.push({ level, title: event.title, detail: event.error });
+                    }
+                    return;
+                }
+                if (!managing) {
                     useAutomationStore.getState().noteSettle();
                     // 标题优先取事件自带值：未打开管理页时列表未 hydrate，本地查不到任务名。
                     const title = event.title || `任务 #${event.automationId}`;
@@ -170,7 +182,7 @@ const BasicLayout = () => {
                     }
                 }
             },
-            [pathname, notifyUser, refreshHistory, refreshConversations]
+            [pathname, notifyUser, refreshHistory, refreshConversations, showInAppNotice]
         )
     );
 

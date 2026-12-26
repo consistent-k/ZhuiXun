@@ -37,13 +37,37 @@ export default function AutomationTable({
         <Spin spinning={loading}>
             <ul className="automation-list" aria-label="自动化任务">
                 {data.map((row) => {
-                    const life = lifecycleTag(row.lifecycleStatus);
+                    const partial =
+                        !!row.lastError && (row.lastDelivery === 'fallback' || row.lastDelivery === 'system');
+                    const life =
+                        partial && row.lifecycleStatus === 'failed'
+                            ? { color: 'warning', text: '部分送达' }
+                            : lifecycleTag(row.lifecycleStatus);
+                    const time =
+                        row.schedule.kind === 'daily' || row.schedule.kind === 'weekly'
+                            ? row.schedule.time
+                            : row.nextRunAt
+                              ? dayjs(row.nextRunAt).format('HH:mm')
+                              : row.lastRunAt
+                                ? dayjs(row.lastRunAt).format('HH:mm')
+                                : '计划时间';
+                    const title = row.title.replaceAll('{{time}}', time);
+                    const prompt = row.prompt.replaceAll('{{time}}', time);
                     const dispatch = dispatchTag(row.dispatchStatus);
                     return (
                         <li className="automation-row" key={row.id}>
                             <div className="automation-info">
                                 <div className="automation-title">
-                                    <h3>{row.title}</h3>
+                                    <h3>{title}</h3>
+                                    {row.reminder && row.reminder !== 'off' && (
+                                        <Tag>
+                                            {row.reminder === 'chat'
+                                                ? '会话提醒'
+                                                : row.reminder === 'system'
+                                                  ? '系统提醒'
+                                                  : '系统和会话提醒'}
+                                        </Tag>
+                                    )}
                                     {/* active 仅表示生命周期未结束，关闭开关后仍可为 active，不能据此显示生效中。 */}
                                     {row.lifecycleStatus === 'active' ? (
                                         <span className={row.enabled ? 'is-enabled' : undefined}>
@@ -54,11 +78,13 @@ export default function AutomationTable({
                                     )}
                                     {dispatch && <Tag color={dispatch.color}>{dispatch.text}</Tag>}
                                 </div>
-                                <div className="automation-prompt" title={row.prompt}>
-                                    {row.prompt}
+                                <div className="automation-prompt" title={prompt}>
+                                    {prompt}
                                 </div>
                                 {row.lastError && (
-                                    <div className="automation-last-error">上次失败：{row.lastError}</div>
+                                    <div className="automation-last-error">
+                                        {partial ? '上次部分送达' : '上次失败'}：{row.lastError}
+                                    </div>
                                 )}
                             </div>
                             <div className="automation-schedule">
@@ -73,7 +99,7 @@ export default function AutomationTable({
                             </div>
                             <div className="automation-actions">
                                 <Switch
-                                    aria-label={`启用任务 ${row.title}`}
+                                    aria-label={`启用任务 ${title}`}
                                     disabled={pending.has(row.id)}
                                     checked={row.enabled}
                                     onChange={(next) => onToggle(row, next)}
@@ -81,7 +107,7 @@ export default function AutomationTable({
                                 <Tooltip title="立即运行一次">
                                     <Button
                                         type="text"
-                                        aria-label={`立即运行 ${row.title}`}
+                                        aria-label={`立即运行 ${title}`}
                                         icon={<PlayCircleOutlined />}
                                         disabled={!row.enabled || row.dispatchStatus !== 'idle' || pending.has(row.id)}
                                         onClick={() => onRun(row)}
@@ -90,7 +116,7 @@ export default function AutomationTable({
                                 <Tooltip title="运行历史">
                                     <Button
                                         type="text"
-                                        aria-label={`查看运行历史 ${row.title}`}
+                                        aria-label={`查看运行历史 ${title}`}
                                         icon={<HistoryOutlined />}
                                         onClick={() => onHistory(row)}
                                     />
@@ -98,7 +124,7 @@ export default function AutomationTable({
                                 <Tooltip title="编辑">
                                     <Button
                                         type="text"
-                                        aria-label={`编辑 ${row.title}`}
+                                        aria-label={`编辑 ${title}`}
                                         icon={<EditOutlined />}
                                         onClick={() => onEdit(row)}
                                     />
@@ -115,7 +141,7 @@ export default function AutomationTable({
                                         type="text"
                                         danger
                                         icon={<DeleteOutlined />}
-                                        aria-label={`删除 ${row.title}`}
+                                        aria-label={`删除 ${title}`}
                                         title="删除"
                                     />
                                 </Popconfirm>

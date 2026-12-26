@@ -1,12 +1,13 @@
 import { randomUUID } from 'node:crypto';
 
-import type { ExecutionUsage, AutomationRunOutcome } from '@zhuixun/shared';
+import type { ExecutionUsage, AutomationRunOutcome, AutomationRunView } from '@zhuixun/shared';
+import dayjs from 'dayjs';
 
 import type { AutomationRunFn } from '@/modules/chat';
 import type { IConversationService, StoredMessage } from '@/modules/conversations';
 import { createLogger } from '@/platform/logging/index';
 
-import type { AutomationRecord } from './store';
+import { validateAutomationContent, type AutomationRecord } from './store';
 
 const log = createLogger('AutomationDispatch');
 
@@ -15,6 +16,7 @@ const FRAMING = '这是一条来自【定时任务】的计划消息。请按下
 
 /** 派发所需依赖（由装配点注入，automation 模块不直接取 chat/conversations 单例以便测试替换）。 */
 export interface AutomationDispatchDeps {
+    notify?: (payload: { title: string; body: string }) => Promise<boolean>;
     runAgent: AutomationRunFn;
     conversations: IConversationService;
 }
@@ -22,14 +24,71 @@ export interface AutomationDispatchDeps {
 export interface AutomationDispatchResult {
     retryable?: boolean;
     outcome: AutomationRunOutcome;
-    conversationId: string;
+    delivery?: AutomationRunView['delivery'];
+    conversationId?: string;
     error?: string;
     steps?: number;
     usage?: ExecutionUsage;
 }
 
-function textMessage(role: 'user' | 'assistant', content: string): StoredMessage {
-    return { id: randomUUID(), role, content, timestamp: Date.now(), parts: [{ type: 'text', text: content }] };
+function textMessage(role: 'user' | 'assistant', content: string, record: AutomationRecord): StoredMessage {
+    const metadata = {
+        source: record.reminder && record.reminder !== 'off' ? 'reminder' : 'automation',
+        automationId: record.id
+    };
+    return {
+        metadata,
+        id: randomUUID(),
+        role,
+        content,
+        timestamp: Date.now(),
+        parts: [{ type: 'text', text: content }]
+    };
+}
+
+// 系统通知与普通对话完全独立。按实际投递结果结算，通知结果不确定时绝不自动重放。
+async function deliverReminder(
+    record: AutomationRecord,
+    deps: AutomationDispatchDeps,
+    conversationId: string
+): Promise<AutomationDispatchResult> {
+    const wantsSystem = record.reminder !== 'chat';
+    let shown = false;
+    if (wantsSystem && deps.notify) {
+        try {
+            shown = await deps.notify({ title: record.title, body: record.prompt });
+        } catch {
+            log.warn('系统通知异常，尝试写入会话', { id: record.id });
+        }
+    }
+    if (shown && record.reminder === 'system') return { outcome: 'succeeded', delivery: 'system' };
+    try {
+        const trigger = textMessage('user', record.title, record);
+        await deps.conversations.appendMessages(
+            conversationId,
+            [trigger, textMessage('assistant', record.prompt, record)],
+            {
+                title: record.title,
+                requireExisting: !!record.sessionId
+            }
+        );
+    } catch {
+        return {
+            outcome: 'failed',
+            retryable: false,
+            delivery: shown ? 'system' : 'failed',
+            error: shown ? '已发送系统通知，但未能保存会话提醒' : '提醒未送达，请检查通知权限和关联会话'
+        };
+    }
+    if (wantsSystem && !shown)
+        return {
+            outcome: 'failed',
+            retryable: false,
+            delivery: 'fallback',
+            conversationId,
+            error: '未确认系统通知展示，已改为会话提醒。请检查桌面客户端及通知权限。'
+        };
+    return { outcome: 'succeeded', delivery: shown ? 'both' : 'chat', conversationId };
 }
 
 /**
@@ -44,13 +103,35 @@ export async function dispatchAutomation(
     signal?: AbortSignal
 ): Promise<AutomationDispatchResult> {
     const conversationId = record.sessionId ?? randomUUID();
-    const framed = `${FRAMING}\n\n${record.prompt}`;
-
-    const trigger = textMessage('user', framed);
+    const now = dayjs();
+    const scheduled = dayjs(record.nextRunAt ?? now.valueOf());
+    const time = scheduled.format('HH:mm');
+    const title = record.title.replaceAll('{{time}}', time);
+    const prompt = record.prompt.replaceAll('{{time}}', time);
+    try {
+        signal?.throwIfAborted();
+        // 同时保护升级前已保存、依赖交互 Bash 的旧任务。不擅自转换或执行其中的脚本。
+        validateAutomationContent(record);
+    } catch (error) {
+        return { outcome: 'failed', retryable: false, error: String(error) };
+    }
+    if (record.reminder && record.reminder !== 'off')
+        return deliverReminder({ ...record, title, prompt }, deps, conversationId);
+    const framed = [
+        FRAMING,
+        '计划触发：' +
+            scheduled.format('YYYY-MM-DD HH:mm:ss') +
+            '，实际本地时间：' +
+            now.format('YYYY-MM-DD HH:mm:ss') +
+            '。时间冲突时以这里为准。',
+        prompt
+    ].join('\n');
+    // 内部调度指令只交给本次模型，历史消息展示来源和标题。
+    const trigger = textMessage('user', title, record);
     // 先落用户侧消息：即便执行失败，会话里也能看到这次触发。
     try {
         await deps.conversations.appendMessages(conversationId, [trigger], {
-            title: record.title,
+            title,
             requireExisting: !!record.sessionId
         });
     } catch (error) {
@@ -70,17 +151,34 @@ export async function dispatchAutomation(
         });
         // 工具可能已经生效。截断后保留部分内容和用量，但不能标记成功或立即重放。
         const interrupted = result.stopReason && result.stopReason !== 'stop';
-        const error = interrupted ? '执行提前结束（' + result.stopReason + '），请核对已完成的操作' : undefined;
-        const text = error
-            ? [error, result.text].filter(Boolean).join('\n')
-            : result.text?.trim() || '（本次自动化任务没有产生文本输出）';
-        await deps.conversations
-            .appendMessages(conversationId, [textMessage('assistant', text)], {
-                title: record.title,
+        const output = result.text?.trim() ?? '';
+        const reported = output.startsWith('[AUTOMATION_FAILED]');
+        const error = interrupted
+            ? '执行提前结束（' + result.stopReason + '），请核对已完成的操作'
+            : reported
+              ? '任务未完成'
+              : !output
+                ? '本次自动化任务没有产生文本输出'
+                : undefined;
+        const body = reported ? output.slice('[AUTOMATION_FAILED]'.length).trim() : output;
+        const text = [error, body].filter(Boolean).join('\n');
+        // 模型已完成，写回失败不能算交付成功，也不能重试造成重复副作用。
+        try {
+            await deps.conversations.appendMessages(conversationId, [textMessage('assistant', text, record)], {
+                title,
                 requireExisting: true,
                 replyToUserId: trigger.id
-            })
-            .catch((err) => log.warn('写入执行结果失败', { id: record.id, err }));
+            });
+        } catch {
+            return {
+                outcome: 'failed',
+                conversationId,
+                retryable: false,
+                error: '任务已运行，但结果未能写入会话',
+                steps: result.steps,
+                usage: result.usage
+            };
+        }
         if (error)
             return {
                 outcome: 'failed',
@@ -96,8 +194,8 @@ export async function dispatchAutomation(
         const message = error instanceof Error ? error.message : String(error);
         log.error('自动化任务执行失败', { id: record.id, err: error });
         await deps.conversations
-            .appendMessages(conversationId, [textMessage('assistant', `任务执行失败：${message}`)], {
-                title: record.title,
+            .appendMessages(conversationId, [textMessage('assistant', `任务执行失败：${message}`, record)], {
+                title,
                 requireExisting: true,
                 replyToUserId: trigger.id
             })

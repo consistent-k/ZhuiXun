@@ -1,3 +1,5 @@
+import dayjs from 'dayjs';
+
 import { createLogger } from '@/platform/logging/index';
 
 import { recordAutomationAudit } from './audit';
@@ -112,9 +114,10 @@ export function createScheduler(store: AutomationStore, dispatchDeps: Automation
             publish({
                 type: 'settle',
                 automationId: record.id,
-                title: record.title,
+                title: record.title.replaceAll('{{time}}', dayjs(record.nextRunAt ?? Date.now()).format('HH:mm')),
                 runId,
                 outcome: result.outcome,
+                delivery: result.delivery,
                 conversationId: result.conversationId,
                 error: result.error
             });
@@ -134,7 +137,7 @@ export function createScheduler(store: AutomationStore, dispatchDeps: Automation
             publish({
                 type: 'settle',
                 automationId: record.id,
-                title: record.title,
+                title: record.title.replaceAll('{{time}}', dayjs(record.nextRunAt ?? Date.now()).format('HH:mm')),
                 runId,
                 outcome: 'failed',
                 error: message

@@ -262,3 +262,31 @@ it('损坏清单不循环读取，收到变更后可重新调度', async () => {
         vi.useRealTimers();
     }
 });
+
+it.each([
+    ['both', true, 'both', 1],
+    ['system', true, 'system', 0],
+    ['system', false, 'fallback', 1],
+    ['chat', false, 'chat', 1]
+] as const)('无模型固定提醒 %s，系统回执 %s 后按实际渠道结算', async (reminder, shown, delivery, count) => {
+    const fake = deps();
+    const notify = vi.fn(async () => shown);
+    const r = await store.create({
+        title: '喝水',
+        prompt: '喝杯水吧',
+        reminder,
+        schedule: { kind: 'after', afterSeconds: 30 }
+    });
+    await store.requestRunNow(r.id);
+    scheduler = createScheduler(store, { ...fake.deps, notify });
+    await scheduler.start();
+    const settled = await waitSettle(r.id);
+    expect(fake.runAgent).not.toHaveBeenCalled();
+    expect(notify).toHaveBeenCalledTimes(reminder === 'chat' ? 0 : 1);
+    if (reminder !== 'chat') expect(notify).toHaveBeenCalledWith({ title: '喝水', body: '喝杯水吧' });
+    expect(fake.appendMessages).toHaveBeenCalledTimes(count);
+    expect(settled.outcome).toBe(delivery === 'fallback' ? 'failed' : 'succeeded');
+    const saved = await store.get(r.id);
+    expect(saved?.recentRuns[0].delivery).toBe(delivery);
+    expect(saved?.retryAt).toBeUndefined();
+});

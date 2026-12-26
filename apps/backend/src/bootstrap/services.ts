@@ -125,19 +125,25 @@ function connectMcpInBackground(manager: MCPClientManager, runtime: RuntimeStatu
  * 初始化全部服务并返回容器。失败直接抛出，由调用方决定是否「降级启动」（server 仍监听端口，
  * /health 返回 503）。
  */
-export async function initializeServices(channelPlugins?: Readonly<Record<string, string>>): Promise<ServiceContainer> {
+export async function initializeServices(
+    channelPlugins?: Readonly<Record<string, string>>,
+    notify?: AutomationDispatchDeps['notify']
+): Promise<ServiceContainer> {
     if (shutdownPromise) await shutdownPromise;
     if (initializing) return initializing;
     if (!shutdownPromise && container) return container;
     shutdownPromise = undefined;
-    initializing = buildServices(channelPlugins);
+    initializing = buildServices(channelPlugins, notify);
     try {
         return await initializing;
     } finally {
         initializing = undefined;
     }
 }
-async function buildServices(channelPlugins?: Readonly<Record<string, string>>) {
+async function buildServices(
+    channelPlugins?: Readonly<Record<string, string>>,
+    notify?: AutomationDispatchDeps['notify']
+) {
     // 关闭承诺只属于一次启动，否则同进程重启后第二次关闭会跳过全部清理。
 
     container = undefined;
@@ -183,6 +189,7 @@ async function buildServices(channelPlugins?: Readonly<Record<string, string>>) 
     // 自动化任务调度器：复用受限 headless runAgent（无人值守安全底线），结果落 conversations。
     // start() 会恢复上次残留的在途任务并排下一次 timer；失败只告警不影响其余服务。
     const dispatchDeps: AutomationDispatchDeps = {
+        notify,
         runAgent: createAutomationRunAgent(registry, {
             policy: workspacePolicy
         }),

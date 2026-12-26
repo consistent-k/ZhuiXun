@@ -41,6 +41,8 @@ export type AutomationSchedule =
 
 /** 任务展示视图（前后端一字不差）。 */
 export interface AutomationView {
+    /** 缺省或 off 为 AI 自动化，其他方式由调度器投递固定文本。 */
+    reminder?: 'off' | 'both' | 'system' | 'chat';
     id: string;
     title: string;
     prompt: string;
@@ -56,12 +58,14 @@ export interface AutomationView {
     lastRunAt?: number;
     /** 最近一次失败原因，供管理页行内呈现。 */
     lastError?: string;
+    lastDelivery?: AutomationRunView['delivery'];
     createdAt: number;
     updatedAt: number;
 }
 
 /** 单次运行台账视图。 */
 export interface AutomationRunView {
+    delivery?: 'system' | 'both' | 'chat' | 'fallback' | 'failed';
     runId: string;
     automationId: string;
     /** 计划触发时间（epoch ms）。 */
@@ -79,6 +83,7 @@ export interface AutomationRunView {
 
 /** 创建请求（schedule 的互斥选择器对齐判别联合）。 */
 export interface AutomationCreateRequest {
+    reminder?: AutomationView['reminder'];
     title: string;
     prompt: string;
     schedule: AutomationSchedule;
@@ -89,6 +94,7 @@ export interface AutomationCreateRequest {
 
 /** 编辑请求（部分字段，缺省不改）。 */
 export interface AutomationUpdateRequest {
+    reminder?: AutomationView['reminder'];
     title?: string;
     prompt?: string;
     schedule?: AutomationSchedule;
@@ -100,6 +106,7 @@ export type AutomationEvent =
     | { type: 'dispatch'; automationId: string; runId: string; scheduledAt: number }
     | {
           type: 'settle';
+          delivery?: AutomationRunView['delivery'];
           automationId: string;
           /** 任务标题：前端未打开管理页时列表未 hydrate，通知文案要靠事件自带标题。 */
           title: string;

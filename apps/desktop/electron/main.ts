@@ -220,9 +220,11 @@ async function startBackend(): Promise<void> {
     const entry = resolveBackendEntry();
     try {
         // 动态 import 后端 ESM 产物（路径为运行时计算，esbuild 不会把它打进来，保持外部）。
-        const mod: { startServer: () => Promise<RunningBackend> } = await import(pathToFileURL(entry).href);
+        const mod: {
+            startServer: (plugins: undefined, notify: typeof showNativeNotification) => Promise<RunningBackend>;
+        } = await import(pathToFileURL(entry).href);
         backend = await startWithInstanceRetry(
-            () => mod.startServer(),
+            () => mod.startServer(undefined, showNativeNotification),
             (options) => dialog.showMessageBox(options)
         );
     } catch (error) {
@@ -490,7 +492,12 @@ ipcMain.handle('power:set-keep-awake', (event, active: boolean) => {
  */
 ipcMain.handle('notify:show', (event, payload: unknown) => {
     if (!mainWindowFor(event) || !notificationPayload(payload)) return false;
-    if (!Notification.isSupported()) return Promise.resolve(false);
+    return showNativeNotification(payload);
+});
+
+// 固定提醒由进程内调度器直接派发，避免依赖窗口焦点、SSE 连接或模型工具。
+async function showNativeNotification(payload: { title: string; body?: string }): Promise<boolean> {
+    if (!notificationPayload(payload) || !Notification.isSupported()) return false;
     return new Promise<boolean>((resolve) => {
         let settled = false;
         const finish = (ok: boolean) => {
@@ -513,7 +520,7 @@ ipcMain.handle('notify:show', (event, payload: unknown) => {
         // 兜底：个别平台/系统版本既不触发 show 也不触发 failed，避免渲染层一直悬着。
         setTimeout(() => finish(false), 3000);
     });
-});
+}
 
 app.on('window-all-closed', () => {
     if (process.platform !== 'darwin' && !tray) app.quit();
