@@ -23,7 +23,7 @@ import {
     buildRuntimeContext
 } from '@/agent/context/prompts';
 import { createLoopGuard, type LoopGuard } from '@/agent/loop/guard';
-import { composePrepareStep, type PrepareStepPart } from '@/agent/loop/prepare-step';
+import { boundCommandHistory, composePrepareStep, type PrepareStepPart } from '@/agent/loop/prepare-step';
 import { createModel, markLastMessageForCache, toInstructions, usesExplicitPromptCache } from '@/agent/model/provider';
 import { createActionReview } from '@/agent/tools/action-review';
 import { createApprovalPipeline, type ToolApprovalFn } from '@/agent/tools/approval-pipeline';
@@ -359,6 +359,7 @@ function loopSettings(modelConfig: ResolvedModel, parts: InstructionParts, runti
         return { activeTools: [], toolChoice: 'none' };
     };
     const prepareStep = composePrepareStep(
+        boundCommandHistory,
         createStepCompactor(modelConfig) as unknown as PrepareStepPart,
         caching ? (markLastMessageForCache as unknown as PrepareStepPart) : undefined,
         guard.prepareStep as unknown as PrepareStepPart,

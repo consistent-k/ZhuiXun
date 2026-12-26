@@ -4,7 +4,9 @@ import { brotliDecompressSync, gunzipSync, inflateSync } from 'node:zlib';
 
 import { createLogger } from '@/platform/logging/index';
 
+import { detectFakeIpProxy } from './auto-proxy';
 import {
+    NonPublicResolution,
     WebAccessError,
     parseAndValidateUrl,
     resolvePublicAddress,
@@ -23,6 +25,7 @@ export interface FetchPolicy extends HostPolicy {
     accept?: string;
     timeoutMs: number;
     maxBytes: number;
+    /** 省略时强制直连；WebFetch 传空串时允许识别可信的本机代理。 */
     proxyUrl?: string;
 }
 
@@ -322,20 +325,15 @@ function performRequest(
 /**
  * 受控抓取入口：校验起始 URL → 逐跳解析并钉 IP → 跟随重定向 → 返回原始响应。
  *
- * 注意：每一跳都重新执行 `parseAndValidateUrl` + `resolvePublicAddress`，
+ * 注意：每一跳都重新执行 `parseAndValidateUrl`，直连另执行 `resolvePublicAddress`，
  * 不能只在起始 URL 校验一次（否则 `https://public.example` 302 到 `http://127.0.0.1`
  * 就能绕过全部防护）。
  */
 export async function requestUrl(rawUrl: string, policy: FetchPolicy, signal?: AbortSignal): Promise<RawResponse> {
     const deadline = Date.now() + policy.timeoutMs;
-    const proxyUrl = policy.proxyUrl;
-    // 代理负责解析目标，客户端无法核验最终地址。只允许用户逐一列出的 HTTPS 域名，重定向也受此约束。
-    const proxyHosts = proxyUrl ? policy.allowedHosts.filter((host) => !host.includes('*')) : undefined;
-    if (proxyHosts?.length === 0) {
-        throw new WebAccessError('BLOCKED_HOST', '使用代理时，请先在允许列表中填写具体目标域名');
-    }
-    const hostPolicy = proxyHosts ? { ...policy, allowedHosts: proxyHosts } : policy;
-    let current = parseAndValidateUrl(rawUrl, hostPolicy);
+
+    // 直连和代理逐跳使用相同的域名规则。代理可能使用 Fake-IP，最终解析地址只能由可信代理校验。
+    let current = parseAndValidateUrl(rawUrl, policy);
 
     for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
         // 技能下载允许跳转到对象存储，每跳都必须使用 HTTPS 和已核验的公网 IP。
@@ -347,9 +345,25 @@ export async function requestUrl(rawUrl: string, policy: FetchPolicy, signal?: A
                 return ms;
             };
             remaining();
+            // 每跳独立判断，避免把上一个域名的自动代理权限带给重定向目标。
+            let proxyUrl = policy.proxyUrl;
             if (!proxyUrl) {
-                const pinned = await resolvePublicAddress(current.hostname);
-                return performRequest(current, { pinned }, policy, remaining(), signal);
+                try {
+                    const pinned = await resolvePublicAddress(current.hostname);
+                    return performRequest(current, { pinned }, policy, remaining(), signal);
+                } catch (error) {
+                    // 仅 WebFetch 明确传入空配置才自动探测，技能下载等调用不改变网络边界。
+                    if (
+                        !(error instanceof NonPublicResolution) ||
+                        proxyUrl !== '' ||
+                        current.protocol !== 'https:' ||
+                        current.port ||
+                        !current.hostname.includes('.')
+                    )
+                        throw error;
+                    proxyUrl = await detectFakeIpProxy(error.address, signal);
+                    if (!proxyUrl) throw error;
+                }
             }
             if (current.protocol !== 'https:' || current.port) {
                 throw new WebAccessError('INVALID_URL', '代理模式仅支持 HTTPS 443 端口');
@@ -376,7 +390,7 @@ export async function requestUrl(rawUrl: string, policy: FetchPolicy, signal?: A
             const next = new URL(response.location, current);
             if (policy.sameOriginOnly && current.origin !== next.origin)
                 throw new WebAccessError('BLOCKED_HOST', '重定向目标需要独立授权');
-            current = parseAndValidateUrl(next.toString(), hostPolicy);
+            current = parseAndValidateUrl(next.toString(), policy);
             continue;
         }
 

@@ -2,10 +2,11 @@ import { CheckOutlined, DownOutlined, SafetyCertificateOutlined, WarningFilled }
 import type { ApprovalMode } from '@zhuixun/shared';
 import { useRequest } from 'ahooks';
 import { App, Button, Dropdown, Tag, Typography, Flex } from 'antd';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 
 import { fetchSandboxStatusApi } from '@/services/settings';
 import { useChatStore } from '@/stores';
+import { restoreApproval } from '@/stores/restoreApproval';
 import { desktopApprovalBridge } from '@/utils/request';
 
 import { sandboxWarning } from './sandbox-warning';
@@ -18,10 +19,15 @@ const modes: { key: ApprovalMode; label: string; description: string }[] = [
 
 export function ApprovalModePicker({ disabled, dangerMode }: { disabled?: boolean; dangerMode: boolean }) {
     const id = useChatStore((state) => state.currentConversationId);
-    const mode = useChatStore((state) => (id ? state.approvalById[id]?.mode : undefined) ?? 'ask');
+    const selection = useChatStore((state) => (id ? state.approvalById[id] : undefined));
+    const mode = selection?.mode ?? 'ask';
     const [confirming, setConfirming] = useState(false);
     const { message } = App.useApp();
     const bridge = desktopApprovalBridge();
+    const restoring = !!id && !!bridge && !selection;
+    useEffect(() => {
+        if (id && restoring) void restoreApproval(id).catch(() => message.error('会话权限恢复失败，请重新选择'));
+    }, [id, restoring, message]);
     const {
         data: status,
         error,
@@ -36,18 +42,19 @@ export function ApprovalModePicker({ disabled, dangerMode }: { disabled?: boolea
 
     async function select(key: string) {
         if (!id || key === mode) return;
-        if (key === 'ask' || key === 'auto-review') {
-            useChatStore.getState().setApproval(id, { mode: key });
-        } else if (key === 'full-access' && bridge) {
-            setConfirming(true);
-            try {
+        setConfirming(true);
+        try {
+            if (key === 'ask' || key === 'auto-review') {
+                await bridge?.restrict(id, key);
+                useChatStore.getState().setApproval(id, { mode: key });
+            } else if (key === 'full-access' && bridge) {
                 const grant = await bridge.grant(id);
                 if (grant) useChatStore.getState().setApproval(id, { mode: key, grant });
-            } catch {
-                message.error('无法启用完全访问权限，请重试');
-            } finally {
-                setConfirming(false);
             }
+        } catch {
+            message.error('无法保存会话权限，请重试');
+        } finally {
+            setConfirming(false);
         }
     }
 
@@ -62,7 +69,7 @@ export function ApprovalModePicker({ disabled, dangerMode }: { disabled?: boolea
     return (
         <Dropdown
             trigger={['click']}
-            disabled={disabled || confirming || !id}
+            disabled={disabled || confirming || restoring || !id}
             menu={{
                 selectable: true,
                 selectedKeys: [mode],
@@ -92,7 +99,7 @@ export function ApprovalModePicker({ disabled, dangerMode }: { disabled?: boolea
                 size="small"
                 type="text"
                 danger={mode === 'full-access'}
-                loading={confirming}
+                loading={confirming || restoring}
                 disabled={disabled || !id}
                 title={unavailable ? warning : active.description}
                 icon={mode === 'full-access' || unavailable ? <WarningFilled /> : <SafetyCertificateOutlined />}

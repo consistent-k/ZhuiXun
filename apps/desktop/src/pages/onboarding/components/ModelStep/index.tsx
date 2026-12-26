@@ -132,7 +132,6 @@ export function ModelStep({ onState, onSaving }: ModelStepProps) {
             <h2 className="onboarding-step-title">配置 AI 模型</h2>
             {options.length > 0 ? (
                 <Select
-                    autoFocus
                     aria-label="选择模型"
                     style={{ width: '100%' }}
                     disabled={saving || testing}
@@ -197,7 +196,7 @@ export function ModelStep({ onState, onSaving }: ModelStepProps) {
                             }
                         ]}
                     >
-                        <Input autoFocus placeholder="例如 default" />
+                        <Input placeholder="例如 default" />
                     </Form.Item>
                     <Form.Item name="kind" label="接入类型" rules={[{ required: true }]}>
                         <Select

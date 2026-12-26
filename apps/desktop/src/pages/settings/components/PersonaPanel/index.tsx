@@ -94,11 +94,6 @@ export function PersonaPanel() {
     return (
         <div className={cx('persona-panel', styles.toString())}>
             <div className="persona-panel-header">
-                <div>
-                    <div className="persona-panel-hint">
-                        风格只影响表达方式，不改变事实判断、工具权限与记忆事实。未单独指定风格的会话会跟随这里的默认选择。
-                    </div>
-                </div>
                 <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>
                     新建风格
                 </Button>

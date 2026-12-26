@@ -19,6 +19,16 @@ export function TaskBody({ item }: { item: ToolItem }) {
     return (
         <div className={cx('tool-presenter', styles.toString())}>
             <div className="tool-presenter-markdown">
+                {Array.isArray(output.allowedTools) && (
+                    <div className="tool-presenter-note">
+                        {output.allowedTools.length
+                            ? '可用工具 · ' + output.allowedTools.filter((x) => typeof x === 'string').join('、')
+                            : '只分析给定材料'}
+                        {Array.isArray(output.tools) && output.tools.length > 0 && (
+                            <div>调用记录 · {output.tools.filter((x) => typeof x === 'string').join(' → ')}</div>
+                        )}
+                    </div>
+                )}
                 <StreamingMarkdown text={result} />
                 {proposal &&
                     typeof proposal.file_path === 'string' &&

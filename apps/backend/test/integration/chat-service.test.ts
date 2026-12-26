@@ -571,11 +571,15 @@ describe('runChatTurn real UI stream orchestration', () => {
         agent.stream.mockImplementation(async ({ abortSignal }) => {
             expect(abortSignal).toBe(abort.signal);
             abort.abort();
-            return { stream: streamOf([...responseParts().slice(0, 5), part({ type: 'abort', reason: 'cancelled' })]) };
+            return { stream: streamOf([...responseParts().slice(0, 4), part({ type: 'abort', reason: 'cancelled' })]) };
         });
         const result = await consume({ messages: [user()], sessionId: 'session' }, abort.signal);
         expect(result.result).toEqual({ outcome: 'aborted', goalDone: false });
         expect(result.chunks).toContainEqual({ type: 'abort', reason: 'cancelled' });
+        expect(f.append.mock.calls.at(-1)![1].at(-1)).toMatchObject({
+            metadata: { interrupted: true },
+            parts: expect.arrayContaining([expect.objectContaining({ type: 'text', state: 'done' })])
+        });
         expect(f.append.mock.calls.at(-1)![1].at(-1)).toMatchObject({ content: '回答' });
     });
 

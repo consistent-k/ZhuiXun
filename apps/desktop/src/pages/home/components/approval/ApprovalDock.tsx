@@ -34,6 +34,7 @@ export function ApprovalDock() {
     const [submittingFor, setSubmittingFor] = useState<ReadonlySet<string>>(new Set());
     const [showQueue, setQueueOpen] = useState(false);
     const queueOpen = items.length > 1 && showQueue;
+    const queueButton = useRef<HTMLButtonElement>(null);
     const dockRef = useRef<HTMLElement>(null);
     // 事件监听只注册一次；用 ref 读最新的待确认项，避免流式期间每 50ms 重挂 window 监听
     const itemsRef = useRef(items);
@@ -54,20 +55,31 @@ export function ApprovalDock() {
             if (detail?.approvalId) {
                 const found = itemsRef.current.find((item) => item.approvalId === detail.approvalId);
                 if (found) {
-                    setActiveKey(found.key);
-                    setQueueOpen(false);
+                    // 鼠标定位只滚动。键盘跳转把焦点交给详情按钮，避免整块高亮或误触审批。
+                    const keyboard = document.activeElement?.matches(':focus-visible');
+                    flushSync(() => {
+                        setActiveKey(found.key);
+                        setQueueOpen(false);
+                    });
                     dockRef.current?.scrollIntoView({ block: 'nearest' });
-                    dockRef.current?.focus();
+                    if (keyboard)
+                        dockRef.current
+                            ?.querySelector<HTMLButtonElement>('.approval-card-buttons button[aria-expanded]')
+                            ?.focus({ preventScroll: true });
                 }
             }
             if (detail?.toolCallId) {
+                const keyboard = document.activeElement?.matches(':focus-visible');
                 const selector = `[data-question-anchor="${CSS.escape(detail.toolCallId)}"]`;
                 flushSync(() => {
                     window.dispatchEvent(new Event(REVEAL_PENDING_EVENT));
                 });
                 const card = document.querySelector<HTMLElement>(selector);
                 card?.scrollIntoView({ block: 'center' });
-                card?.focus({ preventScroll: true });
+                if (keyboard)
+                    card?.querySelector<HTMLElement>(
+                        'input:enabled:not([type="hidden"]),textarea:enabled,button:enabled'
+                    )?.focus({ preventScroll: true });
             }
         };
         window.addEventListener(LOCATE_APPROVAL_EVENT, onLocate);
@@ -104,7 +116,7 @@ export function ApprovalDock() {
             event.preventDefault();
             event.stopPropagation();
             setQueueOpen(false);
-            dockRef.current?.focus();
+            queueButton.current?.focus({ preventScroll: true });
             return;
         }
         if (!active || active.kind !== 'approval' || submitting || queueOpen) return;
@@ -138,7 +150,6 @@ export function ApprovalDock() {
         <section
             ref={dockRef}
             id="approval-dock"
-            tabIndex={-1}
             role="region"
             aria-label="待确认操作"
             className={cx('approval-dock', active.kind === 'question' && 'approval-dock--question', styles.toString())}
@@ -152,6 +163,7 @@ export function ApprovalDock() {
                     <Button
                         type="text"
                         size="small"
+                        ref={queueButton}
                         aria-expanded={queueOpen}
                         onClick={() => setQueueOpen((value) => !value)}
                     >
@@ -176,7 +188,7 @@ export function ApprovalDock() {
                                     onClick={() => {
                                         setActiveKey(item.key);
                                         setQueueOpen(false);
-                                        dockRef.current?.focus();
+                                        queueButton.current?.focus({ preventScroll: true });
                                     }}
                                 >
                                     {item.kind === 'approval' ? <SafetyOutlined /> : <QuestionCircleOutlined />}
@@ -219,7 +231,6 @@ export function ApprovalDock() {
                                     });
                                     const target = document.getElementById(requestAnchor);
                                     target?.scrollIntoView({ block: 'nearest' });
-                                    target?.focus({ preventScroll: true });
                                 }}
                             >
                                 查看原始请求

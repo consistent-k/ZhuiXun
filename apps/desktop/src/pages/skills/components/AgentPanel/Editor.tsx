@@ -1,13 +1,14 @@
 import type { AgentProfile } from '@zhuixun/shared';
 import { useRequest } from 'ahooks';
-import { Button, Form, Input, InputNumber, Modal, Popconfirm, Select, Switch } from 'antd';
+import { App, Button, Form, Input, InputNumber, Modal, Popconfirm, Select, Switch } from 'antd';
 import { useState } from 'react';
 
 import { SUCCESS_CODE } from '@/constant/code';
-import { deleteAgent, saveAgent } from '@/services/delegation';
+import { deleteAgent, restoreAgentDefaults, saveAgent } from '@/services/delegation';
 import { fetchModelConfigApi } from '@/services/settings';
 
 export function Editor({ agent, close, refresh }: { agent: AgentProfile; close: () => void; refresh: () => void }) {
+    const { message } = App.useApp();
     const [form] = Form.useForm<AgentProfile>();
     const [busy, setBusy] = useState(false);
     const models = useRequest(fetchModelConfigApi);
@@ -15,16 +16,25 @@ export function Editor({ agent, close, refresh }: { agent: AgentProfile; close: 
         models.data?.data?.providers.flatMap((p) =>
             p.configured ? p.models.map((model) => ({ value: p.name + '/' + model })) : []
         ) ?? [];
-    const save = async (remove = false) => {
-        const values = remove ? null : await form.validateFields().catch(() => null);
-        if (!remove && !values) return;
+    const save = async (action: 'save' | 'delete' | 'restore' = 'save') => {
+        if (busy) return;
+        const values = action === 'save' ? await form.validateFields().catch(() => null) : null;
+        if (action === 'save' && !values) return;
         setBusy(true);
         try {
             const data = { ...agent, ...values };
-            const res = remove
-                ? await deleteAgent(agent.id)
-                : await saveAgent({ ...data, model: data.model || undefined, costLimit: data.costLimit ?? undefined });
+            const res =
+                action === 'restore'
+                    ? await restoreAgentDefaults(agent.id)
+                    : action === 'delete'
+                      ? await deleteAgent(agent.id)
+                      : await saveAgent({
+                            ...data,
+                            model: data.model || undefined,
+                            costLimit: data.costLimit ?? undefined
+                        });
             if (res.code === SUCCESS_CODE) {
+                if (action === 'restore') message.success('已恢复此智能体的默认配置');
                 refresh();
                 close();
             }
@@ -40,6 +50,38 @@ export function Editor({ agent, close, refresh }: { agent: AgentProfile; close: 
             onCancel={() => {
                 if (!busy) close();
             }}
+            footer={(_, { OkBtn, CancelBtn }) => (
+                <div
+                    style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'flex-end',
+                        flexWrap: 'wrap',
+                        gap: 8
+                    }}
+                >
+                    {agent.builtin && (
+                        <Popconfirm
+                            title="恢复默认配置？"
+                            description={
+                                <div style={{ maxWidth: 260 }}>
+                                    将覆盖「{agent.name}
+                                    」的名称、职责、模型、权限、预算和启用设置，放弃未保存的修改。其他智能体和执行记录不受影响。
+                                </div>
+                            }
+                            okText="确认恢复"
+                            cancelText="取消"
+                            onConfirm={() => save('restore')}
+                        >
+                            <Button type="link" disabled={busy} style={{ marginRight: 'auto', paddingInline: 0 }}>
+                                恢复默认配置
+                            </Button>
+                        </Popconfirm>
+                    )}
+                    <CancelBtn />
+                    <OkBtn />
+                </div>
+            )}
             confirmLoading={busy}
             onOk={() => void save()}
             okText="保存"
@@ -64,12 +106,20 @@ export function Editor({ agent, close, refresh }: { agent: AgentProfile; close: 
                 <Form.Item label="使用模型" name="model" extra="指定模型会接收子任务材料。不可用时停止执行。">
                     <Select loading={models.loading} allowClear showSearch options={choices} placeholder="跟随主模型" />
                 </Form.Item>
-                <Form.Item label="工具权限" name="access">
+                <Form.Item
+                    label="工具权限"
+                    name="access"
+                    extra={
+                        agent.id === 'worker'
+                            ? '仅生成修改提案，由主会话审批后应用。'
+                            : '权限限制智能体执行任务时可用的工具，不影响编辑配置。'
+                    }
+                >
                     <Select
                         disabled={agent.id === 'worker'}
                         options={[
-                            { value: 'text', label: '仅处理传入文本' },
-                            { value: 'read', label: '只读检索与技能说明' }
+                            { value: 'text', label: '仅文本对话' },
+                            { value: 'read', label: '只读工具（检索与技能说明）' }
                         ]}
                     />
                 </Form.Item>
@@ -111,7 +161,7 @@ export function Editor({ agent, close, refresh }: { agent: AgentProfile; close: 
                     </Form.Item>
                 )}
                 {agent.id && !agent.builtin && (
-                    <Popconfirm title="删除此智能体？" onConfirm={() => save(true)}>
+                    <Popconfirm title="删除此智能体？" onConfirm={() => save('delete')}>
                         <Button disabled={busy} danger type="text">
                             删除智能体
                         </Button>

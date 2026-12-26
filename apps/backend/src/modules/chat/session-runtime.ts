@@ -3,6 +3,8 @@ import type { DeliveryDeferReason, SessionEvent, SessionEventSource, SessionTurn
 import { getAppSettings } from '@/config/settings-store';
 import { createLogger } from '@/platform/logging/index';
 
+import { desktopApprovalGrants } from './approval-grants';
+
 const log = createLogger('SessionRuntime');
 
 /** 一次待投递的后台消息（Job 完成通知 / Goal 轮次回灌）。 */
@@ -141,6 +143,7 @@ export class SessionRuntime {
             if (ids === undefined) this.states.clear();
             else for (const id of ids) this.states.delete(id);
             removed = true;
+            desktopApprovalGrants.forget(ids);
             return { value };
         } finally {
             if (ids === undefined) this.clearing = false;

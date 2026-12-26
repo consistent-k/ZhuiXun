@@ -8,9 +8,12 @@ import { brotliCompressSync, deflateSync, gzipSync } from 'node:zlib';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { paths } from '@/config/paths';
+import { detectFakeIpProxy } from '@/platform/web/auto-proxy';
 import { requestUrl, type FetchPolicy } from '@/platform/web/fetcher';
 import { fetchReadablePage } from '@/platform/web/index';
 import { WebAccessError } from '@/platform/web/url-policy';
+
+vi.mock('@/platform/web/auto-proxy', () => ({ detectFakeIpProxy: vi.fn() }));
 
 interface Reply {
     status?: number;
@@ -101,6 +104,7 @@ async function settleMicrotasks(): Promise<void> {
 beforeEach(() => {
     replies = [];
     requests = [];
+    vi.mocked(detectFakeIpProxy).mockReset();
     vi.mocked(dns.lookup).mockResolvedValue([{ address: '8.8.8.8', family: 4 }] as never);
     const fake = (url: URL, options: http.RequestOptions, callback: (response: http.IncomingMessage) => void) => {
         const reply = replies.shift();
@@ -118,19 +122,86 @@ afterEach(() => {
 });
 
 describe('platform web fetcher: raw transport and pinned addresses', () => {
+    it('空配置优先直连，合成地址经验证走代理，跳转后重新判断', async () => {
+        vi.mocked(dns.lookup).mockResolvedValueOnce([{ address: '172.19.1.4', family: 4 }] as never);
+        vi.mocked(detectFakeIpProxy).mockResolvedValueOnce('http://[::1]:7890');
+        replies.push({ status: 302, headers: { location: 'https://other.example/' } }, {});
+        await requestUrl('https://public.example/', { ...policy, proxyUrl: '' });
+        expect(detectFakeIpProxy).toHaveBeenCalledOnce();
+        expect(requests[0].options.agent).toBeInstanceOf(https.Agent);
+        expect(requests[1].options.lookup).toBeTypeOf('function');
+    });
+
+    it('无法确认代理时保持拦截，普通下载、混合记录、内网字面量和名单拒绝不能启用探测', async () => {
+        const config = { ...policy, proxyUrl: '' };
+        const fake = { address: '172.19.1.4', family: 4 };
+        vi.mocked(dns.lookup)
+            .mockResolvedValueOnce([fake] as never)
+            .mockResolvedValueOnce([fake, { address: '8.8.8.8', family: 4 }] as never)
+            .mockResolvedValueOnce([fake] as never);
+        const blocked = { code: 'BLOCKED_HOST' };
+        await expect(requestUrl('https://public.example/', policy)).rejects.toMatchObject(blocked);
+        await expect(requestUrl('https://mixed.example/', config)).rejects.toMatchObject(blocked);
+        await expect(requestUrl('https://172.19.1.4/', config)).rejects.toMatchObject(blocked);
+        await expect(
+            requestUrl('https://blocked.example/', { ...config, blockedHosts: ['blocked.example'] })
+        ).rejects.toMatchObject(blocked);
+        expect(detectFakeIpProxy).not.toHaveBeenCalled();
+        await expect(requestUrl('https://public.example/', config)).rejects.toMatchObject(blocked);
+        expect(detectFakeIpProxy).toHaveBeenCalledOnce();
+        expect(requests).toHaveLength(0);
+    });
+
     it('uses the configured HTTPS proxy agent without resolving the destination locally', async () => {
         replies.push({});
         await expect(requestUrl('https://registry.npmjs.org/ai/latest', proxyPolicy)).resolves.toMatchObject({
             status: 200
         });
         expect(dns.lookup).not.toHaveBeenCalled();
+        expect(detectFakeIpProxy).not.toHaveBeenCalled();
         expect(requests[0].options.lookup).toBeUndefined();
         expect(requests[0].options.agent).toBeInstanceOf(https.Agent);
     });
 
-    it('only proxies explicitly listed HTTPS destinations, including after redirects', async () => {
+    it.each([[], ['*'], ['*.npmjs.org']].map((allowedHosts) => ({ allowedHosts })))(
+        'allows HTTPS through a trusted proxy with $allowedHosts',
+        async ({ allowedHosts }) => {
+            replies.push({});
+            await expect(
+                requestUrl('https://registry.npmjs.org/', { ...proxyPolicy, allowedHosts })
+            ).resolves.toMatchObject({ status: 200 });
+            expect(requests[0].options.agent).toBeInstanceOf(https.Agent);
+            expect(dns.lookup).not.toHaveBeenCalled();
+        }
+    );
+
+    it.each([
+        'https://localhost/',
+        'https://127.0.0.1/',
+        'https://[::1]/',
+        'https://192.168.1.1/',
+        'https://169.254.169.254/',
+        'https://metadata.google.internal/',
+        'https://blocked.example/',
+        'https://public.example:80/',
+        'http://public.example/'
+    ])('rechecks proxy target %s before connecting and on redirects', async (target) => {
+        const config = { ...proxyPolicy, allowedHosts: [], blockedHosts: ['blocked.example'] };
+        const code = target.includes(':80/') || target.startsWith('http:') ? 'INVALID_URL' : 'BLOCKED_HOST';
+        await expect(requestUrl(target, config)).rejects.toMatchObject({ code });
+        expect(requests).toHaveLength(0);
+        replies.push({ status: 302, headers: { location: target } });
+        await expect(requestUrl('https://public.example/', config)).rejects.toMatchObject({ code });
+        expect(requests).toHaveLength(1);
+    });
+
+    it('applies the blocklist before wildcard allowances and keeps proxy redirect restrictions', async () => {
         await expect(
-            requestUrl('https://registry.npmjs.org/', { ...proxyPolicy, allowedHosts: ['*'] })
+            requestUrl('https://registry.npmjs.org/', {
+                ...proxyPolicy,
+                allowedHosts: ['*.npmjs.org'],
+                blockedHosts: ['registry.npmjs.org']
+            })
         ).rejects.toMatchObject({ code: 'BLOCKED_HOST' });
         await expect(requestUrl('http://registry.npmjs.org/', proxyPolicy)).rejects.toMatchObject({
             code: 'INVALID_URL'

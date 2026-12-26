@@ -33,10 +33,6 @@ interface ConversationInput {
 
 type ApprovalSelection = { mode: Exclude<ApprovalMode, 'full-access'> } | { mode: 'full-access'; grant: string };
 
-function revokeApprovalGrant(id: string, selection?: ApprovalSelection): void {
-    if (selection?.mode === 'full-access') void window.zhuixun?.approval?.revoke(id).catch(console.error);
-}
-
 type Attention = 'waiting' | 'failed' | 'stopped';
 
 function cacheMessages(state: ChatState, id: string, messages: Message[]) {
@@ -339,7 +335,6 @@ export const useChatStore = create<ChatState & ChatActions>((set, get) => ({
     retryingById: {},
     approvalById: {},
     setApproval: (id, selection) => {
-        if (selection.mode !== 'full-access') revokeApprovalGrant(id, get().approvalById[id]);
         set((state) => ({ approvalById: { ...state.approvalById, [id]: selection } }));
     },
     draftPersonaById: {},
@@ -630,7 +625,6 @@ export const useChatStore = create<ChatState & ChatActions>((set, get) => ({
             useInlineEditStore.getState().prune(convId);
             useComposerDraftStore.getState().forget(convId);
             useWorkspacePanelStore.getState().forget(convId);
-            revokeApprovalGrant(convId, get().approvalById[convId]);
             set((state) => {
                 const attentionById = new Map(state.attentionById);
                 attentionById.delete(convId);
@@ -674,7 +668,6 @@ export const useChatStore = create<ChatState & ChatActions>((set, get) => ({
             useInlineEditStore.setState({ edits: [] });
             useComposerDraftStore.getState().clear();
             useWorkspacePanelStore.getState().forgetAll();
-            for (const [id, selection] of Object.entries(get().approvalById)) revokeApprovalGrant(id, selection);
             set({
                 conversations: [],
                 listLoaded: true,

@@ -54,11 +54,10 @@ const useStyles = createStyles(({ css }) =>
                 },
                 '@container (max-width: 420px)': { '& > button': { width: 32, height: 32 } }
             },
-            // 只有当前面板占据剩余空间。抽屉相对面板定位，避开窗口拖拽区。
+            // 只有当前面板占据剩余空间。
             '& > .zhuixun-tabs-body-holder': { minHeight: 0, overflow: 'hidden' },
             '& .page-tabs-body, & .page-tabs-panel': { height: '100%' },
             '& .page-tabs-panel:not([aria-hidden="true"])': {
-                position: 'relative',
                 display: 'flex',
                 flexDirection: 'column',
                 minHeight: 0,

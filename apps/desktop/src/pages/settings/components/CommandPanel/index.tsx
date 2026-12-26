@@ -151,8 +151,7 @@ export function CommandPanel() {
         <div className={cx('command-panel', styles.toString())}>
             <div className="command-panel-toolbar">
                 <span className="command-panel-hint">
-                    在输入框输入 <code>/命令名 参数</code>{' '}
-                    即可把模板展开为完整提示词发送；命令只是提示词模板，不会执行任何程序。
+                    输入 <code>/命令名 参数</code> 使用提示词模板。
                 </span>
                 <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>
                     新建命令

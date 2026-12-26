@@ -83,8 +83,7 @@ export function EnvVarPanel() {
             <div className="env-panel-row">
                 <div>
                     <div className="env-panel-hint">
-                        技能、脚本和 MCP 服务可读取这些变量。保存后新对话即可使用。 已连接的 MCP 服务若以 {'${VAR}'}{' '}
-                        引用变量，请重连该服务以读取新值。
+                        技能、脚本和 MCP 服务可读取这些变量。已连接的服务需重连才能读取新值。
                     </div>
                 </div>
                 <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>

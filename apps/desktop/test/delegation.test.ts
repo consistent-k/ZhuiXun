@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 
 import { delegationSummary } from '@/pages/home/components/activity/delegation';
-import { buildTimeline } from '@/pages/home/components/activity/model';
+import { processRanges, buildTimeline } from '@/pages/home/components/activity/model';
 
 it('按角色展示子任务，不为旧记录补造 Token 用量', () => {
     expect(delegationSummary({}, {})).toEqual({ kindLabel: '子任务 · 调研', secondary: undefined });
@@ -73,4 +73,24 @@ it('连续的历史思考合并展示，流式思考、正文和工具调用保�
     expect(nodes.map((n) => n.kind)).toEqual(['reasoning', 'reasoning', 'text', 'reasoning', 'work', 'reasoning']);
     expect(nodes[0]).toMatchObject({ count: 2, part: { text: '记录\n\n---\n\n记录' } });
     expect(thought.text).toBe('记录');
+});
+
+it('收起碎片过程但保留报告和最终答复，摘要标出异常', () => {
+    const nodes = buildTimeline([
+        ...[1, 2, 3].flatMap((i) => [
+            { type: 'text' as const, text: '准备查询\n' },
+            {
+                type: 'tool-Bash' as const,
+                toolCallId: String(i),
+                state: 'output-available' as const,
+                input: {},
+                output: { exitCode: i === 2 ? 1 : 0 }
+            }
+        ]),
+        { type: 'text', text: '# 报告' },
+        { type: 'text', text: '结论' }
+    ]);
+    expect([...processRanges(nodes)]).toEqual([[0, { end: 6, count: 3, issues: 1 }]]);
+    expect(delegationSummary({}, { successfulTools: ['Read'] }).secondary).toContain('Read');
+    expect(delegationSummary({}, { successfulTools: [], allowedTools: [] }).secondary).toContain('仅分析材料');
 });

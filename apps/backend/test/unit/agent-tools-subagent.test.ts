@@ -91,6 +91,8 @@ describe('agent Task execute using a real ToolLoopAgent and fake model', () => {
             role: 'explorer',
             ok: true,
             steps: 2,
+            tools: ['Read'],
+            successfulTools: ['Read'],
             tokens: 4,
             result: 'Conclusion: code.ts contains synthetic evidence'
         });
@@ -410,4 +412,24 @@ it('末步用量缺失不能按成功返回', async () => {
     vi.mocked(createModel).mockReturnValue(model);
     expect(await execute(f.tools)).toMatchObject({ ok: false, steps: 1, error: expect.stringContaining('用量缺失') });
     expect(model.doGenerateCalls).toHaveLength(1);
+});
+
+it('委派前拒绝缺失能力，返回文字不能替代必需工具证据', async () => {
+    const { tools } = fixture({ Read: tool({ inputSchema: z.object({}), execute: async () => 'ok' }) });
+    const model = new MockLanguageModelV4({ doGenerate: [textResult('已读取'), textResult('[BLOCKED] 缺少材料')] });
+    vi.mocked(createModel).mockReturnValue(model);
+    const run = (requiredTools: string[]) =>
+        tools.Task.execute!({ description: '核对', prompt: '核对', requiredTools }, options);
+    expect(await tools.Task.execute!({ taskId: '1', description: '调研', prompt: '核对' }, options)).toMatchObject({
+        ok: false,
+        error: expect.stringContaining('requiredTools')
+    });
+    expect(await run(['WebFetch'])).toMatchObject({ ok: false, error: expect.stringContaining('角色缺少') });
+    expect(model.doGenerateCalls).toHaveLength(0);
+    expect(await run(['Read'])).toMatchObject({
+        ok: false,
+        successfulTools: [],
+        error: expect.stringContaining('Read')
+    });
+    expect(await run([])).toMatchObject({ ok: false, error: expect.stringContaining('缺少材料') });
 });

@@ -324,12 +324,24 @@ export function updatePlan(
 ): Promise<TaskBatchResult> {
     return queue.run(async () => {
         const store = getTaskStore();
-        const db = sessionId && patches.some((p) => p.status === 'completed') ? await load() : undefined;
+        const db =
+            sessionId &&
+            patches.some((p) => p.status === 'completed' || p.subject !== undefined || p.description !== undefined)
+                ? await load()
+                : undefined;
         const rejected: { taskId: string; message: string }[] = [];
         const accepted = new Map<Latest, string>();
         const valid = patches.filter((p) => {
-            if (p.status !== 'completed') return true;
             const latest = db?.latest.find((r) => r.sessionId === sessionId && r.taskId === p.taskId);
+            // 分两次更新也不能把原委派目标改成失败说明后验收。
+            if (latest && (p.subject !== undefined || p.description !== undefined)) {
+                rejected.push({
+                    taskId: p.taskId,
+                    message: '已委派任务需保留原目标。未达标请保留待办，变更目标请新建任务。'
+                });
+                return false;
+            }
+            if (p.status !== 'completed') return true;
             if (!latest) return true;
             if (latest.state !== 'completed' || !p.acceptance?.trim()) {
                 rejected.push({

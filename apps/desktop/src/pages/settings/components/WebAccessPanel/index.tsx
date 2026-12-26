@@ -87,7 +87,6 @@ export function WebAccessPanel() {
             const res = await testWebFetchApi(url);
             if (res.code === SUCCESS_CODE && res.data) {
                 setTestResult(res.data);
-                if (!res.data.ok) message.warning('抓取失败，请查看下方原因');
             }
         } finally {
             setTesting(false);
@@ -101,10 +100,7 @@ export function WebAccessPanel() {
                     <div className="web-access-row">
                         <div>
                             <div className="web-access-title">开启 Web 访问</div>
-                            <div className="web-access-hint">
-                                允许智能体读取用户给出的网页与在线文档。抓取的 URL
-                                与正文会发送给模型服务并写入会话记录。
-                            </div>
+                            <div className="web-access-hint">网址和正文会发送给模型服务并写入会话记录。</div>
                         </div>
                         <Switch
                             aria-label="开启 Web 访问"
@@ -114,12 +110,7 @@ export function WebAccessPanel() {
                     </div>
 
                     <div className="web-access-row">
-                        <div>
-                            <div className="web-access-title">允许读取网页（WebFetch）</div>
-                            <div className="web-access-hint">
-                                只读、无本地副作用；仅支持 html / 纯文本 / markdown / json。
-                            </div>
-                        </div>
+                        <div className="web-access-title">允许读取网页（WebFetch）</div>
                         <Switch
                             aria-label="允许读取网页"
                             checked={form.fetchEnabled}
@@ -129,10 +120,7 @@ export function WebAccessPanel() {
                     </div>
 
                     <div className="web-access-row">
-                        <div>
-                            <div className="web-access-title">网页读取确认方式</div>
-                            <div className="web-access-hint">选择「每次确认」后，读取网页前会先请求确认。</div>
-                        </div>
+                        <div className="web-access-title">网页读取确认方式</div>
                         <Radio.Group
                             aria-label="网页读取确认方式"
                             value={form.requireApproval}
@@ -168,9 +156,6 @@ export function WebAccessPanel() {
                                 patch('maxBytes', value === null ? form.maxBytes : Math.round(value * 1024))
                             }
                         />
-                        <span className="web-access-hint">
-                            当前为 {form.maxBytes.toLocaleString()} 字节。先检查完整响应大小，再按字符数截断正文。
-                        </span>
                     </label>
                     <label className="web-access-field">
                         <span className="web-access-field-label">返回正文上限（字符）</span>
@@ -187,15 +172,12 @@ export function WebAccessPanel() {
 
                 <div className="web-access-columns">
                     <label className="web-access-field">
-                        <span className="web-access-field-label">可信代理（留空直连）</span>
+                        <span className="web-access-field-label">手动代理（可选）</span>
                         <Input
-                            placeholder="http://127.0.0.1:7890"
+                            placeholder="自动选择"
                             value={form.proxyUrl}
                             onChange={(event) => patch('proxyUrl', event.target.value)}
                         />
-                        <span className="web-access-hint">
-                            填写 HTTP(S) 代理地址。代理负责解析目标，仅连接允许列表中逐一填写的 HTTPS 域名。
-                        </span>
                     </label>
                 </div>
 
@@ -219,10 +201,7 @@ export function WebAccessPanel() {
                         />
                     </label>
                 </div>
-                <div className="web-access-hint web-access-hint--block">
-                    每行填写一个域名，支持 example.com 和
-                    *.example.com。直连时拦截解析到非公网地址的域名。代理模式由可信代理负责目标解析。
-                </div>
+                <div className="web-access-hint web-access-hint--block">每行一个域名，支持 *.example.com。</div>
 
                 <div className="web-access-actions">
                     <Button type="primary" disabled={busy || !dirty} loading={saving} onClick={handleSave}>
@@ -232,11 +211,7 @@ export function WebAccessPanel() {
 
                 <div className="web-access-test">
                     <div className="web-access-title">连通性测试</div>
-                    <div className="web-access-hint">
-                        {dirty
-                            ? 'Web 设置已修改，请先保存再测试。'
-                            : '使用已保存的规则实际读取网页，仅返回标题与正文长度。'}
-                    </div>
+                    {dirty && <div className="web-access-hint">请先保存修改再测试。</div>}
                     <div className="web-access-test-row">
                         <Input
                             placeholder="https://example.com"
@@ -254,6 +229,7 @@ export function WebAccessPanel() {
                     </div>
                     {!dirty && testResult && (
                         <div
+                            role="status"
                             className={
                                 testResult.ok
                                     ? 'web-access-test-result web-access-test-result--ok'

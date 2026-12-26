@@ -12,6 +12,7 @@ import { createWorkspaceRouter } from '@/http/routes/workspace';
 import { getConversationStore } from '@/modules/conversations';
 import { getPolicyEngine } from '@/modules/permission';
 import {
+    commandSources,
     artifactWriteRecorder,
     beginWorkspace,
     createWorkspaceTools,
@@ -212,4 +213,21 @@ it.each(['写入失败', '外部修改', '成功'])('原子发布时%s，保留�
     expect(await fs.readFile(file, 'utf8')).toBe(mode === '成功' ? '替换' : mode === '外部修改' ? '外部编辑' : 'v1');
     expect((await fs.stat(file)).mode).toBe(before.mode);
     expect(await fs.readdir(path.dirname(file))).toEqual(['report.md']);
+});
+
+it('只登记成功命令明确标记的网页，去重并忽略异常链接', () => {
+    const line = 'ZHUIXUN_SOURCE {"url":"https://example.org/page","title":"文章"}';
+    const output = {
+        exitCode: 0,
+        stdout: line,
+        stderr: [
+            'https://example.org/other',
+            line,
+            'ZHUIXUN_SOURCE {',
+            line.replace('https:', 'file:'),
+            line.replace('example', 'user@example')
+        ].join('\n')
+    };
+    expect([...commandSources(output)]).toEqual([['https://example.org/page', '文章']]);
+    expect(commandSources({ ...output, exitCode: 1 }).size).toBe(0);
 });

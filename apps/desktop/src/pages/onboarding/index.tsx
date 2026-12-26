@@ -35,8 +35,7 @@ export function OnboardingPage() {
     const nextBlocked = current === MODEL_STEP && (modelState !== 'active' || saving);
 
     useLayoutEffect(() => {
-        // 模型表单较长。切换步骤后从标题开始阅读，避免沿用上一页滚动位置。
-        body.current?.focus({ preventScroll: true });
+        // 切换步骤只复位滚动位置，避免正文抢走焦点并显示整块轮廓。
         body.current?.scrollTo(0, 0);
     }, [current]);
 
@@ -82,12 +81,13 @@ export function OnboardingPage() {
                     size="small"
                 />
 
+                {/* Chromium 会将无交互子项的滚动区加入 Tab 顺序，欢迎页应直接到「下一步」。 */}
                 <div
                     ref={body}
+                    tabIndex={-1}
                     className="onboarding-page-body"
                     role="region"
                     aria-label={STEP_ITEMS[current].title}
-                    tabIndex={-1}
                 >
                     {current === 0 && <WelcomeStep />}
                     {current === 1 && <ModelStep onState={setModelState} onSaving={setSaving} />}

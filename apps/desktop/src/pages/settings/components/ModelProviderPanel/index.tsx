@@ -96,7 +96,6 @@ export function ModelProviderPanel() {
     return (
         <div className="settings-page-provider-panel">
             <div className="settings-page-toolbar">
-                <span className="settings-page-hint">管理模型提供方和本机默认模型</span>
                 <Button type="primary" icon={<PlusOutlined />} disabled={loading || !!error} onClick={handleAdd}>
                     添加提供方
                 </Button>

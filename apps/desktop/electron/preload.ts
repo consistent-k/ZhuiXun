@@ -37,7 +37,8 @@ contextBridge.exposeInMainWorld('zhuixun', {
     backendPort: readBackendPort(),
     approval: {
         grant: (id: string): Promise<string | null> => ipcRenderer.invoke('approval:grant', id),
-        revoke: (id: string): Promise<void> => ipcRenderer.invoke('approval:revoke', id)
+        restore: (id: string) => ipcRenderer.invoke('approval:restore', id),
+        restrict: (id: string, mode: 'ask' | 'auto-review') => ipcRenderer.invoke('approval:restrict', id, mode)
     },
     /** 取应用版本（主进程经 app.getVersion 返回）。 */
     getAppVersion: (): Promise<string> => ipcRenderer.invoke('app:getVersion'),

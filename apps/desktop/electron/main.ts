@@ -14,12 +14,14 @@ import {
     Notification,
     powerSaveBlocker,
     protocol,
+    safeStorage,
     shell,
     Tray,
     type IpcMainInvokeEvent,
     type MenuItemConstructorOptions
 } from 'electron';
 
+import { approvalPreferences } from './approval-preferences.ts';
 import { desktopPreferences } from './desktop-preferences.ts';
 import { startWithInstanceRetry } from './start-backend.ts';
 import { initUpdater } from './updater.ts';
@@ -81,9 +83,15 @@ function windowsIconPath(): string {
 type RunningBackend = {
     port: number;
     close: () => Promise<void>;
-    approvalGrants: { grant: (id: string) => string; revoke: (id: string) => void; clear: () => void };
+    approvalGrants: {
+        onForget: (fn: (ids?: readonly string[]) => void) => void;
+        grant: (id: string) => string;
+        revoke: (id: string) => void;
+        clear: () => void;
+    };
 };
 
+let preferences: ReturnType<typeof approvalPreferences>;
 let backend: RunningBackend | undefined;
 let mainWindow: BrowserWindow | undefined;
 let tray: Tray | undefined;
@@ -227,6 +235,8 @@ async function startBackend(): Promise<void> {
             () => mod.startServer(undefined, showNativeNotification),
             (options) => dialog.showMessageBox(options)
         );
+        preferences = approvalPreferences(app.getPath('userData'), safeStorage);
+        backend?.approvalGrants.onForget(preferences.forget);
     } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         dialog.showErrorBox('追寻 后端启动失败', `${message}\n\n后端入口：${entry}`);
@@ -442,30 +452,48 @@ function mainWindowFor(event: IpcMainInvokeEvent): BrowserWindow | undefined {
     return mainSender(mainWindow, event, isDev ? DEV_SERVER_URL : undefined);
 }
 
+// 恢复同样限定在当前桌面主窗口和会话，网页或其他会话不能获取凭证。
+function activeConversation(event: IpcMainInvokeEvent, id: string) {
+    return (
+        !!backend &&
+        !!mainWindowFor(event) &&
+        typeof id === 'string' &&
+        /^[A-Za-z0-9_-]{1,128}$/.test(id) &&
+        new URL(event.sender.getURL()).hash === '#/chat/' + id
+    );
+}
+ipcMain.handle('approval:restore', async (event, id: string) => {
+    if (!activeConversation(event, id) || !backend) return null;
+    const mode = await preferences.read(id);
+    if (!activeConversation(event, id) || !backend) return null;
+    return mode === 'full-access' ? { mode, grant: backend.approvalGrants.grant(id) } : { mode };
+});
+ipcMain.handle('approval:restrict', async (event, id: string, mode: unknown) => {
+    if (!activeConversation(event, id) || !backend || (mode !== 'ask' && mode !== 'auto-review'))
+        throw Error('无效的权限选择');
+    await preferences.write(id, mode);
+    backend.approvalGrants.revoke(id);
+});
+
 ipcMain.handle('approval:grant', async (event, sessionId: string): Promise<string | null> => {
     const window = mainWindowFor(event);
-    if (!window || !backend || typeof sessionId !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(sessionId)) return null;
-    const conversationHash = `#/chat/${sessionId}`;
-    if (new URL(event.sender.getURL()).hash !== conversationHash) return null;
+    if (!window || !activeConversation(event, sessionId)) return null;
     const confirmed = await confirmForeground(window, () =>
         dialog.showMessageBox(window, {
             type: 'warning',
             title: '启用完全访问权限',
             message: '允许本会话解除沙盒并跳过普通审批？',
-            detail: '命令将以你的系统身份运行，可以读写工作区外的文件并直接联网。明确拒绝规则继续生效。仅授权本会话，切换权限模式或退出应用后撤销。',
+            detail: '命令将以你的系统身份运行，可以读写工作区外的文件并直接联网。明确拒绝规则继续生效。仅授权本会话。刷新和重启后仍有效，可切换权限模式或删除会话来撤销。',
             buttons: ['取消', '启用完全访问权限'],
             defaultId: 0,
             cancelId: 0
         })
     );
     // 原生弹窗关闭前 renderer 可能已经导航或退出，因此确认后再次校验来源。
-    return confirmed && mainWindowFor(event) === window && new URL(event.sender.getURL()).hash === conversationHash
-        ? (backend?.approvalGrants.grant(sessionId) ?? null)
-        : null;
-});
-
-ipcMain.handle('approval:revoke', (event, sessionId: string): void => {
-    if (mainWindowFor(event) && typeof sessionId === 'string') backend?.approvalGrants.revoke(sessionId);
+    if (!confirmed || mainWindowFor(event) !== window || !activeConversation(event, sessionId) || !backend) return null;
+    await preferences.write(sessionId, 'full-access');
+    if (!activeConversation(event, sessionId) || !backend) return null;
+    return backend.approvalGrants.grant(sessionId);
 });
 
 // 后台任务运行期间阻止系统休眠（对齐 ZCode 的 offpeak-active-count → powerSaveBlocker）：

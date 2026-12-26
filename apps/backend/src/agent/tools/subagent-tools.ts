@@ -47,13 +47,28 @@ export function createSubagentTools(ctx: SubagentContext): ToolSet {
     const ids = ctx.agents?.map((a) => a.id) ?? ['explorer', 'planner', 'reviewer', 'writer'];
     if (!ids.length) return {};
     const fallback = ids.includes('explorer') ? 'explorer' : ids.includes('general') ? 'general' : ids[0];
-    const catalog = ctx.agents?.map((a) => a.id + '=' + a.name).join('，') ?? ids.join('，');
+    // 委派前展示与真正装配一致的能力，避免把主会话的网络或命令权限误传给子任务。
+    const capabilities = (role: string) =>
+        ctx.automation || ctx.agents?.find((a) => a.id === role)?.access === 'text'
+            ? []
+            : ['list_skills', 'load_skill', ...READ_ONLY_SHELL.filter((k) => ctx.shellTools[k])];
+    const catalog = ids
+        .map(
+            (id) =>
+                id +
+                '=' +
+                (ctx.agents?.find((p) => p.id === id)?.name ?? id) +
+                '（' +
+                (capabilities(id).join('/') || '仅给定材料') +
+                '）'
+        )
+        .join('，');
     return {
         Task: tool({
             description:
                 '委派独立只读子任务。可用角色：' +
                 catalog +
-                '。本轮最多 6 项，并行 2 项。任务清单的依赖需先验收。失败后使用 retryOf 指定原 runId，需重新提供完整任务。不要将敏感信息传给子任务。执行助手仅提议 Edit，不会写入文件。',
+                '。不提供 Bash、WebFetch 或浏览器。外部资料由主会话获取后传入。ok 只表示执行结束，验收前核对 successfulTools 和材料。本轮最多 6 项，并行 2 项。任务清单的依赖需先验收。失败后使用 retryOf 指定原 runId，需重新提供完整任务。不要将敏感信息传给子任务。执行助手仅提议 Edit，不会写入文件。',
             inputSchema: z.object({
                 description: z.string().trim().min(1).max(256),
                 prompt: z.string().trim().min(1).max(60000).describe('完整任务、材料和验收条件，子任务看不到主会话'),
@@ -63,14 +78,28 @@ export function createSubagentTools(ctx: SubagentContext): ToolSet {
                     .describe('指定可用角色 ID，优先使用 explorer'),
                 taskId: z.string().trim().min(1).max(64).optional().describe('关联已有清单项'),
                 criteria: z.string().trim().min(1).max(1000).optional().describe('可核验的验收条件'),
+                requiredTools: z
+                    .array(z.string().trim().min(1).max(80))
+                    .max(10)
+                    .optional()
+                    .describe('验收必须成功使用的工具名。关联清单的只读调研必填，传 [] 表示只分析给定材料且禁用工具'),
                 retryOf: z.string().uuid().optional()
             }),
-            execute: async ({ description, prompt, subagent_type, taskId, criteria, retryOf }, { abortSignal }) => {
+            execute: async (
+                { description, prompt, subagent_type, taskId, criteria, retryOf, requiredTools },
+                { abortSignal }
+            ) => {
                 const role = subagent_type ?? fallback;
                 const profile = ctx.agents?.find((p) => p.id === role);
                 const rejected = (error: string) => ({ description, role, ok: false, error });
                 if (ctx.automation && taskId) return rejected('定时任务不能关联交互清单');
                 if (!ids.includes(role)) return rejected('智能体不可用');
+                // 关联清单时明确材料边界。显式空数组仅分析输入，不能据此声称有独立取证。
+                const materialOnly = role !== 'worker' && requiredTools?.length === 0;
+                const allowedTools = materialOnly ? [] : capabilities(role);
+                const missingScope =
+                    taskId && role !== 'worker' && allowedTools.length > 0 && requiredTools === undefined;
+                const unsupported = requiredTools?.some((name) => !allowedTools.includes(name));
                 if (role === 'worker' && !ctx.canPropose?.())
                     return rejected('主会话尚无可用的 Edit，请先加载声明 Edit 的技能或改用只读角色');
                 const config = profile?.model ? ctx.resolveModelRef?.(profile.model) : ctx.modelConfig;
@@ -97,7 +126,12 @@ export function createSubagentTools(ctx: SubagentContext): ToolSet {
                     tools: [],
                     automation: !!ctx.automation
                 };
+                const successful = new Set<string>();
                 const meta = () => ({
+                    tools: [...row.tools],
+                    successfulTools: [...successful],
+                    allowedTools,
+                    taskId,
                     description,
                     role,
                     agentName: row.name,
@@ -125,10 +159,13 @@ export function createSubagentTools(ctx: SubagentContext): ToolSet {
                     });
                     if (!acquired) return rejected(issue || '本轮已接纳 6 个子任务，请根据已有结果完成工作。');
                     signal.throwIfAborted();
+                    // 关联项也要留下失败记录，避免能力校验失败后跳过验收。
+                    if (missingScope) return fail('请明确 requiredTools，纯材料分析传 []，外部资料由主会话先获取');
+                    if (unsupported) return fail('角色缺少必需工具，请主会话取证后交给子任务分析');
                     row.state = 'running';
                     await ctx.recordRun?.(row);
                     const tools: ToolSet = {};
-                    const read = !ctx.automation && profile?.access !== 'text';
+                    const read = allowedTools.length > 0;
                     if (read) {
                         for (const key of READ_ONLY_SHELL) if (ctx.shellTools[key]) tools[key] = ctx.shellTools[key];
                     }
@@ -151,6 +188,9 @@ export function createSubagentTools(ctx: SubagentContext): ToolSet {
                             ? buildSubagentInstructions(ctx.registry.getCatalog(), base)
                             : '你是文本子任务助手，只可依据给定材料工作，不能使用工具或声称已经执行外部操作。',
                         profile?.instructions,
+                        '本次可调用工具仅有：' +
+                            (Object.keys(available).join('、') || '无') +
+                            '。不具备的能力不要假称已尝试。若无法完成或仅部分完成，以 [BLOCKED] 开头说明缺口和已有证据。',
                         role === 'worker' ? workerInstructions : undefined
                     ]
                         .filter(Boolean)
@@ -169,6 +209,18 @@ export function createSubagentTools(ctx: SubagentContext): ToolSet {
                         stopWhen: [stepCountIs(profile?.maxSteps ?? SUBAGENT_MAX_STEPS), () => !!limit],
                         onStepEnd: async (step) => {
                             row.steps++;
+                            // 只认 SDK 返回的实际结果，拒绝、调用错误和业务失败不能作为成功证据。
+                            for (const r of step.toolResults) {
+                                const out = r.output as { ok?: boolean; error?: unknown; exitCode?: number } | null;
+                                if (
+                                    allowedTools.includes(r.toolName) &&
+                                    out != null &&
+                                    out.ok !== false &&
+                                    !out.error &&
+                                    !out.exitCode
+                                )
+                                    successful.add(r.toolName);
+                            }
                             row.tools.push(...step.toolCalls.slice(0, 20).map((t) => t.toolName));
                             if (role === 'worker')
                                 for (const r of step.toolResults) {
@@ -221,6 +273,9 @@ export function createSubagentTools(ctx: SubagentContext): ToolSet {
                                       ? '达到步数上限'
                                       : '未返回完整结论')
                         );
+                    if (result.text.trimStart().startsWith('[BLOCKED]')) return fail(result.text.trim().slice(0, 4000));
+                    const missing = (requiredTools ?? []).filter((name) => !successful.has(name));
+                    if (missing.length) return fail('未取得必需工具的成功结果：' + missing.join('、'));
                     const proposal = role === 'worker' ? workerProposal(result.text, reads) : undefined;
                     if (role === 'worker' && !proposal) return fail('提案缺少已读取的原文或唯一匹配，请核对目标文件');
                     // 返回提案不代表交付，只有主会话审批、写入并复读成功才能完成。

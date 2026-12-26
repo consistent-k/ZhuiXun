@@ -152,7 +152,6 @@ export function ProviderForm({ open, editingProvider, onClose, onSubmit }: Provi
                     <Form.Item
                         name="name"
                         label="名称"
-                        extra="唯一标识，激活模型以「名称/模型名」引用它"
                         rules={[
                             { required: true, message: '请输入名称' },
                             { pattern: /^[a-zA-Z0-9_-]+$/, message: '仅支持字母、数字、下划线、连字符' }
@@ -172,7 +171,7 @@ export function ProviderForm({ open, editingProvider, onClose, onSubmit }: Provi
                     name="apiKey"
                     label="API Key"
                     rules={configured ? [] : [{ required: true, whitespace: true, message: '请输入 API Key' }]}
-                    extra={configured ? '已配置密钥；留空表示保留原值，如需更换请重新输入' : undefined}
+                    extra={configured ? '留空保留原密钥' : undefined}
                 >
                     <Input.Password
                         placeholder={configured ? '已配置（留空保留原值）' : 'sk-xxx'}

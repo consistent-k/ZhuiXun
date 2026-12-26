@@ -29,9 +29,7 @@ export function ContextCompactPanel() {
             <div className="context-compact-panel-row">
                 <div>
                     <div className="context-compact-panel-title">自动压缩上下文</div>
-                    <div className="context-compact-panel-hint">
-                        对话接近上下文上限时，自动将早期消息整理为摘要。 完整历史仍保留在会话记录与界面中。
-                    </div>
+                    <div className="context-compact-panel-hint">较早的消息会整理成摘要，完整记录仍可查看。</div>
                 </div>
                 <Switch
                     loading={toggling}
@@ -47,10 +45,7 @@ export function ContextCompactPanel() {
                     <span>触发阈值</span>
                     <span className="context-compact-panel-value">{threshold}%</span>
                 </div>
-                <div className="context-compact-panel-hint">
-                    阈值按扣除输出预留后的可用空间计算。数值越低，越早压缩。 未设置上下文窗口时按 200,000 个 token
-                    估算，可在「模型配置」中调整。
-                </div>
+                <div className="context-compact-panel-hint">数值越低，越早压缩。</div>
                 <Slider
                     aria-label="触发阈值"
                     className="context-compact-panel-slider"
