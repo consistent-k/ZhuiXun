@@ -12,7 +12,7 @@ import { WORKSPACE_DIR } from '@/config/shell';
 import { getCommandStore } from '@/modules/commands';
 import { getConversationStore } from '@/modules/conversations';
 import { getPermissionStore } from '@/modules/permission';
-import { readWorkspace } from '@/modules/workspace';
+import { listArtifacts, readWorkspace } from '@/modules/workspace';
 
 import {
     approvalOf,
@@ -225,6 +225,24 @@ describe('scenario: workspace artifacts', () => {
             expect(approvalOf(result, 'register_artifact')).toBe('executed');
             const [turn] = (await readWorkspace(sessionId)).turns;
             expect(turn.summary.status).toBe('completed');
+            const entry = (await listArtifacts()).find((e) => e.conversationId === sessionId)!;
+            const next = useScript([
+                { toolCalls: [{ name: 'search_artifacts', input: { query: 'report', scope: 'project' } }] },
+                {
+                    toolCalls: [
+                        { name: 'read_artifact', input: { id: entry.id, title: entry.title, scope: 'project' } }
+                    ]
+                },
+                { text: '已核对报告' }
+            ]);
+            const reuse = await runScenarioTurn({
+                sessionId: randomUUID(),
+                agentMode,
+                messages: [userMessage('引用之前生成的报告')]
+            });
+            expectToolSequence(reuse, ['search_artifacts', 'read_artifact']);
+            expect(approvalOf(reuse, 'read_artifact')).toBe('executed');
+            expect(promptText(next, 2)).toContain('# 交付报告');
             expect(turn.summary.artifacts).toHaveLength(1);
             expect(result.chunks).toContainEqual(
                 expect.objectContaining({

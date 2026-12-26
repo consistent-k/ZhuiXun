@@ -112,14 +112,78 @@ describe('settings real HTTP router', () => {
         expect(((await response.json()) as { code: number }).code).toBe(400);
     });
 
+    it('首次添加自动设为默认，删除前校验替代项并原子更新', async () => {
+        await request('providers', 'POST', { ...provider, models: [] });
+        await request('providers/demo', 'PUT', { models: ['vendor/a', 'vendor/b'] });
+        expect(settingsStore.getModelSettings().activeModel).toBe('demo/vendor/a');
+        await request('providers/demo?replacement=demo/missing', 'PUT', { models: ['vendor/b'] }, 400);
+        expect(settingsStore.getProvider('demo')?.models).toEqual(['vendor/a', 'vendor/b']);
+        await request('providers/demo?replacement=demo%2Fvendor%2Fb', 'PUT', { models: ['vendor/b'] });
+        await request('providers', 'POST', { ...provider, name: 'other' });
+        expect(settingsStore.getModelSettings().activeModel).toBe('demo/vendor/b');
+        await request('providers/demo?replacement=other%2Fm', 'DELETE');
+        expect(settingsStore.getModelSettings().activeModel).toBe('other/m');
+        await request('providers/other', 'DELETE');
+        expect(settingsStore.getModelSettings().activeModel).toBeUndefined();
+    });
+    it('获取模型仅返回去重的 ID，拒绝跳转和密钥回显', async () => {
+        settingsStore.addProvider(provider);
+        const fetcher = vi
+            .spyOn(globalThis, 'fetch')
+            .mockResolvedValueOnce(Response.json({ data: [{ id: 'org/m' }, { id: 'org/m' }, { id: provider.apiKey }] }))
+            .mockResolvedValueOnce(new Response(provider.apiKey, { status: 401 }));
+        expect((await request('providers/demo/discover', 'POST')).data).toEqual({ models: ['org/m'] });
+        expect(fetcher).toHaveBeenCalledWith(
+            new URL(provider.baseURL + '/models'),
+            expect.objectContaining({ redirect: 'error', headers: { Authorization: 'Bearer ' + provider.apiKey } })
+        );
+        expect((await request('providers/demo/discover', 'POST')).data).toEqual({
+            models: [],
+            error: '认证失败，请检查 API Key'
+        });
+    });
+    it.each(['anthropic', 'google'] as const)('分页读取 %s 的可用模型', async (kind) => {
+        const google = kind === 'google';
+        settingsStore.addProvider({ ...provider, kind });
+        const fetcher = vi
+            .spyOn(globalThis, 'fetch')
+            .mockResolvedValueOnce(
+                Response.json(
+                    google
+                        ? {
+                              models: [
+                                  { name: 'models/a' },
+                                  { name: 'models/b', supportedGenerationMethods: ['embedContent'] }
+                              ],
+                              nextPageToken: 'next'
+                          }
+                        : { data: [{ id: 'a' }], has_more: true, last_id: 'next' }
+                )
+            )
+            .mockResolvedValueOnce(
+                Response.json(google ? { models: [{ name: 'models/c' }] } : { data: [{ id: 'c' }] })
+            );
+        expect((await request('providers/demo/discover', 'POST')).data).toEqual({ models: ['a', 'c'] });
+        expect(fetcher).toHaveBeenLastCalledWith(
+            new URL(provider.baseURL + '/models?' + (google ? 'pageToken' : 'after_id') + '=next'),
+            expect.objectContaining({
+                headers: expect.objectContaining({ [google ? 'x-goog-api-key' : 'x-api-key']: provider.apiKey })
+            })
+        );
+    });
     it('connectivity tests use only backend keys and return business failures in a successful envelope', async () => {
-        await request('providers/missing/test', 'POST', {}, 404);
+        await request('providers/missing/test', 'POST', { model: 'm' }, 404);
         settingsStore.addProvider({ ...provider, apiKey: '' });
-        expect((await request('providers/demo/test', 'POST', {})).data).toEqual({ ok: false, error: '未配置 API Key' });
+        expect((await request('providers/demo/test', 'POST', { model: 'm' })).data).toEqual({
+            ok: false,
+            error: '未配置 API Key'
+        });
         settingsStore.updateProvider('demo', { apiKey: provider.apiKey, models: [] });
-        expect((await request('providers/demo/test', 'POST', {})).data).toMatchObject({ error: '未配置模型名' });
+        expect((await request('providers/demo/test', 'POST', { model: 'm' })).data).toMatchObject({
+            error: '未配置此模型'
+        });
         settingsStore.updateProvider('demo', { models: ['m'] });
-        expect((await request('providers/demo/test', 'POST', {})).data).toMatchObject({ ok: true });
+        expect((await request('providers/demo/test', 'POST', { model: 'm' })).data).toMatchObject({ ok: true });
         expect(external.model).toHaveBeenLastCalledWith({
             kind: 'openai',
             baseURL: provider.baseURL,
@@ -129,16 +193,22 @@ describe('settings real HTTP router', () => {
         expect(external.generate).toHaveBeenCalledWith({
             model: { modelId: 'fake' },
             prompt: 'ping',
-            maxOutputTokens: 1
+            maxOutputTokens: 1,
+            maxRetries: 0,
+            abortSignal: expect.any(AbortSignal)
         });
-        external.generate.mockRejectedValueOnce(new Error('offline')).mockRejectedValueOnce('unavailable');
-        expect(
-            (await request('providers/demo/test', 'POST', { model: 'override', apiKey: 'temporary' })).data
-        ).toMatchObject({ error: 'Error: offline' });
-        expect(external.model).toHaveBeenLastCalledWith(
-            expect.objectContaining({ modelName: 'override', apiKey: 'temporary' })
-        );
-        expect((await request('providers/demo/test', 'POST', {})).data).toMatchObject({ error: 'unavailable' });
+        await request('providers/demo/test', 'POST', {}, 400);
+        await request('providers/demo/test', 'POST', { model: 'm', apiKey: 'temporary' }, 400);
+        external.generate
+            .mockRejectedValueOnce({ statusCode: 429, message: provider.apiKey })
+            .mockRejectedValueOnce(new Error(provider.apiKey));
+        expect((await request('providers/demo/test', 'POST', { model: 'm' })).data).toEqual({
+            ok: false,
+            error: '请求受限，请检查额度或稍后重试'
+        });
+        expect((await request('providers/demo/test', 'POST', { model: 'm' })).data).toMatchObject({
+            error: '连接失败，请检查网络和接口地址'
+        });
     });
 
     it.each([

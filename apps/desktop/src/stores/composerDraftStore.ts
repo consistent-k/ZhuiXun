@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 
+import type { Citation } from '@/chat/file-citation';
 import type { UploadedAttachment } from '@/services';
 
 export interface PendingAttachment {
@@ -16,11 +17,12 @@ export interface PendingAttachment {
 export interface ComposerDraft {
     /** 尚未发送的会话没有服务端元信息，返回草稿时据此恢复项目。 */
     projectId?: string | null;
+    citations?: (Citation & { title: string })[];
     text: string;
     attachments: PendingAttachment[];
 }
 export function hasComposerDraft(draft?: ComposerDraft): boolean {
-    return !!draft && (draft.attachments.length > 0 || draft.text.trim().length > 0);
+    return !!draft && (!!draft.citations?.length || draft.attachments.length > 0 || draft.text.trim().length > 0);
 }
 
 export const EMPTY_DRAFT: ComposerDraft = { text: '', attachments: [] };

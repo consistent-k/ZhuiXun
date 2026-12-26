@@ -252,12 +252,24 @@ export async function readTicketContent(id: string, fileId: string, snapshot: bo
 
 const downloads = new Map<string, { id: string; fileId: string; expires: number }>();
 
-/** 经 API 访问闸及文件权限校验后，签发一次性浏览器下载能力，避免把 API token 放入 URL。 */
-export async function createFileDownload(id: string, fileId: string) {
+// 文件定位与下载共用当前权限和身份核对。原生窗口只传会话及票据，不接受渲染进程指定的磁盘路径。
+async function authorizedLocation(id: string, fileId: string) {
     const ticket = ticketFor(id, fileId);
     const info = await inspectFile(id, ticket.ref);
     if (info.version !== ticket.version) throw new WorkspaceError(409, '文件已变化，请刷新');
     if (info.approvalRequired && !ticket.approved) throw new WorkspaceError(428, '请先确认读取该文件');
+    ticketFor(id, fileId);
+    return info.real;
+}
+
+export async function desktopFileLocation(id: string, fileId: string) {
+    if (ticketFor(id, fileId).ref.kind !== 'workspace') throw new WorkspaceError(403, '不支持定位附件');
+    return authorizedLocation(id, fileId);
+}
+
+/** 经 API 访问闸及文件权限校验后，签发一次性浏览器下载能力，避免把 API token 放入 URL。 */
+export async function createFileDownload(id: string, fileId: string) {
+    await authorizedLocation(id, fileId);
     for (const [key, value] of downloads) if (value.expires < Date.now()) downloads.delete(key);
     if (downloads.size >= 100) throw new WorkspaceError(429, '下载请求过多，请稍后重试');
     ticketFor(id, fileId);

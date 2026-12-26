@@ -60,13 +60,17 @@ export function createProviderApi(data: ProviderConfig): Promise<BaseResponse<Pr
 }
 
 /** 更新 provider；apiKey 留空表示保留后端已存密钥，改名会联动改写激活模型引用 */
-export function updateProviderApi(name: string, patch: Partial<ProviderConfig>): Promise<BaseResponse<ProviderView>> {
-    return request.put(`/api/settings/providers/${encodeURIComponent(name)}`, { data: patch });
+export function updateProviderApi(
+    name: string,
+    patch: Partial<ProviderConfig>,
+    replacement?: string
+): Promise<BaseResponse<ProviderView>> {
+    return request.put(`/api/settings/providers/${encodeURIComponent(name)}`, { data: patch, params: { replacement } });
 }
 
 /** 删除 provider（若激活模型指向它则一并清空） */
-export function deleteProviderApi(name: string): Promise<BaseResponse<{ deleted: boolean }>> {
-    return request.delete(`/api/settings/providers/${encodeURIComponent(name)}`);
+export function deleteProviderApi(name: string, replacement?: string): Promise<BaseResponse<{ deleted: boolean }>> {
+    return request.delete(`/api/settings/providers/${encodeURIComponent(name)}`, { params: { replacement } });
 }
 
 /** 设置当前激活模型（`providerName/modelName`），下一轮对话即生效 */
@@ -74,10 +78,10 @@ export function setActiveModelApi(activeModel: string): Promise<BaseResponse<{ a
     return request.put('/api/settings/model/active', { data: { activeModel } });
 }
 
-/** 连通性测试：用某 provider 的（或临时传入的）密钥 + 某模型发一次最小请求验证可用性 */
+/** 连通性测试：用已保存的提供方和指定模型发一次最小请求验证可用性 */
 export function testProviderApi(
     name: string,
-    body: { model?: string; apiKey?: string } = {}
+    body: { model: string }
 ): Promise<BaseResponse<{ ok: boolean; error?: string }>> {
     return request.post(`/api/settings/providers/${encodeURIComponent(name)}/test`, { data: body });
 }
@@ -147,4 +151,8 @@ export function testWebFetchApi(url: string): Promise<BaseResponse<{ ok: boolean
 
 export function fetchSandboxStatusApi(): Promise<BaseResponse<SandboxStatus>> {
     return request.get('/api/settings/sandbox', { hideError: true });
+}
+
+export function discoverModelsApi(name: string): Promise<BaseResponse<{ models: string[]; error?: string }>> {
+    return request.post('/api/settings/providers/' + encodeURIComponent(name) + '/discover', { hideError: true });
 }

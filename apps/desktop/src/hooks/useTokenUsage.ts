@@ -1,9 +1,8 @@
-import { useRequest } from 'ahooks';
 import type { UIMessage } from 'ai';
 import { useMemo } from 'react';
 
-import { SUCCESS_CODE } from '@/constant/code';
-import { fetchModelConfigApi } from '@/services';
+import { useChatStore } from '@/stores/chatStore';
+import { useModelStore } from '@/stores/modelStore';
 import { resolveContextWindow } from '@/utils/resolveContextWindow';
 
 /** 后端经 messageMetadata 挂在 assistant 消息 metadata 上的 usage 形状（字段均可能缺失）。 */
@@ -108,25 +107,21 @@ function pickLatestUsage(messages: UIMessage[]): LatestUsage {
  *
  * 从当前会话 `messages` 最近一轮带有效 usage 的 assistant 消息（后端透传 `metadata.usage`）取当前上下文
  * 占用，并结合激活模型的上下文窗口上限算出剩余上下文。usage 缺失 / 上限未知 / 取数失败均安全降级，不
- * 抛异常、不产出 NaN。上限经 `useRequest(fetchModelConfigApi)` 取一次（默认仅挂载时；切模型联动以重挂载
- * / 会话切换重取为准）。
+ * 抛异常、不产出 NaN。
  *
  * @param messages 当前会话消息（来自 useChat 的 ai.messages）
  * @returns 展示所需的派生用量态
  */
 export function useTokenUsage(messages: UIMessage[]): TokenUsageResult {
-    const { data, loading } = useRequest(
-        async () => {
-            const res = await fetchModelConfigApi();
-            return res.code === SUCCESS_CODE ? res.data : undefined;
-        },
-        // 切模型多在「设置」页完成，返回会话时本组件重挂载即重取；再叠加窗口聚焦刷新兜底实时性
-        { refreshOnWindowFocus: true }
-    );
-
+    const id = useChatStore((s) => s.currentConversationId);
+    const data = useModelStore((s) => s.config);
+    const conv = useChatStore((s) => s.conversations.find((row) => row.id === id));
+    const draft = useModelStore((s) => (id ? s.byId[id] : undefined));
+    const ref = conv ? conv.modelRef : draft;
+    const loading = !data;
     const latest = useMemo(() => pickLatestUsage(messages), [messages]);
 
-    const contextWindow = resolveContextWindow(data, data?.activeModel);
+    const contextWindow = resolveContextWindow(data, ref ?? data?.activeModel);
     let remaining: number | undefined;
     let remainingPercent: number | undefined;
     if (contextWindow !== undefined) {

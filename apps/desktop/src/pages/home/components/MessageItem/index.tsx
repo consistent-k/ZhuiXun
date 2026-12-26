@@ -13,10 +13,11 @@ import { App, Button, Popconfirm, Popover, Tag } from 'antd';
 import { memo, useMemo, useState, type ReactNode } from 'react';
 
 import { attachmentWarnings } from '@/chat/attachment-label';
+import { citationDisplay } from '@/chat/file-citation';
 import { versions } from '@/chat/revisions';
 import Disclosure from '@/components/Disclosure';
+import ReviewSuggestion from '@/components/WorkspaceFiles/ReviewSuggestion';
 import { SUCCESS_CODE } from '@/constant/code';
-import ReviewSuggestion from '@/pages/artifacts/ReviewSuggestion';
 import { previewRewindApi, rewindConversationApi } from '@/services';
 import { useChatStore } from '@/stores';
 import { chatRegistry } from '@/stores/chatRegistry';
@@ -464,6 +465,28 @@ function renderUserParts(message: UIMessage, popoverClass: string): ReactNode {
                 {files.map((part, i) => renderFilePart(part, `file-${i}`))}
             </div>
         );
+    }
+    const citations = !command && citationDisplay(text);
+    if (citations) {
+        nodes.push(
+            <div key="references" className="message-item-attachments">
+                {citations.files.map((file, index) => (
+                    <Popover
+                        key={index}
+                        trigger="click"
+                        classNames={{ root: popoverClass }}
+                        title={file.title + ' · 发送时的内容'}
+                        content={<pre className="message-item-command-expanded">{file.content}</pre>}
+                    >
+                        <Button size="small" type="dashed">
+                            {file.title} · {file.content.length} 字
+                        </Button>
+                    </Popover>
+                ))}
+            </div>,
+            <span key="instruction">{citations.instruction}</span>
+        );
+        return nodes;
     }
     const bodyText = command?.data?.name ? textAfterCommand(text, command.data.name) : text;
     if (bodyText) nodes.push(<span key="text">{bodyText}</span>);

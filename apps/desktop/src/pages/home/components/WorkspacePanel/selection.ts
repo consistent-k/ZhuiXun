@@ -1,4 +1,4 @@
-import { originalRange } from '@/pages/artifacts/version-text';
+import { originalRange } from '@/components/WorkspaceFiles/version-text';
 
 /** 跨代码块拖选时跳过行号列，以原文切片保留 CRLF 和空行。 */
 export function selectedText(

@@ -6,7 +6,7 @@ import { SUCCESS_CODE } from '@/constant/code';
 import { approveWorkspaceFileApi, downloadWorkspaceFileApi, resolveWorkspaceFileApi } from '@/services/workspace';
 import { API_BASE_URL } from '@/utils/request';
 
-/** 预览和成果列表分别申请单次下载，重新确认权限与文件身份。 */
+/** 预览和项目文件列表分别申请单次下载，重新确认权限与文件身份。 */
 export function useFileDownload(id: string, reference?: WorkspaceFileReference) {
     const { modal, message } = App.useApp();
     const downloadTask = useRef<AbortController | null>(null);

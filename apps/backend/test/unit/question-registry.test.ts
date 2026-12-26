@@ -89,6 +89,7 @@ async function harness(seed = messages()) {
         clearConversationsApi: vi.fn(async () => ({ code: 0 })),
         moveConversationApi: vi.fn(async () => ({ code: 0 })),
         renameConversationApi: vi.fn(async () => ({ code: 0 })),
+        setConversationModelApi: vi.fn(async () => ({ code: 0 })),
         setConversationPersonaApi: vi.fn(async () => ({ code: 0 }))
     };
     const globalKey = `__questionRegistryTest${crypto.randomUUID()}`;

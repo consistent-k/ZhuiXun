@@ -4,6 +4,7 @@ import { serve } from '@hono/node-server';
 
 import { HOST, port } from '@/config/server';
 import { cleanupStaleStreamFiles, desktopApprovalGrants } from '@/modules/chat';
+import { desktopFileLocation } from '@/modules/workspace';
 import { createLogger, flushLogs } from '@/platform/logging/index';
 
 import app from './app';
@@ -16,6 +17,7 @@ const log = createLogger('Boot');
 export interface RunningBackend {
     /** 实际监听端口（配置端口被占用时会自动顺延）。 */
     port: number;
+    desktopFileLocation: typeof desktopFileLocation;
     approvalGrants: typeof desktopApprovalGrants;
     /** 关闭 HTTP 监听并 flush 日志；5s 兜底超时，避免 SSE 长连接卡住退出。 */
     close: () => Promise<void>;
@@ -78,6 +80,7 @@ export async function startServer(
         let closing: Promise<void> | undefined;
         return {
             port: backend.port,
+            desktopFileLocation,
             approvalGrants: backend.approvalGrants,
             close: () => (closing ??= backend.close().finally(() => instance.release()))
         };
@@ -166,5 +169,5 @@ async function startListening(
             setTimeout(resolve, 5000).unref();
         });
 
-    return { port: PORT, close, approvalGrants: desktopApprovalGrants };
+    return { port: PORT, close, desktopFileLocation, approvalGrants: desktopApprovalGrants };
 }

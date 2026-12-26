@@ -1,3 +1,5 @@
+import path from 'node:path';
+
 import type { ArtifactEntry, ArtifactPatch } from '@zhuixun/shared';
 
 import { getConversationStore, isValidConversationId } from '@/modules/conversations';
@@ -5,8 +7,8 @@ import { getProjectStore } from '@/modules/projects';
 import { createLogger } from '@/platform/logging/index';
 
 import { artifactId } from './artifact-id';
-import { WorkspaceError } from './files';
-import { mutateWorkspace, readWorkspace, type WorkspaceTurn } from './store';
+import { inspectFile, WorkspaceError } from './files';
+import { updateWorkspace, mutateWorkspace, readWorkspace, type WorkspaceTurn } from './store';
 
 const log = createLogger('Artifacts');
 
@@ -50,8 +52,11 @@ async function entriesFor(id: string): Promise<ArtifactEntry[]> {
     return entries;
 }
 
-export async function listArtifacts() {
-    const conversations = await getConversationStore().list();
+export async function listArtifacts(scope?: { projectId?: string; all: boolean }) {
+    // 智能体按来源项目预筛，避免每次查询都载入其他项目会话。读取前仍复核最新的来源归属。
+    const conversations = (await getConversationStore().list()).filter(
+        (c) => !scope || (!c.origin && (scope.all || c.projectId === scope.projectId))
+    );
     const entries: ArtifactEntry[] = [];
     for (let i = 0; i < conversations.length; i += 8) {
         const batch = await Promise.allSettled(conversations.slice(i, i + 8).map(({ id }) => entriesFor(id)));
@@ -82,4 +87,35 @@ export async function patchArtifact(key: string, patch: ArtifactPatch) {
         }
         throw missing;
     });
+}
+
+/** 文件迁移时保留原交付证据。新路径独立登记，不能继承原路径的历史、票据或授权。 */
+export async function relocateArtifact(id: string, newPath: string) {
+    const entry = (await listArtifacts()).find((e) => e.id === id);
+    if (!entry) throw new WorkspaceError(404, '原成果已移除');
+    const { conversationId, turnId, reference } = entry;
+    try {
+        await inspectFile(conversationId, reference);
+        throw new WorkspaceError(409, '原文件仍可访问，无需重新定位');
+    } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    }
+    const info = await inspectFile(conversationId, { ...reference, path: newPath });
+    if (!info.stat.size || info.real === reference.path) throw new WorkspaceError(409, '请选择新的非空文件');
+    const name = path.basename(info.real);
+    if (name.length > 200 || info.real.length > 4096) throw new WorkspaceError(400, '文件名或路径过长');
+    const key = artifactId(conversationId, turnId, info.real);
+    let registered = false;
+    await updateWorkspace(conversationId, turnId, (turn) => {
+        if (!turn.summary.artifacts.some((r) => r.kind === 'workspace' && r.path === reference.path))
+            throw new WorkspaceError(404, '原成果已移除');
+        if (!turn.summary.artifacts.some((r) => r.kind === 'workspace' && r.path === info.real)) {
+            turn.summary.artifacts.push({ kind: 'workspace', path: info.real, name, turnId });
+            turn.registeredAt[key] = Date.now();
+        }
+        turn.replacements[id] = key;
+        registered = true;
+    });
+    if (!registered) throw new WorkspaceError(404, '来源轮次已移除');
+    return { id: key };
 }

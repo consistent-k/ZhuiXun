@@ -1,5 +1,6 @@
 import { Hono } from 'hono';
 
+import { getProvider } from '@/config/settings-store';
 import { clearConversationReplays } from '@/http/conversation-cleanup';
 import { fail, ok } from '@/http/respond';
 import { CompactError, compactConversation, sessionRuntime } from '@/modules/chat';
@@ -60,10 +61,16 @@ function parseUpsert(body: unknown): ConversationUpsert | null {
         title: b.title,
         projectId,
         personaId,
+        modelRef: typeof b.modelRef === 'string' && validModel(b.modelRef) ? b.modelRef : undefined,
         createdAt,
         messages,
         ...(base !== undefined ? { baseMessageIds: base } : {})
     };
+}
+
+function validModel(ref: string) {
+    const i = ref.indexOf('/');
+    return i > 0 && getProvider(ref.slice(0, i))?.models.includes(ref.slice(i + 1));
 }
 
 export function createConversationsRouter() {
@@ -179,6 +186,20 @@ export function createConversationsRouter() {
         if (expected !== undefined && expected !== null && typeof expected !== 'string')
             return fail(c, 400, '原值格式错误');
         const data = await getConversationStore().updateProjectId(id, projectId, expected);
+        if (!data) return fail(c, 404, '会话不存在');
+        return ok(c, data);
+    });
+
+    router.patch('/api/conversations/:id/model', async (c) => {
+        const id = c.req.param('id');
+        if (!isValidConversationId(id)) return fail(c, 400, '非法会话 id');
+        const body = await c.req.json<{ modelRef?: unknown; expected?: unknown }>().catch(() => null);
+        if (!body || (body.modelRef !== null && (typeof body.modelRef !== 'string' || !validModel(body.modelRef))))
+            return fail(c, 400, '请选择已添加的模型');
+        const expected = body.expected;
+        if (expected !== undefined && expected !== null && typeof expected !== 'string')
+            return fail(c, 400, '原值格式错误');
+        const data = await getConversationStore().updateModelRef(id, body.modelRef, expected);
         if (!data) return fail(c, 404, '会话不存在');
         return ok(c, data);
     });

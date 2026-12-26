@@ -1,12 +1,10 @@
 import type { GoalView, GoalDetail, WorkspaceFileReference } from '@zhuixun/shared';
-import { Alert, Button, Drawer, Input, Popconfirm, Space, Tag } from 'antd';
+import { Alert, Button, Input, Popconfirm, Space, Tag } from 'antd';
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 
+import FileDrawer from '@/components/WorkspaceFiles/FileDrawer';
 import { SUCCESS_CODE } from '@/constant/code';
-import { FileTurnContext, StandalonePreview } from '@/pages/home/components/WorkspacePanel/file-reference';
-import { FilePreview } from '@/pages/home/components/WorkspacePanel/FilePreview';
-import useStyles from '@/pages/home/components/WorkspacePanel/styles';
 import { useFileDownload } from '@/pages/home/components/WorkspacePanel/useFileDownload';
 import { decideDelivery } from '@/services/task-center';
 import dayjs from '@/utils/dayjs';
@@ -18,7 +16,7 @@ function DeliveryFiles({ id, files }: { id: string; files: WorkspaceFileReferenc
     const { download, downloading } = useFileDownload(id);
     const task = useRef<AbortController | null>(null);
     const [batch, setBatch] = useState(false);
-    const { styles, cx } = useStyles();
+
     useEffect(() => () => task.current?.abort(), []);
     const downloadAll = async () => {
         if (task.current) return;
@@ -35,7 +33,7 @@ function DeliveryFiles({ id, files }: { id: string; files: WorkspaceFileReferenc
     };
     return (
         <section>
-            <h4>本次交付 · {files.length} 份文件</h4>
+            <h4>任务文件 · {files.length} 份文件</h4>
             {files.map((file, i) => (
                 <div key={i}>
                     <p>{file.name}</p>
@@ -60,30 +58,7 @@ function DeliveryFiles({ id, files }: { id: string; files: WorkspaceFileReferenc
                     </Button>
                 </Popconfirm>
             )}
-            <Drawer open={!!preview} title="交付预览" size="large" onClose={() => setPreview(undefined)}>
-                {preview && (
-                    <div className={cx(styles.toString(), 'chat-workspace')} style={{ height: '100%' }}>
-                        <Alert.ErrorBoundary>
-                            <StandalonePreview.Provider value>
-                                <FileTurnContext.Provider value={preview.turnId}>
-                                    <FilePreview
-                                        id={id}
-                                        tab={{
-                                            id:
-                                                'delivery:' +
-                                                preview.turnId +
-                                                ':' +
-                                                (preview.kind === 'workspace' ? preview.path : preview.attachmentId),
-                                            reference: preview
-                                        }}
-                                        changed=""
-                                    />
-                                </FileTurnContext.Provider>
-                            </StandalonePreview.Provider>
-                        </Alert.ErrorBoundary>
-                    </div>
-                )}
-            </Drawer>
+            {preview && <FileDrawer id={id} preview={preview} onClose={() => setPreview(undefined)} />}
         </section>
     );
 }
@@ -104,7 +79,11 @@ export function Delivery({
     const navigate = useNavigate();
     const [feedback, setFeedback] = useState('');
     const check = data.delivery;
-    const files = [...data.work].reverse().find((w) => w.artifacts.length)?.artifacts;
+    const files = [
+        ...new Map(
+            data.work.flatMap((w) => w.artifacts).map((f) => [f.kind === 'workspace' ? f.path : f.attachmentId, f])
+        ).values()
+    ];
     const go = (g: GoalView) =>
         navigate(
             '/automations?tab=' + (g.resolution ? 'history' : 'tasks') + '&task=' + encodeURIComponent(g.executionId)

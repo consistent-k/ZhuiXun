@@ -138,4 +138,3 @@ export type { AgentProfile, AgentRun } from './delegation';
 export type { ExecutionUsage } from './execution';
 export type { SandboxStatus } from './sandbox';
 export type { DeliveryDecision, DeliveryRequest, DeliveryCheck } from './delivery';
-export type { ArtifactTemplate, ArtifactTemplateInput } from './artifact-reuse';

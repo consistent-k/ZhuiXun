@@ -16,8 +16,9 @@ import { captureArtifact } from './versions';
 
 export { artifactVersions } from './versions';
 
-export { listArtifacts, patchArtifact } from './artifacts';
+export { listArtifacts, patchArtifact, relocateArtifact } from './artifacts';
 export {
+    desktopFileLocation,
     approveFile,
     revokeWorkspaceAccess,
     inspectFile,
@@ -173,4 +174,5 @@ export function artifactWriteRecorder(sessionId?: string, turnId?: string) {
 export async function workspaceSummaries(id: string, validTurns: Set<string>) {
     return (await readWorkspace(id)).turns.filter((t) => validTurns.has(t.summary.turnId)).map((t) => t.summary);
 }
-export { listTemplates, saveTemplate, templateInput, relocateArtifact } from './reuse';
+
+export { retrievalTools } from './retrieval';

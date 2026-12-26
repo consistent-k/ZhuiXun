@@ -2,7 +2,7 @@ import type { CompactionMarker } from '@zhuixun/shared';
 import type { UIMessage } from 'ai';
 
 import { forceCompactContext } from '@/agent/compaction';
-import { activeModel } from '@/config/model';
+import { activeModel, modelByRef } from '@/config/model';
 import { getConversationStore, isValidConversationId, type StoredMessage } from '@/modules/conversations';
 import { createLogger } from '@/platform/logging/index';
 
@@ -55,7 +55,7 @@ export async function compactConversation(id: string, instructions?: string): Pr
         const store = getConversationStore();
         const conv = await store.get(id);
         if (!conv) throw new CompactError(404, '会话不存在');
-        const model = activeModel();
+        const model = conv.modelRef ? modelByRef(conv.modelRef) : activeModel();
         if (!model || !model.apiKey) {
             throw new CompactError(400, '未配置激活模型，请先在「设置 → 模型配置」中添加 provider 并选择激活模型');
         }

@@ -1,5 +1,6 @@
 import { Alert, Button, Drawer, Pagination, Tag } from 'antd';
 import { useEffect, useState } from 'react';
+import { useNavigate } from 'react-router';
 
 import { EmptyState, LoadFailure, LoadingState } from '@/components/ContentState';
 import { SUCCESS_CODE } from '@/constant/code';
@@ -27,6 +28,7 @@ function duration(start?: number, end?: number): string {
 }
 
 export default function RunHistoryDrawer({ automation, onClose }: RunHistoryDrawerProps) {
+    const navigate = useNavigate();
     const { styles, cx } = useStyles();
     const [page, setPage] = useState(1);
     // 抽屉不遮挡任务列表，用户可直接切换任务。结果必须与任务和页码绑定，避免读取失败时串记录。
@@ -139,6 +141,18 @@ export default function RunHistoryDrawer({ automation, onClose }: RunHistoryDraw
                                               }[run.delivery]
                                             : ' · 步数 ' + (run.steps ?? '—')}
                                     </div>
+                                    {run.conversationId && (
+                                        <Button
+                                            type="link"
+                                            size="small"
+                                            onClick={() => {
+                                                onClose();
+                                                void navigate('/chat/' + encodeURIComponent(run.conversationId!));
+                                            }}
+                                        >
+                                            查看结果会话
+                                        </Button>
+                                    )}
                                     {run.error && <div className="automation-last-error">{run.error}</div>}
                                 </li>
                             );

@@ -74,6 +74,8 @@ export interface SavedConversation {
     projectId?: string;
     /** 会话级表达风格覆盖；缺省表示跟随全局默认。 */
     personaId?: string;
+    /** 仅记录手动选择的提供方/模型，缺省时随全局默认变化。 */
+    modelRef?: string;
     /** 会话来源；缺省表示桌面端普通会话，渠道会话带 origin。 */
     origin?: ConversationOrigin;
     createdAt: number;
@@ -101,6 +103,8 @@ export interface ConversationUpsert {
     /** 初始项目和表达风格仅在建档时写入，后续通过各自的元数据接口更新。 */
     projectId?: string;
     personaId?: string;
+    /** 仅记录手动选择的提供方/模型，缺省时随全局默认变化。 */
+    modelRef?: string;
     origin?: ConversationOrigin;
     createdAt?: number;
     messages: StoredMessage[];
@@ -131,6 +135,8 @@ export interface TurnMeta {
     projectId?: string;
     /** 会话级表达风格覆盖；缺省时沿用已存值。 */
     personaId?: string;
+    /** 仅记录手动选择的提供方/模型，缺省时随全局默认变化。 */
+    modelRef?: string;
     /** 工作目录快照；仅首轮（尚无快照）写入。 */
     roots?: ProjectRoot[];
 }
@@ -152,6 +158,8 @@ export interface IConversationService {
     upsert(id: string, input: ConversationUpsert): Promise<ConversationSaveResult<StoredMessage>>;
     appendMessages(id: string, incoming: StoredMessage[], meta?: TurnMeta): Promise<ConversationMeta>;
     updateProjectId(id: string, projectId: string | null, expected?: string | null): Promise<ConversationMeta | null>;
+    updateModelRef(id: string, modelRef: string | null, expected?: string | null): Promise<ConversationMeta | null>;
+    reconcileModels(name: string, next?: { name: string; models: string[] }): Promise<void>;
     updatePersonaId(id: string, personaId: string | null, expected?: string | null): Promise<ConversationMeta | null>;
     updateTitle(
         id: string,
@@ -224,6 +232,7 @@ function toMeta(conv: SavedConversation): ConversationMeta {
         titleAuto: conv.titleAuto,
         projectId: conv.projectId,
         personaId: conv.personaId,
+        modelRef: conv.modelRef,
         origin: conv.origin,
         createdAt: conv.createdAt,
         updatedAt: conv.updatedAt
@@ -532,6 +541,7 @@ export class ConversationStore {
                 // 移动与风格切换通过独立 PATCH 写入。整单消息可能在操作前生成，排队后须尊重最新值，包括显式清空。
                 projectId: existingConv ? existingConv.projectId : input.projectId,
                 personaId: existingConv ? existingConv.personaId : input.personaId,
+                modelRef: existingConv ? existingConv.modelRef : input.modelRef,
                 origin: input.origin ?? existing?.origin,
                 createdAt: input.createdAt || existingConv?.createdAt || existing?.createdAt || now,
                 updatedAt: now,
@@ -584,6 +594,7 @@ export class ConversationStore {
                 title: meta.title ?? deriveTitleFromMessages(incoming),
                 projectId: meta.projectId,
                 personaId: meta.personaId,
+                modelRef: meta.modelRef,
                 createdAt: now,
                 updatedAt: now,
                 messages: [],
@@ -665,9 +676,9 @@ export class ConversationStore {
     /** 元信息编辑在同一队列内读最新记录，并在文件写入成功后发布索引。 */
     private async updateMetadata(
         id: string,
-        patch: Partial<Pick<SavedConversation, 'projectId' | 'personaId' | 'title' | 'titleAuto'>>,
+        patch: Partial<Pick<SavedConversation, 'projectId' | 'personaId' | 'modelRef' | 'title' | 'titleAuto'>>,
         onlyIfUnlocked = false,
-        guard?: { field: 'title' | 'projectId' | 'personaId'; expected?: string | null }
+        guard?: { field: 'title' | 'projectId' | 'personaId' | 'modelRef'; expected?: string | null }
     ): Promise<ConversationMeta | null> {
         if (!isValidConversationId(id)) return null;
         return this.queue.run(async () => {
@@ -686,6 +697,32 @@ export class ConversationStore {
             const index = await this.loadIndex();
             await this.persistIndex([...index.filter((m) => m.id !== id), meta]);
             return structuredClone(meta);
+        });
+    }
+
+    async updateModelRef(id: string, modelRef: string | null, expected?: string | null) {
+        return this.updateMetadata(id, { modelRef: modelRef ?? undefined }, false, { field: 'modelRef', expected });
+    }
+
+    // 提供方改名或移除模型时同步历史引用，保持原有会话排序，并只写一次索引。
+    async reconcileModels(name: string, next?: { name: string; models: string[] }) {
+        await this.queue.run(async () => {
+            const index = [...(await this.loadIndex())];
+            const kept = new Set(next?.models);
+            let changed = false;
+            for (const [i, row] of index.entries()) {
+                if (!row.modelRef?.startsWith(name + '/')) continue;
+                const id = row.modelRef.slice(name.length + 1);
+                const ref = next && kept.has(id) ? next.name + '/' + id : undefined;
+                if (ref === row.modelRef) continue;
+                const conv = await this.get(row.id);
+                if (!conv) continue;
+                conv.modelRef = ref;
+                await writeFileAtomic(this.conversationPath(row.id), JSON.stringify(conv, null, 2));
+                index[i] = toMeta(conv);
+                changed = true;
+            }
+            if (changed) await this.persistIndex(index);
         });
     }
 
@@ -1007,6 +1044,7 @@ function normalizeImported(raw: unknown): SavedConversation | null {
         titleAuto: typeof o.titleAuto === 'boolean' ? o.titleAuto : undefined,
         projectId: typeof o.projectId === 'string' ? o.projectId : undefined,
         personaId: typeof o.personaId === 'string' && o.personaId ? o.personaId : undefined,
+        modelRef: typeof o.modelRef === 'string' && o.modelRef.includes('/') ? o.modelRef : undefined,
         origin: o.origin,
         createdAt: typeof o.createdAt === 'number' ? o.createdAt : Date.now(),
         updatedAt: typeof o.updatedAt === 'number' ? o.updatedAt : Date.now(),

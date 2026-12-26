@@ -1,17 +1,17 @@
-import { colors, listPageInset, rounded, spacing } from '@/theme/tokens';
+import { colors, rounded, spacing } from '@/theme/tokens';
 import createStyles from '@/utils/createStyles';
 
 export default createStyles(({ css }) =>
     css({
-        '&.artifacts-page': {
+        '&.project-files': {
             flex: 1,
             minWidth: 0,
-            height: '100dvh',
+            height: '100%',
             display: 'flex',
             flexDirection: 'column',
             background: colors.canvas,
             containerType: 'inline-size',
-            '& main': { overflowY: 'auto', padding: `var(--page-block-inset) ${listPageInset('100cqi')}` },
+            '& main': { overflowY: 'auto', padding: '0 2px' },
             '& .filters': {
                 display: 'flex',
                 gap: spacing.sm,

@@ -3,7 +3,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, it, expect } from 'vitest';
 
-import { originalRange } from '@/pages/artifacts/version-text';
+import { originalRange } from '@/components/WorkspaceFiles/version-text';
 import { columnName, parseOffice } from '@/pages/home/components/WorkspacePanel/office';
 import { normalizedOffset } from '@/pages/home/components/WorkspacePanel/selection';
 import { codeTokens, sourceIndex } from '@/pages/home/components/WorkspacePanel/source';

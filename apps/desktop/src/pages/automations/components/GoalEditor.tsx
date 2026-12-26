@@ -1,10 +1,12 @@
-import type { GoalArmRequest } from '@zhuixun/shared';
-import { App, Checkbox, Collapse, Form, Input, InputNumber, Modal, Select, Space } from 'antd';
-import { useRef, useState } from 'react';
+import type { ArtifactEntry, GoalArmRequest } from '@zhuixun/shared';
+import { App, Button, Checkbox, Collapse, Form, Input, InputNumber, Modal, Select, Space } from 'antd';
+import { useEffect, useRef, useState } from 'react';
 
+import ProjectFiles from '@/components/WorkspaceFiles/ProjectFiles';
+import { prepareDraft } from '@/components/WorkspaceFiles/reuse';
 import { SUCCESS_CODE } from '@/constant/code';
 import { startGoal } from '@/services/task-center';
-import { useChatStore } from '@/stores';
+import { useProjectStore, useChatStore } from '@/stores';
 
 type InputValues = Omit<GoalArmRequest, 'sessionId'>;
 export default function GoalEditor({
@@ -16,17 +18,60 @@ export default function GoalEditor({
     close: () => void;
     created: (id: string) => void;
 }) {
+    const [reuse, setReuse] = useState(false);
     const [form] = Form.useForm<InputValues>();
     const [saving, setSaving] = useState(false);
+    const reading = useRef<AbortController | null>(null);
+    useEffect(() => () => reading.current?.abort(), []);
     const lock = useRef(false);
-    const { message } = App.useApp();
+    const [references, setReferences] = useState<ArtifactEntry[]>([]);
+    const projectId = useProjectStore((s) => s.currentProjectId);
+    const { modal, message } = App.useApp();
     const submit = async (values: InputValues) => {
         if (lock.current) return;
         lock.current = true;
         setSaving(true);
         try {
+            let goal = values.goal;
+            if (references.length) {
+                try {
+                    const controller = new AbortController();
+                    reading.current = controller;
+                    const prepared = await prepareDraft(
+                        references.map((e) => ({ id: e.id })),
+                        values.goal,
+                        (name) =>
+                            new Promise<boolean>((resolve) =>
+                                modal.confirm({
+                                    title: '允许本次读取？',
+                                    content: name,
+                                    onOk: () => resolve(true),
+                                    onCancel: () => resolve(false),
+                                    afterClose: () => resolve(false)
+                                })
+                            ),
+                        controller.signal,
+                        (prompt) =>
+                            new Promise<boolean>((resolve) =>
+                                modal.confirm({
+                                    title: '核对任务及引用正文',
+                                    content: <Input.TextArea readOnly rows={12} value={prompt} />,
+                                    okText: '确认启动任务',
+                                    onOk: () => resolve(true),
+                                    onCancel: () => resolve(false),
+                                    afterClose: () => resolve(false)
+                                })
+                            )
+                    );
+                    if (!prepared || controller.signal.aborted) return;
+                    goal = prepared;
+                } catch (e) {
+                    message.error(e instanceof Error ? e.message : '读取文件失败');
+                    return;
+                }
+            }
             const limits = Object.fromEntries(Object.entries(values.limits ?? {}).filter(([, v]) => v != null));
-            const res = await startGoal({ ...values, maxRounds: values.maxRounds ?? undefined, limits });
+            const res = await startGoal({ ...values, goal, maxRounds: values.maxRounds ?? undefined, limits });
             if (res.code !== SUCCESS_CODE || !res.data?.executionId) return;
             void useChatStore.getState().refreshList();
             created(res.data.executionId);
@@ -49,6 +94,28 @@ export default function GoalEditor({
             okText="开始执行"
             cancelText="取消"
         >
+            <Button type="link" disabled={saving} onClick={() => setReuse(true)}>
+                引用已有文件
+            </Button>
+            {references.map((e) => (
+                <Button
+                    key={e.id}
+                    disabled={saving}
+                    size="small"
+                    onClick={() => setReferences((items) => items.filter((item) => item.id !== e.id))}
+                >
+                    {e.title} ×
+                </Button>
+            ))}
+            {reuse && (
+                <ProjectFiles
+                    picker
+                    group={{ name: '当前项目', id: projectId }}
+                    initialSelection={references}
+                    onPick={setReferences}
+                    onClose={() => setReuse(false)}
+                />
+            )}
             <Form
                 layout="vertical"
                 form={form}

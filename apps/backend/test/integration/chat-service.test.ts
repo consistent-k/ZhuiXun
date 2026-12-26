@@ -420,8 +420,9 @@ describe('runChatTurn real UI stream orchestration', () => {
     });
 
     it('uses the conversation persona when the request does not override it', async () => {
-        f.get.mockResolvedValue({ personaId: 'concise' });
+        f.get.mockResolvedValue({ personaId: 'concise', modelRef: 'saved/org/model' });
         await consume({ messages: [user()], sessionId: 'session' });
+        expect(f.modelByRef).toHaveBeenCalledWith('saved/org/model');
         expect(f.routed).toHaveBeenCalledWith(
             registry,
             model,

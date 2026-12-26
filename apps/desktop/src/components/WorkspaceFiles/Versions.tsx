@@ -14,17 +14,17 @@ import { changes, originalRange, replaceRange, suggestedEdit, type ArtifactSugge
 
 const sources: Record<ArtifactVersion['source'], string> = {
     agent: 'AI 修改',
-    register: '登记成果',
+    register: '登记交付文件',
     baseline: '首次存档',
     external: '检测到文件变化',
     edit: '手动编辑',
     restore: '恢复版本'
 };
 const errorText = (error: unknown) => (error instanceof Error ? error.message : '版本操作失败');
-type Props = { entry: ArtifactEntry; suggestion?: ArtifactSuggestion; onClose: () => void };
+type Props = { entry: ArtifactEntry; suggestion?: ArtifactSuggestion; onSaved?: () => void; onClose: () => void };
 type Edit = { range: { start: number; end: number }; value: string };
 
-export default function Versions({ entry, onClose, suggestion }: Props) {
+export default function Versions({ entry, onClose, suggestion, onSaved }: Props) {
     const { modal, message } = App.useApp();
     const [revision, reload] = useState(0);
     const [loaded, setLoaded] = useState<ArtifactHistory & { fileId: string }>();
@@ -68,7 +68,7 @@ export default function Versions({ entry, onClose, suggestion }: Props) {
             let version = latest.id;
             let original = current ?? '';
             if (suggestion) {
-                if (current === undefined) throw new Error('仅支持文本成果修改建议');
+                if (current === undefined) throw new Error('仅支持文本交付文件修改建议');
                 // 预览选区绑定文件指纹，历史引用绑定快照 UUID。两种标识都必须来自本次授权的文件。
                 const source =
                     suggestion.version === file.version
@@ -157,7 +157,10 @@ export default function Versions({ entry, onClose, suggestion }: Props) {
                     await updateVersionApi(entry, loaded.fileId, action);
                     message.success(clear ? '已清理历史版本' : '已保存，请刷新已打开的预览');
                     if (clear) reset();
-                    else onClose();
+                    else {
+                        onSaved?.();
+                        onClose();
+                    }
                 } catch (err) {
                     message.error(errorText(err));
                 } finally {
@@ -169,7 +172,7 @@ export default function Versions({ entry, onClose, suggestion }: Props) {
     const quote = () => {
         try {
             queueExcerpt(entry, range ? base.slice(range.start, range.end) : base, selected, range);
-            message.success('已加入引用，可在成果页继续处理');
+            message.success('已引用到当前对话');
             onClose();
         } catch (err) {
             message.error(errorText(err));
@@ -192,7 +195,7 @@ export default function Versions({ entry, onClose, suggestion }: Props) {
                 <Flex vertical gap="middle">
                     <Flex align="center" gap="small" wrap>
                         <Select
-                            aria-label="选择成果版本"
+                            aria-label="选择交付文件版本"
                             style={{ flex: 1, minWidth: 230 }}
                             disabled={busy || !!edit}
                             value={selected}

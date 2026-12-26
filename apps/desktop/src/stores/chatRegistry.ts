@@ -25,7 +25,8 @@ import type { Message } from '@/types/chat';
 import { API_BASE_URL, authHeaders, desktopApprovalBridge } from '@/utils/request';
 
 import { useAppConfigStore } from './appConfigStore';
-import { confirmedMessageIds, useChatStore } from './chatStore';
+import { confirmedMessageIds, useChatStore, waitForModelSelection } from './chatStore';
+import { useModelStore } from './modelStore';
 import { useProjectStore } from './projectStore';
 import { restoreApproval } from './restoreApproval';
 import { useWorkspacePanelStore } from './workspacePanelStore';
@@ -189,6 +190,7 @@ function buildTransport(
         // SDK 重连 GET 也会求值 body，只有新发和重新生成的 POST 才能分配轮次标识。
         prepareSendMessagesRequest: async ({ body, id, messages, trigger, messageId }) => {
             if (typeof window !== 'undefined' && window.zhuixun?.approval) await restoreApproval(convId);
+            await waitForModelSelection(convId);
             const chat = useChatStore.getState();
             const conv = chat.conversations.find((c) => c.id === convId);
             const personaId = conv?.personaId ?? chat.draftPersonaById[convId];
@@ -204,7 +206,7 @@ function buildTransport(
                     messageId,
                     requestId,
                     baseMessageIds: confirmedMessageIds(chat.messagesById[convId]),
-                    // 模型配置真源在后端 settings.json，请求体不再携带 modelConfig（后端用 getModelConfig 兜底）
+                    model: conv ? conv.modelRef : useModelStore.getState().byId[convId],
                     sessionId: convId,
                     // 已落库会话取其项目；草稿取当前选中项目，让首轮就注入项目上下文
                     projectId: conv ? conv.projectId : (useProjectStore.getState().currentProjectId ?? undefined),
