@@ -1,7 +1,7 @@
 {
     "name": "@zhuixun/desktop",
     "private": true,
-    "version": "2.0.1",
+    "version": "2.0.2",
     "description": "追寻 - 通用桌面 AI 智能工作台",
     "author": "consistent-k",
     "type": "module",
