@@ -97,6 +97,29 @@ export function createWorkspaceTools(sessionId?: string, turnId?: string): ToolS
     };
 }
 
+// 浏览器可能将结构化输出写入 stderr。只收显式来源行，不把快照里的任意链接当作访问记录。
+export function commandSources(output: Record<string, unknown> | undefined) {
+    const sources = new Map<string, string>();
+    if (output?.exitCode !== 0) return sources;
+    for (const stream of [output.stdout, output.stderr]) {
+        if (typeof stream !== 'string') continue;
+        for (const line of stream.split('\n')) {
+            if (!line.startsWith('ZHUIXUN_SOURCE ') || line.length > 2400) continue;
+            try {
+                const { url, title } = JSON.parse(line.slice('ZHUIXUN_SOURCE '.length));
+                if (typeof url !== 'string' || typeof title !== 'string' || !title.trim()) continue;
+                const link = new URL(url);
+                if (!['https:', 'http:'].includes(link.protocol) || link.username || link.password) continue;
+                sources.set(link.href, title.trim().slice(0, 180));
+                if (sources.size >= 10) return sources;
+            } catch {
+                continue;
+            }
+        }
+    }
+    return sources;
+}
+
 /** 只观察结构化成功输出，不猜测 Bash stdout；异步调用者需顺序 await。 */
 export async function observeWorkspacePart(id: string, turnId: string, part: TextStreamPart<ToolSet>) {
     if (part.type === 'source' && part.sourceType === 'url' && /^https?:\/\//i.test(part.url)) {
@@ -115,8 +138,13 @@ export async function observeWorkspacePart(id: string, turnId: string, part: Tex
             ? String(input?.path ?? input?.file_path)
             : undefined;
     const url = part.toolName === 'WebFetch' && typeof input?.url === 'string' ? input.url : undefined;
-    if (!task && !file && !url) return;
+    const sources = part.toolName === 'Bash' ? commandSources(output) : undefined;
+    if (!task && !file && !url && !sources?.size) return;
     await updateWorkspace(id, turnId, (turn) => {
+        for (const [href, title] of sources ?? []) {
+            if (!turn.summary.sources.some((s) => s.url === href))
+                turn.summary.sources.push({ id: href, name: title, url: href });
+        }
         if (task && Array.isArray(output?.tasks)) turn.summary.tasks = output.tasks as Task[];
         if (file) {
             const absolute = path.resolve(turn.cwd, file);

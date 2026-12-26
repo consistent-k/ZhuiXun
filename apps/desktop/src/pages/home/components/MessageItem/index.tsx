@@ -14,6 +14,7 @@ import { memo, useMemo, useState, type ReactNode } from 'react';
 
 import { attachmentWarnings } from '@/chat/attachment-label';
 import { versions } from '@/chat/revisions';
+import Disclosure from '@/components/Disclosure';
 import { SUCCESS_CODE } from '@/constant/code';
 import ReviewSuggestion from '@/pages/artifacts/ReviewSuggestion';
 import { previewRewindApi, rewindConversationApi } from '@/services';
@@ -23,7 +24,7 @@ import { useComposerDraftStore } from '@/stores/composerDraftStore';
 import { useInlineEditStore, editableAnswerId } from '@/stores/inlineEditStore';
 
 import { ActivityGroup } from '../activity/ActivityGroup';
-import { buildTimeline } from '../activity/model';
+import { buildTimeline, processRanges } from '../activity/model';
 import { AskQuestionCard } from '../AskQuestionCard';
 import { useChatActions, usePendingQuestionIds } from '../chat-context';
 import { LoopGuardNotice } from '../LoopGuardNotice';
@@ -71,6 +72,7 @@ interface MessageRowProps {
 
 /** assistant 消息 metadata 中与停止提示相关的字段（后端 modules/chat/service.ts 写入） */
 interface StopMeta {
+    interrupted?: boolean;
     droppedAttachmentCount?: number;
     attachmentFailures?: unknown;
     attachmentNotices?: unknown;
@@ -245,7 +247,8 @@ export const MessageRow = memo(function MessageRow({
             'message-item-cursor',
             actions,
             currentConversationId ?? '',
-            pendingQuestionIds
+            pendingQuestionIds,
+            Boolean((message.metadata as StopMeta | undefined)?.interrupted)
         )
     );
 
@@ -286,7 +289,6 @@ export const MessageRow = memo(function MessageRow({
                 )}
                 data-message-id={message.id}
                 id={isUser ? `chat-request-${message.id}` : undefined}
-                tabIndex={isUser ? -1 : undefined}
             >
                 <div className="message-item-main">
                     <div className="message-item-author">
@@ -468,6 +470,24 @@ function renderUserParts(message: UIMessage, popoverClass: string): ReactNode {
     return nodes;
 }
 
+function ProcessSummary({ count, issues, children }: { count: number; issues: number; children: ReactNode }) {
+    const [open, setOpen] = useState(false);
+    return (
+        <div className="message-process">
+            <Button
+                type="text"
+                size="small"
+                aria-expanded={open}
+                onClick={() => setOpen(!open)}
+                icon={<RightOutlined rotate={open ? 90 : 0} />}
+            >
+                过程记录 · {count} 个操作{issues > 0 && <Tag color="warning">{issues} 项需注意</Tag>}
+            </Button>
+            <Disclosure open={open}>{children}</Disclosure>
+        </div>
+    );
+}
+
 function renderAssistantParts(
     nodes: ReturnType<typeof buildTimeline>,
     messageId: string,
@@ -475,12 +495,27 @@ function renderAssistantParts(
     cursorClass: string,
     actions: ReturnType<typeof useChatActions>,
     conversationId: string,
-    pendingQuestionIds: ReadonlySet<string>
+    pendingQuestionIds: ReadonlySet<string>,
+    interrupted: boolean
 ): ReactNode {
     const rendered: ReactNode[] = [];
+    const ranges = streaming ? new Map<number, { end: number; count: number; issues: number }>() : processRanges(nodes);
+    let active: ReactNode[] = rendered;
+    let end = -1;
     let hasVisibleContent = false;
 
     nodes.forEach((node, index) => {
+        if (index === end) active = rendered;
+        const range = ranges.get(index);
+        if (range) {
+            end = range.end;
+            active = [];
+            rendered.push(
+                <ProcessSummary key={'process:' + node.key} count={range.count} issues={range.issues}>
+                    {active}
+                </ProcessSummary>
+            );
+        }
         if (node.kind === 'text') {
             if (!node.part.text) return;
             hasVisibleContent = true;
@@ -488,7 +523,7 @@ function renderAssistantParts(
             // 命中主进程 setWindowOpenHandler → shell.openExternal 用系统默认浏览器打开，避免替换当前应用地址。
             // StreamingMarkdown：按顶层块切分逐块渲染，已完成的块被 memo 冻结，流式中只重算末尾一块。
             // 只有「消息仍在流式 且 该 text 是最后一个节点」才算增长中，末尾块才开 XMarkdown 的流式缓存。
-            rendered.push(
+            active.push(
                 <StreamingMarkdown
                     key={node.key}
                     text={node.part.text}
@@ -500,7 +535,7 @@ function renderAssistantParts(
         if (node.kind === 'reasoning') {
             if (!node.part.text) return;
             hasVisibleContent = true;
-            rendered.push(
+            active.push(
                 <ThinkingBlock
                     key={node.key}
                     text={node.part.text}
@@ -513,7 +548,7 @@ function renderAssistantParts(
         }
         if (node.kind === 'file') {
             hasVisibleContent = true;
-            rendered.push(
+            active.push(
                 <div key={node.key} className="message-item-attachments">
                     {renderFilePart(node.part, `file-inner-${node.key}`)}
                 </div>
@@ -522,7 +557,7 @@ function renderAssistantParts(
         }
         if (node.kind === 'question') {
             hasVisibleContent = true;
-            rendered.push(
+            active.push(
                 <AskQuestionCard
                     key={node.key}
                     conversationId={conversationId}
@@ -539,7 +574,7 @@ function renderAssistantParts(
         }
         if (node.kind === 'task') {
             hasVisibleContent = true;
-            rendered.push(
+            active.push(
                 <TaskListCard
                     key={node.key}
                     toolName={getToolName(node.part)}
@@ -553,9 +588,21 @@ function renderAssistantParts(
 
         hasVisibleContent = true;
         // 首个工具出现时就挂载分组，流式追加第二个工具时保留用户的展开态。
-        rendered.push(<ActivityGroup key={node.key} items={node.items} streaming={streaming} />);
+        active.push(<ActivityGroup key={node.key} items={node.items} streaming={streaming} />);
     });
 
+    // 旧版中断消息只有末尾未闭合的思考片段，不改写历史数据。
+    const tail = nodes.at(-1);
+    if (!streaming && (interrupted || (tail?.kind === 'reasoning' && tail.part.state === 'streaming'))) {
+        hasVisibleContent = true;
+        rendered.push(
+            <div key="interrupted" role="status">
+                {tail?.kind === 'text' && tail.part.text.trim()
+                    ? '生成已中断，以上为部分回复。'
+                    : '本轮已中断，未生成最终答复。'}
+            </div>
+        );
+    }
     if (streaming && hasVisibleContent && nodes.at(-1)?.kind === 'text') {
         rendered.push(<span key="cursor" className={cursorClass} />);
     } else if (!hasVisibleContent) {

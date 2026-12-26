@@ -63,6 +63,13 @@ export async function profiles(): Promise<AgentProfile[]> {
     return [...all.values()];
 }
 export class ProfileError extends Error {}
+// 只从当前版本的内置定义恢复。复用保存队列和重名校验，不信任客户端传入的 builtin 标志。
+export async function restoreBuiltinProfile(id: string) {
+    const original = defaults.find((agent) => agent.id === id);
+    if (!original) throw new ProfileError('只能恢复内置智能体的默认配置');
+    return changeProfile(id, profileInput.parse(original));
+}
+
 export async function changeProfile(id: string | undefined, input?: z.infer<typeof profileInput>) {
     return queue.run(async () => {
         const all = await profiles();

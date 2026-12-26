@@ -389,3 +389,35 @@ export function describeToolInput(item: ToolItem): string {
     ]);
     return value ? value.replace(/\s+/g, ' ').trim() : item.toolName;
 }
+
+// 仅压合已结束的操作过程。中段报告、最后一段答复和交互卡片始终留在原位。
+export function processRanges(nodes: TimelineNode[]) {
+    const ranges = new Map<number, { end: number; count: number; issues: number }>();
+    const lastText = nodes.findLastIndex((n) => n.kind === 'text' && n.part.text.trim());
+    let start = 0,
+        count = 0,
+        issues = 0;
+    function flush(end: number) {
+        if (count >= 3 && end - start > 1) ranges.set(start, { end, count, issues });
+        count = issues = 0;
+        start = end + 1;
+    }
+    nodes.forEach((node, i) => {
+        if (node.kind === 'reasoning') return;
+        if (
+            node.kind === 'text' &&
+            i < lastText &&
+            node.part.text.length <= 140 &&
+            !/[\n#|？?]|\]\(/.test(node.part.text.trim())
+        )
+            return;
+        if (node.kind === 'work' && node.items.every((item) => !isActiveStatus(item.status))) {
+            count += node.items.length;
+            issues += node.items.filter((item) => item.status !== 'success').length;
+            return;
+        }
+        flush(i);
+    });
+    flush(nodes.length);
+    return ranges;
+}

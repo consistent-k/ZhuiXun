@@ -11,13 +11,6 @@ const useStyles = createStyles(({ css }) => {
             maxHeight: 'min(42vh, 360px)',
             overflowY: 'auto',
             background: colors.canvas,
-            outline: 'none',
-
-            '&:focus-visible': {
-                outline: `2px solid ${colors.primary}`,
-                outlineOffset: -2
-            },
-
             '& .approval-dock-header': {
                 display: 'flex',
                 alignItems: 'center',

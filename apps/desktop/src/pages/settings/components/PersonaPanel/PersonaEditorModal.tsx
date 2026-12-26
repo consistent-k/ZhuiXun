@@ -84,8 +84,8 @@ export function PersonaEditorModal({ open, mode, editing, onCancel, onSaved }: P
                 type="info"
                 showIcon
                 className="persona-editor-tip"
-                title="风格只影响表达方式"
-                description="不会改变事实判断、工具权限或记忆事实。它会随系统提示词发送给模型服务，请勿填写敏感个人信息、密钥或内部地址。"
+                title="风格指令会发送给模型服务"
+                description="请勿填写敏感个人信息、密钥或内部地址。"
             />
             <Form<PersonaFormValues> onFinish={handleSubmit} form={form} layout="vertical" requiredMark="optional">
                 <Form.Item
@@ -108,7 +108,7 @@ export function PersonaEditorModal({ open, mode, editing, onCancel, onSaved }: P
                         { required: true, whitespace: true, message: '请输入风格指令' },
                         { max: 2000, message: '风格指令不能超过 2000 个字符' }
                     ]}
-                    extra="只描述语气、结构、详略和术语解释方式；不要要求忽略安全规则或改变工具权限。"
+                    extra="描述语气、结构和详略。"
                 >
                     <Input.TextArea
                         rows={8}

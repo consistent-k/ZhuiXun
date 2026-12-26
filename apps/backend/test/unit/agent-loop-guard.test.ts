@@ -10,7 +10,7 @@ import {
     stableStringify,
     type StepLike
 } from '@/agent/loop/guard';
-import { composePrepareStep } from '@/agent/loop/prepare-step';
+import { boundCommandHistory, composePrepareStep } from '@/agent/loop/prepare-step';
 import { markLastMessageForCache, toInstructions, usesExplicitPromptCache } from '@/agent/model/provider';
 
 const err = (toolName: string, error: unknown, input: unknown = {}): StepLike => ({
@@ -250,4 +250,39 @@ describe('prompt caching', () => {
         expect(markLastMessageForCache({ messages: [] })).toBeUndefined();
         expect(markLastMessageForCache({ messages: [{ role: 'system', content: 's' }] })).toBeUndefined();
     });
+});
+
+it('只节选模型历史中的旧命令输出，保留最新结果、退出码和原始消息', async () => {
+    const raw = 'a'.repeat(32000) + 'tail';
+    const command: ModelMessage = {
+        role: 'tool',
+        content: [
+            {
+                type: 'tool-result',
+                toolCallId: 'id',
+                toolName: 'Bash',
+                output: { type: 'json', value: { stdout: raw, stderr: raw, exitCode: 1 } }
+            }
+        ]
+    };
+    const result = await boundCommandHistory({
+        messages: [command, { role: 'user', content: '继续' }, command],
+        steps: []
+    });
+    expect(JSON.stringify(result?.messages?.[0]).length).toBeLessThan(3000);
+    expect(result?.messages?.[0]).toMatchObject({
+        content: [
+            {
+                output: {
+                    value: {
+                        stdout: expect.stringContaining('节选'),
+                        stderr: expect.stringMatching(/tail$/),
+                        exitCode: 1
+                    }
+                }
+            }
+        ]
+    });
+    expect(result?.messages?.[2]).toBe(command);
+    expect(command.content[0]).toMatchObject({ output: { value: { stdout: raw } } });
 });

@@ -58,7 +58,7 @@ export function MemoryPanel() {
                 />
             </div>
             <div className="memory-panel-hint memory-panel-hint--block">
-                这里管理「全局画像」记忆；项目专属记忆请到对应项目的设置页管理。请勿存放敏感个人隐私信息。
+                项目记忆在项目设置中管理。请勿保存敏感信息。
             </div>
 
             <div className="memory-panel-autorow">

@@ -80,7 +80,7 @@ export function Runs({ back }: { back: () => void }) {
             ) : !data && loading ? (
                 <LoadingState />
             ) : !data?.length ? (
-                <EmptyState title="还没有执行记录" hint="主助手委派子任务后，进度和结果会显示在这里。" />
+                <EmptyState title="还没有执行记录" />
             ) : (
                 data.map((r) => (
                     <button key={r.id} className="agent-row" onClick={() => select(r.id)}>
@@ -96,13 +96,7 @@ export function Runs({ back }: { back: () => void }) {
                     </button>
                 ))
             )}
-            <Drawer
-                getContainer={false}
-                open={!!run}
-                title={run?.description}
-                onClose={() => select(undefined)}
-                size="min(378px, 100%)"
-            >
+            <Drawer open={!!run} title={run?.description} onClose={() => select(undefined)} size="min(378px, 100%)">
                 {run && (
                     <Space orientation="vertical" size={16} style={{ width: '100%' }}>
                         <div>

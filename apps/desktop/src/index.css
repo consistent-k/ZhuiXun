@@ -71,6 +71,39 @@ body {
     color: var(--color-on-primary);
 }
 
+/* Electron 在 DOM 事件之前处理窗口拖动，z-index 不能让覆盖顶栏的浮层收到点击。
+   仅排除实际浮层和遮罩，不排除透明的全屏宿主，避免无蒙层抽屉阻断另一侧拖动。 */
+.zhuixun-modal-wrap,
+.zhuixun-drawer-mask,
+.zhuixun-drawer-content-wrapper,
+.zhuixun-notification-notice,
+.zhuixun-message-notice-content,
+.zhuixun-dropdown,
+.zhuixun-popover,
+.zhuixun-select-dropdown,
+.zhuixun-picker-dropdown,
+.zhuixun-cascader-dropdown,
+.zhuixun-image-preview,
+.workspace-file-preview.is-expanded {
+    -webkit-app-region: no-drag;
+}
+
+/* 原生窗口按钮位于网页之上，no-drag 不能覆盖。窄窗口下右侧抽屉也会延伸至 Mac 左上角。 */
+@media (max-width: 820px) {
+    html[data-platform='darwin'] .zhuixun-drawer-right .zhuixun-drawer-header {
+        padding-top: 36px;
+    }
+}
+
+html:is([data-platform='win32'], [data-platform='linux']) .zhuixun-drawer-right .zhuixun-drawer-header {
+    padding-top: 40px;
+}
+
+html:is([data-platform='darwin'], [data-platform='win32'], [data-platform='linux'])
+    .workspace-file-preview.is-expanded {
+    padding-top: 40px;
+}
+
 /* 统一原生控件与组件库按钮的键盘焦点，保留输入控件内部的焦点样式。 */
 :focus-visible,
 button.zhuixun-btn:not(:disabled):focus-visible,

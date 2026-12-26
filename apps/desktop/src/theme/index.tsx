@@ -49,6 +49,8 @@ const BaseThemeProvider = ({
             <XProvider locale={chineseLocale} wave={{ disabled: true }}>
                 <App
                     component={false}
+                    // 右上角的更新通知要避开 Windows/Linux 原生窗口按钮。
+                    notification={{ top: 68 }}
                     message={{
                         top: 68,
                         duration: 3,

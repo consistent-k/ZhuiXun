@@ -95,6 +95,7 @@ describe('agent WebFetch tool execute', () => {
             ok: false,
             code: error.code,
             message: error.message,
+            ...(error.code === 'BLOCKED_HOST' ? { hint: expect.stringContaining('更改命令权限不会解除限制') } : {}),
             status: error.status
         });
     });

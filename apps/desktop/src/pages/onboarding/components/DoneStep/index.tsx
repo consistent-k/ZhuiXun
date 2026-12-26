@@ -6,9 +6,6 @@ export function DoneStep() {
         <div className="onboarding-step onboarding-done">
             <CheckCircleFilled className="onboarding-done-icon" />
             <h2 className="onboarding-step-title">全部就绪</h2>
-            <p className="onboarding-step-desc">
-                初始化配置已完成。点击「进入应用」开始你的第一段对话，所有配置都可以在「设置」中随时调整。
-            </p>
         </div>
     );
 }

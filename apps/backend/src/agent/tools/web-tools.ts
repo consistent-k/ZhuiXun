@@ -69,6 +69,11 @@ export function createWebTools(sameOriginOnly = false): ToolSet {
                                 error.code === 'TOO_LARGE'
                                     ? `${error.message}。可换较小页面或文本资源，或由用户在「设置 → Web 访问」调高响应体上限（maxBytes）；降低 maxChars 无法解决，不要自动增限重试。`
                                     : error.message,
+                            ...(error.code === 'BLOCKED_HOST'
+                                ? {
+                                      hint: '此限制属于 Web 访问策略。请核对目标是否为公网地址及设置 → Web 访问中的允许和禁止列表。更改命令权限不会解除限制。'
+                                  }
+                                : {}),
                             status: error.status
                         };
                     }

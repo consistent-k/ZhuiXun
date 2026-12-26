@@ -7,17 +7,9 @@ const useStyles = createStyles(({ css }) => {
             '& .persona-panel-header': {
                 display: 'flex',
                 alignItems: 'flex-start',
-                justifyContent: 'space-between',
+                justifyContent: 'flex-end',
                 gap: spacing.md,
                 flexWrap: 'wrap'
-            },
-
-            '& .persona-panel-hint': {
-                color: colors.muted,
-                fontSize: typography['body-sm'].fontSize,
-                marginTop: spacing.xxs,
-                flex: '1 1 320px',
-                lineHeight: 1.65
             },
 
             '& .persona-panel-default': {

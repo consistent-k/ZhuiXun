@@ -914,6 +914,24 @@ export async function runChatTurn(
                                       )
                                           ? { id: lastMessage.id, parts: lastMessage.parts }
                                           : undefined;
+                                  // 中断没有 finish 帧。结束流式状态，同时独立记录中断，避免历史回放显示仍在思考。
+                                  if (
+                                      (isAborted || streamFailed) &&
+                                      !pending &&
+                                      lastMessage?.role === 'assistant' &&
+                                      lastMessage.id !== uiMessages.at(-1)?.id
+                                  ) {
+                                      merged[merged.length - 1] = {
+                                          ...lastMessage,
+                                          metadata: { ...(lastMessage.metadata ?? {}), interrupted: true },
+                                          parts: lastMessage.parts.map((part) =>
+                                              (part.type === 'text' || part.type === 'reasoning') &&
+                                              part.state === 'streaming'
+                                                  ? { ...part, state: 'done' as const }
+                                                  : part
+                                          )
+                                      };
+                                  }
                                   try {
                                       const saved = await persistTurn(
                                           store,

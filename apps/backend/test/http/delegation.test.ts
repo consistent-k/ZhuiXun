@@ -77,6 +77,10 @@ it('关联清单的子任务按依赖和验收顺序推进，取消后同会话�
     await service.recordRun({ ...retry, state: 'completed', result: '检查完毕' });
     expect(await service.startRun({ ...retry, id: randomUUID() }, new AbortController())).toBeTruthy();
     expect((await updatePlan(id, [{ taskId: a.id, status: 'completed' }])).ok).toBe(false);
+    expect((await updatePlan(id, [{ taskId: a.id, description: '受阻' }])).ok).toBe(false);
+    expect(
+        (await updatePlan(id, [{ taskId: a.id, subject: '改写', status: 'completed', acceptance: '失败' }])).ok
+    ).toBe(false);
     expect((await finish()).ok).toBe(true);
     expect((await listRuns()).find((r) => r.id === retry.id)?.acceptance).toBe('已检查');
     expect(await service.startRun(second, new AbortController())).toBeUndefined();
@@ -182,4 +186,37 @@ it('保存裁剪无关联的历史失败终态，保留未处理提案和旧重�
     } finally {
         await clearRuns(id);
     }
+});
+
+it('恢复仅替换指定内置智能体，清除可选覆盖项，拒绝重名和自定义智能体', async () => {
+    const before = await profiles();
+    const original = before.find((a) => a.id === 'reviewer')!;
+    const restore = (id: string) => app.request('/api/agents/' + id + '/restore-defaults', { method: 'POST' });
+    const changed = {
+        ...original,
+        name: '测试审查角色',
+        instructions: '测试职责',
+        model: 'missing/model',
+        enabled: false,
+        automation: true,
+        access: 'text',
+        maxSteps: 1,
+        maxTokens: 100,
+        costLimit: 5,
+        currency: 'USD'
+    };
+    expect((await save(original.id, changed)).status).toBe(200);
+    expect((await save('new', original)).status).toBe(200);
+    const custom = (await profiles()).find((a) => !a.builtin && a.name === original.name)!;
+    expect((await restore(custom.id)).status).toBe(400);
+    expect((await restore('missing')).status).toBe(400);
+    expect((await restore(original.id)).status).toBe(400);
+    expect((await profiles()).find((a) => a.id === original.id)).toMatchObject(changed);
+    expect((await save(custom.id, { ...custom, name: '测试自定义角色' })).status).toBe(200);
+    const others = (await profiles()).filter((a) => a.id !== original.id);
+    expect((await restore(original.id)).status).toBe(200);
+    const after = await profiles();
+    expect(after.find((a) => a.id === original.id)).toStrictEqual(original);
+    expect(after.filter((a) => a.id !== original.id)).toStrictEqual(others);
+    expect((await app.request('/api/agents/' + custom.id, { method: 'DELETE' })).status).toBe(200);
 });

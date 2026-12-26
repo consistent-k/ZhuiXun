@@ -9,6 +9,57 @@ const useStyles = createStyles(({ css }) => {
             '& textarea': { lineHeight: 1.65 },
             '& .zhuixun-typography-secondary': { fontSize: 12, color: colors.muted }
         },
+        // 抽屉挂到 body 后不再继承任务页祖先选择器，显式共享列表和详情样式。
+        '&.automation-drawer': {
+            '& .execution-detail': {
+                color: colors.body,
+                fontSize: 13,
+                lineHeight: 1.7,
+                overflowWrap: 'anywhere',
+                '& section': { paddingBlock: 16, borderBottom: '1px solid ' + colors.hairline },
+                '& section:first-child': { paddingTop: 0 },
+                '& h3,& h4': { color: colors.ink, margin: '0 0 8px', fontWeight: 600 },
+                '& p': { whiteSpace: 'pre-wrap', margin: '6px 0' },
+                '& small': { fontSize: 12, color: colors.muted },
+                '& .zhuixun-space,& textarea': { marginBlock: 10 }
+            },
+            '& .zhuixun-drawer-title': { fontSize: 15, overflowWrap: 'anywhere' },
+
+            '& .automation-history': {
+                padding: 0,
+                margin: 0,
+                listStyle: 'none',
+                minHeight: 60,
+                overflowWrap: 'anywhere',
+                fontVariantNumeric: 'tabular-nums',
+                '& li': { paddingBlock: 14, borderBottom: `1px solid ${colors.hairline}` },
+                '& .automation-title': { justifyContent: 'space-between' },
+                '& .automation-title > span:first-child': { fontSize: 13, color: colors.ink, fontWeight: 500 },
+                '& .automation-history-meta': { fontSize: 12, color: colors.muted, marginTop: 6 }
+            },
+            '& .zhuixun-drawer-body .zhuixun-pagination': { marginTop: 16, justifyContent: 'center' }
+        },
+        '&.automations-page, &.automation-drawer': {
+            '& .automation-title': {
+                display: 'flex',
+                alignItems: 'center',
+                gap: 8,
+                flexWrap: 'wrap',
+                '& h3': { margin: 0, fontSize: 15, lineHeight: 1.5, fontWeight: 600, color: colors.ink },
+                '& > span:not(.zhuixun-tag)': { fontSize: 12, color: colors.muted },
+                '& .is-enabled::before': {
+                    display: 'inline-block',
+                    content: '""',
+                    width: 6,
+                    height: 6,
+                    borderRadius: '50%',
+                    background: colors.success,
+                    marginRight: 5,
+                    verticalAlign: '2px'
+                }
+            },
+            '& .automation-last-error': { marginTop: 6, fontSize: 12, color: colors.error }
+        },
         '&.automations-page': {
             '& .automations-toolbar .zhuixun-segmented': {
                 maxWidth: '100%',
@@ -59,20 +110,6 @@ const useStyles = createStyles(({ css }) => {
                 },
                 '& > .anticon': { fontSize: 11 }
             },
-            '& .execution-detail': {
-                color: colors.body,
-                fontSize: 13,
-                lineHeight: 1.7,
-                overflowWrap: 'anywhere',
-                '& section': { paddingBlock: 16, borderBottom: '1px solid ' + colors.hairline },
-                '& section:first-child': { paddingTop: 0 },
-                '& h3,& h4': { color: colors.ink, margin: '0 0 8px', fontWeight: 600 },
-                '& p': { whiteSpace: 'pre-wrap', margin: '6px 0' },
-                '& small': { fontSize: 12, color: colors.muted },
-                '& .zhuixun-space,& textarea': { marginBlock: 10 }
-            },
-            '& .zhuixun-drawer-title': { fontSize: 15, overflowWrap: 'anywhere' },
-
             flex: 1,
             minWidth: 0,
             height: '100dvh',
@@ -98,19 +135,6 @@ const useStyles = createStyles(({ css }) => {
                 flexWrap: 'wrap',
                 marginBottom: spacing.md
             },
-            '& .automation-history': {
-                padding: 0,
-                margin: 0,
-                listStyle: 'none',
-                minHeight: 60,
-                overflowWrap: 'anywhere',
-                fontVariantNumeric: 'tabular-nums',
-                '& li': { paddingBlock: 14, borderBottom: `1px solid ${colors.hairline}` },
-                '& .automation-title': { justifyContent: 'space-between' },
-                '& .automation-title > span:first-child': { fontSize: 13, color: colors.ink, fontWeight: 500 },
-                '& .automation-history-meta': { fontSize: 12, color: colors.muted, marginTop: 6 }
-            },
-            '& .zhuixun-drawer-body .zhuixun-pagination': { marginTop: 16, justifyContent: 'center' },
             '& .automation-list': { margin: 0, padding: 0, listStyle: 'none', display: 'grid', gap: spacing.sm },
             '& .automation-row': {
                 display: 'grid',
@@ -123,24 +147,6 @@ const useStyles = createStyles(({ css }) => {
                 overflowWrap: 'anywhere',
                 '&:hover, &:focus-within': { borderColor: colors['surface-cream-strong'] }
             },
-            '& .automation-title': {
-                display: 'flex',
-                alignItems: 'center',
-                gap: 8,
-                flexWrap: 'wrap',
-                '& h3': { margin: 0, fontSize: 15, lineHeight: 1.5, fontWeight: 600, color: colors.ink },
-                '& > span:not(.zhuixun-tag)': { fontSize: 12, color: colors.muted },
-                '& .is-enabled::before': {
-                    display: 'inline-block',
-                    content: '""',
-                    width: 6,
-                    height: 6,
-                    borderRadius: '50%',
-                    background: colors.success,
-                    marginRight: 5,
-                    verticalAlign: '2px'
-                }
-            },
             '& .automation-prompt': {
                 marginTop: 5,
                 color: colors.muted,
@@ -151,7 +157,6 @@ const useStyles = createStyles(({ css }) => {
                 WebkitBoxOrient: 'vertical',
                 overflow: 'hidden'
             },
-            '& .automation-last-error': { marginTop: 6, fontSize: 12, color: colors.error },
             '& .automation-schedule': {
                 fontSize: 13,
                 lineHeight: 1.6,

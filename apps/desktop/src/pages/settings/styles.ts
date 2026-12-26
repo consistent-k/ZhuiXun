@@ -139,6 +139,7 @@ const useStyles = createStyles(({ css }) => {
                 color: colors.ink
             },
 
+            '& .settings-page-provider-panel .settings-page-toolbar': { justifyContent: 'flex-end' },
             '& .settings-page-toolbar': {
                 display: 'flex',
                 justifyContent: 'space-between',

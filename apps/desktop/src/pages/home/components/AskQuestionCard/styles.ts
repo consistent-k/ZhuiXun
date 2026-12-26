@@ -65,7 +65,7 @@ const useStyles = createStyles(({ css }) => {
                     borderColor: colors.primary,
                     background: colors['surface-cream-strong']
                 },
-                '&:focus-within': { outline: `2px solid ${colors.primary}`, outlineOffset: 2 },
+                '&:has(:focus-visible)': { outline: `2px solid ${colors.primary}`, outlineOffset: 2 },
                 '& .ant-radio, & .ant-checkbox': { marginTop: 3 },
                 '& > span:last-child': { minWidth: 0, flex: 1 }
             },

@@ -47,7 +47,10 @@ export interface ZhuixunBridge {
     backendPort?: number;
     approval?: {
         grant: (id: string) => Promise<string | null>;
-        revoke: (id: string) => Promise<void>;
+        restore: (
+            id: string
+        ) => Promise<{ mode: 'ask' | 'auto-review' } | { mode: 'full-access'; grant: string } | null>;
+        restrict: (id: string, mode: 'ask' | 'auto-review') => Promise<void>;
     };
     getAppVersion: () => Promise<string>;
     /** 后台任务运行期间阻止系统休眠。 */

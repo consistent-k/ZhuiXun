@@ -27,6 +27,7 @@ import { API_BASE_URL, authHeaders, desktopApprovalBridge } from '@/utils/reques
 import { useAppConfigStore } from './appConfigStore';
 import { confirmedMessageIds, useChatStore } from './chatStore';
 import { useProjectStore } from './projectStore';
+import { restoreApproval } from './restoreApproval';
 import { useWorkspacePanelStore } from './workspacePanelStore';
 
 /**
@@ -186,7 +187,8 @@ function buildTransport(
             return response;
         },
         // SDK 重连 GET 也会求值 body，只有新发和重新生成的 POST 才能分配轮次标识。
-        prepareSendMessagesRequest: ({ body, id, messages, trigger, messageId }) => {
+        prepareSendMessagesRequest: async ({ body, id, messages, trigger, messageId }) => {
+            if (typeof window !== 'undefined' && window.zhuixun?.approval) await restoreApproval(convId);
             const chat = useChatStore.getState();
             const conv = chat.conversations.find((c) => c.id === convId);
             const personaId = conv?.personaId ?? chat.draftPersonaById[convId];

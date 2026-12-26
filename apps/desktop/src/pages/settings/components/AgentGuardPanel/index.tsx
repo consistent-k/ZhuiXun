@@ -38,9 +38,7 @@ export function AgentGuardPanel() {
         <div className={cx('agent-guard-panel', styles.toString())}>
             <div className="agent-guard-panel-field">
                 <div className="agent-guard-panel-title">单轮步数上限</div>
-                <div className="agent-guard-panel-hint">
-                    一轮回答中模型最多连续调用工具的步数。达到上限会暂停并在消息下方提供「继续」；数值越大越能完成长任务，单轮消耗也越多。
-                </div>
+                <div className="agent-guard-panel-hint">达到上限后暂停，可手动继续。步数越多，单轮消耗可能越高。</div>
                 <Space.Compact className="agent-guard-panel-control">
                     <InputNumber
                         disabled={saving}
@@ -58,9 +56,7 @@ export function AgentGuardPanel() {
 
             <div className="agent-guard-panel-field">
                 <div className="agent-guard-panel-title">重复失败熔断</div>
-                <div className="agent-guard-panel-hint">
-                    同一工具连续以相同错误失败、或以相同参数反复调用达到该次数时暂停；达到前一次会先提示模型换一种方法。
-                </div>
+                <div className="agent-guard-panel-hint">同一工具连续返回相同错误或重复使用相同参数时暂停。</div>
                 <Space.Compact className="agent-guard-panel-control">
                     <InputNumber
                         disabled={saving}
@@ -78,9 +74,7 @@ export function AgentGuardPanel() {
 
             <div className="agent-guard-panel-field">
                 <div className="agent-guard-panel-title">模型请求重试</div>
-                <div className="agent-guard-panel-hint">
-                    模型服务限流、过载或网络中断时的自动重试次数（指数退避）。已开始输出回答后不会自动重试，可在消息下方手动「重试」。
-                </div>
+                <div className="agent-guard-panel-hint">仅在回答开始输出前自动重试。</div>
                 <Space.Compact className="agent-guard-panel-control">
                     <InputNumber
                         disabled={saving}
@@ -110,10 +104,7 @@ export function AgentGuardPanel() {
             <div className="agent-guard-panel-row">
                 <div>
                     <div className="agent-guard-panel-title">Prompt 缓存</div>
-                    <div className="agent-guard-panel-hint">
-                        为 Anthropic 模型复用系统提示与历史前缀的缓存，降低长对话的延迟与费用。OpenAI
-                        及兼容网关由服务端自动缓存，不受此开关影响。
-                    </div>
+                    <div className="agent-guard-panel-hint">仅对 Anthropic 模型生效。</div>
                 </div>
                 <Switch
                     loading={toggling}

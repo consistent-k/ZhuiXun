@@ -14,6 +14,7 @@ import { getCenter, getDetail, controlGoal, cancelJob } from '@/services/task-ce
 import dayjs from '@/utils/dayjs';
 
 import { displayLabels, displayState, matchesTask, rows, finished, usage, type Row } from '../center';
+import useStyles from '../styles';
 
 import { Delivery } from './Delivery';
 import GoalEditor from './GoalEditor';
@@ -299,6 +300,7 @@ function Detail({
     );
 }
 export default function ExecutionList({ history }: { history: boolean }) {
+    const { styles, cx } = useStyles();
     const [params, setParams] = useSearchParams();
     const [query, setQuery] = useState('');
     const options = history
@@ -400,7 +402,13 @@ export default function ExecutionList({ history }: { history: boolean }) {
                     })
                 )}
             </div>
-            <Drawer getContainer={false} size="default" open={!!selected} title="任务详情" onClose={() => select()}>
+            <Drawer
+                rootClassName={cx('automation-drawer', styles.toString())}
+                size="default"
+                open={!!selected}
+                title="任务详情"
+                onClose={() => select()}
+            >
                 {selected && (
                     <Detail
                         key={selected.key}

@@ -273,7 +273,14 @@ it('清单依赖、并行调研、验收与复核贯穿同一轮，未验收时�
     const sessionId = crypto.randomUUID();
     const task = (taskId: string, subagent_type = 'explorer') => ({
         name: 'Task',
-        input: { taskId, description: '检查材料 ' + taskId, prompt: '找出来源', criteria: '注明来源', subagent_type }
+        input: {
+            taskId,
+            requiredTools: [],
+            description: '检查材料 ' + taskId,
+            prompt: '找出来源',
+            criteria: '注明来源',
+            subagent_type
+        }
     });
     const finish = (...ids: string[]) => ({
         name: 'TaskUpdate',

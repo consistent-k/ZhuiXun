@@ -90,9 +90,7 @@ export function ChannelPanel() {
     return (
         <div className={cx('channel-panel', styles.toString())}>
             <div className="channel-panel-toolbar">
-                <span className="channel-panel-hint">
-                    从即时通讯应用与追寻对话。渠道只提供只读工具，会话显示在侧栏的「渠道」分区。
-                </span>
+                <span className="channel-panel-hint">渠道会话仅支持只读工具。</span>
                 <Button disabled={!!acting} loading={loading} icon={<ReloadOutlined />} onClick={refresh}>
                     刷新
                 </Button>

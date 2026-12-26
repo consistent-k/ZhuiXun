@@ -32,7 +32,7 @@ const useStyles = createStyles(({ css }) =>
             background: colors.canvas,
             // 自定义顶栏：整条表头兼作窗口拖拽区；内部交互控件(按钮/输入/下拉/分段器)标 no-drag 保持可点
             WebkitAppRegion: 'drag',
-            '& button, & input, & [class*="-select"], & [class*="-segmented"]': {
+            '& :is(button, input, a[href], [role="button"], [role="tab"], [class*="-select"], [class*="-segmented"])': {
                 WebkitAppRegion: 'no-drag'
             },
             // win/linux：系统三键经 titleBarOverlay 叠在右上角(约 138px 宽)，表头右侧让位，避免压住靠右控件；

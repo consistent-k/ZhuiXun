@@ -2,7 +2,14 @@ import { createLogger } from '@/platform/logging/index';
 
 import { profiles, resolveAgentModel } from './profiles';
 import { startRun, recordRun } from './runs';
-export { resetCorruptProfiles, profiles, changeProfile, profileInput, ProfileError } from './profiles';
+export {
+    restoreBuiltinProfile,
+    resetCorruptProfiles,
+    profiles,
+    changeProfile,
+    profileInput,
+    ProfileError
+} from './profiles';
 export {
     resetCorruptRuns,
     unresolvedProposals,

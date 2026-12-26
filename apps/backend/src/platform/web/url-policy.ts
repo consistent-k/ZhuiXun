@@ -28,6 +28,16 @@ export class WebAccessError extends Error {
     }
 }
 
+// 仅单一 DNS 结果可交给可信代理探测。混合解析、IP 字面量和策略拒绝始终直接失败。
+export class NonPublicResolution extends WebAccessError {
+    constructor(
+        host: string,
+        readonly address: string
+    ) {
+        super('BLOCKED_HOST', `域名解析到非公网地址：${host} -> ${address}`);
+    }
+}
+
 export interface HostPolicy {
     /** 非空时即为白名单；支持 `example.com` / `*.example.com`。 */
     allowedHosts: string[];
@@ -224,6 +234,7 @@ export async function resolvePublicAddress(host: string): Promise<PinnedAddress>
 
     for (const record of records) {
         if (!isPublicIp(record.address)) {
+            if (records.length === 1) throw new NonPublicResolution(bare, record.address);
             throw new WebAccessError('BLOCKED_HOST', `域名解析到非公网地址：${bare} -> ${record.address}`);
         }
     }

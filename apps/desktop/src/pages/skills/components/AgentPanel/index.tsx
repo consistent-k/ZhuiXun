@@ -107,10 +107,10 @@ export function AgentPanel() {
                                                             </span>
                                                             {agent.automation && <span>定时可用 · </span>}
                                                             {agent.id === 'worker'
-                                                                ? '仅提案'
+                                                                ? '仅生成修改提案'
                                                                 : agent.access === 'text'
-                                                                  ? '仅文本'
-                                                                  : '只读'}
+                                                                  ? '仅文本对话'
+                                                                  : '只读工具'}
                                                         </div>
                                                     </article>
                                                 );

@@ -15,7 +15,11 @@ export default function Disclosure({ open, children }: { open: boolean; children
     if (reduced && !open && present) setPresent(false);
     useLayoutEffect(() => {
         const node = element.current;
-        if (!node) return;
+        if (!node) {
+            animation.current?.cancel();
+            animation.current = null;
+            return;
+        }
         // 先取当前画面再取消旧动画，快速反复点击也不会从头跳变。
         const from = animation.current || !open ? node.getBoundingClientRect().height : 0;
         const opacity = animation.current ? Number(getComputedStyle(node).opacity) : open ? 0.6 : 1;
@@ -39,9 +43,14 @@ export default function Disclosure({ open, children }: { open: boolean; children
         if (open && content.current) observer.observe(content.current);
         next.onfinish = () => {
             observer.disconnect();
+            // React 可能在下一帧才卸载正文。提前 cancel 会丢掉零高度终帧，
+            // 让工具详情闪回自然高度，同时误触发聊天区的跟随滚动。
+            if (!open) {
+                setPresent(false);
+                return;
+            }
             next.cancel();
             animation.current = null;
-            if (!open) setPresent(false);
         };
         return () => {
             // 下一次 effect 需要读取旧动画的当前高度，故此处仅移除完成回调。

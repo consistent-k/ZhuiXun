@@ -8,6 +8,7 @@ import type { AutomationRunView, AutomationView } from '@/types/automation';
 import dayjs from '@/utils/dayjs';
 
 import { outcomeTag } from '../helpers';
+import useStyles from '../styles';
 
 interface RunHistoryDrawerProps {
     /** 目标任务；为 null 时抽屉关闭 */
@@ -26,6 +27,7 @@ function duration(start?: number, end?: number): string {
 }
 
 export default function RunHistoryDrawer({ automation, onClose }: RunHistoryDrawerProps) {
+    const { styles, cx } = useStyles();
     const [page, setPage] = useState(1);
     // 抽屉不遮挡任务列表，用户可直接切换任务。结果必须与任务和页码绑定，避免读取失败时串记录。
     const [result, setResult] = useState<{ key: string; runs: AutomationRunView[]; total: number }>();
@@ -83,9 +85,7 @@ export default function RunHistoryDrawer({ automation, onClose }: RunHistoryDraw
     };
     return (
         <Drawer
-            // 渲染在页面内容区（相对定位容器）内、而非 portal 到 body：抽屉从表头下方展开，
-            // 关闭按钮不再落进 PageHeader 的窗口拖拽区（-webkit-app-region: drag），否则在客户端点不动。
-            getContainer={false}
+            rootClassName={cx('automation-drawer', styles.toString())}
             // 不要遮罩：抽屉下方列表仍可操作，也不会用半透明层盖住页面。
             mask={false}
             title={automation ? `运行历史 · ${automation.title}` : '运行历史'}
