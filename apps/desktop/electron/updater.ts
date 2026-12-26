@@ -1,6 +1,9 @@
-import { app, ipcMain, shell, type BrowserWindow, type IpcMainInvokeEvent } from 'electron';
+import { app, ipcMain, net, shell, type BrowserWindow, type IpcMainInvokeEvent } from 'electron';
 import electronUpdater, { type ProgressInfo, type UpdateInfo } from 'electron-updater';
 
+import type { UpdaterEventPayload as UpdaterEvent } from '../src/types/zhuixun';
+
+import { downloadDmg, macAsset, verifyDmg } from './mac-download.ts';
 import {
     currentChannel,
     downloadPageFor,
@@ -22,23 +25,18 @@ const { autoUpdater } = electronUpdater;
  *   setFeedURL 切到当前渠道。渠道地址全部内置、不经 settings.json、不下发渲染进程。
  * - 平台分叉（两端均无代码签名）：
  *     - Windows：应用内下载 + quitAndInstall 全自动。
- *     - macOS：Squirrel.Mac 强校验签名，无签名无法安装 → 只做"检测"，命中后跳转下载页手动安装。
+ *     - macOS：Squirrel.Mac 强校验签名，无签名无法安装 → 独立下载 DMG 并校验，用户手动安装。
  * - dev（!app.isPackaged）：不检查更新，但仍注册全部 IPC（含渠道列表/切换），渲染侧 invoke 不报错。
  */
 
 const isMac = process.platform === 'darwin';
 
-type UpdaterEvent =
-    | { type: 'checking' }
-    | { type: 'available'; version: string; releaseNotes?: string; releaseUrl: string; canAutoInstall: boolean }
-    | { type: 'not-available'; note?: string }
-    | { type: 'progress'; percent: number; transferred: number; total: number }
-    | { type: 'downloaded'; version: string }
-    | { type: 'error'; message: string };
-
 type CheckResult = { status: 'checking' | 'not-available' | 'error'; note?: string };
 
 let getWindow: (() => BrowserWindow | undefined) | undefined;
+let asset: ReturnType<typeof macAsset>;
+let installer: string | undefined;
+let controller: AbortController | undefined;
 let wired = false;
 let latest: UpdaterEvent | undefined;
 // 展示事件不能代替异步操作锁。
@@ -49,6 +47,8 @@ function busy(): boolean {
 }
 
 async function checkFeed(): Promise<CheckResult> {
+    asset = undefined;
+    installer = undefined;
     operation = 'checking';
     send({ type: 'checking' });
     try {
@@ -89,25 +89,34 @@ function wireAutoUpdaterEvents(): void {
     autoUpdater.autoDownload = false;
     autoUpdater.autoInstallOnAppQuit = false;
 
-    autoUpdater.on(
-        'update-available',
-        (info: UpdateInfo) =>
-            operation === 'checking' &&
-            send({
-                type: 'available',
-                version: info.version,
-                releaseNotes: notesToString(info.releaseNotes),
-                // 下载页按当前渠道取（github→tag 页；generic/obs→渠道下载页）
-                releaseUrl: downloadPageFor(currentChannel(), info.version),
-                // mac 无签名不能应用内安装 → 渲染侧据此降级为"前往下载"
-                canAutoInstall: !isMac
-            })
-    );
+    autoUpdater.on('update-available', (info: UpdateInfo) => {
+        if (operation !== 'checking') return;
+        asset = isMac ? macAsset(info, currentChannel().feed) : undefined;
+        send({
+            type: 'available',
+            version: info.version,
+            releaseNotes: notesToString(info.releaseNotes),
+            // 下载页按当前渠道取（github→tag 页；generic/obs→渠道下载页）
+            releaseUrl: downloadPageFor(currentChannel(), info.version),
+            canDownload: !isMac || !!asset,
+            canAutoInstall: !isMac
+        });
+    });
     autoUpdater.on('update-not-available', () => operation === 'checking' && send({ type: 'not-available' }));
     autoUpdater.on('download-progress', (p: ProgressInfo) =>
-        send({ type: 'progress', percent: Math.round(p.percent), transferred: p.transferred, total: p.total })
+        send({
+            type: 'progress',
+            percent: Math.round(p.percent),
+            transferred: p.transferred,
+            total: p.total,
+            speed: p.bytesPerSecond,
+            cancellable: false
+        })
     );
-    autoUpdater.on('update-downloaded', (info: UpdateInfo) => send({ type: 'downloaded', version: info.version }));
+    autoUpdater.on(
+        'update-downloaded',
+        (info: UpdateInfo) => !isMac && send({ type: 'downloaded', version: info.version, canAutoInstall: true })
+    );
     autoUpdater.on('error', (err: Error) => send({ type: 'error', message: err.message }));
 }
 
@@ -157,17 +166,54 @@ function registerIpcHandlers(requestInstall: RequestInstall): void {
         return checkFeed();
     });
 
-    // 仅 Windows：mac 无签名下不能应用内安装，渲染侧不会触发此通道（双保险这里也拦）。
-    handle('updater:download', async (): Promise<void> => {
-        if (!app.isPackaged || isMac || busy() || latest?.type !== 'available') return;
-        operation = 'downloading';
-        // 首个进度事件可能很晚才到，立即收起旧通知并防止重复下载。
-        send({ type: 'progress', percent: 0, transferred: 0, total: 0 });
+    handle('updater:cancelDownload', () => controller?.abort());
+    handle('updater:openInstaller', async () => {
+        if (!app.isPackaged || !isMac || busy() || latest?.type !== 'downloaded' || !asset || !installer) return;
+        const path = installer;
         try {
-            await autoUpdater.downloadUpdate();
+            // 下载目录中的文件可能在确认安装前被替换，打开前重新核验。
+            await verifyDmg(path, asset);
+            if (installer !== path) return;
+            const error = await shell.openPath(path);
+            if (error) throw Error(error);
         } catch (error) {
-            send({ type: 'error', message: error instanceof Error ? error.message : String(error) });
+            if (installer === path) send({ type: 'error', message: String(error) });
+        }
+    });
+    handle('updater:download', async () => {
+        if (!app.isPackaged || busy() || latest?.type !== 'available' || !latest.canDownload) return;
+        const available = latest;
+        const dmg = asset;
+        operation = 'downloading';
+        send({ type: 'progress', percent: 0, transferred: 0, total: dmg?.size ?? 0, speed: 0, cancellable: !!dmg });
+        try {
+            if (!isMac) {
+                await autoUpdater.downloadUpdate();
+                return;
+            }
+            if (!dmg) throw Error('找不到匹配的安装包');
+            controller = new AbortController();
+            installer = await downloadDmg(
+                dmg,
+                app.getPath('downloads'),
+                controller.signal,
+                (transferred, speed) =>
+                    send({
+                        type: 'progress',
+                        transferred,
+                        speed,
+                        total: dmg.size,
+                        percent: Math.floor((transferred * 100) / dmg.size),
+                        cancellable: true
+                    }),
+                (url, init) => net.fetch(url, init)
+            );
+            send({ type: 'downloaded', version: available.version, canAutoInstall: false });
+        } catch (error) {
+            if (controller?.signal.aborted) send({ ...available, cancelled: true });
+            else send({ type: 'error', message: error instanceof Error ? error.message : String(error) });
         } finally {
+            controller = undefined;
             operation = 'idle';
         }
     });

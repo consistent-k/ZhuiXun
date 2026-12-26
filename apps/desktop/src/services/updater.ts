@@ -57,3 +57,10 @@ export function subscribeUpdaterEvents(cb: (payload: UpdaterEventPayload) => voi
     if (!b?.updater) return () => {};
     return b.updater.onEvent(cb);
 }
+
+export async function cancelDownload() {
+    await bridge()?.updater.cancelDownload();
+}
+export async function openInstaller() {
+    await bridge()?.updater.openInstaller();
+}

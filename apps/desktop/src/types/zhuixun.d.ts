@@ -6,10 +6,18 @@
 /** 更新事件载荷（与 electron/updater.ts、electron/preload.ts 对齐）。 */
 export type UpdaterEventPayload =
     | { type: 'checking' }
-    | { type: 'available'; version: string; releaseNotes?: string; releaseUrl: string; canAutoInstall: boolean }
+    | {
+          type: 'available';
+          version: string;
+          releaseNotes?: string;
+          releaseUrl: string;
+          canAutoInstall: boolean;
+          canDownload: boolean;
+          cancelled?: boolean;
+      }
     | { type: 'not-available'; note?: string }
-    | { type: 'progress'; percent: number; transferred: number; total: number }
-    | { type: 'downloaded'; version: string }
+    | { type: 'progress'; percent: number; transferred: number; total: number; speed: number; cancellable: boolean }
+    | { type: 'downloaded'; version: string; canAutoInstall: boolean }
     | { type: 'error'; message: string };
 
 export interface UpdaterCheckResult {
@@ -49,6 +57,8 @@ export interface ZhuixunBridge {
     updater: {
         check: () => Promise<UpdaterCheckResult>;
         download: () => Promise<void>;
+        cancelDownload: () => Promise<void>;
+        openInstaller: () => Promise<void>;
         quitAndInstall: () => Promise<void>;
         openReleasePage: (url?: string) => Promise<void>;
         listChannels: () => Promise<UpdateChannelView[]>;
