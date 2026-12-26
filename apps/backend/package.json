@@ -20,7 +20,7 @@
         "test:coverage": "vitest run --coverage"
     },
     "dependencies": {
-        "@ai-sdk/anthropic": "^4.0.105",
+        "@ai-sdk/anthropic": "^4.0.128",
         "@ai-sdk/google": "4.0.149",
         "@ai-sdk/mcp": "^2.0.99",
         "@ai-sdk/openai": "^4.0.144",
