@@ -12,12 +12,14 @@ import {
     renameConversationApi,
     saveConversationApi,
     setConversationPersonaApi,
+    setConversationModelApi,
     type ConversationMeta
 } from '@/services';
 import type { Message } from '@/types/chat';
 
 import { hasComposerDraft, useComposerDraftStore } from './composerDraftStore';
 import { useInlineEditStore } from './inlineEditStore';
+import { useModelStore } from './modelStore';
 import { useWorkspacePanelStore } from './workspacePanelStore';
 
 /** 新建/写入会话时的入参（含消息，用于乐观更新内存 + 写穿后端） */
@@ -188,6 +190,8 @@ interface ChatActions {
     setRetrying: (convId: string, notice: RetryNotice | undefined) => void;
     /** 移动会话到项目（后端成功后同步内存；projectId 为 null 表示移出到未分组） */
     moveConversation: (convId: string, projectId: string | null) => Promise<boolean>;
+    /** 已建档的会话立即保存模型引用，null 表示跟随全局默认。 */
+    setConversationModel: (id: string, ref: string | null) => Promise<boolean>;
     /** 设置/清除已落库会话的风格覆盖（后端成功后同步内存） */
     setConversationPersona: (convId: string, personaId: string | null) => Promise<boolean>;
     /** 设置/清除草稿会话的风格覆盖；首条消息落库后写入会话 */
@@ -212,9 +216,15 @@ function recordChange(id: string, patch: Partial<ConversationMeta>) {
 
 // 同一会话的 PATCH 按点击顺序发出，避免请求与响应乱序。不同会话互不阻塞。
 const metadataWrites = new Map<string, { done: Promise<boolean>; baseline: ConversationMeta }>();
+// 用户可能在切换模型后立即按下发送，不能用上一次选择提前发出请求。
+const modelWrites = new Map<string, Promise<boolean>>();
+export async function waitForModelSelection(id: string) {
+    const write = modelWrites.get(id);
+    if (write && !(await write)) throw new Error('模型选择未保存，请确认后重试');
+}
 function updateMetadata(
     id: string,
-    field: 'title' | 'projectId' | 'personaId',
+    field: 'title' | 'projectId' | 'personaId' | 'modelRef',
     send: (row: ConversationMeta) => ReturnType<typeof moveConversationApi>
 ): Promise<boolean> {
     const { removal } = useChatStore.getState();
@@ -249,6 +259,12 @@ function updateMetadata(
         .finally(() => {
             if (metadataWrites.get(id)?.done === write) metadataWrites.delete(id);
         });
+    if (field === 'modelRef') {
+        modelWrites.set(id, write);
+        void write.finally(() => {
+            if (modelWrites.get(id) === write) modelWrites.delete(id);
+        });
+    }
     metadataWrites.set(id, { done: write, baseline });
     return write;
 }
@@ -495,6 +511,7 @@ export const useChatStore = create<ChatState & ChatActions>((set, get) => ({
             title: conv.title,
             projectId: conv.projectId,
             personaId: conv.personaId,
+            modelRef: useModelStore.getState().byId[conv.id],
             createdAt: conv.createdAt,
             updatedAt: conv.updatedAt
         };
@@ -503,6 +520,7 @@ export const useChatStore = create<ChatState & ChatActions>((set, get) => ({
             ...cacheMessages(state, conv.id, conv.messages),
             draftPersonaById: { ...state.draftPersonaById, [conv.id]: undefined }
         }));
+        useModelStore.getState().choose(conv.id);
         // 建会话写穿后端（后台，hideError：失败由 onFinish 的保存补建，不打扰用户）
         confirmSave(
             conv.id,
@@ -513,6 +531,7 @@ export const useChatStore = create<ChatState & ChatActions>((set, get) => ({
                     title: conv.title,
                     projectId: conv.projectId,
                     personaId: conv.personaId,
+                    modelRef: meta.modelRef,
                     createdAt: conv.createdAt,
                     baseMessageIds: [],
                     messages: conv.messages
@@ -549,6 +568,7 @@ export const useChatStore = create<ChatState & ChatActions>((set, get) => ({
                 title: meta.title,
                 projectId: meta.projectId,
                 personaId: meta.personaId,
+                modelRef: meta.modelRef,
                 createdAt: meta.createdAt,
                 baseMessageIds,
                 messages
@@ -599,6 +619,8 @@ export const useChatStore = create<ChatState & ChatActions>((set, get) => ({
     moveConversation: (convId, projectId) =>
         updateMetadata(convId, 'projectId', (row) => moveConversationApi(convId, projectId, row.projectId ?? null)),
 
+    setConversationModel: (id, ref) =>
+        updateMetadata(id, 'modelRef', (row) => setConversationModelApi(id, ref, row.modelRef ?? null)),
     setConversationPersona: (convId, personaId) =>
         updateMetadata(convId, 'personaId', (row) =>
             setConversationPersonaApi(convId, personaId, row.personaId ?? null)
@@ -623,6 +645,7 @@ export const useChatStore = create<ChatState & ChatActions>((set, get) => ({
             pendingList?.removed.add(convId);
             cancelReads(convId);
             useInlineEditStore.getState().prune(convId);
+            useModelStore.getState().choose(convId);
             useComposerDraftStore.getState().forget(convId);
             useWorkspacePanelStore.getState().forget(convId);
             set((state) => {
@@ -666,6 +689,7 @@ export const useChatStore = create<ChatState & ChatActions>((set, get) => ({
             for (const id of pendingHistory.keys()) cancelReads(id);
             for (const id of pendingReloads.keys()) cancelReload(id);
             useInlineEditStore.setState({ edits: [] });
+            useModelStore.setState({ byId: {} });
             useComposerDraftStore.getState().clear();
             useWorkspacePanelStore.getState().forgetAll();
             set({

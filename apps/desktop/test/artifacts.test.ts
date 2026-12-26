@@ -1,7 +1,7 @@
 import type { ArtifactEntry } from '@zhuixun/shared';
 import { expect, it } from 'vitest';
 
-import { filterArtifacts, fileExtension } from '@/pages/artifacts/filter';
+import { groupFiles, filterArtifacts, fileExtension } from '@/components/WorkspaceFiles/filter';
 
 const report: ArtifactEntry = {
     id: 'one',
@@ -38,4 +38,20 @@ it('原项目和关联项目均可找到同一成果', () => {
     const entry = { ...report, linkedProjectId: 'archive' };
     for (const projectId of ['project', 'archive'])
         expect(filterArtifacts([entry], { projectId }, 10)).toEqual([entry]);
+});
+
+it('按会话及路径去重，区分未分组、关联项目与最近交付', () => {
+    const extra = {
+        ...report,
+        conversationId: 'other',
+        projectId: undefined,
+        linkedProjectId: 'project',
+        updatedAt: 0
+    };
+    const entries = [report, { ...report, id: 'older' }, extra];
+    expect(groupFiles(entries, 'project', 'project', 10)).toEqual([report, extra]);
+    expect(groupFiles(entries, null, 'project', 10)).toEqual([extra]);
+    expect(groupFiles(entries, 'other', 'project', 10)).toEqual([]);
+    expect(groupFiles(entries, null, 'recent', 7 * 86400000 + 1)).toEqual([report]);
+    expect(groupFiles(entries, null, 'all', 10)).toEqual([report, extra]);
 });

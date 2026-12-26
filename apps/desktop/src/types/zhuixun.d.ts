@@ -45,6 +45,7 @@ export interface ZhuixunBridge {
     platform: string;
     /** 后端实际监听端口（主进程注入；端口占用自动顺延后反映真实值）。 */
     backendPort?: number;
+    revealFile?: (id: string, fileId: string) => Promise<boolean>;
     approval?: {
         grant: (id: string) => Promise<string | null>;
         restore: (

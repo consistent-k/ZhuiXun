@@ -12,9 +12,6 @@ import {
     approveFile,
     artifactVersions,
     listArtifacts,
-    listTemplates,
-    saveTemplate,
-    templateInput,
     relocateArtifact,
     patchArtifact,
     createFileDownload,
@@ -133,20 +130,6 @@ export function createWorkspaceRouter() {
         const key = c.req.param('id');
         await changeArtifact(key, () => patchArtifact(key, parsed.data));
         return ok(c, { ok: true });
-    });
-    router.get('/api/workspace/templates', async (c) => {
-        c.header('Cache-Control', 'no-store');
-        return ok(c, await listTemplates());
-    });
-    router.post('/api/workspace/templates', async (c) => {
-        const parsed = templateInput.safeParse(await c.req.json().catch(() => null));
-        if (!parsed.success) return fail(c, 400, '请检查模板名称、要求和成果');
-        return ok(c, await saveTemplate(parsed.data));
-    });
-    router.delete('/api/workspace/templates/:id', async (c) => {
-        const id = c.req.param('id');
-        if (!z.uuid().safeParse(id).success) return fail(c, 400, '模板标识无效');
-        return ok(c, await saveTemplate(id));
     });
     router.post('/api/workspace/artifacts/:id/relocate', async (c) => {
         const parsed = z

@@ -154,10 +154,6 @@ const useStyles = createStyles(({ css }) => {
                 fontSize: typography['body-sm'].fontSize
             },
 
-            '& .settings-page-model-panel': {
-                maxWidth: 480
-            },
-
             '& .settings-page-recycle-list': {
                 marginInline: 0,
                 padding: spacing.md,
@@ -186,15 +182,6 @@ const useStyles = createStyles(({ css }) => {
             '& .settings-page-active-select': {
                 flex: 1,
                 minWidth: 'min(100%, 200px)'
-            },
-
-            '& .settings-page-model-tags': {
-                minWidth: 0,
-                maxWidth: '100%',
-                '& .zhuixun-tag': { maxWidth: '100%', whiteSpace: 'normal', overflowWrap: 'anywhere' },
-                display: 'flex',
-                flexWrap: 'wrap',
-                gap: spacing.xxs
             },
 
             '& .settings-page-memory-panel': {

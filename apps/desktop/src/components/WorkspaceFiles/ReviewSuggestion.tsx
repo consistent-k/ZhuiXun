@@ -2,10 +2,10 @@ import type { ArtifactEntry } from '@zhuixun/shared';
 import { App, Button } from 'antd';
 import { useMemo, useState } from 'react';
 
+import { singleQuote } from '@/chat/file-citation';
 import { SUCCESS_CODE } from '@/constant/code';
 import { fetchArtifactsApi } from '@/services/workspace';
 
-import { singleQuote } from './quote';
 import Versions from './Versions';
 
 export default function ReviewSuggestion({ prompt, answer }: { prompt: string; answer: string }) {
@@ -22,7 +22,7 @@ export default function ReviewSuggestion({ prompt, answer }: { prompt: string; a
         try {
             const result = await fetchArtifactsApi();
             const source = result.data?.find((e) => e.id === suggestion.id);
-            if (result.code !== SUCCESS_CODE || !source) return message.error(result.message || '来源成果已移除');
+            if (result.code !== SUCCESS_CODE || !source) return message.error(result.message || '来源交付文件已移除');
             setEntry(source);
         } finally {
             setLoading(false);

@@ -1,18 +1,19 @@
-import type { WorkspaceFileView } from '@zhuixun/shared';
-import { Alert, App, Button } from 'antd';
-import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import type { WorkspaceFileView, ArtifactEntry } from '@zhuixun/shared';
+import { Alert, App, Button, Dropdown } from 'antd';
+import { useContext, lazy, Suspense, useEffect, useRef, useState } from 'react';
 
+import { readSourceText } from '@/chat/file-citation';
 import { formatFileSize } from '@/chat/file-size';
 import { LoadingState } from '@/components/ContentState';
+import { findEntry, queueSelection } from '@/components/WorkspaceFiles/reuse';
+import Versions from '@/components/WorkspaceFiles/Versions';
 import { SUCCESS_CODE } from '@/constant/code';
-import { readSourceText } from '@/pages/artifacts/quote';
-import { queueSelection } from '@/pages/artifacts/reuse';
 import { approveWorkspaceFileApi, readWorkspaceFileApi, resolveWorkspaceFileApi } from '@/services/workspace';
 import { useWorkspacePanelStore, type FileTab } from '@/stores/workspacePanelStore';
 
 import { StreamingMarkdown } from '../StreamingMarkdown';
 
-import { FileTurnContext } from './file-reference';
+import { StandalonePreview, FileTurnContext } from './file-reference';
 import { readingPosition, rememberPosition } from './reading-state';
 import { selectedText } from './selection';
 import SourcePreview from './SourcePreview';
@@ -30,6 +31,8 @@ const PdfPreview = lazy(() => import('./PdfPreview'));
 /** 单个活动文件的独立加载周期，卸载即取消；正文不进入全局持久状态。 */
 export function FilePreview({ id, tab, changed }: { id: string; tab: FileTab; changed: string }) {
     const { modal, message } = App.useApp();
+    const [history, setHistory] = useState<ArtifactEntry>();
+    const standalone = useContext(StandalonePreview);
     const [view, setView] = useState<WorkspaceFileView>();
     const [blob, setBlob] = useState<Blob>();
     const [text, setText] = useState('');
@@ -50,7 +53,7 @@ export function FilePreview({ id, tab, changed }: { id: string; tab: FileTab; ch
         setQuoting(true);
         try {
             await queueSelection(id, tab.reference, selection.text, view.version, selection.range);
-            message.success('已加入成果页引用');
+            message.success('已引用到当前对话');
         } catch (reason) {
             message.error(reason instanceof Error ? reason.message : '无法加入引用');
         } finally {
@@ -183,6 +186,49 @@ export function FilePreview({ id, tab, changed }: { id: string; tab: FileTab; ch
                     {view?.name ?? tab.reference.name}
                     {view && <small className="workspace-file-size"> · {formatFileSize(view.size)}</small>}
                 </span>
+                {tab.reference.kind === 'workspace' && (
+                    <Button
+                        size="small"
+                        onClick={() =>
+                            void findEntry(id, tab.reference)
+                                .then(setHistory)
+                                .catch((e) => message.error(e.message))
+                        }
+                    >
+                        历史版本
+                    </Button>
+                )}
+                {view?.reference.kind === 'workspace' && (!view.approvalRequired || blob) && (
+                    <Dropdown
+                        trigger={['click']}
+                        menu={{
+                            items: [
+                                { key: 'copy', label: '复制文件路径' },
+                                ...(window.zhuixun?.revealFile ? [{ key: 'reveal', label: '在文件夹中显示' }] : [])
+                            ],
+                            onClick: async ({ key }) => {
+                                try {
+                                    if (key === 'copy' && view.reference.kind === 'workspace') {
+                                        await navigator.clipboard.writeText(view.reference.path);
+                                        message.success('已复制文件路径');
+                                    } else if (!(await window.zhuixun?.revealFile?.(id, view.fileId)))
+                                        message.error('无法定位，请刷新后重试');
+                                } catch {
+                                    message.error('文件操作失败');
+                                }
+                            }
+                        }}
+                    >
+                        <Button size="small">更多</Button>
+                    </Dropdown>
+                )}
+                {history && (
+                    <Versions
+                        entry={history}
+                        onClose={() => setHistory(undefined)}
+                        onSaved={() => setRefresh((v) => v + 1)}
+                    />
+                )}
                 <Button size="small" aria-pressed={expanded} onClick={() => setExpanded(!expanded)}>
                     {expanded ? '退出全屏' : '全屏'}
                 </Button>
@@ -215,7 +261,7 @@ export function FilePreview({ id, tab, changed }: { id: string; tab: FileTab; ch
                             {source ? '查看排版' : '源码与搜索'}
                         </Button>
                     )}
-                    {tab.reference.kind === 'workspace' && (
+                    {!standalone && tab.reference.kind === 'workspace' && (
                         <Button
                             size="small"
                             loading={quoting}

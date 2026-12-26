@@ -12,6 +12,7 @@ import { createWorkspaceRouter } from '@/http/routes/workspace';
 import { getConversationStore } from '@/modules/conversations';
 import { getPolicyEngine } from '@/modules/permission';
 import {
+    desktopFileLocation,
     commandSources,
     artifactWriteRecorder,
     beginWorkspace,
@@ -120,11 +121,15 @@ it('普通预览确认不能代替历史授权，拒绝后旧票据不可复用'
             headers: { 'content-type': 'application/json' },
             body: JSON.stringify({ approved: true, history })
         });
+    await expect(desktopFileLocation(id, fileId)).rejects.toMatchObject({ status: 428 });
     await approve(false);
+    await expect(desktopFileLocation(id, fileId)).resolves.toEqual(expect.any(String));
+    await expect(desktopFileLocation(randomUUID(), fileId)).rejects.toMatchObject({ status: 410 });
     expect((await send(fileId, { action: 'list' })).status).toBe(428);
     await approve(true);
     const version = (await list(fileId)).versions[0].id;
     policy.mockResolvedValue({ decision: 'deny', reason: 'test', source: 'user' });
+    await expect(desktopFileLocation(id, fileId)).rejects.toMatchObject({ status: 403 });
     expect((await send(fileId, { action: 'read', version })).status).toBe(403);
 });
 

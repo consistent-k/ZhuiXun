@@ -4,6 +4,7 @@ import { generateText } from 'ai';
 import { Hono, type Context } from 'hono';
 import { z } from 'zod';
 
+import { discoverModels, modelFailure } from '@/agent/model/discovery';
 import { createModel } from '@/agent/model/provider';
 import {
     addProvider,
@@ -29,6 +30,7 @@ import {
     type AppSettings
 } from '@/config/settings-store';
 import { fail, ok } from '@/http/respond';
+import { getConversationStore } from '@/modules/conversations';
 import { getLogger } from '@/platform/logging/index';
 import { sandboxProblem } from '@/platform/sandbox';
 import { fetchReadablePage, WebAccessError } from '@/platform/web';
@@ -125,17 +127,23 @@ settings.put('/api/settings/providers/:name', async (c) => {
     const parsed = providerUpdateSchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return badRequest(c, parsed.error);
     try {
-        return ok(c, updateProvider(c.req.param('name'), parsed.data));
+        const name = c.req.param('name');
+        const provider = updateProvider(name, parsed.data, c.req.query('replacement'));
+        if (provider.name !== name || parsed.data.models) await getConversationStore().reconcileModels(name, provider);
+        return ok(c, provider);
     } catch (error) {
         return providerErrorResponse(c, error) ?? serverError(c, '更新 provider 失败', error);
     }
 });
 
-settings.delete('/api/settings/providers/:name', (c) => {
+settings.delete('/api/settings/providers/:name', async (c) => {
     try {
-        return ok(c, { deleted: deleteProvider(c.req.param('name')) });
+        const name = c.req.param('name');
+        const deleted = deleteProvider(name, c.req.query('replacement'));
+        if (deleted) await getConversationStore().reconcileModels(name);
+        return ok(c, { deleted });
     } catch (error) {
-        return serverError(c, '删除 provider 失败', error);
+        return providerErrorResponse(c, error) ?? serverError(c, '删除 provider 失败', error);
     }
 });
 
@@ -149,27 +157,37 @@ settings.put('/api/settings/model/active', async (c) => {
     }
 });
 
-// 连通性测试：用指定 provider 的（或临时传入的）密钥 + 某个模型发一次最小请求。
-const providerTestSchema = z.object({ model: z.string().optional(), apiKey: z.string().optional() });
+settings.post('/api/settings/providers/:name/discover', async (c) => {
+    const provider = getProvider(c.req.param('name'));
+    if (!provider) return fail(c, 404, 'provider 不存在');
+    return ok(c, await discoverModels(provider));
+});
+
+// 连通性测试：仅测试已保存的模型，密钥只从对应提供方读取。
+const providerTestSchema = z.strictObject({ model: z.string().min(1) });
 settings.post('/api/settings/providers/:name/test', async (c) => {
     const parsed = providerTestSchema.safeParse(await c.req.json().catch(() => ({})));
     if (!parsed.success) return badRequest(c, parsed.error);
     const provider = getProvider(c.req.param('name'));
     if (!provider) return fail(c, 404, 'provider 不存在');
 
-    const apiKey = parsed.data.apiKey || provider.apiKey;
-    const modelName = parsed.data.model || provider.models[0];
+    const apiKey = provider.apiKey;
+    const modelName = parsed.data.model;
     if (!apiKey) return ok(c, { ok: false, error: '未配置 API Key' });
-    if (!modelName) return ok(c, { ok: false, error: '未配置模型名' });
+    if (!provider.models.includes(modelName)) return ok(c, { ok: false, error: '未配置此模型' });
 
     try {
         const model = createModel({ kind: provider.kind, baseURL: provider.baseURL, apiKey, modelName });
-        await generateText({ model, prompt: 'ping', maxOutputTokens: 1 });
+        await generateText({
+            model,
+            prompt: 'ping',
+            maxOutputTokens: 1,
+            maxRetries: 0,
+            abortSignal: AbortSignal.timeout(20000)
+        });
         return ok(c, { ok: true });
     } catch (error) {
-        const detail = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
-        getLogger('Settings').warn('模型连通性测试失败', { detail });
-        return ok(c, { ok: false, error: detail });
+        return ok(c, { ok: false, error: modelFailure(error) });
     }
 });
 

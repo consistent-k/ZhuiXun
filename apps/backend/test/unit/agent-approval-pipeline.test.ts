@@ -248,3 +248,15 @@ describe('hook wrapper', () => {
         expect(post).toHaveBeenCalledTimes(1);
     });
 });
+
+it.each(['search_artifacts', 'read_artifact'])('%s 跨项目必须单独确认，不能绕过拒绝', async (name) => {
+    const input = { scope: 'all' };
+    expect(await pipeline({ mode: 'full-access', danger: true }).call(name, input)).toMatchObject({
+        type: 'user-approval'
+    });
+    expect(await pipeline({ hasUi: false }).call(name, input)).toMatchObject({ type: 'denied' });
+    expect(await pipeline({ policy: async () => ({ decision: 'deny' }) }).call(name, input)).toMatchObject({
+        type: 'denied'
+    });
+    expect(await pipeline().call(name, { scope: 'project' })).toBe('not-applicable');
+});

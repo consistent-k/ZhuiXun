@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 
-import { locateExcerpt, readSourceText, quotePrompt, singleQuote } from '@/pages/artifacts/quote';
+import { citationDisplay, locateExcerpt, readSourceText, quotePrompt, singleQuote } from '@/chat/file-citation';
 
 const source = {
     title: '原报告',
@@ -48,4 +48,14 @@ it('含 BOM 的原文与版本核对使用相同偏移', async () => {
     const read = await readSourceText(new Blob([text]));
     expect(read).toBe(text);
     expect(locateExcerpt(read, { id: 'a', excerpt: '正文' }).range).toEqual({ start: 1, end: 3 });
+});
+
+it('引用历史只展示发送快照，非标准消息保留原文', () => {
+    const prompt = quotePrompt('对比', [source, source]);
+    expect(citationDisplay(prompt)).toEqual({
+        instruction: '对比',
+        files: Array(2).fill({ title: source.title, content: source.content })
+    });
+    expect(citationDisplay(prompt + '其他文字')).toBeUndefined();
+    expect(citationDisplay('普通聊天')).toBeUndefined();
 });

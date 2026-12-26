@@ -81,6 +81,7 @@ function windowsIconPath(): string {
 }
 
 type RunningBackend = {
+    desktopFileLocation: (id: string, fileId: string) => Promise<string>;
     port: number;
     close: () => Promise<void>;
     approvalGrants: {
@@ -451,6 +452,19 @@ app.whenReady()
 function mainWindowFor(event: IpcMainInvokeEvent): BrowserWindow | undefined {
     return mainSender(mainWindow, event, isDev ? DEV_SERVER_URL : undefined);
 }
+
+// 只允许主窗口定位后端验证过的文件。禁止通过 IPC 直接传入路径或打开文件执行。
+ipcMain.handle('workspace:reveal', async (event, id: unknown, fileId: unknown) => {
+    if (!backend || !mainWindowFor(event) || typeof id !== 'string' || typeof fileId !== 'string') return false;
+    try {
+        const file = await backend.desktopFileLocation(id, fileId);
+        if (!mainWindowFor(event)) return false;
+        shell.showItemInFolder(file);
+        return true;
+    } catch {
+        return false;
+    }
+});
 
 // 恢复同样限定在当前桌面主窗口和会话，网页或其他会话不能获取凭证。
 function activeConversation(event: IpcMainInvokeEvent, id: string) {

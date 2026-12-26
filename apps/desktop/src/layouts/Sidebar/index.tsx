@@ -33,6 +33,7 @@ import { useShallow } from 'zustand/react/shallow';
 
 import Modal from '@/components/Modal';
 import { shortcut } from '@/components/Shortcut/keys';
+import ProjectFiles from '@/components/WorkspaceFiles/ProjectFiles';
 import { SUCCESS_CODE } from '@/constant/code';
 import { useStreamingConversations } from '@/hooks';
 import { exportConversationsApi, fetchConversationApi, importConversationsApi } from '@/services';
@@ -253,6 +254,7 @@ export function Sidebar({
     const isMac = window.zhuixun?.platform === 'darwin';
     // 生成中的会话：给对应会话项标注 loading，切走后仍能看出它在后台运行
     const streamingIds = useStreamingConversations();
+    const [fileGroup, setFileGroup] = useState<{ name: string; id: string | null }>();
     const projectStatus = useProjectStore((state) => state.projectStatus);
     const listStatus = useChatStore((state) => state.listStatus);
     const listLoaded = useChatStore((state) => state.listLoaded);
@@ -296,7 +298,7 @@ export function Sidebar({
                         content: (
                             <span style={{ overflowWrap: 'anywhere' }}>
                                 「{conv.title || '未命名会话'}
-                                」的记录、附件、成果登记和历史版本将永久删除。关联模板将失去这些引用，请先下载需要保留的版本。
+                                」的记录、附件、交付文件记录和历史版本将永久删除。请先下载需要保留的版本。
                             </span>
                         ),
                         okText: '删除会话',
@@ -451,6 +453,15 @@ export function Sidebar({
                         if (e.key === 'Enter' || e.key === ' ') e.stopPropagation();
                     }}
                 >
+                    <Tooltip title="项目文件">
+                        <Button
+                            type="text"
+                            size="small"
+                            aria-label={group.name + '的文件'}
+                            icon={<FileDoneOutlined />}
+                            onClick={() => setFileGroup({ name: group.name, id: group.isProject ? group.key : null })}
+                        />
+                    </Tooltip>
                     <Tooltip title="在此新建对话">
                         <Button
                             type="text"
@@ -641,12 +652,7 @@ export function Sidebar({
                     active={pathname.startsWith('/automations')}
                     badge={unseenAutomations}
                 />
-                <NavRow
-                    icon={<FileDoneOutlined />}
-                    label="成果"
-                    onClick={() => navigate('/artifacts')}
-                    active={pathname === '/artifacts'}
-                />
+                {fileGroup && <ProjectFiles group={fileGroup} onClose={() => setFileGroup(undefined)} />}
             </nav>
 
             <div className="sidebar-section">
@@ -708,7 +714,7 @@ export function Sidebar({
                                             modal.confirm({
                                                 title: '清空所有会话',
                                                 centered: true,
-                                                content: `将永久删除全部 ${conversations.length} 个会话及其附件、成果登记和历史版本。请先下载需要保留的成果。项目会保留，模板引用将失效。`,
+                                                content: `将永久删除全部 ${conversations.length} 个会话及其附件、交付文件记录和历史版本。请先下载需要保留的文件。项目会保留。`,
                                                 okText: '清空会话',
                                                 cancelText: '取消',
                                                 okButtonProps: { danger: true },

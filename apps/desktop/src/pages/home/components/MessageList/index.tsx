@@ -75,7 +75,7 @@ function TurnArtifacts({ turnId }: { turnId: string }) {
     return (
         <div className="turn-artifacts">
             {files.map((file) => (
-                <FileReference key={file.path} reference={file} />
+                <FileReference delivery key={file.path} reference={file} />
             ))}
         </div>
     );

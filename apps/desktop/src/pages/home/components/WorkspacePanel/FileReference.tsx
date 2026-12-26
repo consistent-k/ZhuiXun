@@ -1,9 +1,10 @@
-import { EyeOutlined, FileTextOutlined } from '@ant-design/icons';
+import { DownloadOutlined, SnippetsOutlined, EyeOutlined, FileTextOutlined } from '@ant-design/icons';
 import type { ComponentProps } from '@ant-design/x-markdown';
 import type { WorkspaceFileReference } from '@zhuixun/shared';
 import { App, Button } from 'antd';
 import { useContext, useRef, useState } from 'react';
 
+import { queueSelection } from '@/components/WorkspaceFiles/reuse';
 import { SUCCESS_CODE } from '@/constant/code';
 import { resolveWorkspaceFileApi } from '@/services/workspace';
 import { useChatStore } from '@/stores';
@@ -11,12 +12,15 @@ import { useWorkspacePanelStore } from '@/stores/workspacePanelStore';
 
 import { beginFileOpen, endFileOpen, isCurrentFileOpen } from './file-opening';
 import { FileTurnContext, parseFileReference, StandalonePreview } from './file-reference';
+import { useFileDownload } from './useFileDownload';
 
 /** 文件入口先解析合法身份，打开标签后由预览器处理读取确认。 */
 export function FileReference({
+    delivery,
     reference,
     children
 }: {
+    delivery?: boolean;
     reference: WorkspaceFileReference;
     children?: React.ReactNode;
 }) {
@@ -72,6 +76,7 @@ export function FileReference({
                 aria-label={`预览 ${reference.name}`}
                 onClick={() => void open()}
             />
+            {delivery && id && <Actions id={id} reference={reference} />}
         </span>
     );
 }
@@ -87,5 +92,31 @@ export function FileLink(props: ComponentProps) {
         <a href={href} target="_blank" rel="noreferrer">
             {props.children}
         </a>
+    );
+}
+
+function Actions({ id, reference }: { id: string; reference: WorkspaceFileReference }) {
+    const { message } = App.useApp();
+    const { download, downloading } = useFileDownload(id, reference);
+    return (
+        <>
+            <Button
+                type="text"
+                size="small"
+                title="引用到对话"
+                aria-label={'引用 ' + reference.name}
+                icon={<SnippetsOutlined />}
+                onClick={() => void queueSelection(id, reference).catch((e) => message.error(e.message))}
+            />
+            <Button
+                type="text"
+                size="small"
+                title="下载"
+                aria-label={'下载 ' + reference.name}
+                loading={downloading}
+                icon={<DownloadOutlined />}
+                onClick={() => void download()}
+            />
+        </>
     );
 }

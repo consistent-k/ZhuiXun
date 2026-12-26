@@ -99,6 +99,22 @@ export function createApprovalPipeline(opts: ApprovalPipelineOptions): ToolAppro
                 reason: hook.reason ? `PreToolUse hook 拒绝：${hook.reason}` : 'PreToolUse hook 拒绝'
             });
         }
+        // 跨项目查询会暴露其他项目的文件标题。每次显式确认，后台及完全访问均不能代替同意。
+        if (
+            (toolName === 'search_artifacts' || toolName === 'read_artifact') &&
+            input &&
+            typeof input === 'object' &&
+            'scope' in input &&
+            input.scope === 'all'
+        ) {
+            return report('cross-project', {
+                type: opts.hasUi ? 'user-approval' : 'denied',
+                reason:
+                    toolName === 'read_artifact'
+                        ? '读取其他项目文件并发送正文给模型'
+                        : '在所有项目中搜索交付文件及会话标题'
+            });
+        }
         // 持久调度及后台任务影响当前轮之外的执行，必须由用户明确确认。
         if (['CronCreate', 'CronUpdate', 'CronDelete', 'JobStart', 'JobCancel'].includes(toolName))
             return report('background-task', {

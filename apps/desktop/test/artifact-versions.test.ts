@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 
-import { changes, originalRange, replaceRange, suggestedEdit } from '@/pages/artifacts/version-text';
+import { changes, originalRange, replaceRange, suggestedEdit } from '@/components/WorkspaceFiles/version-text';
 
 it('CRLF 选区转回原文，应用助手建议保留其余字符', () => {
     const base = '标题\r\n正文\r\n尾段';

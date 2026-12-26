@@ -289,7 +289,16 @@ export function getModelSettings(): ModelSettings {
 }
 
 /** 落盘并热更 model 段。 */
-function saveModelSettings(model: ModelSettings): void {
+function saveModelSettings(model: ModelSettings, replacement?: string): void {
+    // 删除和替换默认模型共用一次写入，替代项失效时不执行删除。
+    if (replacement !== undefined) {
+        if (
+            checkedModelSettings(model).activeModel ||
+            !checkedModelSettings({ ...model, activeModel: replacement }).activeModel
+        )
+            throw new ProviderError('INVALID_ACTIVE_MODEL');
+        model = { ...model, activeModel: replacement };
+    }
     commitSettings({ ...readSettings(), model: checkedModelSettings(model) });
 }
 
@@ -369,6 +378,13 @@ export function getProvider(name: string): ProviderConfig | undefined {
     return provider && structuredClone(provider);
 }
 
+// 首次添加模型即能对话，后续新增不会改变用户选择。
+function firstDefault(settings: ModelSettings, provider: ProviderConfig) {
+    return !settings.activeModel && provider.models.length && !settings.providers.some((p) => p.models.length)
+        ? provider.name + '/' + provider.models[0]
+        : settings.activeModel;
+}
+
 /** 新增 provider；name 冲突抛 DUPLICATE_PROVIDER。 */
 export function addProvider(input: ProviderConfig): ProviderView {
     const settings = readModelSettings();
@@ -383,7 +399,7 @@ export function addProvider(input: ProviderConfig): ProviderView {
         models: input.models ?? [],
         modelMeta: pruneModelMeta(input.models ?? [], input.modelMeta)
     };
-    saveModelSettings({ ...settings, providers: [...settings.providers, provider] });
+    saveModelSettings({ providers: [...settings.providers, provider], activeModel: firstDefault(settings, provider) });
     return toView(provider);
 }
 // MODEL_PROVIDER_CRUD_2
@@ -392,7 +408,7 @@ export function addProvider(input: ProviderConfig): ProviderView {
  * 更新 provider。空/缺省 apiKey 保留已存密钥；改名时同步改写 activeModel 前缀（避免引用断链）。
  * name 不存在抛 PROVIDER_NOT_FOUND；改名撞已有 name 抛 DUPLICATE_PROVIDER。
  */
-export function updateProvider(name: string, patch: Partial<ProviderConfig>): ProviderView {
+export function updateProvider(name: string, patch: Partial<ProviderConfig>, replacement?: string): ProviderView {
     const settings = readModelSettings();
     const idx = settings.providers.findIndex((p) => p.name === name);
     if (idx < 0) throw new ProviderError('PROVIDER_NOT_FOUND');
@@ -412,21 +428,21 @@ export function updateProvider(name: string, patch: Partial<ProviderConfig>): Pr
     };
     const providers = [...settings.providers];
     providers[idx] = merged;
-    let activeModel = settings.activeModel;
+    let activeModel = firstDefault(settings, merged);
     if (nextName !== name && activeModel && activeModel.startsWith(`${name}/`)) {
         activeModel = `${nextName}/${activeModel.slice(name.length + 1)}`;
     }
-    saveModelSettings({ providers, activeModel });
+    saveModelSettings({ providers, activeModel }, replacement);
     return toView(merged);
 }
 
 /** 删除 provider；若 activeModel 指向它则一并清空。返回是否命中删除。 */
-export function deleteProvider(name: string): boolean {
+export function deleteProvider(name: string, replacement?: string): boolean {
     const settings = readModelSettings();
     const providers = settings.providers.filter((p) => p.name !== name);
     if (providers.length === settings.providers.length) return false;
     const activeModel = settings.activeModel?.startsWith(`${name}/`) ? undefined : settings.activeModel;
-    saveModelSettings({ providers, activeModel });
+    saveModelSettings({ providers, activeModel }, replacement);
     return true;
 }
 

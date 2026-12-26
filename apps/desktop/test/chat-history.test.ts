@@ -4,6 +4,7 @@ const api = vi.hoisted(() => ({
     fetchConversationsApi: vi.fn(),
     moveConversationApi: vi.fn(),
     setConversationPersonaApi: vi.fn(),
+    setConversationModelApi: vi.fn(),
     renameConversationApi: vi.fn(),
     fetchConversationApi: vi.fn(),
     saveConversationApi: vi.fn(),
@@ -357,4 +358,37 @@ it('保存使用已读取的消息顺序，合并结果同步视图且不被视�
     expect(store.getState().messagesById.a).toBe(mergedMessages);
     expect(sync).toHaveBeenCalledWith(mergedMessages);
     expect(hasUnsavedChatWork()).toBe(false);
+});
+
+it('草稿模型随首条消息建档，恢复后切换立即写入，跟随默认不固定具体模型', async () => {
+    const { useChatStore: store, waitForModelSelection } = await import('@/stores/chatStore');
+    const { useModelStore } = await import('@/stores/modelStore');
+    const row = { id: 'a', title: 'A', createdAt: 1, updatedAt: 2 };
+    useModelStore.getState().choose('a', 'one/org/model');
+    api.saveConversationApi.mockResolvedValue({ code: 0, data: row });
+    store.getState().addConversation({ ...row, messages: [] });
+    expect(api.saveConversationApi).toHaveBeenCalledWith(
+        'a',
+        expect.objectContaining({ modelRef: 'one/org/model' }),
+        true
+    );
+    expect(useModelStore.getState().byId.a).toBeUndefined();
+    api.fetchConversationsApi.mockResolvedValueOnce({
+        code: 0,
+        data: [
+            { ...row, modelRef: 'one/org/model' },
+            { ...row, id: 'b' }
+        ]
+    });
+    await store.getState().refreshList();
+    api.setConversationModelApi
+        .mockResolvedValueOnce({ code: 0, data: { ...row, modelRef: 'two/b' } })
+        .mockResolvedValueOnce({ code: 0, data: row });
+    void store.getState().setConversationModel('a', 'two/b');
+    await waitForModelSelection('a');
+    expect(store.getState().conversations[0].modelRef).toBe('two/b');
+    expect(store.getState().conversations[1].modelRef).toBeUndefined();
+    await store.getState().setConversationModel('a', null);
+    expect(api.setConversationModelApi).toHaveBeenLastCalledWith('a', null, 'two/b');
+    expect(store.getState().conversations[0].modelRef).toBeUndefined();
 });

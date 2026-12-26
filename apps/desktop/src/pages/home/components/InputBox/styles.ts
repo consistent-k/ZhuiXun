@@ -49,6 +49,8 @@ const useStyles = createStyles(({ css }) => {
                 gap: spacing.xs,
 
                 '& .input-box-toolbar-leading': {
+                    minWidth: 0,
+                    flexWrap: 'wrap',
                     display: 'flex',
                     alignItems: 'center',
                     gap: spacing.xxs,
@@ -101,7 +103,8 @@ const useStyles = createStyles(({ css }) => {
                 fontSize: 12
             },
 
-            '@container (max-width: 440px)': { '& .input-box-shortcuts': { display: 'none' } },
+            '& .input-box-model': { width: 'clamp(90px,28cqi,190px)', minWidth: 0, fontSize: 13 },
+            '@container (max-width: 655px)': { '& .input-box-shortcuts': { display: 'none' } },
 
             // 拖拽文件悬停：整条输入区描边高亮
             '&.is-dragover': {

@@ -1,7 +1,5 @@
 import type {
     ArtifactEntry,
-    ArtifactTemplate,
-    ArtifactTemplateInput,
     ArtifactPatch,
     WorkspaceFileReference,
     WorkspaceFileView,
@@ -50,11 +48,6 @@ export const fetchArtifactsApi = (signal?: AbortSignal) =>
 export const updateArtifactApi = (id: string, data: ArtifactPatch) =>
     request.patch<{ ok: true }>(`/api/workspace/artifacts/${encodeURIComponent(id)}`, { data, hideError: true });
 
-export const fetchTemplatesApi = () => request.get<ArtifactTemplate[]>('/api/workspace/templates');
-export const saveTemplateApi = (data: ArtifactTemplateInput) =>
-    request.post<ArtifactTemplate[]>('/api/workspace/templates', { data });
-export const deleteTemplateApi = (id: string) =>
-    request.delete<ArtifactTemplate[]>('/api/workspace/templates/' + encodeURIComponent(id));
 export const relocateArtifactApi = (id: string, path: string) =>
     request.post<{ id: string }>('/api/workspace/artifacts/' + encodeURIComponent(id) + '/relocate', {
         data: { path, confirmed: true }

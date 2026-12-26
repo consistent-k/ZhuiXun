@@ -36,3 +36,22 @@ export function filterArtifacts(entries: ArtifactEntry[], filters: ArtifactFilte
         );
     });
 }
+
+// 同一会话反复交付相同路径只展示最新登记，其他会话的同名文件仍须独立授权。
+export function groupFiles(
+    entries: ArtifactEntry[],
+    project: string | null,
+    scope: 'project' | 'recent' | 'all',
+    now: number
+) {
+    const seen = new Set<string>();
+    return entries.filter((e) => {
+        if (scope === 'project' && (e.projectId ?? null) !== project && !(project && e.linkedProjectId === project))
+            return false;
+        if (scope === 'recent' && now - e.updatedAt > 7 * 86400000) return false;
+        const key = JSON.stringify([e.conversationId, e.reference.path]);
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+    });
+}

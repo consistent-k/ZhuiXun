@@ -1,20 +1,15 @@
-import {
-    CloseOutlined,
-    SnippetsOutlined,
-    FileTextOutlined,
-    LoadingOutlined,
-    PaperClipOutlined
-} from '@ant-design/icons';
+import { CloseOutlined, FileTextOutlined, LoadingOutlined, PaperClipOutlined } from '@ant-design/icons';
 import { Sender, Suggestion, type SuggestionProps } from '@ant-design/x';
 import { useRequest } from 'ahooks';
-import { App, Button, Image, Tooltip, Upload } from 'antd';
-import { useState, type ClipboardEvent, type DragEvent } from 'react';
+import { App, Button, Image, Tooltip, Dropdown, Tag } from 'antd';
+import { useEffect, useRef, useState, type ClipboardEvent, type DragEvent } from 'react';
 
 import { formatFileSize } from '@/chat/file-size';
 import Shortcut from '@/components/Shortcut';
+import ProjectFiles from '@/components/WorkspaceFiles/ProjectFiles';
+import { prepareDraft } from '@/components/WorkspaceFiles/reuse';
 import { SUCCESS_CODE } from '@/constant/code';
 import { parseSlashCommand, useDangerMode } from '@/hooks';
-import ReuseDialog from '@/pages/artifacts/ReuseDialog';
 import { fetchCommandsApi, resolveAttachmentUrl, uploadChatFileApi, type UploadedAttachment } from '@/services';
 import { useChatStore, useProjectStore } from '@/stores';
 import {
@@ -28,6 +23,7 @@ import { compressImage } from '@/utils/image';
 import { TokenUsageIndicator } from '../TokenUsageIndicator';
 
 import { ApprovalModePicker } from './ApprovalModePicker';
+import { ModelPicker } from './ModelPicker';
 import useStyles from './styles';
 
 interface InputBoxProps {
@@ -120,7 +116,12 @@ async function uploadAttachment(id: string, item: PendingAttachment, file: File)
 
 export function InputBox({ expanding, onSend, onStop, disabled, loading, blocked }: InputBoxProps) {
     const { styles, cx } = useStyles();
-    const { message } = App.useApp();
+    const { message, modal } = App.useApp();
+    const project = useProjectStore((s) => s.currentProjectId);
+    const fileInput = useRef<HTMLInputElement>(null);
+    const preparing = useRef<AbortController | null>(null);
+    const [checking, setChecking] = useState(false);
+
     // Sender 是非受控组件时，发送后不会自动清空文本框；显式接管 value，发送成功后手动清空
 
     // 拖拽文件悬停高亮
@@ -130,6 +131,12 @@ export function InputBox({ expanding, onSend, onStop, disabled, loading, blocked
     const dangerMode = useDangerMode();
     const currentConversationId = useChatStore((s) => s.currentConversationId);
     const draft = useComposerDraftStore((s) => s.drafts[currentConversationId ?? ''] ?? EMPTY_DRAFT);
+    useEffect(
+        () => () => {
+            preparing.current?.abort();
+        },
+        [currentConversationId]
+    );
     const value = draft.text;
     const attachments = draft.attachments;
     const updateDraft = useComposerDraftStore((s) => s.update);
@@ -271,7 +278,7 @@ export function InputBox({ expanding, onSend, onStop, disabled, loading, blocked
         if (e.currentTarget === e.target) setDragOver(false);
     };
 
-    const handleSubmit = (text: string) => {
+    const handleSubmit = async (text: string) => {
         if (disabled || loading || expanding) return;
         const trimmed = text.trim();
         if (blocked) {
@@ -294,32 +301,69 @@ export function InputBox({ expanding, onSend, onStop, disabled, loading, blocked
             message.warning('内置命令不能携带附件，请先移除附件或改为普通消息');
             return;
         }
-        onSend(trimmed, refs);
+        if (!draft.citations?.length) return onSend(trimmed, refs);
+        if (command) return message.warning('文件引用请使用普通消息发送');
+        if (preparing.current || !currentConversationId) return;
+        const controller = new AbortController();
+        preparing.current = controller;
+        setChecking(true);
+        try {
+            const prompt = await prepareDraft(
+                draft.citations,
+                trimmed,
+                (name) =>
+                    new Promise<boolean>((resolve) => {
+                        const dialog = modal.confirm({
+                            title: '允许读取并发送文件内容？',
+                            content: name,
+                            okText: '允许本次读取',
+                            onOk: () => resolve(true),
+                            onCancel: () => resolve(false),
+                            afterClose: () => resolve(false)
+                        });
+                        controller.signal.addEventListener('abort', () => dialog.destroy(), { once: true });
+                    }),
+                controller.signal
+            );
+            if (controller.signal.aborted || useChatStore.getState().currentConversationId !== currentConversationId)
+                return;
+            if (useComposerDraftStore.getState().drafts[currentConversationId] !== draft) {
+                message.info('草稿已改变，请重新发送');
+                return;
+            }
+            if (prompt) onSend(prompt, refs);
+        } catch (e) {
+            if (!controller.signal.aborted) message.error(e instanceof Error ? e.message : '引用失败');
+        } finally {
+            preparing.current = null;
+            setChecking(false);
+        }
     };
 
     const attachButton = (
-        <Upload
-            multiple
-            showUploadList={false}
-            accept={acceptTypes.join(',')}
+        <Dropdown
+            trigger={['click']}
             disabled={!attachEnabled}
-            beforeUpload={(file) => {
-                handleSelect(file as unknown as File);
-                return false;
+            menu={{
+                items: [
+                    { key: 'local', label: '上传本地文件' },
+                    { key: 'files', label: '引用已有文件' }
+                ],
+                onClick: ({ key }) => {
+                    if (key === 'local') fileInput.current?.click();
+                    else setReuse(true);
+                }
             }}
         >
-            <Tooltip
-                title={attachEnabled ? '添加图片 / PDF / 表格 / Word / 文本·代码（支持拖拽、粘贴）' : '会话未就绪'}
-            >
-                <Button
-                    className="input-box-attach-button"
-                    type="text"
-                    aria-label="添加附件"
-                    icon={<PaperClipOutlined />}
-                    disabled={!attachEnabled}
-                />
-            </Tooltip>
-        </Upload>
+            <Button
+                className="input-box-attach-button"
+                type="text"
+                aria-label="添加附件"
+                title="添加附件或引用已有文件"
+                icon={<PaperClipOutlined />}
+                disabled={!attachEnabled}
+            />
+        </Dropdown>
     );
 
     return (
@@ -331,6 +375,64 @@ export function InputBox({ expanding, onSend, onStop, disabled, loading, blocked
             onDragOver={handleDragOver}
             onDragLeave={handleDragLeave}
         >
+            <input
+                type="file"
+                hidden
+                ref={fileInput}
+                multiple
+                accept={acceptTypes.join(',')}
+                onChange={(e) => {
+                    Array.from(e.target.files ?? []).forEach(handleSelect);
+                    e.target.value = '';
+                }}
+            />
+            {reuse && currentConversationId && (
+                <ProjectFiles
+                    key={currentConversationId}
+                    picker
+                    group={{ name: '当前项目', id: project }}
+                    onClose={() => setReuse(false)}
+                />
+            )}
+            {!!draft.citations?.length && (
+                <div className="input-box-attachments">
+                    {draft.citations.map((c) => (
+                        <Tag
+                            key={c.id}
+                            closable
+                            onClose={() =>
+                                updateDraft(currentConversationId ?? '', (d) => ({
+                                    ...d,
+                                    citations: d.citations?.filter((x) => x.id !== c.id)
+                                }))
+                            }
+                        >
+                            <Button
+                                type="link"
+                                size="small"
+                                style={{ maxWidth: 220, overflow: 'hidden' }}
+                                onClick={() =>
+                                    modal.info({
+                                        title: c.title,
+                                        content: (
+                                            <div
+                                                style={{ whiteSpace: 'pre-wrap', maxHeight: '45vh', overflow: 'auto' }}
+                                            >
+                                                {c.excerpt ?? (c.history ? '已选择历史版本' : '发送时读取当前文件')}
+                                                <p>发送后正文将进入会话历史并提供给模型。</p>
+                                            </div>
+                                        )
+                                    })
+                                }
+                            >
+                                {c.title}
+                                {c.excerpt ? ' · ' + c.excerpt.length + ' 字' : c.history ? ' · 历史版本' : ''}
+                            </Button>
+                        </Tag>
+                    ))}
+                    <small>{checking ? '正在核对文件…' : '发送时包含引用正文'}</small>
+                </div>
+            )}
             {attachments.length > 0 && (
                 <div className="input-box-attachments">
                     {attachments.map((a) => (
@@ -428,23 +530,7 @@ export function InputBox({ expanding, onSend, onStop, disabled, loading, blocked
                             <div className="input-box-toolbar">
                                 <div className="input-box-toolbar-leading">
                                     {attachButton}
-                                    <Tooltip title="引用成果、版本或选区">
-                                        <Button
-                                            className="input-box-attach-button"
-                                            type="text"
-                                            aria-label="引用成果"
-                                            disabled={!currentConversationId || disabled || blocked || loading}
-                                            icon={<SnippetsOutlined />}
-                                            onClick={() => setReuse(true)}
-                                        />
-                                    </Tooltip>
-                                    {reuse && currentConversationId && (
-                                        <ReuseDialog
-                                            currentId={currentConversationId}
-                                            key={currentConversationId}
-                                            onClose={() => setReuse(false)}
-                                        />
-                                    )}
+                                    <ModelPicker disabled={disabled || loading || blocked || expanding} />
                                     <ApprovalModePicker
                                         disabled={disabled || loading || blocked}
                                         dangerMode={dangerMode}
@@ -465,6 +551,7 @@ export function InputBox({ expanding, onSend, onStop, disabled, loading, blocked
                                                 blocked ||
                                                 expanding ||
                                                 failed ||
+                                                checking ||
                                                 uploading ||
                                                 (!value.trim() && !attachments.length)
                                             }

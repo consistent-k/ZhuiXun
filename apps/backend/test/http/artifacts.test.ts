@@ -3,13 +3,14 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 
 import type { ApiResponse, ArtifactEntry } from '@zhuixun/shared';
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 
 import { paths } from '@/config/paths';
 import { createConversationsRouter } from '@/http/routes/conversations';
 import { createWorkspaceRouter } from '@/http/routes/workspace';
 import { sessionRuntime } from '@/modules/chat';
 import { getConversationStore } from '@/modules/conversations';
+import { getPolicyEngine } from '@/modules/permission';
 import { getProjectStore } from '@/modules/projects';
 import { beginWorkspace, createWorkspaceTools, updateWorkspace } from '@/modules/workspace';
 
@@ -174,32 +175,6 @@ it('损坏的工作区快照不阻塞其他会话成果，也不会被覆盖', a
     expect(await fs.readFile(snapshot, 'utf8')).toBe('{broken');
 });
 
-it('模板仅保存任务要求与成果指针，拒绝正文、过期和伪造的引用', async () => {
-    const doc = await prepare();
-    await doc.register();
-    const [entry] = await list();
-    const url = '/api/workspace/templates';
-    const save = (body: unknown) =>
-        router.request(url, {
-            method: 'POST',
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify(body)
-        });
-    const input = { name: '周报', instruction: '概括主要进展', artifactIds: [entry.id] };
-    expect((await save({ ...input, text: '不应持久化' })).status).toBe(400);
-    expect((await save({ ...input, artifactIds: [entry.id + 'x'] })).status).toBe(400);
-    const result = await save(input);
-    expect(result.status).toBe(200);
-    const body = (await result.json()) as { data: { id: string }[] };
-    expect(body.data).toEqual([{ ...input, id: expect.any(String) }]);
-    expect(await (await router.request(url)).json()).toMatchObject({ data: body.data });
-    await conversations.request('/api/conversations/' + doc.conversationId, { method: 'DELETE' });
-    expect((await save(input)).status).toBe(404);
-    expect(await (await router.request(url + '/' + body.data[0].id, { method: 'DELETE' })).json()).toMatchObject({
-        data: []
-    });
-});
-
 it('重新定位只登记来源范围内的新文件，保留原始登记并隔离授权', async () => {
     const doc = await prepare();
     const other = await prepare();
@@ -277,3 +252,39 @@ it.each(['版本号', '轮次', '登记时间', '版本索引'])(
         expect(await fs.readFile(file, 'utf8')).toEqual(raw);
     }
 );
+
+it('检索按来源项目隔离，搜索不泄露路径或正文，读取复查文件身份', async () => {
+    const { retrievalTools } = await import('@/modules/workspace');
+    const tools = retrievalTools('project-1');
+    const call = (name: string, input: Record<string, string>) =>
+        tools[name].execute!(input, { toolCallId: randomUUID(), messages: [], context: {} });
+    const first = await prepare('project-1');
+    const second = await prepare('project-2');
+    await first.register();
+    await second.register();
+    const entries = await list();
+    const other = entries.find((e) => e.projectId === 'project-2')!;
+    await patch(other.id, { linkedProjectId: 'project-1' });
+    const results = await call('search_artifacts', { query: 'REPORT', scope: 'project' });
+    expect(results).toMatchObject({ total: 1, files: [{ projectId: 'project-1' }] });
+    expect(JSON.stringify(results)).not.toContain(first.file);
+    expect(JSON.stringify(results)).not.toContain('正文不随列表返回');
+    expect(await call('search_artifacts', { query: '调研', scope: 'all' })).toMatchObject({ total: 2 });
+    const read = (e: ArtifactEntry) => call('read_artifact', { id: e.id, title: e.title, scope: 'project' });
+    expect(await read(other)).toMatchObject({ ok: false });
+    const local = entries.find((e) => e.projectId === 'project-1')!;
+    expect(await read(local)).toMatchObject({ ok: true, content: '正文不随列表返回' });
+    const policy = vi.spyOn(getPolicyEngine(), 'evaluate');
+    try {
+        for (const decision of ['ask', 'deny'] as const) {
+            policy.mockResolvedValue({ decision, reason: 'test', source: 'user' });
+            const result = await read(local);
+            expect(result).toMatchObject({ ok: false });
+            expect(JSON.stringify(result)).not.toContain('正文不随列表返回');
+        }
+    } finally {
+        policy.mockRestore();
+    }
+    await fs.unlink(first.file);
+    expect(await read(local)).toMatchObject({ ok: false });
+});

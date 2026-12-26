@@ -35,6 +35,7 @@ contextBridge.exposeInMainWorld('zhuixun', {
     },
     /** 后端实际监听端口（主进程注入）。前端据此拼接 API 基地址，兼容端口占用自动顺延。 */
     backendPort: readBackendPort(),
+    revealFile: (id: string, fileId: string): Promise<boolean> => ipcRenderer.invoke('workspace:reveal', id, fileId),
     approval: {
         grant: (id: string): Promise<string | null> => ipcRenderer.invoke('approval:grant', id),
         restore: (id: string) => ipcRenderer.invoke('approval:restore', id),

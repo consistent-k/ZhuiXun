@@ -23,6 +23,8 @@ export interface ConversationUpsertInput {
     title: string;
     projectId?: string;
     personaId?: string;
+    /** 仅记录手动选择的提供方/模型，缺省时随全局默认变化。 */
+    modelRef?: string;
     createdAt: number;
     messages: Message[];
 }
@@ -78,6 +80,14 @@ export function renameConversationApi(
     expected?: string
 ): Promise<BaseResponse<ConversationMeta>> {
     return request.patch(`/api/conversations/${id}/title`, { data: { title, expected } });
+}
+
+export function setConversationModelApi(
+    id: string,
+    modelRef: string | null,
+    expected: string | null
+): Promise<BaseResponse<ConversationMeta>> {
+    return request.patch('/api/conversations/' + id + '/model', { data: { modelRef, expected } });
 }
 
 /** 设置/清除会话级风格覆盖；personaId 为 null 表示跟随全局默认 */

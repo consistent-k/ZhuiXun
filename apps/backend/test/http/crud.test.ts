@@ -27,6 +27,7 @@ const fakes = vi.hoisted(() => ({
         upsert: vi.fn(),
         updateProjectId: vi.fn(),
         updatePersonaId: vi.fn(),
+        updateModelRef: vi.fn(),
         updateTitle: vi.fn(),
         truncateFrom: vi.fn(),
         delete: vi.fn(),
@@ -305,6 +306,12 @@ describe('conversation HTTP boundary', () => {
         await req('conversations/conv/persona', 'PATCH', { personaId: 'missing' }, 400);
         await req('conversations/conv/persona', 'PATCH', {}, 400);
         await badJson('conversations/conv/persona', 'PATCH');
+        await req('conversations/conv/model', 'PATCH', { modelRef: 'missing/x' }, 400);
+        fakes.conversations.updateModelRef.mockResolvedValueOnce({ id: 'conv' });
+        expect(await req('conversations/conv/model', 'PATCH', { modelRef: null, expected: 'one/org/a' })).toEqual({
+            id: 'conv'
+        });
+        expect(fakes.conversations.updateModelRef).toHaveBeenCalledWith('conv', null, 'one/org/a');
         fakes.conversations.updateProjectId.mockResolvedValueOnce(null);
         fakes.conversations.updatePersonaId.mockResolvedValueOnce(null);
         fakes.conversations.updateTitle.mockResolvedValueOnce(null);

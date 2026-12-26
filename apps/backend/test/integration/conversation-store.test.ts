@@ -58,6 +58,36 @@ async function save(id = 'conversation-1', projectId?: string) {
 }
 
 describe('ConversationStore persistence', () => {
+    it('重启恢复会话选择，迟到的建档与流式写入不能覆盖切换或清空', async () => {
+        const input = { title: 'model', messages: [message('m')], modelRef: 'one/org/a' };
+        await store.upsert('draft', input);
+        await store.appendMessages('stream', input.messages, { modelRef: 'one/org/a' });
+        await save('follow');
+        await store.updateModelRef('draft', 'two/b', 'one/org/a');
+        await store.upsert('draft', input);
+        await expect(store.updateModelRef('draft', null, 'one/org/a')).rejects.toBeInstanceOf(
+            ConversationConflictError
+        );
+        const reopened = createConversationStore(temp.sessions);
+        expect((await reopened.get('draft'))?.modelRef).toBe('two/b');
+        expect((await reopened.list()).find((v) => v.id === 'stream')?.modelRef).toBe('one/org/a');
+        expect((await reopened.get('follow'))?.modelRef).toBeUndefined();
+        await reopened.updateModelRef('draft', null, 'two/b');
+        await reopened.appendMessages('draft', [message('late')], { initialSettingsOnly: true, modelRef: 'two/b' });
+        expect((await createConversationStore(temp.sessions).get('draft'))?.modelRef).toBeUndefined();
+    });
+    it('提供方改名、移除模型和删除仅更新对应引用，保留多段模型 ID', async () => {
+        await store.upsert('a', { title: 'A', messages: [], modelRef: 'old/org/a' });
+        await store.upsert('b', { title: 'B', messages: [], modelRef: 'old/b' });
+        await store.upsert('c', { title: 'C', messages: [], modelRef: 'other/c' });
+        await store.reconcileModels('old', { name: 'new', models: ['org/a'] });
+        const reopened = createConversationStore(temp.sessions);
+        expect((await reopened.get('a'))?.modelRef).toBe('new/org/a');
+        expect((await reopened.get('b'))?.modelRef).toBeUndefined();
+        await reopened.reconcileModels('new');
+        expect((await reopened.get('a'))?.modelRef).toBeUndefined();
+        expect((await reopened.get('c'))?.modelRef).toBe('other/c');
+    });
     it('starts empty, validates ids, and derives bounded titles from the first user message', async () => {
         await expect(store.list()).resolves.toEqual([]);
         await expect(store.readHistory()).resolves.toEqual([]);

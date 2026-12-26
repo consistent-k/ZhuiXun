@@ -278,7 +278,13 @@ async function persistTurn(
     store: IConversationService,
     chatId: string,
     messages: UIMessage[],
-    ctx: { projectId?: string; roots?: ProjectRoot[]; personaId?: string; approvalTurn?: ApprovalTurn },
+    ctx: {
+        projectId?: string;
+        roots?: ProjectRoot[];
+        personaId?: string;
+        modelRef?: string;
+        approvalTurn?: ApprovalTurn;
+    },
     requireSave = false,
     guard?: TurnMeta['historyGuard']
 ): Promise<boolean> {
@@ -292,6 +298,7 @@ async function persistTurn(
             projectId: ctx.projectId,
             roots: ctx.roots,
             personaId: ctx.personaId,
+            modelRef: ctx.modelRef,
             approvalTurn: ctx.approvalTurn
         });
         return true;
@@ -498,7 +505,9 @@ export async function runChatTurn(
         }
         const sandbox = approvalMode === 'full-access' ? hostPolicy : workspacePolicy;
         const approvalTurn: ApprovalTurn | undefined = turnId ? { turnId, mode: approvalMode ?? 'ask' } : undefined;
-        const config = resolveModel(input.model);
+        // 只保存显式选择，默认模型在发起每轮对话时解析。
+        const modelRef = input.model ?? sessionConv?.modelRef;
+        const config = resolveModel(modelRef);
         // 回收站项目仍可读取文件，不能重新启用原来的信任和工作目录。
         const savedProject = requestedProjectId ? await getProjectStore().get(requestedProjectId) : null;
         const project = savedProject?.deleted ? null : savedProject;
@@ -617,7 +626,7 @@ export async function runChatTurn(
                 store,
                 chatId,
                 uiMessages,
-                { projectId, roots: sourceRoots, personaId, approvalTurn },
+                { projectId, roots: sourceRoots, personaId, modelRef, approvalTurn },
                 continuing || !!guard,
                 guard
             );
@@ -941,6 +950,7 @@ export async function runChatTurn(
                                               projectId,
                                               roots: sourceRoots,
                                               personaId,
+                                              modelRef,
                                               approvalTurn: approvalTurn ? { ...approvalTurn, pending } : undefined
                                           },
                                           false,

@@ -71,7 +71,7 @@ import {
 import { buildPersonaSection } from '@/modules/persona';
 import type { SkillRegistry } from '@/modules/skills';
 import { getTaskStore } from '@/modules/tasks';
-import { artifactWriteRecorder, createWorkspaceTools } from '@/modules/workspace';
+import { artifactWriteRecorder, createWorkspaceTools, retrievalTools } from '@/modules/workspace';
 import { createLogger } from '@/platform/logging/index';
 import type { SandboxPolicy } from '@/platform/sandbox';
 import { buildPrefixedToolName } from '@/platform/tool-naming';
@@ -596,6 +596,7 @@ export async function createRoutedAgent(
         ...interactionTools,
         ...taskTools,
         ...createWorkspaceTools(sessionId, turnId),
+        ...(sessionId && turnId && !runtime?.background ? retrievalTools(projectId) : {}),
         ...automationTools,
         ...jobTools,
         ...goalTools,
@@ -978,6 +979,7 @@ export async function createProgressiveAgent(
                 ...interactionTools,
                 ...taskTools,
                 ...createWorkspaceTools(sessionId, turnId),
+                ...(sessionId && turnId && !runtime?.background ? retrievalTools(projectId) : {}),
                 ...automationTools,
                 ...jobTools,
                 ...goalTools,
