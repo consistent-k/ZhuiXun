@@ -19,7 +19,7 @@
         "smoke": "node dist/cli.js --help && node dist/cli.js --version"
     },
     "dependencies": {
-        "@ai-sdk/react": "^4.0.177",
+        "@ai-sdk/react": "^4.0.216",
         "@vscode/ripgrep": "^1.18.0",
         "ai": "^7.0.173",
         "ink": "^8.0.0",
