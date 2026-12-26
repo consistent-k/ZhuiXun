@@ -288,8 +288,8 @@ importers:
         specifier: ^4.0.43
         version: 4.0.43
       '@ai-sdk/provider-utils':
-        specifier: ^5.0.81
-        version: 5.0.83(zod@4.6.7)
+        specifier: ^5.0.99
+        version: 5.0.99(zod@4.6.7)
       '@hono/node-server':
         specifier: ^2.1.8
         version: 2.1.11(hono@4.13.21)
