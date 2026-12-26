@@ -37,7 +37,7 @@
         "csv-parse": "^7.0.3",
         "dayjs": "^1.11.23",
         "exceljs": "^4.4.0",
-        "fflate": "^0.8.3",
+        "fflate": "^0.8.4",
         "gray-matter": "^4.0.3",
         "hono": "^4.13.18",
         "iconv-lite": "0.7.3",
