@@ -1,5 +1,7 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
 
+import type { UpdaterEventPayload as UpdaterEventPayload } from '../src/types/zhuixun';
+
 /**
  * 最小 preload（sandbox + contextIsolation 下运行）。
  *
@@ -9,15 +11,6 @@ import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
 
 /** 更新渠道脱敏视图（与主进程 update-channels.ts 对齐；仅 id + 显示名，不含地址）。 */
 type UpdateChannelView = { id: string; displayName: string };
-
-/** 更新事件载荷（与主进程 electron/updater.ts 的 UpdaterEvent 对齐）。 */
-type UpdaterEventPayload =
-    | { type: 'checking' }
-    | { type: 'available'; version: string; releaseNotes?: string; releaseUrl: string; canAutoInstall: boolean }
-    | { type: 'not-available'; note?: string }
-    | { type: 'progress'; percent: number; transferred: number; total: number }
-    | { type: 'downloaded'; version: string }
-    | { type: 'error'; message: string };
 
 /**
  * 从主进程注入的渲染进程启动参数中解析后端真实端口。
@@ -56,6 +49,8 @@ contextBridge.exposeInMainWorld('zhuixun', {
     /** 应用更新 IPC 封装。 */
     updater: {
         check: (): Promise<{ status: string; note?: string }> => ipcRenderer.invoke('updater:check'),
+        cancelDownload: () => ipcRenderer.invoke('updater:cancelDownload'),
+        openInstaller: () => ipcRenderer.invoke('updater:openInstaller'),
         download: (): Promise<void> => ipcRenderer.invoke('updater:download'),
         quitAndInstall: (): Promise<void> => ipcRenderer.invoke('updater:quitAndInstall'),
         openReleasePage: (url?: string): Promise<void> => ipcRenderer.invoke('updater:openReleasePage', url),

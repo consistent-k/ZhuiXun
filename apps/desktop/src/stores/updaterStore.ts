@@ -15,6 +15,8 @@ interface UpdaterProgress {
     percent: number;
     transferred: number;
     total: number;
+    speed: number;
+    cancellable: boolean;
 }
 
 interface UpdaterState {
@@ -23,6 +25,7 @@ interface UpdaterState {
     latestVersion?: string;
     releaseNotes?: string;
     releaseUrl?: string;
+    canDownload: boolean;
     canAutoInstall: boolean;
     progress?: UpdaterProgress;
     errorMessage?: string;
@@ -43,6 +46,7 @@ interface UpdaterActions {
 const initialState: UpdaterState = {
     status: 'idle',
     currentVersion: '',
+    canDownload: false,
     canAutoInstall: false,
     channels: []
 };
@@ -63,6 +67,8 @@ export const useUpdaterStore = create<UpdaterState & UpdaterActions>((set) => ({
                         latestVersion: e.version,
                         releaseNotes: e.releaseNotes,
                         releaseUrl: e.releaseUrl,
+                        canDownload: e.canDownload,
+                        progress: undefined,
                         canAutoInstall: e.canAutoInstall
                     };
                 case 'not-available':
@@ -70,10 +76,21 @@ export const useUpdaterStore = create<UpdaterState & UpdaterActions>((set) => ({
                 case 'progress':
                     return {
                         status: 'downloading',
-                        progress: { percent: e.percent, transferred: e.transferred, total: e.total }
+                        progress: {
+                            percent: e.percent,
+                            transferred: e.transferred,
+                            total: e.total,
+                            speed: e.speed,
+                            cancellable: e.cancellable
+                        }
                     };
                 case 'downloaded':
-                    return { status: 'downloaded', latestVersion: e.version };
+                    return {
+                        status: 'downloaded',
+                        latestVersion: e.version,
+                        canAutoInstall: e.canAutoInstall,
+                        progress: undefined
+                    };
                 case 'error':
                     return { status: 'error', errorMessage: e.message };
                 default:

@@ -1,8 +1,10 @@
 import { useRequest } from 'ahooks';
-import { App, Button, Progress, Radio, Tag } from 'antd';
+import { App, Button, Radio, Tag } from 'antd';
 import { useEffect, useRef } from 'react';
 
+import { UpdateProgress } from '@/components/UpdateNotifier/UpdateProgress';
 import {
+    openInstaller,
     checkForUpdate,
     downloadUpdate,
     getUpdateChannel,
@@ -25,6 +27,7 @@ export function AppUpdatePanel() {
     const status = useUpdaterStore((s) => s.status);
     const currentVersion = useUpdaterStore((s) => s.currentVersion);
     const latestVersion = useUpdaterStore((s) => s.latestVersion);
+    const canDownload = useUpdaterStore((s) => s.canDownload);
     const canAutoInstall = useUpdaterStore((s) => s.canAutoInstall);
     const progress = useUpdaterStore((s) => s.progress);
     const releaseUrl = useUpdaterStore((s) => s.releaseUrl);
@@ -118,7 +121,7 @@ export function AppUpdatePanel() {
             {status === 'available' && latestVersion && (
                 <div ref={actionRow} className="app-update-panel-row">
                     <span>发现新版本 v{latestVersion}</span>
-                    {canAutoInstall ? (
+                    {canDownload ? (
                         <Button size="small" type="primary" onClick={() => void downloadUpdate()}>
                             下载更新
                         </Button>
@@ -131,21 +134,20 @@ export function AppUpdatePanel() {
             )}
 
             {status === 'downloading' && progress && (
-                <div className="app-update-panel-row">
-                    <span>正在下载</span>
-                    <Progress
-                        percent={progress.percent}
-                        size="small"
-                        style={{ flex: 1, minWidth: 120, maxWidth: 240 }}
-                    />
+                <div ref={actionRow} className="app-update-panel-row">
+                    <UpdateProgress />
                 </div>
             )}
 
             {status === 'downloaded' && (
                 <div ref={actionRow} className="app-update-panel-row">
                     <span>v{latestVersion} 已下载完成</span>
-                    <Button size="small" type="primary" onClick={() => void quitAndInstall()}>
-                        重启并安装
+                    <Button
+                        size="small"
+                        type="primary"
+                        onClick={() => void (canAutoInstall ? quitAndInstall() : openInstaller())}
+                    >
+                        {canAutoInstall ? '重启并安装' : '打开安装包'}
                     </Button>
                 </div>
             )}

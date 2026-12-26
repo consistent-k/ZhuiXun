@@ -84,3 +84,70 @@ it('replays startup results, serializes channel changes and rejects stale instal
         Object.defineProperty(process, 'platform', { value: platform, configurable: true });
     }
 });
+
+it('keeps macOS downloads separate from Windows installation and rechecks the DMG before opening', async () => {
+    const platform = process.platform;
+    Object.defineProperty(process, 'platform', { value: 'darwin', configurable: true });
+    vi.resetModules();
+    updater.removeAllListeners();
+    const download = vi
+        .fn()
+        .mockImplementationOnce(
+            (_asset, _dir, signal: AbortSignal) =>
+                new Promise((_, reject) => signal.addEventListener('abort', () => reject(Error('cancelled'))))
+        )
+        .mockResolvedValue('/fixture.dmg');
+    const verify = vi.fn();
+    vi.doMock('../electron/mac-download', () => ({
+        macAsset: () => ({ size: 99 }),
+        downloadDmg: download,
+        verifyDmg: verify
+    }));
+    try {
+        const { app, shell } = await import('electron');
+        Object.assign(app, { getPath: () => '/downloads' });
+        Object.assign(shell, { openPath: vi.fn().mockResolvedValue('') });
+        const { initUpdater } = await import('../electron/updater');
+        const sender = { send: vi.fn(), mainFrame: { url: 'app://local/index.html' } };
+        const event = { sender, senderFrame: sender.mainFrame };
+        const invoke = (name: string) => handlers.get('updater:' + name)!(event);
+        const install = vi.fn();
+        updater.checkForUpdates.mockImplementationOnce(async () =>
+            updater.emit('update-available', { version: '2.0.1' })
+        );
+        initUpdater(
+            () => ({ webContents: sender, isDestroyed: () => false }) as unknown as Electron.BrowserWindow,
+            install
+        );
+        await Promise.resolve();
+        expect(sender.send).toHaveBeenLastCalledWith(
+            'updater:event',
+            expect.objectContaining({ canDownload: true, canAutoInstall: false })
+        );
+        const active = invoke('download');
+        await invoke('download');
+        expect(download).toHaveBeenCalledOnce();
+        invoke('cancelDownload');
+        await active;
+        expect(sender.send).toHaveBeenLastCalledWith(
+            'updater:event',
+            expect.objectContaining({ type: 'available', cancelled: true })
+        );
+        await invoke('download');
+        expect(sender.send).toHaveBeenLastCalledWith(
+            'updater:event',
+            expect.objectContaining({ type: 'downloaded', canAutoInstall: false })
+        );
+        invoke('quitAndInstall');
+        expect(install).not.toHaveBeenCalled();
+        await invoke('openInstaller');
+        expect(shell.openPath).toHaveBeenCalledWith('/fixture.dmg');
+        verify.mockRejectedValueOnce(Error('校验失败'));
+        await invoke('openInstaller');
+        expect(shell.openPath).toHaveBeenCalledOnce();
+        expect(sender.send).toHaveBeenLastCalledWith('updater:event', expect.objectContaining({ type: 'error' }));
+    } finally {
+        vi.doUnmock('../electron/mac-download');
+        Object.defineProperty(process, 'platform', { value: platform, configurable: true });
+    }
+});
