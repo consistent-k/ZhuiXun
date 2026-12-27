@@ -1,4 +1,5 @@
 import { Flex, Select } from 'antd';
+import { Search } from 'lucide-react';
 import { useState } from 'react';
 
 import Modal from '@/components/Modal';
@@ -48,7 +49,7 @@ export function Removal({
                         <>
                             <span>当前默认模型将被移除，请选择新的默认模型。</span>
                             <Select
-                                showSearch={{ optionFilterProp: 'label' }}
+                                showSearch={{ optionFilterProp: 'label', searchIcon: <Search /> }}
                                 value={next}
                                 options={remaining}
                                 onChange={setNext}

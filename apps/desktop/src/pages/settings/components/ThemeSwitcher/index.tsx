@@ -1,4 +1,4 @@
-import { CheckCircleFilled } from '@ant-design/icons';
+import { CircleCheck } from 'lucide-react';
 
 import { useSettings } from '@/hooks';
 
@@ -59,7 +59,7 @@ export function ThemeSwitcher() {
                         </svg>
                         <div className="theme-switcher-meta">
                             <span className="theme-switcher-name">{item.name}</span>
-                            {active && <CheckCircleFilled className="theme-switcher-check" />}
+                            {active && <CircleCheck className="theme-switcher-check" />}
                         </div>
                         <div className="theme-switcher-desc">{item.description}</div>
                     </button>

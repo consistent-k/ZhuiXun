@@ -4,8 +4,17 @@ import { useReducedMotion } from '@/hooks/useReducedMotion';
 import { motion } from '@/theme/motion';
 
 /** 按当前可见高度接续动画；关闭后卸载正文，避免历史工具输出持续占用渲染资源。 */
-export default function Disclosure({ open, children }: { open: boolean; children: ReactNode }) {
-    const reduced = useReducedMotion();
+export default function Disclosure({
+    open,
+    children,
+    instant
+}: {
+    open: boolean;
+    children: ReactNode;
+    instant?: boolean;
+}) {
+    // 查找命中时，父层在布局阶段就要测量文本位置，不能等展开动画结束。
+    const reduced = useReducedMotion() || instant;
     const [present, setPresent] = useState(open);
     const element = useRef<HTMLDivElement>(null);
     const animation = useRef<Animation | null>(null);

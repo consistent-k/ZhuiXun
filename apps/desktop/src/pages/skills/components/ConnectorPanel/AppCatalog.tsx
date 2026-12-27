@@ -1,7 +1,7 @@
-import { CloudOutlined, LinkOutlined, VideoCameraOutlined } from '@ant-design/icons';
 import type { ConnectorApp, ConnectorStatus } from '@zhuixun/shared';
 import { useRequest } from 'ahooks';
 import { Button, Form, Input, Popconfirm, Segmented, Space, Tag } from 'antd';
+import { CircleAlert, Cloud, LinkIcon, Video } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 
 import { EmptyState, LoadFailure, LoadingState } from '@/components/ContentState';
@@ -192,9 +192,9 @@ export function AppCatalog({ refresh }: { refresh: () => void }) {
                                         aria-hidden="true"
                                     >
                                         {app.id === 'baidu-netdisk' ? (
-                                            <CloudOutlined />
+                                            <Cloud />
                                         ) : app.kind === 'cli' ? (
-                                            <VideoCameraOutlined />
+                                            <Video />
                                         ) : (
                                             app.name[0]
                                         )}
@@ -226,7 +226,7 @@ export function AppCatalog({ refresh }: { refresh: () => void }) {
                                                     ? '直接连接'
                                                     : '填写凭证'}
                                     </span>
-                                    <Button icon={<LinkOutlined />} onClick={() => open(app)}>
+                                    <Button icon={<LinkIcon />} onClick={() => open(app)}>
                                         {state?.cleanupPending ||
                                         state?.configured ||
                                         state?.status === 'installing' ||
@@ -278,6 +278,7 @@ export function AppCatalog({ refresh }: { refresh: () => void }) {
                                         {connection.enabled ? '暂停使用' : '启用'}
                                     </Button>
                                     <Popconfirm
+                                        icon={<CircleAlert />}
                                         title="断开连接并清除本地凭证？"
                                         okText="断开"
                                         cancelText="取消"

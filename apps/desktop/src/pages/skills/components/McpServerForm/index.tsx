@@ -1,5 +1,5 @@
-import { MinusCircleOutlined, PlusOutlined } from '@ant-design/icons';
 import { Button, Form, Input, Select, Switch } from 'antd';
+import { CircleMinus, Plus } from 'lucide-react';
 import { useEffect, useRef } from 'react';
 
 import Modal from '@/components/Modal';
@@ -174,11 +174,11 @@ export function McpServerForm({ open, editingServer, onClose, onSubmit }: McpSer
                                                 type="text"
                                                 aria-label="移除请求头"
                                                 onClick={() => remove(field.name)}
-                                                icon={<MinusCircleOutlined />}
+                                                icon={<CircleMinus />}
                                             />
                                         </div>
                                     ))}
-                                    <Button type="dashed" onClick={() => add()} block icon={<PlusOutlined />}>
+                                    <Button type="dashed" onClick={() => add()} block icon={<Plus />}>
                                         添加请求头
                                     </Button>
                                     <Form.ErrorList errors={errors} />
@@ -210,11 +210,11 @@ export function McpServerForm({ open, editingServer, onClose, onSubmit }: McpSer
                                                     type="text"
                                                     aria-label="移除参数"
                                                     onClick={() => remove(field.name)}
-                                                    icon={<MinusCircleOutlined />}
+                                                    icon={<CircleMinus />}
                                                 />
                                             </div>
                                         ))}
-                                        <Button type="dashed" onClick={() => add()} block icon={<PlusOutlined />}>
+                                        <Button type="dashed" onClick={() => add()} block icon={<Plus />}>
                                             添加参数
                                         </Button>
                                     </>
@@ -270,11 +270,11 @@ export function McpServerForm({ open, editingServer, onClose, onSubmit }: McpSer
                                                     type="text"
                                                     aria-label="移除环境变量"
                                                     onClick={() => remove(field.name)}
-                                                    icon={<MinusCircleOutlined />}
+                                                    icon={<CircleMinus />}
                                                 />
                                             </div>
                                         ))}
-                                        <Button type="dashed" onClick={() => add()} block icon={<PlusOutlined />}>
+                                        <Button type="dashed" onClick={() => add()} block icon={<Plus />}>
                                             添加环境变量
                                         </Button>
                                         <Form.ErrorList errors={errors} />

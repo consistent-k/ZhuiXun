@@ -6,27 +6,23 @@ const useStyles = createStyles(({ css }) => {
         '&.thinking-block': {
             marginBottom: spacing.sm,
 
-            // Think 默认给状态行 width: fit-content，长摘要会把整行顶出卡片；
-            // 改成占满容器，status-text 才能作为可收缩的 flex 项把 summary 省略号截断。
-            '& .zhuixun-think-status-wrapper': {
-                width: '100%',
-                minWidth: 0
-            },
-
-            // Think 的标题容器默认按内容撑开，summary 会把整行顶出卡片；
-            // 让 status-text 成为可收缩的 flex 项，title 占满它，summary 才能在剩余宽度里省略号截断。
-            '& .zhuixun-think-status-text': {
-                flex: '1 1 auto',
-                minWidth: 0,
-                overflow: 'hidden'
-            },
-
             '& .thinking-title': {
                 display: 'flex',
-                alignItems: 'baseline',
+                alignItems: 'center',
                 gap: spacing.xs,
                 width: '100%',
-                minWidth: 0
+                minWidth: 0,
+                minHeight: 28,
+                padding: 0,
+                border: 0,
+                background: 'transparent',
+                font: 'inherit',
+                fontSize: typography['body-sm'].fontSize,
+                textAlign: 'left',
+                color: colors.muted,
+                cursor: 'pointer',
+                '&:hover, &:focus-visible': { color: colors.ink },
+                '& > svg:last-child': { marginLeft: 'auto' }
             },
 
             '& .thinking-label': {
@@ -51,13 +47,6 @@ const useStyles = createStyles(({ css }) => {
             '& .x-markdown-light': {
                 fontSize: typography['body-sm'].fontSize,
                 opacity: 0.82
-            },
-
-            '@media (prefers-reduced-motion: reduce)': {
-                '& .zhuixun-think-content': {
-                    transition: 'none !important',
-                    animation: 'none !important'
-                }
             }
         }
     });

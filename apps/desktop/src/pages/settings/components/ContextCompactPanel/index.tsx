@@ -1,5 +1,5 @@
-import { SaveOutlined } from '@ant-design/icons';
 import { Button, Slider, Switch } from 'antd';
+import { Save } from 'lucide-react';
 import { useState } from 'react';
 
 import { LoadFailure, LoadingState } from '@/components/ContentState';
@@ -61,7 +61,7 @@ export function ContextCompactPanel() {
 
             <Button
                 type="primary"
-                icon={<SaveOutlined />}
+                icon={<Save />}
                 loading={saving && !toggling}
                 disabled={saving || !enabled || threshold === data.autoCompactThreshold}
                 onClick={handleSave}

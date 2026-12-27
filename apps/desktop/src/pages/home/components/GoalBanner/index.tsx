@@ -1,5 +1,5 @@
-import { LoadingOutlined, ThunderboltOutlined } from '@ant-design/icons';
 import { App, Button, Tag, Tooltip } from 'antd';
+import { LoaderCircle, Zap } from 'lucide-react';
 import { useEffect } from 'react';
 import { useNavigate } from 'react-router';
 
@@ -65,11 +65,7 @@ export function GoalBanner() {
 
     return (
         <div className={cx('goal-banner', styles.toString())}>
-            <Tag
-                color={tagColor}
-                icon={running ? <LoadingOutlined /> : <ThunderboltOutlined />}
-                className="goal-banner-tag"
-            >
+            <Tag color={tagColor} icon={running ? <LoaderCircle /> : <Zap />} className="goal-banner-tag">
                 {label}
             </Tag>
             <Button

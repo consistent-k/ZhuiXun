@@ -1,4 +1,4 @@
-import { UnorderedListOutlined } from '@ant-design/icons';
+import { List } from 'lucide-react';
 
 import { basename } from '../format';
 import { readInput, readOutputRecord, readString, type ToolItem } from '../model';
@@ -17,7 +17,7 @@ export function lsPresentation(item: ToolItem): ToolPresentation {
     const path = readString(output, ['path']) || readString(input, ['path']);
     const count = entryCount(item);
     return {
-        icon: <UnorderedListOutlined />,
+        icon: <List />,
         kindLabel: '列出目录',
         primary: path ? basename(path) : '列出目录',
         secondary: `${count} 项 · ${path}`,

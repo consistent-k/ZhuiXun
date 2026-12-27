@@ -1,5 +1,5 @@
-import { DownOutlined, LoadingOutlined } from '@ant-design/icons';
 import { Button } from 'antd';
+import { ChevronDown, LoaderCircle } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useStickToBottom } from 'use-stick-to-bottom';
 
@@ -27,8 +27,8 @@ function GenerationProgress({ visible, phase, onStop }: { visible: boolean; phas
     if (!visible) return null;
     return (
         <div className="chat-transcript-notice chat-waiting">
-            <LoadingOutlined spin aria-hidden />
-            <span role="status">{phase}</span>
+            <LoaderCircle aria-hidden />
+            <span role="status">{phase === '正在执行工具' || phase === '正在推理' ? '本轮用时' : phase}</span>
             <span role="timer">
                 {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, '0')}
             </span>
@@ -226,6 +226,7 @@ export function ChatTranscript({
 
     const lastMessage = messages.at(-1);
     // 等待审批时流可能已暂停。保持同轮计时器挂载，隐藏提示行，避免恢复后重算 30 秒。
+    const phase = generationPhase(lastMessage);
     const paused = pendingInteractionCount > 0 || isCompacting || !!retrying;
     const turnId = messages.findLast((m) => m.role === 'user')?.id;
     // 只有后端确认当前轮停止才提供恢复入口，避免把断网、待审批或旧轮次误当作可继续。
@@ -292,7 +293,7 @@ export function ChatTranscript({
                                 </Button>
                             </div>
                         )}
-                        <MessageList start={start} end={end} />
+                        <MessageList start={start} end={end} location={searching && location ? location : undefined} />
                         {end !== undefined && (
                             <div className="chat-history-newer" data-end-id={messages[end]?.id}>
                                 <Button
@@ -324,13 +325,13 @@ export function ChatTranscript({
                     )}
                     {!end && isCompacting && (
                         <div className="chat-transcript-notice" role="status">
-                            <LoadingOutlined spin />
+                            <LoaderCircle />
                             <span>正在压缩上下文…</span>
                         </div>
                     )}
                     {!end && retrying && (
                         <div className="chat-transcript-notice" role="status">
-                            <LoadingOutlined spin />
+                            <LoaderCircle />
                             <span>
                                 模型服务繁忙，正在重试（{retrying.attempt}/{retrying.max}）…
                             </span>
@@ -339,19 +340,14 @@ export function ChatTranscript({
                 </div>
             </div>
             {(loading || paused) && (
-                <GenerationProgress
-                    key={turnId}
-                    visible={loading && !paused}
-                    phase={generationPhase(lastMessage)}
-                    onStop={actions.stop}
-                />
+                <GenerationProgress key={turnId} visible={loading && !paused} phase={phase} onStop={actions.stop} />
             )}
             {(end !== undefined || !isAtBottom) && (
                 <Button
                     className="chat-transcript-back-bottom"
                     shape={loading || end ? 'round' : 'circle'}
                     size="small"
-                    icon={<DownOutlined />}
+                    icon={<ChevronDown />}
                     onClick={end ? goLatest : () => void scrollToBottom(reducedMotion ? 'instant' : 'smooth')}
                     aria-label={loading ? '回到底部，正在生成' : '回到底部'}
                     title="回到底部"

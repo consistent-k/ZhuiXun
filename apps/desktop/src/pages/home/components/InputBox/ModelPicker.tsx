@@ -1,5 +1,6 @@
 import { useRequest } from 'ahooks';
 import { Button, Select } from 'antd';
+import { Search } from 'lucide-react';
 import { useState } from 'react';
 import { useNavigate } from 'react-router';
 
@@ -46,7 +47,7 @@ export function ModelPicker({ disabled }: { disabled?: boolean }) {
             disabled={!id || disabled || !config || saving}
             value={ref ?? ''}
             popupMatchSelectWidth={320}
-            showSearch={{ optionFilterProp: 'label' }}
+            showSearch={{ optionFilterProp: 'label', searchIcon: <Search /> }}
             options={[
                 { value: '', label: '跟随默认 · ' + (config?.activeModel || '未设置'), disabled: !config?.activeModel },
                 ...options

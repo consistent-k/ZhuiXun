@@ -1,6 +1,6 @@
-import { LeftOutlined, SaveOutlined, FolderOpenOutlined, PlusOutlined, DeleteOutlined } from '@ant-design/icons';
 import { useRequest } from 'ahooks';
 import { App, Button, Card, Input, Select, Space, Switch, Tag } from 'antd';
+import { Check, Search, ChevronLeft, CircleX, FolderOpen, Plus, Save, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useBlocker, useNavigate, useParams } from 'react-router';
 
@@ -197,13 +197,13 @@ const ProjectSettingsPage = () => {
     return (
         <div className={cx('project-settings', styles.toString())}>
             <PageHeader gap={spacing.md}>
-                <Button type="text" icon={<LeftOutlined />} onClick={() => navigate(-1)}>
+                <Button type="text" icon={<ChevronLeft />} onClick={() => navigate(-1)}>
                     返回
                 </Button>
                 <PageTitle className="project-settings-title">
                     {ready ? `项目设置 · ${project.name}` : '项目设置'}
                 </PageTitle>
-                <Button type="primary" icon={<SaveOutlined />} loading={saving} disabled={!ready} onClick={handleSave}>
+                <Button type="primary" icon={<Save />} loading={saving} disabled={!ready} onClick={handleSave}>
                     保存
                 </Button>
             </PageHeader>
@@ -239,7 +239,7 @@ const ProjectSettingsPage = () => {
                             <div className="project-field">
                                 <label>新会话默认技能</label>
                                 <Select
-                                    allowClear
+                                    allowClear={{ clearIcon: <CircleX /> }}
                                     value={defaultSkillId}
                                     onChange={setDefaultSkillId}
                                     options={skillOptions}
@@ -251,7 +251,9 @@ const ProjectSettingsPage = () => {
                                 <label>技能集（限定路由模式可用技能，为空则不限定）</label>
                                 <Select
                                     mode="multiple"
-                                    allowClear
+                                    menuItemSelectedIcon={<Check />}
+                                    showSearch={{ searchIcon: <Search /> }}
+                                    allowClear={{ clearIcon: <CircleX /> }}
                                     value={skillPreset}
                                     onChange={setSkillPreset}
                                     options={skillOptions}
@@ -265,7 +267,7 @@ const ProjectSettingsPage = () => {
                             title="工作目录"
                             size="small"
                             extra={
-                                <Button size="small" icon={<PlusOutlined />} onClick={() => setPickerOpen(true)}>
+                                <Button size="small" icon={<Plus />} onClick={() => setPickerOpen(true)}>
                                     添加目录
                                 </Button>
                             }
@@ -278,7 +280,7 @@ const ProjectSettingsPage = () => {
                                 <Space orientation="vertical" size={8} style={{ width: '100%' }}>
                                     {roots.map((r) => (
                                         <div key={r.path} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                                            <FolderOpenOutlined />
+                                            <FolderOpen />
                                             <span
                                                 style={{
                                                     flex: 1,
@@ -301,7 +303,7 @@ const ProjectSettingsPage = () => {
                                                 type="text"
                                                 size="small"
                                                 danger
-                                                icon={<DeleteOutlined />}
+                                                icon={<Trash2 />}
                                                 aria-label={`移除目录 ${r.path}`}
                                                 onClick={() => removeRoot(r.path)}
                                             />

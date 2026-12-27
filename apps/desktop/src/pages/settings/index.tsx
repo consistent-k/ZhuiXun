@@ -1,24 +1,24 @@
-import {
-    AppstoreOutlined,
-    BranchesOutlined,
-    BulbOutlined,
-    CodeOutlined,
-    CompressOutlined,
-    DashboardOutlined,
-    DeleteOutlined,
-    ExportOutlined,
-    FileSearchOutlined,
-    FontColorsOutlined,
-    GlobalOutlined,
-    ImportOutlined,
-    KeyOutlined,
-    LinkOutlined,
-    MessageOutlined,
-    ReloadOutlined,
-    SafetyCertificateOutlined
-} from '@ant-design/icons';
 import { useRequest } from 'ahooks';
 import { App, Button, Menu, Radio, Select, Space, Upload } from 'antd';
+import {
+    FileInput,
+    FileOutput,
+    FileSearch,
+    Gauge,
+    GitBranch,
+    Globe,
+    KeyRound,
+    LayoutGrid,
+    Lightbulb,
+    LinkIcon,
+    MessageSquare,
+    Minimize2,
+    RefreshCw,
+    ShieldCheck,
+    Terminal,
+    Trash2,
+    Type
+} from 'lucide-react';
 import { useState } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 
@@ -67,44 +67,44 @@ const settingsGroups = [
         type: 'group' as const,
         label: '基础',
         children: [
-            { key: 'model', icon: <LinkOutlined />, label: '模型配置' },
-            { key: 'app', icon: <AppstoreOutlined />, label: '应用设置' }
+            { key: 'model', icon: <LinkIcon />, label: '模型配置' },
+            { key: 'app', icon: <LayoutGrid />, label: '应用设置' }
         ]
     },
     {
         type: 'group' as const,
         label: '智能体',
         children: [
-            { key: 'persona', icon: <FontColorsOutlined />, label: '智能体风格' },
-            { key: 'memory', icon: <BulbOutlined />, label: '记忆管理' },
-            { key: 'commands', icon: <CodeOutlined />, label: '命令' },
-            { key: 'context', icon: <CompressOutlined />, label: '上下文压缩' },
-            { key: 'guard', icon: <DashboardOutlined />, label: '运行护栏' }
+            { key: 'persona', icon: <Type />, label: '智能体风格' },
+            { key: 'memory', icon: <Lightbulb />, label: '记忆管理' },
+            { key: 'commands', icon: <Terminal />, label: '命令' },
+            { key: 'context', icon: <Minimize2 />, label: '上下文压缩' },
+            { key: 'guard', icon: <Gauge />, label: '运行护栏' }
         ]
     },
     {
         type: 'group' as const,
         label: '连接',
         children: [
-            { key: 'web', icon: <GlobalOutlined />, label: 'Web 访问' },
-            { key: 'channel', icon: <MessageOutlined />, label: '渠道接入' },
-            { key: 'env', icon: <KeyOutlined />, label: '环境变量' }
+            { key: 'web', icon: <Globe />, label: 'Web 访问' },
+            { key: 'channel', icon: <MessageSquare />, label: '渠道接入' },
+            { key: 'env', icon: <KeyRound />, label: '环境变量' }
         ]
     },
     {
         type: 'group' as const,
         label: '安全',
         children: [
-            { key: 'permission', icon: <SafetyCertificateOutlined />, label: '命令授权' },
-            { key: 'hooks', icon: <BranchesOutlined />, label: 'Hooks' }
+            { key: 'permission', icon: <ShieldCheck />, label: '命令授权' },
+            { key: 'hooks', icon: <GitBranch />, label: 'Hooks' }
         ]
     },
     {
         type: 'group' as const,
         label: '维护',
         children: [
-            { key: 'logs', icon: <FileSearchOutlined />, label: '日志' },
-            { key: 'recycle', icon: <DeleteOutlined />, label: '项目回收站' }
+            { key: 'logs', icon: <FileSearch />, label: '日志' },
+            { key: 'recycle', icon: <Trash2 />, label: '项目回收站' }
         ]
     }
 ];
@@ -260,7 +260,7 @@ export function SettingsPage() {
                                         <span className="settings-page-preference-label">配置导入与导出</span>
                                         <Space wrap>
                                             <Button
-                                                icon={<ExportOutlined />}
+                                                icon={<FileOutput />}
                                                 loading={exporting}
                                                 onClick={handleExportSettings}
                                             >
@@ -271,7 +271,7 @@ export function SettingsPage() {
                                                 showUploadList={false}
                                                 beforeUpload={handleImportFile}
                                             >
-                                                <Button icon={<ImportOutlined />} loading={importing}>
+                                                <Button icon={<FileInput />} loading={importing}>
                                                     导入配置
                                                 </Button>
                                             </Upload>
@@ -285,7 +285,7 @@ export function SettingsPage() {
                                             </span>
                                         </div>
                                         <Button
-                                            icon={<ReloadOutlined />}
+                                            icon={<RefreshCw />}
                                             onClick={handleResetOnboarding}
                                             aria-describedby="reset-onboarding-hint"
                                         >

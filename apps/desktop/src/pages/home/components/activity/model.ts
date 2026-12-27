@@ -8,7 +8,7 @@ import { ASK_USER_QUESTION_TOOL, type AnyToolPart } from '@/chat/interactions';
  * 这里只做纯函数派生，不改消息、不新增 store：
  * - 连续工具 part 跨 SDK 步骤聚合成一个 `work` 节点；
  * - 思考 / 正文 / 附件是硬边界，遇到即断开当前工具组；
- * - askUserQuestion 与任务清单保持独立节点，不参与折叠。
+ * - 提问保持独立；任务快照只在展示层与邻近的过程合并。
  */
 
 export type ToolRunStatus =
@@ -42,7 +42,7 @@ export interface ToolItem {
 
 export type TimelineNode =
     | { kind: 'reasoning'; key: string; part: ReasoningUIPart; count: number }
-    | { kind: 'text'; key: string; part: TextUIPart }
+    | { kind: 'text'; key: string; part: TextUIPart; beforeTool?: boolean }
     | { kind: 'file'; key: string; part: FileUIPart }
     | { kind: 'work'; key: string; items: ToolItem[] }
     | { kind: 'task'; key: string; part: AnyToolPart }
@@ -214,13 +214,20 @@ export function buildTimeline(parts: UIMessage['parts'] = []): TimelineNode[] {
         bucket = [];
     };
 
+    let hasStep = false;
     parts.forEach((part, index) => {
         // SDK 每步可能只调用一个工具，步骤标记没有可见内容，不应把连续工具拆成单卡。
-        if (part.type === 'step-start') return;
+        if (part.type === 'step-start') {
+            hasStep = true;
+            return;
+        }
         if (part.type === 'text') {
             if (!part.text) return;
             flush();
-            nodes.push({ kind: 'text', key: `text:${index}`, part });
+            // 先在原始步骤内判断，避免清单更新被合并、步骤标记被移除后把上一轮结论误当进度。
+            const next = parts[index + 1];
+            const beforeTool = hasStep && next && isToolUIPart(next) && getToolName(next) !== ASK_USER_QUESTION_TOOL;
+            nodes.push({ kind: 'text', key: `text:${index}`, part, beforeTool });
             return;
         }
         if (part.type === 'reasoning') {
@@ -249,7 +256,8 @@ export function buildTimeline(parts: UIMessage['parts'] = []): TimelineNode[] {
             nodes.push({ kind: 'question', key: part.toolCallId, part });
             return;
         }
-        if (TASK_TOOLS.has(toolName)) {
+        // 清单工具也可能需要审批，必须走通用审批卡，不能被快照分支吞掉。
+        if (TASK_TOOLS.has(toolName) && !part.state.startsWith('approval-') && part.state !== 'output-denied') {
             // 三种清单工具均返回全量快照；仅显示创建结果会把已完成的清单停在 0/N。
             // 只更新同一回复里的视图节点，不改存储消息，不把失败提示覆盖掉。
             const output =
@@ -390,34 +398,85 @@ export function describeToolInput(item: ToolItem): string {
     return value ? value.replace(/\s+/g, ' ').trim() : item.toolName;
 }
 
-// 仅压合已结束的操作过程。中段报告、最后一段答复和交互卡片始终留在原位。
-export function processRanges(nodes: TimelineNode[]) {
-    const ranges = new Map<number, { end: number; count: number; issues: number }>();
-    const lastText = nodes.findLastIndex((n) => n.kind === 'text' && n.part.text.trim());
-    let start = 0,
-        count = 0,
-        issues = 0;
-    function flush(end: number) {
-        if (count >= 3 && end - start > 1) ranges.set(start, { end, count, issues });
-        count = issues = 0;
-        start = end + 1;
-    }
-    nodes.forEach((node, i) => {
-        if (node.kind === 'reasoning') return;
-        if (
-            node.kind === 'text' &&
-            i < lastText &&
-            node.part.text.length <= 140 &&
-            !/[\n#|？?]|\]\(/.test(node.part.text.trim())
-        )
-            return;
-        if (node.kind === 'work' && node.items.every((item) => !isActiveStatus(item.status))) {
-            count += node.items.length;
-            issues += node.items.filter((item) => item.status !== 'success').length;
-            return;
+type Note = Extract<TimelineNode, { kind: 'text' }>;
+export type ActivityStep = Extract<TimelineNode, { kind: 'work' | 'text' | 'reasoning' | 'task' }>;
+type DisplayNode =
+    | Exclude<TimelineNode, { kind: 'work' | 'task' }>
+    | {
+          kind: 'activity';
+          key: string;
+          steps: ActivityStep[];
+          items: ToolItem[];
+      };
+
+function commentary(node: Note) {
+    const phase = node.part.providerMetadata?.openai?.phase;
+    if (phase != null) return phase === 'commentary';
+
+    // 兼容接口没有 phase。只推断同一步工具前的短行动说明，保留多行、链接、代码和报告正文。
+    if (!node.beforeTool || node.part.state === 'streaming') return false;
+    const text = node.part.text.trim();
+    if (text.length > 120 || /[\r\n`|]|^[-*#>+]|^\d+[.)、]|https?:|\]\(/i.test(text)) return false;
+    // 「建议改用…」「我用…验证过」也可能是结论，不能只靠句中出现某个动词就丢掉可复制正文。
+    if (/(?:建议|结论|结果是|原因是|不支持|不能|无需|已经确认|[？?])/.test(text)) return false;
+    const action =
+        /(?:我(?:来|先|再|准备)|让我|我用.{1,32}(?:提取|查找|搜索|读取)|(?:^|[，。；！]\s*|我)改用|(?:现在|接下来|下一步|继续|正在|先|再|同时)(?:用|看|查|搜|读|抓|拉取|获取|核|检查|加载|打开|关闭|提取|整理|执行|尝试|调用|分析|确认|验证|处理)|交叉核实)/;
+    return action.test(text) || /\b(?:I'll|I’ll|let me|I am going to)\b/i.test(text);
+}
+
+export function transcriptSegments(nodes: TimelineNode[]): DisplayNode[] {
+    const result: DisplayNode[] = [];
+    let steps: ActivityStep[] = [];
+    function flush() {
+        if (!steps.length) return;
+        const work = steps.filter((step) => step.kind === 'work');
+        // 用首个操作锚定展开状态。任务更新复用初次创建的 key，后续工具不会重置展开态。
+        const anchor = steps.find((step) => step.kind === 'work' || step.kind === 'task');
+        if (anchor) {
+            result.push({ kind: 'activity', key: anchor.key, steps, items: work.flatMap((step) => step.items) });
+        } else {
+            for (const step of steps) if (step.kind === 'text' || step.kind === 'reasoning') result.push(step);
         }
-        flush(i);
-    });
-    flush(nodes.length);
-    return ranges;
+        steps = [];
+    }
+    for (const node of nodes) {
+        if (
+            node.kind === 'work' ||
+            node.kind === 'task' ||
+            (node.kind === 'reasoning' && node.part.state !== 'streaming') ||
+            (node.kind === 'text' && commentary(node))
+        )
+            steps.push(node);
+        else {
+            flush();
+            result.push(node);
+        }
+    }
+    flush();
+    return result;
+}
+
+// 复制只取正文，原始 messageText 仍用于回滚、版本及重新生成。没有正文时保留进度原文。
+export function replyText(nodes: TimelineNode[], segments = transcriptSegments(nodes)) {
+    // 只有实际折叠的说明才从复制内容中排除，独立显示的文字仍可复制。
+    const answer = segments.filter((node) => node.kind === 'text');
+    const texts = answer.some((node) => node.part.text.trim()) ? answer : nodes.filter((node) => node.kind === 'text');
+    return texts.map((node) => node.part.text).join('\n\n');
+}
+
+export function activityLabel(items: ToolItem[], summary: WorkSummary) {
+    const counts = summary.counts
+        .map(({ category, count }) => CATEGORY_LABEL[category] + ' ' + count + ' 次')
+        .join(' · ');
+    if (!items.length || !items.every((item) => item.status === 'success')) return counts;
+    const first = items[0];
+    if (summary.counts.length === 1 && ['read', 'edit', 'write'].includes(first.category)) {
+        const paths = new Set(items.map((item) => readString(readInput(item), ['path', 'file_path']).trim()));
+        if (paths.has('')) return counts;
+        const action = first.category === 'read' ? '已读取' : first.category === 'edit' ? '已编辑' : '已写入';
+        const filename = [...paths][0].split(/[\\/]/).at(-1);
+        return action + ' ' + (paths.size === 1 && filename ? filename : paths.size + ' 个文件');
+    }
+    if (summary.counts.length === 1 && first.category === 'command') return '已执行 ' + items.length + ' 条命令';
+    return counts;
 }

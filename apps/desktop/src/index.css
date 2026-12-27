@@ -185,3 +185,51 @@ a.zhuixun-btn:focus-visible {
     overflow-wrap: anywhere;
     white-space: normal;
 }
+
+.lucide {
+    flex-shrink: 0;
+    vertical-align: -0.125em;
+}
+
+/* Lucide 箭头的路径只占视框的一半，跟随小号文字会让下拉和折叠提示难以辨认。 */
+:where(.zhuixun-btn-icon) > .lucide {
+    font-size: max(1em, 15px);
+}
+
+.lucide:is(.lucide-chevron-down, .lucide-chevron-up, .lucide-chevron-left, .lucide-chevron-right) {
+    min-width: 16px;
+    min-height: 16px;
+}
+
+.lucide-loader-circle {
+    animation: lucide-spin 1s linear infinite;
+}
+
+@keyframes lucide-spin {
+    to {
+        transform: rotate(360deg);
+    }
+}
+
+/* 确认框的默认间距与状态色只匹配内置图标，Lucide 直接渲染为 SVG。 */
+.zhuixun-popconfirm-message-icon > .lucide {
+    margin-inline-end: 8px;
+}
+
+.zhuixun-modal-confirm-body > .lucide {
+    font-size: 22px;
+    margin-inline-end: 12px;
+    color: var(--color-primary);
+}
+
+.zhuixun-modal-confirm-body > .lucide-triangle-alert {
+    color: var(--color-warning);
+}
+
+.zhuixun-modal-confirm-body > .lucide-circle-check {
+    color: var(--color-success);
+}
+
+.zhuixun-modal-confirm-body > .lucide-circle-x {
+    color: var(--color-error);
+}

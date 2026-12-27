@@ -1,7 +1,7 @@
-import { ReloadOutlined, SafetyCertificateOutlined } from '@ant-design/icons';
 import { useRequest } from 'ahooks';
 import { Alert, App, Button, Popconfirm, Switch, Table, Tag } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
+import { CircleAlert, RefreshCw, ShieldCheck } from 'lucide-react';
 
 import { EmptyState, LoadFailure, LoadingState } from '@/components/ContentState';
 import { SUCCESS_CODE } from '@/constant/code';
@@ -133,7 +133,7 @@ export function HooksPanel() {
                             type="text"
                             size="small"
                             disabled={saving || loading}
-                            icon={<ReloadOutlined />}
+                            icon={<RefreshCw />}
                             onClick={() => {
                                 refresh();
                                 refreshAudit();
@@ -168,6 +168,7 @@ export function HooksPanel() {
                             <pre className="hooks-panel-content">{view.content}</pre>
                             {canTrust && (
                                 <Popconfirm
+                                    icon={<CircleAlert />}
                                     title="信任当前配置？"
                                     description="hook 将以本机 shell 执行任意命令，并能读到工具入参与产出。"
                                     okText="信任"
@@ -182,7 +183,7 @@ export function HooksPanel() {
                                         disabled={loading || saving}
                                         size="small"
                                         type="primary"
-                                        icon={<SafetyCertificateOutlined />}
+                                        icon={<ShieldCheck />}
                                     >
                                         信任当前配置
                                     </Button>

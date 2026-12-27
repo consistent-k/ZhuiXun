@@ -58,9 +58,7 @@ const useStyles = createStyles(({ css }) => {
                         borderRadius: 16,
                         fontSize: 13,
                         fontWeight: 500,
-                        gap: 6,
-                        '& .anticon-down': { fontSize: 10 },
-                        '& .anticon-safety-certificate': { fontSize: 15 }
+                        gap: 6
                     }
                 },
 
@@ -70,7 +68,7 @@ const useStyles = createStyles(({ css }) => {
                     height: attachmentSize,
                     padding: 0,
                     background: colors['surface-soft'],
-                    '& .anticon': { fontSize: 17 },
+                    '& .lucide': { fontSize: 17 },
                     '&:enabled:hover': { background: colors.hairline }
                 },
 
@@ -84,6 +82,7 @@ const useStyles = createStyles(({ css }) => {
                         minWidth: primaryActionSize,
                         height: primaryActionSize,
                         borderRadius: '50%',
+                        '& .lucide-arrow-up': { fontSize: 18 },
                         border: 0,
                         boxShadow: 'none',
                         background: colors.ink,

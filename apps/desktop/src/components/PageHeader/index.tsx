@@ -1,5 +1,5 @@
-import { MenuOutlined } from '@ant-design/icons';
 import { Button } from 'antd';
+import { MenuIcon } from 'lucide-react';
 import { useContext, type CSSProperties, type ReactNode } from 'react';
 
 import { spacing } from '@/theme/tokens';
@@ -58,7 +58,7 @@ export default function PageHeader({
             {navigation.compact && (
                 <Button
                     type="text"
-                    icon={<MenuOutlined />}
+                    icon={<MenuIcon />}
                     aria-label="打开导航"
                     aria-expanded={navigation.open}
                     onClick={navigation.toggle}

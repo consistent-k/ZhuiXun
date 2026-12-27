@@ -1,6 +1,6 @@
-import { CloseOutlined, MoreOutlined } from '@ant-design/icons';
 import type { WorkspaceFileReference, WorkspaceSummary } from '@zhuixun/shared';
 import { Alert, Button, Dropdown, Tabs } from 'antd';
+import { EllipsisVertical, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
 import { useMediaQuery } from '@/hooks/useMediaQuery';
@@ -195,7 +195,7 @@ export function ChatWorkspace({ children }: { children: ReactNode }) {
                             ref={closeButton}
                             className="workspace-close"
                             type="text"
-                            icon={<CloseOutlined />}
+                            icon={<X />}
                             aria-label="收起文件预览"
                             onClick={close}
                         />
@@ -254,7 +254,7 @@ function PanelContents({ id }: { id: string }) {
                                 }
                             }}
                         >
-                            <Button type="text" aria-label="管理预览标签" icon={<MoreOutlined />} />
+                            <Button type="text" aria-label="管理预览标签" icon={<EllipsisVertical />} />
                         </Dropdown>
                     )
                 }

@@ -1,6 +1,6 @@
-import { CaretRightOutlined, ReloadOutlined } from '@ant-design/icons';
 import type { TurnStopReason } from '@zhuixun/shared';
 import { Alert, Button } from 'antd';
+import { Play, RefreshCw } from 'lucide-react';
 
 import { replyErrorHint } from '@/chat/replyError';
 
@@ -56,7 +56,7 @@ export function LoopGuardNotice({
                             className="message-item-action-btn"
                             type="text"
                             size="small"
-                            icon={<ReloadOutlined />}
+                            icon={<RefreshCw />}
                             disabled={disabled}
                             onClick={onRetry}
                         >
@@ -82,7 +82,7 @@ export function LoopGuardNotice({
             title={REASON_TEXT[reason](steps)}
             action={
                 action && (
-                    <Button size="small" icon={<CaretRightOutlined />} disabled={disabled} onClick={action}>
+                    <Button size="small" icon={<Play />} disabled={disabled} onClick={action}>
                         继续
                     </Button>
                 )

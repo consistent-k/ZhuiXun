@@ -1,6 +1,6 @@
-import { MinusCircleOutlined, PlusOutlined } from '@ant-design/icons';
 import { useRequest } from 'ahooks';
 import { Alert, App, Button, Form, Input, Select } from 'antd';
+import { CircleMinus, CircleX, Plus } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 
 import Modal from '@/components/Modal';
@@ -201,12 +201,12 @@ export function SkillForm({ open, editingSkillId, onClose, onSubmitted }: SkillF
                                         <Button
                                             type="text"
                                             aria-label={`移除第 ${field.name + 1} 个触发词`}
-                                            icon={<MinusCircleOutlined />}
+                                            icon={<CircleMinus />}
                                             onClick={() => remove(field.name)}
                                         />
                                     </div>
                                 ))}
-                                <Button type="dashed" onClick={() => add()} block icon={<PlusOutlined />}>
+                                <Button type="dashed" onClick={() => add()} block icon={<Plus />}>
                                     添加触发词
                                 </Button>
                             </>
@@ -221,7 +221,7 @@ export function SkillForm({ open, editingSkillId, onClose, onSubmitted }: SkillF
                 >
                     <Select
                         mode="tags"
-                        allowClear
+                        allowClear={{ clearIcon: <CircleX /> }}
                         placeholder="选择或输入工具规则"
                         options={toolOptions}
                         tokenSeparators={[',']}

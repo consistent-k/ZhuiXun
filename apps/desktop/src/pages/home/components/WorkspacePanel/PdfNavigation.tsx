@@ -1,4 +1,5 @@
 import { Button, Input, InputNumber } from 'antd';
+import { CircleX } from 'lucide-react';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import { useEffect, useRef, useState } from 'react';
 
@@ -109,7 +110,7 @@ export default function PdfNavigation({ pdf, page, jump }: NavigationProps) {
                 />
                 <Input
                     size="small"
-                    allowClear
+                    allowClear={{ clearIcon: <CircleX /> }}
                     placeholder="搜索 PDF 文本"
                     aria-label="搜索 PDF 文本"
                     value={query}

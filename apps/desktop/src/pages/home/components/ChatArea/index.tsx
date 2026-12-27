@@ -1,5 +1,5 @@
-import { FolderOutlined, SearchOutlined, LoadingOutlined, SlidersOutlined } from '@ant-design/icons';
 import { Button, Select } from 'antd';
+import { Folder, LoaderCircle, Search, SlidersHorizontal } from 'lucide-react';
 import { useMemo, useState, useEffect } from 'react';
 
 import PageHeader, { PageTitle } from '@/components/PageHeader';
@@ -135,7 +135,7 @@ export function ChatArea({
                             role="status"
                             aria-label={`另有 ${backgroundStreamCount} 个会话正在生成回复`}
                         >
-                            <LoadingOutlined aria-hidden />
+                            <LoaderCircle aria-hidden />
                             后台生成 {backgroundStreamCount}
                         </span>
                     )}
@@ -149,12 +149,12 @@ export function ChatArea({
                         aria-keyshortcuts={shortcut('find').aria}
                         aria-label="查找对话"
                         aria-expanded={searching}
-                        icon={<SearchOutlined />}
+                        icon={<Search />}
                         onClick={() => (searching ? dismissSearch() : setFindIn(conversationKey ?? 'draft'))}
                     />
                     {showPersonaSelect && (
                         <div className="chat-area-persona">
-                            <SlidersOutlined aria-hidden />
+                            <SlidersHorizontal aria-hidden />
                             <Select
                                 aria-label="回复风格"
                                 variant="borderless"
@@ -174,7 +174,7 @@ export function ChatArea({
                     )}
                     {showProjectSelect && projectOptions.length > 0 && (
                         <div className="chat-area-project">
-                            <FolderOutlined aria-hidden />
+                            <Folder aria-hidden />
                             <Select
                                 aria-label="归属项目"
                                 variant="borderless"

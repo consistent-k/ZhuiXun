@@ -1,7 +1,7 @@
-import { CheckOutlined, DownOutlined, SafetyCertificateOutlined, WarningFilled } from '@ant-design/icons';
 import type { ApprovalMode } from '@zhuixun/shared';
 import { useRequest } from 'ahooks';
 import { App, Button, Dropdown, Tag, Typography, Flex } from 'antd';
+import { Check, ChevronDown, ShieldCheck, TriangleAlert } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
 import { fetchSandboxStatusApi } from '@/services/settings';
@@ -60,7 +60,7 @@ export function ApprovalModePicker({ disabled, dangerMode }: { disabled?: boolea
 
     if (dangerMode) {
         return (
-            <Tag color="error" icon={<WarningFilled />}>
+            <Tag color="error" icon={<TriangleAlert />}>
                 启动参数已启用危险审批模式
             </Tag>
         );
@@ -88,7 +88,7 @@ export function ApprovalModePicker({ disabled, dangerMode }: { disabled?: boolea
                                           : description}
                                 </Typography.Text>
                             </div>
-                            {key === mode && <CheckOutlined aria-hidden />}
+                            {key === mode && <Check aria-hidden />}
                         </Flex>
                     )
                 })),
@@ -102,11 +102,11 @@ export function ApprovalModePicker({ disabled, dangerMode }: { disabled?: boolea
                 loading={confirming || restoring}
                 disabled={disabled || !id}
                 title={unavailable ? warning : active.description}
-                icon={mode === 'full-access' || unavailable ? <WarningFilled /> : <SafetyCertificateOutlined />}
+                icon={mode === 'full-access' || unavailable ? <TriangleAlert /> : <ShieldCheck />}
                 aria-label={`权限模式：${active.label}`}
                 aria-haspopup="menu"
             >
-                {active.label} <DownOutlined />
+                {active.label} <ChevronDown />
             </Button>
         </Dropdown>
     );

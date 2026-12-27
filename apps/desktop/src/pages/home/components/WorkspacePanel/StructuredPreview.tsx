@@ -1,4 +1,5 @@
 import { Button, Empty, Flex, Input, Table, Tree } from 'antd';
+import { CircleX } from 'lucide-react';
 import { useMemo, useState, type ReactNode } from 'react';
 
 import { csvRows, jsonTree, matchingTree } from './structured-data';
@@ -45,7 +46,7 @@ export function StructuredPreview({
                 {!source && (
                     <Input
                         size="small"
-                        allowClear
+                        allowClear={{ clearIcon: <CircleX /> }}
                         placeholder={tree ? '搜索键名或值' : '筛选表格内容'}
                         value={keyword}
                         onChange={(event) => setKeyword(event.target.value)}

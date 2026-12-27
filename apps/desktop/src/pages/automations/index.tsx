@@ -1,5 +1,5 @@
-import { ScheduleOutlined, PlusOutlined } from '@ant-design/icons';
 import { Alert, App, Button, Segmented } from 'antd';
+import { CalendarClock, Plus } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router';
 
@@ -114,7 +114,7 @@ const AutomationsPage = () => {
                     />
                     <Button
                         type="primary"
-                        icon={<PlusOutlined />}
+                        icon={<Plus />}
 
                         onClick={openCreate}
                     >
@@ -148,7 +148,7 @@ const AutomationsPage = () => {
                     <LoadingState title="正在加载任务" />
                 ) : !automations.length ? (
                     <EmptyState
-                        icon={<ScheduleOutlined />}
+                        icon={<CalendarClock />}
                         title={filter === 'all' ? '还没有自动化任务' : '没有符合筛选条件的任务'}
                         hint={filter === 'all' ? '设定时间和指令，让追寻定期整理周报或汇总待办。' : undefined}
                     >

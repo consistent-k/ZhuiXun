@@ -1,4 +1,4 @@
-import { FileOutlined, FolderOutlined, LinkOutlined } from '@ant-design/icons';
+import { FileIcon, Folder, LinkIcon } from 'lucide-react';
 
 import { readOutputRecord, type ToolItem } from '../../model';
 import useStyles from '../styles';
@@ -30,11 +30,11 @@ export function LsBody({ item }: { item: ToolItem }) {
                 {entries.map((entry) => (
                     <li key={`ls-entry-${entry.type}-${entry.name}`} className="tool-presenter-list-item">
                         {entry.type === 'dir' ? (
-                            <FolderOutlined className="tool-presenter-list-icon" />
+                            <Folder className="tool-presenter-list-icon" />
                         ) : entry.type === 'symlink' ? (
-                            <LinkOutlined className="tool-presenter-list-icon" />
+                            <LinkIcon className="tool-presenter-list-icon" />
                         ) : (
-                            <FileOutlined className="tool-presenter-list-icon" />
+                            <FileIcon className="tool-presenter-list-icon" />
                         )}
                         <span className="tool-presenter-list-name" title={entry.name}>
                             {entry.name}

@@ -1,6 +1,6 @@
-import { CloseOutlined, UpOutlined, DownOutlined, SearchOutlined, VerticalAlignTopOutlined } from '@ant-design/icons';
 import type { UIMessage } from 'ai';
 import { Button, Input } from 'antd';
+import { ArrowUpToLine, ChevronDown, ChevronUp, CircleX, Search, X } from 'lucide-react';
 import { useLayoutEffect, useMemo, useState } from 'react';
 
 import { searchMessages } from './search';
@@ -47,11 +47,11 @@ export function SearchBar({
             <Input
                 autoFocus
                 id="chat-find"
-                prefix={<SearchOutlined />}
+                prefix={<Search />}
                 variant="borderless"
                 placeholder="搜索消息或附件"
                 aria-label="搜索消息或附件"
-                allowClear
+                allowClear={{ clearIcon: <CircleX /> }}
                 value={query}
                 onChange={(e) => {
                     if (!e.target.value.trim()) jump(-1, '');
@@ -83,7 +83,7 @@ export function SearchBar({
             <Button
                 type="text"
                 size="small"
-                icon={<VerticalAlignTopOutlined />}
+                icon={<ArrowUpToLine />}
                 title="跳到开头"
                 aria-label="跳到开头"
                 disabled={!messages.length}
@@ -102,13 +102,13 @@ export function SearchBar({
                         size="small"
                         aria-label={name}
                         title={name}
-                        icon={by === 1 ? <DownOutlined /> : <UpOutlined />}
+                        icon={by === 1 ? <ChevronDown /> : <ChevronUp />}
                         disabled={!hits.length}
                         onClick={() => move(by)}
                     />
                 );
             })}
-            <Button type="text" size="small" icon={<CloseOutlined />} aria-label="关闭查找" onClick={close} />
+            <Button type="text" size="small" icon={<X />} aria-label="关闭查找" onClick={close} />
         </div>
     );
 }

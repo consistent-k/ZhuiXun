@@ -1,11 +1,5 @@
-import {
-    CheckCircleFilled,
-    ClockCircleOutlined,
-    LoadingOutlined,
-    LockOutlined,
-    OrderedListOutlined
-} from '@ant-design/icons';
 import { Tag } from 'antd';
+import { CircleCheck, Clock, ListOrdered, LoaderCircle, Lock } from 'lucide-react';
 import { memo, useMemo } from 'react';
 
 import type { Task, TaskToolOutput } from '@/types/task';
@@ -30,10 +24,10 @@ function isBlocked(task: Task, completedIds: Set<string>): boolean {
 
 /** 单行任务状态图标 */
 function StatusIcon({ task, blocked }: { task: Task; blocked: boolean }) {
-    if (task.status === 'completed') return <CheckCircleFilled className="task-list-card-icon--done" />;
-    if (task.status === 'in_progress') return <LoadingOutlined className="task-list-card-icon--doing" />;
-    if (blocked) return <LockOutlined className="task-list-card-icon--blocked" />;
-    return <ClockCircleOutlined className="task-list-card-icon--pending" />;
+    if (task.status === 'completed') return <CircleCheck className="task-list-card-icon--done" />;
+    if (task.status === 'in_progress') return <LoaderCircle className="task-list-card-icon--doing" />;
+    if (blocked) return <Lock className="task-list-card-icon--blocked" />;
+    return <Clock className="task-list-card-icon--pending" />;
 }
 
 export const TaskListCard = memo(function TaskListCard({ toolName, state, output, errorText }: TaskListCardProps) {
@@ -56,7 +50,7 @@ export const TaskListCard = memo(function TaskListCard({ toolName, state, output
     return (
         <div className={cx('task-list-card', styles.toString())}>
             <div className="task-list-card-header">
-                <OrderedListOutlined />
+                <ListOrdered />
                 <span className="task-list-card-title">任务清单</span>
                 {tasks.length > 0 && (
                     <span className="task-list-card-progress">
@@ -86,7 +80,7 @@ export const TaskListCard = memo(function TaskListCard({ toolName, state, output
                 </div>
             ) : running && tasks.length === 0 ? (
                 <div className="task-list-card-empty">
-                    <LoadingOutlined /> 正在更新任务清单...
+                    <LoaderCircle /> 正在更新任务清单...
                 </div>
             ) : data.ok === false ? (
                 <div className="task-list-card-warn">更新未生效：{data.message || '未知原因'}</div>

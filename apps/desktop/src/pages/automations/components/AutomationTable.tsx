@@ -1,11 +1,5 @@
-import {
-    ClockCircleOutlined,
-    DeleteOutlined,
-    EditOutlined,
-    HistoryOutlined,
-    PlayCircleOutlined
-} from '@ant-design/icons';
 import { Button, Popconfirm, Spin, Switch, Tag, Tooltip } from 'antd';
+import { CircleAlert, CirclePlay, Clock, HistoryIcon, Pencil, Trash2 } from 'lucide-react';
 
 import type { AutomationView } from '@/types/automation';
 import dayjs from '@/utils/dayjs';
@@ -89,7 +83,7 @@ export default function AutomationTable({
                             </div>
                             <div className="automation-schedule">
                                 <div>
-                                    <ClockCircleOutlined aria-hidden /> {describeSchedule(row.schedule)}
+                                    <Clock aria-hidden /> {describeSchedule(row.schedule)}
                                 </div>
                                 <span>
                                     {row.nextRunAt
@@ -108,7 +102,7 @@ export default function AutomationTable({
                                     <Button
                                         type="text"
                                         aria-label={`立即运行 ${title}`}
-                                        icon={<PlayCircleOutlined />}
+                                        icon={<CirclePlay />}
                                         disabled={!row.enabled || row.dispatchStatus !== 'idle' || pending.has(row.id)}
                                         onClick={() => onRun(row)}
                                     />
@@ -117,7 +111,7 @@ export default function AutomationTable({
                                     <Button
                                         type="text"
                                         aria-label={`查看运行历史 ${title}`}
-                                        icon={<HistoryOutlined />}
+                                        icon={<HistoryIcon />}
                                         onClick={() => onHistory(row)}
                                     />
                                 </Tooltip>
@@ -125,11 +119,12 @@ export default function AutomationTable({
                                     <Button
                                         type="text"
                                         aria-label={`编辑 ${title}`}
-                                        icon={<EditOutlined />}
+                                        icon={<Pencil />}
                                         onClick={() => onEdit(row)}
                                     />
                                 </Tooltip>
                                 <Popconfirm
+                                    icon={<CircleAlert />}
                                     title="删除任务"
                                     description="删除后该任务及其调度将被移除，不可撤销。"
                                     okText="删除"
@@ -140,7 +135,7 @@ export default function AutomationTable({
                                     <Button
                                         type="text"
                                         danger
-                                        icon={<DeleteOutlined />}
+                                        icon={<Trash2 />}
                                         aria-label={`删除 ${title}`}
                                         title="删除"
                                     />

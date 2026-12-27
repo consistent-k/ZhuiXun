@@ -36,22 +36,16 @@ const useStyles = createStyles(({ css }) => {
 
             '&.message-item--user': {
                 marginLeft: 'auto',
-                '& .message-item-author': {
-                    position: 'absolute',
-                    clipPath: 'inset(50%)',
-                    width: 1,
-                    height: 1
-                },
-                maxWidth: '84%',
-
-                // 用户侧气泡与操作条靠右对齐、宽度随内容收缩
+                maxWidth: '100%',
                 '& .message-item-main': {
-                    alignItems: 'flex-end'
+                    alignItems: 'center',
+                    flexDirection: 'row-reverse',
+                    flexWrap: 'wrap',
+                    gap: '4px 8px'
                 },
-
-                '& .message-item-actions': {
-                    justifyContent: 'flex-end'
-                }
+                '& .message-item-author': { width: '100%', justifyContent: 'flex-end' },
+                '& .message-item-actions': { margin: 0 },
+                '& .message-item-bubble': { maxWidth: 'min(100%, 620px)' }
             },
 
             '&.is-editing': {
@@ -74,7 +68,7 @@ const useStyles = createStyles(({ css }) => {
                 marginTop: 8,
                 flexWrap: 'wrap',
                 justifyContent: 'flex-end',
-                '& span:first-child:not(.anticon)': { whiteSpace: 'normal' },
+                '& span:first-child': { whiteSpace: 'normal' },
                 '& > span': { marginRight: 'auto' }
             },
             '& .reply-versions button': {
@@ -106,6 +100,15 @@ const useStyles = createStyles(({ css }) => {
                 maxWidth: '100%'
             },
 
+            // 保留读屏角色信息，普通消息不会因重复署名多占一行。
+            '& .message-item-author-hidden': {
+                position: 'absolute',
+                width: 1,
+                height: 1,
+                overflow: 'hidden',
+                clipPath: 'inset(50%)'
+            },
+            '& .reply-versions': { marginBottom: 8 },
             '& .message-item-author': {
                 display: 'flex',
                 alignItems: 'center',
@@ -125,10 +128,9 @@ const useStyles = createStyles(({ css }) => {
 
                 '&.message-item-bubble--user': {
                     // 右对齐的气泡会按长串的固有宽度向左溢出，换行机会需参与最小宽度计算。
-                    maxWidth: '100%',
                     boxSizing: 'border-box',
                     overflowWrap: 'anywhere',
-                    padding: '10px 16px',
+                    padding: '9px 15px',
                     borderRadius: 18,
                     border: `1px solid ${colors['hairline-soft']}`,
                     background: colors['surface-soft'],
@@ -137,11 +139,9 @@ const useStyles = createStyles(({ css }) => {
                 },
 
                 '&.message-item-bubble--assistant': {
-                    color: colors.body,
-
-                    '& > .stream-md:not(:first-child)': {
-                        marginTop: spacing.md
-                    },
+                    color: colors['body-strong'],
+                    '& > * + .stream-md, & > .stream-md + .activity-group': { marginTop: 10 },
+                    '& > .activity-group + .activity-group': { marginTop: 4 },
 
                     '& > p:last-child': {
                         marginBottom: 0
@@ -149,17 +149,14 @@ const useStyles = createStyles(({ css }) => {
                 }
             },
 
-            // 操作条（复制、编辑、重新生成和回滚）：常驻占位（高度恒定）使每条消息结构一致，消息间距由此均匀；
-            // 不用绝对定位——那会悬浮到下一层消息上。默认透明且不接收点击，悬停本条消息或
-            // 内部获焦（Popconfirm 展开）时淡入。放在气泡下方画布背景上，对比度正常。
+            // 提问操作与气泡同行，答复操作复用轮间留白，悬停时不挤动下方正文。
             '& .message-item-actions': {
                 display: 'flex',
                 alignItems: 'center',
                 gap: spacing.xxs,
-                minHeight: 26,
                 flexWrap: 'wrap',
-                marginTop: spacing.xxs,
-                marginBottom: -spacing.xs,
+                marginTop: 4,
+                marginInlineStart: -5,
                 opacity: 0,
                 pointerEvents: 'none',
                 transition: 'opacity var(--motion-fast) var(--motion-ease)'
@@ -168,8 +165,9 @@ const useStyles = createStyles(({ css }) => {
             // 重试与复制、回滚共用紧凑尺寸，避免使用主题默认的 32px 小按钮撑大消息操作。
             '& .message-item-action-btn': {
                 height: 26,
+                minWidth: 26,
                 borderRadius: rounded.pill,
-                paddingInline: spacing.xs,
+                paddingInline: 5,
                 fontSize: 12,
                 fontWeight: 400,
                 gap: spacing.xxs,
@@ -177,12 +175,17 @@ const useStyles = createStyles(({ css }) => {
                 '&:hover': { color: colors.body, background: colors['surface-soft'] }
             },
 
-            '&:hover .message-item-actions, &:focus-within .message-item-actions': {
-                opacity: 1,
-                pointerEvents: 'auto'
-            },
+            '&.is-latest-reply .message-item-actions, &:hover .message-item-actions, &:focus-within .message-item-actions':
+                {
+                    opacity: 1,
+                    pointerEvents: 'auto'
+                },
 
-            '& .message-item-cursor': {
+            '& .message-item-no-answer': { color: colors.muted, fontSize: 14, marginTop: 6 },
+
+            // 单独的光标元素会落在块级 Markdown 下一行，流结束后整行消失会造成滚动跳动。
+            '& .is-writing > .stream-md:last-child > .x-markdown:last-child > p:last-child::after': {
+                content: '" "',
                 display: 'inline-block',
                 width: 2,
                 height: '1em',
@@ -235,16 +238,19 @@ const useStyles = createStyles(({ css }) => {
 
             '& .stream-md': {
                 fontSize: 15,
-                lineHeight: 1.75,
+                lineHeight: 1.65,
                 overflowWrap: 'anywhere',
                 '& > .x-markdown': {
                     '--font-size': '15px',
+                    '--text-color': colors['body-strong'],
+                    lineHeight: 1.65,
+                    '--margin-li': '0 0 4px',
                     '--margin-block': '0 0 12px',
                     '--table-margin': '0 0 12px',
                     '--td-th-padding': '8px 14px',
                     '--cite-bg': colors['surface-soft'],
                     '--cite-hover-bg': colors['surface-soft'],
-                    '& + .x-markdown': { marginTop: 12 },
+                    '& + .x-markdown': { marginTop: 8 },
                     '& h1, & h2, & h3': {
                         fontFamily: 'inherit',
                         fontWeight: 600,
@@ -280,7 +286,7 @@ const useStyles = createStyles(({ css }) => {
             },
 
             '@media (prefers-reduced-motion: reduce)': {
-                '& .message-item-cursor': {
+                '& .is-writing > .stream-md:last-child > .x-markdown:last-child > p:last-child::after': {
                     animation: 'none'
                 }
             }

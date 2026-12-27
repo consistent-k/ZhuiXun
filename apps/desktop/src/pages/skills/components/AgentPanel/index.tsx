@@ -1,17 +1,7 @@
-import {
-    AuditOutlined,
-    ClusterOutlined,
-    EditOutlined,
-    FileTextOutlined,
-    PartitionOutlined,
-    PlusOutlined,
-    RobotOutlined,
-    SearchOutlined,
-    ToolOutlined
-} from '@ant-design/icons';
 import type { AgentProfile } from '@zhuixun/shared';
 import { useRequest } from 'ahooks';
 import { Button, Tag } from 'antd';
+import { Bot, ClipboardCheck, FileText, Network, Pencil, Plus, Search, Workflow, Wrench } from 'lucide-react';
 import { useState } from 'react';
 
 import { LoadFailure, LoadingState } from '@/components/ContentState';
@@ -23,12 +13,12 @@ import { Runs } from './Runs';
 import useStyles from './styles';
 
 const icons = new Map([
-    ['explorer', SearchOutlined],
-    ['writer', FileTextOutlined],
-    ['reviewer', AuditOutlined],
-    ['general', ClusterOutlined],
-    ['worker', ToolOutlined],
-    ['planner', PartitionOutlined]
+    ['explorer', Search],
+    ['writer', FileText],
+    ['reviewer', ClipboardCheck],
+    ['general', Network],
+    ['worker', Wrench],
+    ['planner', Workflow]
 ]);
 const blank: AgentProfile = {
     id: '',
@@ -60,7 +50,7 @@ export function AgentPanel() {
                         <h2>智能体</h2>
                         <div className="agent-head">
                             <Button onClick={() => showHistory(true)}>执行记录</Button>
-                            <Button type="primary" icon={<PlusOutlined />} onClick={() => edit(blank)}>
+                            <Button type="primary" icon={<Plus />} onClick={() => edit(blank)}>
                                 新建智能体
                             </Button>
                         </div>
@@ -81,7 +71,7 @@ export function AgentPanel() {
                                         </h3>
                                         <div className="agent-grid">
                                             {group.map((agent) => {
-                                                const Icon = icons.get(agent.id) ?? RobotOutlined;
+                                                const Icon = icons.get(agent.id) ?? Bot;
                                                 return (
                                                     <article key={agent.id} className="agent-card">
                                                         <div className="agent-head">
@@ -96,7 +86,7 @@ export function AgentPanel() {
                                                                 type="text"
                                                                 size="small"
                                                                 aria-label={'编辑' + agent.name}
-                                                                icon={<EditOutlined />}
+                                                                icon={<Pencil />}
                                                                 onClick={() => edit(agent)}
                                                             />
                                                         </div>

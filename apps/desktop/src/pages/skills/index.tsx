@@ -1,6 +1,6 @@
-import { AppstoreAddOutlined } from '@ant-design/icons';
 import { useRequest } from 'ahooks';
 import { App, Button } from 'antd';
+import { PackagePlus } from 'lucide-react';
 import { useState, useCallback } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 
@@ -120,7 +120,7 @@ export function SkillsPage() {
                         <Button
                             className="skills-market-link"
                             type="text"
-                            icon={<AppstoreAddOutlined />}
+                            icon={<PackagePlus />}
                             aria-label="技能广场"
                             title="技能广场"
                             onClick={() => navigate('/skill-market')}

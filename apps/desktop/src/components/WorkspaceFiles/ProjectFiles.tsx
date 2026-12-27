@@ -1,14 +1,6 @@
-import {
-    DownloadOutlined,
-    FileTextOutlined,
-    MoreOutlined,
-    ReloadOutlined,
-    SearchOutlined,
-    StarFilled,
-    StarOutlined
-} from '@ant-design/icons';
 import type { ArtifactEntry, ArtifactPatch } from '@zhuixun/shared';
 import { App, Drawer, Button, Checkbox, Dropdown, Form, Input, Pagination, Select } from 'antd';
+import { CircleX, DownloadIcon, EllipsisVertical, FileText, RefreshCw, Search, Star } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 
@@ -44,7 +36,7 @@ function Download({ entry }: { entry: ArtifactEntry }) {
     return (
         <Button
             type="text"
-            icon={<DownloadOutlined />}
+            icon={<DownloadIcon />}
             loading={downloading}
             aria-label={`下载 ${entry.title}`}
             title="下载"
@@ -208,7 +200,7 @@ export default function ProjectFiles({
                         ) : (
                             <span>此分组各会话生成的交付文件</span>
                         )}
-                        <Button type="text" aria-label="刷新文件" icon={<ReloadOutlined />} onClick={refresh} />
+                        <Button type="text" aria-label="刷新文件" icon={<RefreshCw />} onClick={refresh} />
                     </div>
                     {!!selected.length && (
                         <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', marginBottom: 12 }}>
@@ -235,9 +227,9 @@ export default function ProjectFiles({
                     >
                         <Form.Item name="query" className="query">
                             <Input
-                                prefix={<SearchOutlined />}
+                                prefix={<Search />}
                                 placeholder="搜索文件名或来源会话"
-                                allowClear
+                                allowClear={{ clearIcon: <CircleX /> }}
                                 aria-label="搜索文件"
                             />
                         </Form.Item>
@@ -245,7 +237,7 @@ export default function ProjectFiles({
                             <Select
                                 placeholder="类型"
                                 aria-label="文件类型"
-                                allowClear
+                                allowClear={{ clearIcon: <CircleX /> }}
                                 options={options(visible.map(fileExtension))}
                             />
                         </Form.Item>
@@ -253,7 +245,7 @@ export default function ProjectFiles({
                             <Select
                                 placeholder="时间"
                                 aria-label="时间范围"
-                                allowClear
+                                allowClear={{ clearIcon: <CircleX /> }}
                                 options={[1, 7, 30, 90].map((value) => ({ value, label: `近 ${value} 天` }))}
                             />
                         </Form.Item>
@@ -300,7 +292,7 @@ export default function ProjectFiles({
                                                 title={`预览 ${entry.title}`}
                                                 onClick={() => void open(entry)}
                                             >
-                                                <FileTextOutlined />
+                                                <FileText />
                                                 <div>
                                                     <strong>{entry.title}</strong>
                                                     <small>
@@ -322,7 +314,7 @@ export default function ProjectFiles({
                                             </button>
                                             <Button
                                                 type="text"
-                                                icon={entry.favorite ? <StarFilled /> : <StarOutlined />}
+                                                icon={<Star fill={entry.favorite ? 'currentColor' : 'none'} />}
                                                 aria-pressed={entry.favorite}
                                                 title={label}
                                                 aria-label={label + ' ' + entry.title}
@@ -392,7 +384,7 @@ export default function ProjectFiles({
                                                 <Button
                                                     type="text"
                                                     aria-label={`更多操作 ${entry.title}`}
-                                                    icon={<MoreOutlined />}
+                                                    icon={<EllipsisVertical />}
                                                 />
                                             </Dropdown>
                                         </li>

@@ -1,7 +1,7 @@
-import { DownloadOutlined, SnippetsOutlined, EyeOutlined, FileTextOutlined } from '@ant-design/icons';
 import type { ComponentProps } from '@ant-design/x-markdown';
 import type { WorkspaceFileReference } from '@zhuixun/shared';
 import { App, Button } from 'antd';
+import { ClipboardList, Download, Eye, FileText } from 'lucide-react';
 import { useContext, useRef, useState } from 'react';
 
 import { queueSelection } from '@/components/WorkspaceFiles/reuse';
@@ -67,11 +67,11 @@ export function FileReference({
     };
     return (
         <span className="workspace-file-reference">
-            <FileTextOutlined /> <span>{children ?? reference.name}</span>
+            <FileText /> <span>{children ?? reference.name}</span>
             <Button
                 type="text"
                 size="small"
-                icon={<EyeOutlined />}
+                icon={<Eye />}
                 loading={loading}
                 aria-label={`预览 ${reference.name}`}
                 onClick={() => void open()}
@@ -105,7 +105,7 @@ function Actions({ id, reference }: { id: string; reference: WorkspaceFileRefere
                 size="small"
                 title="引用到对话"
                 aria-label={'引用 ' + reference.name}
-                icon={<SnippetsOutlined />}
+                icon={<ClipboardList />}
                 onClick={() => void queueSelection(id, reference).catch((e) => message.error(e.message))}
             />
             <Button
@@ -114,7 +114,7 @@ function Actions({ id, reference }: { id: string; reference: WorkspaceFileRefere
                 title="下载"
                 aria-label={'下载 ' + reference.name}
                 loading={downloading}
-                icon={<DownloadOutlined />}
+                icon={<Download />}
                 onClick={() => void download()}
             />
         </>

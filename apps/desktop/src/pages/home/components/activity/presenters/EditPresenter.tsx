@@ -1,4 +1,4 @@
-import { EditOutlined } from '@ant-design/icons';
+import { Pencil } from 'lucide-react';
 
 import { diffStats } from '../diff';
 import { basename } from '../format';
@@ -16,7 +16,7 @@ export function editPresentation(item: ToolItem): ToolPresentation {
     const stats = diffStats(oldText, newText);
     const change = `+${stats.additions} / -${stats.deletions}`;
     return {
-        icon: <EditOutlined />,
+        icon: <Pencil />,
         kindLabel: replaceAll ? '编辑文件（全部替换）' : '编辑文件',
         primary: path ? basename(path) : '编辑文件',
         secondary: path ? `${change} · ${path}` : change,

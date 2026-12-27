@@ -1,5 +1,6 @@
 import { useRequest } from 'ahooks';
 import { Alert, Button, Checkbox, Flex, Input, Spin, Typography } from 'antd';
+import { CircleX } from 'lucide-react';
 import { useState } from 'react';
 
 import Modal from '@/components/Modal';
@@ -43,7 +44,7 @@ export function AddModels({
             <Flex vertical gap={12}>
                 <Flex gap={8}>
                     <Input
-                        allowClear
+                        allowClear={{ clearIcon: <CircleX /> }}
                         placeholder="搜索模型 ID"
                         value={search}
                         onChange={(e) => setSearch(e.target.value)}

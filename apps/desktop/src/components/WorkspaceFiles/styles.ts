@@ -43,7 +43,7 @@ export default createStyles(({ css }) =>
                 cursor: 'pointer',
                 padding: spacing.sm,
                 '&:hover': { background: colors['surface-soft'] },
-                '& .anticon': { color: colors.primary, fontSize: 20 },
+                '& .lucide': { color: colors.primary, fontSize: 20 },
                 '& div': { minWidth: 0 },
                 '& strong, & small': {
                     display: 'block',

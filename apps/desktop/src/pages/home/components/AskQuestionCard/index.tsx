@@ -1,6 +1,6 @@
-import { CheckCircleFilled, QuestionCircleOutlined } from '@ant-design/icons';
 import type { AskUserQuestion, AskUserQuestionInput, AskUserQuestionOutput } from '@zhuixun/shared';
 import { Alert, Button, Checkbox, Form, Input, Radio } from 'antd';
+import { CircleCheck, CircleQuestionMark } from 'lucide-react';
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
@@ -145,7 +145,7 @@ function AnswerSummary({ input, output }: { input: AskUserQuestionInput; output:
     return (
         <div className="ask-question-card-summary">
             <div className="ask-question-card-selected">
-                <CheckCircleFilled />
+                <CircleCheck />
                 <span>已回答</span>
             </div>
             {output.answers.map((answer) => (
@@ -257,7 +257,7 @@ function QuestionForm({ conversationId, draftKey, input, disabled, saving, onSub
                         disabled={saving}
                         onClick={() => navigate(index)}
                     >
-                        {!getAnswerError(question, values.answers[index]) && <CheckCircleFilled />}
+                        {!getAnswerError(question, values.answers[index]) && <CircleCheck />}
                         {index + 1}. {question.header}
                     </Button>
                 ))}
@@ -401,7 +401,7 @@ export const AskQuestionCard = memo(function AskQuestionCard({
             aria-busy={saving}
         >
             <div className="ask-question-card-header">
-                <QuestionCircleOutlined />
+                <CircleQuestionMark />
                 <span>补充信息{parsedInput ? ` · ${parsedInput.questions.length} 题` : ''}</span>
             </div>
             {content}

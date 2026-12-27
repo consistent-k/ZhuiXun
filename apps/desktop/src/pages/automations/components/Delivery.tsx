@@ -1,5 +1,6 @@
 import type { GoalView, GoalDetail, WorkspaceFileReference } from '@zhuixun/shared';
 import { Alert, Button, Input, Popconfirm, Space, Tag } from 'antd';
+import { CircleAlert } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 
@@ -49,6 +50,7 @@ function DeliveryFiles({ id, files }: { id: string; files: WorkspaceFileReferenc
             ))}
             {files.length > 1 && (
                 <Popconfirm
+                    icon={<CircleAlert />}
                     title="依次下载全部交付文件？"
                     description="每份文件将分别检查权限。取消确认或遇到错误时停止。"
                     onConfirm={downloadAll}
@@ -126,12 +128,17 @@ export function Delivery({
                         onChange={(e) => setFeedback(e.target.value)}
                     />
                     <Space wrap>
-                        <Popconfirm title="确认已核对本次交付和验收标准？" onConfirm={() => submit('accept')}>
+                        <Popconfirm
+                            icon={<CircleAlert />}
+                            title="确认已核对本次交付和验收标准？"
+                            onConfirm={() => submit('accept')}
+                        >
                             <Button type="primary" disabled={!!check.issue || goal.resolution !== 'completed'}>
                                 验收通过
                             </Button>
                         </Popconfirm>
                         <Popconfirm
+                            icon={<CircleAlert />}
                             title="提交修改意见并启动新一轮执行？"
                             description={
                                 '在原会话按原预算重新计费，最多 ' + goal.maxRounds + ' 轮。已执行的操作不会撤销。'

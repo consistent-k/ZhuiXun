@@ -1,9 +1,9 @@
-import { LeftOutlined, SafetyCertificateOutlined } from '@ant-design/icons';
 import { XMarkdown } from '@ant-design/x-markdown';
 import '@ant-design/x-markdown/themes/light.css';
 import '@ant-design/x-markdown/themes/dark.css';
 import { useRequest } from 'ahooks';
 import { App, Avatar, Button, Tabs, Tag, Timeline, Typography } from 'antd';
+import { ChevronLeft, ShieldCheck } from 'lucide-react';
 import { useCallback, useState } from 'react';
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
 
@@ -146,7 +146,7 @@ function SkillDetail() {
     return (
         <div className={cx('skill-detail-page', styles.toString())}>
             <PageHeader>
-                <Button type="text" icon={<LeftOutlined />} onClick={() => navigate('/skill-market')}>
+                <Button type="text" icon={<ChevronLeft />} onClick={() => navigate('/skill-market')}>
                     返回
                 </Button>
                 <PageTitle>{`技能广场 / ${card?.name || slug}`}</PageTitle>
@@ -176,7 +176,7 @@ function SkillDetail() {
                                         <Tag color="gold">认证{card.publisherName ? `·${card.publisherName}` : ''}</Tag>
                                     )}
                                     {sec && (
-                                        <Tag color={sec.color} icon={<SafetyCertificateOutlined />}>
+                                        <Tag color={sec.color} icon={<ShieldCheck />}>
                                             {sec.text}
                                         </Tag>
                                     )}

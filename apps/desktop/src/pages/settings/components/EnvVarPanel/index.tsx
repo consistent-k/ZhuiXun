@@ -1,6 +1,6 @@
-import { DeleteOutlined, EditOutlined, PlusOutlined } from '@ant-design/icons';
 import { useRequest } from 'ahooks';
 import { App, Button, Form, Input, Popconfirm, Spin, Tag } from 'antd';
+import { CircleAlert, Pencil, Plus, Trash2 } from 'lucide-react';
 import { useRef, useState } from 'react';
 
 import { EmptyState, LoadFailure, LoadingState } from '@/components/ContentState';
@@ -86,7 +86,7 @@ export function EnvVarPanel() {
                         技能、脚本和 MCP 服务可读取这些变量。已连接的服务需重连才能读取新值。
                     </div>
                 </div>
-                <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>
+                <Button type="primary" icon={<Plus />} onClick={openCreate}>
                     新增变量
                 </Button>
             </div>
@@ -106,10 +106,11 @@ export function EnvVarPanel() {
                                 </Tag>
                             </div>
                             <div className="env-panel-item-meta">
-                                <Button type="text" size="small" icon={<EditOutlined />} onClick={() => openEdit(key)}>
+                                <Button type="text" size="small" icon={<Pencil />} onClick={() => openEdit(key)}>
                                     修改值
                                 </Button>
                                 <Popconfirm
+                                    icon={<CircleAlert />}
                                     title="删除此环境变量？"
                                     description="删除后依赖它的技能可能无法使用"
                                     onConfirm={() => handleDelete(key)}
@@ -117,7 +118,7 @@ export function EnvVarPanel() {
                                     cancelText="取消"
                                     okButtonProps={{ danger: true }}
                                 >
-                                    <Button type="text" size="small" danger icon={<DeleteOutlined />}>
+                                    <Button type="text" size="small" danger icon={<Trash2 />}>
                                         删除
                                     </Button>
                                 </Popconfirm>

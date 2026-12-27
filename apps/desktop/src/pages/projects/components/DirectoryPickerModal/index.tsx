@@ -1,6 +1,6 @@
-import { FolderOutlined, HomeOutlined, VerticalAlignTopOutlined } from '@ant-design/icons';
 import { useRequest } from 'ahooks';
 import { Button } from 'antd';
+import { ArrowUpToLine, Folder, House } from 'lucide-react';
 import { useState } from 'react';
 
 import { EmptyState, LoadFailure, LoadingState } from '@/components/ContentState';
@@ -44,12 +44,12 @@ function Browser({ initialPath, onSelect, onCancel }: BrowserProps) {
     return (
         <div className={cx('dir-picker', styles.toString())}>
             <div className="dir-picker-toolbar">
-                <Button size="small" icon={<HomeOutlined />} onClick={() => setCurrent(data?.home)} disabled={loading}>
+                <Button size="small" icon={<House />} onClick={() => setCurrent(data?.home)} disabled={loading}>
                     主目录
                 </Button>
                 <Button
                     size="small"
-                    icon={<VerticalAlignTopOutlined />}
+                    icon={<ArrowUpToLine />}
                     onClick={() => data?.parent && setCurrent(data.parent)}
                     disabled={loading || !data?.parent}
                 >
@@ -76,7 +76,7 @@ function Browser({ initialPath, onSelect, onCancel }: BrowserProps) {
                                 className="dir-picker-item"
                                 onClick={() => setCurrent(e.path)}
                             >
-                                <FolderOutlined />
+                                <Folder />
                                 <span className="dir-picker-item-name">{e.name}</span>
                             </button>
                         ))

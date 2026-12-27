@@ -1,7 +1,7 @@
-import { CloseOutlined, FileTextOutlined, LoadingOutlined, PaperClipOutlined } from '@ant-design/icons';
 import { Sender, Suggestion, type SuggestionProps } from '@ant-design/x';
 import { useRequest } from 'ahooks';
 import { App, Button, Image, Tooltip, Dropdown, Tag } from 'antd';
+import { ArrowUp, FileText, LoaderCircle, Paperclip, Square, X } from 'lucide-react';
 import { useEffect, useRef, useState, type ClipboardEvent, type DragEvent } from 'react';
 
 import { formatFileSize } from '@/chat/file-size';
@@ -360,7 +360,7 @@ export function InputBox({ expanding, onSend, onStop, disabled, loading, blocked
                 type="text"
                 aria-label="添加附件"
                 title="添加附件或引用已有文件"
-                icon={<PaperClipOutlined />}
+                icon={<Paperclip />}
                 disabled={!attachEnabled}
             />
         </Dropdown>
@@ -438,7 +438,7 @@ export function InputBox({ expanding, onSend, onStop, disabled, loading, blocked
                     {attachments.map((a) => (
                         <div key={a.uid} className={cx('input-box-attachment', `is-${a.status}`)}>
                             {a.status === 'uploading' ? (
-                                <LoadingOutlined
+                                <LoaderCircle
                                     className="input-box-attachment-icon"
                                     aria-label={`正在上传 ${a.filename}`}
                                 />
@@ -452,7 +452,7 @@ export function InputBox({ expanding, onSend, onStop, disabled, loading, blocked
                                     alt={a.filename}
                                 />
                             ) : (
-                                <FileTextOutlined className="input-box-attachment-icon" />
+                                <FileText className="input-box-attachment-icon" />
                             )}
                             <span className="input-box-attachment-name" title={a.filename}>
                                 {a.filename}
@@ -489,7 +489,7 @@ export function InputBox({ expanding, onSend, onStop, disabled, loading, blocked
                                 size="small"
                                 className="input-box-attachment-remove"
                                 aria-label={`移除附件 ${a.filename}`}
-                                icon={<CloseOutlined />}
+                                icon={<X />}
                                 onClick={() => removeAttachment(a.uid)}
                             />
                         </div>
@@ -543,7 +543,11 @@ export function InputBox({ expanding, onSend, onStop, disabled, loading, blocked
                                     </span>
                                     {/* 默认发送图标没有名称，停止提示默认为英文，真实流式验收时统一补齐。 */}
                                     {loading ? (
-                                        <LoadingButton aria-label="停止生成" title="停止生成" />
+                                        <LoadingButton
+                                            icon={<Square fill="currentColor" />}
+                                            aria-label="停止生成"
+                                            title="停止生成"
+                                        />
                                     ) : (
                                         <SendButton
                                             disabled={
@@ -556,7 +560,7 @@ export function InputBox({ expanding, onSend, onStop, disabled, loading, blocked
                                                 (!value.trim() && !attachments.length)
                                             }
                                             aria-label={expanding ? '正在处理命令' : '发送消息'}
-                                            {...(expanding ? { icon: <LoadingOutlined /> } : {})}
+                                            icon={expanding ? <LoaderCircle /> : <ArrowUp />}
                                             title={sendTitle}
                                         />
                                     )}

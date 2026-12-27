@@ -1,6 +1,6 @@
-import { DeleteOutlined } from '@ant-design/icons';
 import { useRequest } from 'ahooks';
 import { App, Button, Popconfirm, Spin, Switch, Tag } from 'antd';
+import { CircleAlert, Trash2 } from 'lucide-react';
 
 import { EmptyState, LoadFailure, LoadingState } from '@/components/ContentState';
 import { SUCCESS_CODE } from '@/constant/code';
@@ -84,6 +84,7 @@ export function RememberedRules() {
                                     {dayjs(rule.createdAt).format('YYYY-MM-DD HH:mm:ss')}
                                 </span>
                                 <Popconfirm
+                                    icon={<CircleAlert />}
                                     title="删除此规则？"
                                     description="删除后不再依据此记录自动放行"
                                     onConfirm={() => change({ id: rule.id })}
@@ -96,7 +97,7 @@ export function RememberedRules() {
                                         type="text"
                                         size="small"
                                         danger
-                                        icon={<DeleteOutlined />}
+                                        icon={<Trash2 />}
                                     >
                                         删除
                                     </Button>
@@ -129,6 +130,7 @@ export function RememberedRules() {
                                     {dayjs(rule.createdAt).format('YYYY-MM-DD HH:mm:ss')}
                                 </span>
                                 <Popconfirm
+                                    icon={<CircleAlert />}
                                     title="删除此规则？"
                                     description="删除后不再依据此记录自动放行"
                                     onConfirm={() => change({ id: rule.id })}
@@ -141,7 +143,7 @@ export function RememberedRules() {
                                         type="text"
                                         size="small"
                                         danger
-                                        icon={<DeleteOutlined />}
+                                        icon={<Trash2 />}
                                     >
                                         删除
                                     </Button>

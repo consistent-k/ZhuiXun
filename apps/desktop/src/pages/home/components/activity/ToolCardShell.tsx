@@ -1,13 +1,5 @@
-import {
-    CheckCircleFilled,
-    CloseCircleFilled,
-    DownOutlined,
-    LoadingOutlined,
-    SafetyOutlined,
-    StopOutlined,
-    WarningFilled
-} from '@ant-design/icons';
 import { Tag } from 'antd';
+import { Ban, ChevronDown, CircleCheck, CircleX, LoaderCircle, Shield, TriangleAlert } from 'lucide-react';
 import { memo, useEffect, useState } from 'react';
 
 import Disclosure from '@/components/Disclosure';
@@ -25,30 +17,30 @@ function statusView(item: ToolItem): StatusView {
     const status: ToolRunStatus = item.status;
     switch (status) {
         case 'preparing':
-            return { icon: <LoadingOutlined />, text: '准备中' };
+            return { icon: <LoaderCircle />, text: '准备中' };
         case 'waiting-approval':
-            return { icon: <SafetyOutlined />, text: '待确认' };
+            return { icon: <Shield />, text: '待确认' };
         case 'running':
-            return { icon: <LoadingOutlined />, text: '执行中' };
+            return { icon: <LoaderCircle />, text: '执行中' };
         case 'warning': {
-            if (item.toolName === 'Task') return { icon: <WarningFilled />, text: '未完成' };
+            if (item.toolName === 'Task') return { icon: <TriangleAlert />, text: '未完成' };
             const output = readOutput(item);
             if (item.toolName === 'Bash') {
                 const exitCode = bashExitCode(output);
-                if (exitCode != null) return { icon: <WarningFilled />, text: `退出码 ${exitCode}` };
+                if (exitCode != null) return { icon: <TriangleAlert />, text: `退出码 ${exitCode}` };
             }
-            return { icon: <WarningFilled />, text: isSoftFailure(output) ? '未生效' : '需注意' };
+            return { icon: <TriangleAlert />, text: isSoftFailure(output) ? '未生效' : '需注意' };
         }
         case 'error':
-            return { icon: <CloseCircleFilled />, text: '失败' };
+            return { icon: <CircleX />, text: '失败' };
         case 'denied':
-            return { icon: <StopOutlined />, text: '已拒绝' };
+            return { icon: <Ban />, text: '已拒绝' };
         case 'canceled':
-            return { icon: <StopOutlined />, text: '已取消' };
+            return { icon: <Ban />, text: '已取消' };
         default:
             if (item.toolName === 'Task' && (readOutput(item) as { proposal?: unknown } | undefined)?.proposal)
-                return { icon: <CheckCircleFilled />, text: '提案已生成' };
-            return { icon: <CheckCircleFilled />, text: '完成' };
+                return { icon: <CircleCheck />, text: '提案已生成' };
+            return { icon: <CircleCheck />, text: '完成' };
     }
 }
 
@@ -78,7 +70,7 @@ export const ToolCardShell = memo(function ToolCardShell({ item, presentation, s
     // 停止或断流时可能没有工具结果，不把历史记录当成仍在执行的任务。
     const status =
         !streaming && (item.status === 'preparing' || item.status === 'running')
-            ? { icon: <StopOutlined />, text: '未收到结果' }
+            ? { icon: <Ban />, text: '未收到结果' }
             : statusView(item);
     const Body = presentation.Body;
 
@@ -101,7 +93,7 @@ export const ToolCardShell = memo(function ToolCardShell({ item, presentation, s
                 >
                     {presentation.primary}
                 </span>
-                {presentation.secondary && (
+                {presentation.secondary && presentation.secondary !== presentation.primary && (
                     <span
                         className="tool-card-secondary"
                         title={typeof presentation.secondary === 'string' ? presentation.secondary : undefined}
@@ -109,7 +101,7 @@ export const ToolCardShell = memo(function ToolCardShell({ item, presentation, s
                         {presentation.secondary}
                     </span>
                 )}
-                {presentation.sourceLabel && (
+                {presentation.sourceLabel && presentation.sourceLabel !== '内置' && (
                     <Tag variant="filled" className="tool-card-source">
                         {presentation.sourceLabel}
                     </Tag>
@@ -125,7 +117,7 @@ export const ToolCardShell = memo(function ToolCardShell({ item, presentation, s
                 >
                     {status.icon} {status.text}
                 </span>
-                {canToggle && <DownOutlined className={cx('tool-card-chevron', expanded && 'is-expanded')} />}
+                {canToggle && <ChevronDown className={cx('tool-card-chevron', expanded && 'is-expanded')} />}
             </button>
             {canToggle && Body && (
                 <Disclosure open={expanded}>

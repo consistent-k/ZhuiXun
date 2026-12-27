@@ -1,4 +1,4 @@
-import { RobotOutlined } from '@ant-design/icons';
+import { Bot } from 'lucide-react';
 
 import { delegationSummary } from '../delegation';
 import { truncateSingleLine } from '../format';
@@ -11,7 +11,7 @@ export function taskPresentation(item: ToolItem): ToolPresentation {
     const input = readInput(item);
     const description = readString(input, ['description']);
     return {
-        icon: <RobotOutlined />,
+        icon: <Bot />,
         ...delegationSummary(input, readOutputRecord(item)),
         primary: description ? truncateSingleLine(description, 90) : '子任务',
         sourceLabel: undefined,

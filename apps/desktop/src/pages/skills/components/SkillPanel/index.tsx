@@ -1,5 +1,5 @@
-import { PlusOutlined, UploadOutlined } from '@ant-design/icons';
 import { Alert, Button, Segmented, Upload } from 'antd';
+import { Plus, UploadIcon } from 'lucide-react';
 import { useMemo, useRef, useState } from 'react';
 
 import { EmptyState, LoadFailure, LoadingState } from '@/components/ContentState';
@@ -83,9 +83,9 @@ export function SkillPanel({
                             return false;
                         }}
                     >
-                        <Button icon={<UploadOutlined />}>上传</Button>
+                        <Button icon={<UploadIcon />}>上传</Button>
                     </Upload>
-                    <Button type="primary" icon={<PlusOutlined />} onClick={onCreate}>
+                    <Button type="primary" icon={<Plus />} onClick={onCreate}>
                         新增
                     </Button>
                 </div>
