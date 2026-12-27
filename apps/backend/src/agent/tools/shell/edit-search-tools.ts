@@ -7,13 +7,13 @@ import path from 'node:path';
 import { tool, type ToolSet } from 'ai';
 import { z } from 'zod';
 
+import { versionOf, ProposalConflict, type ApplyProposal } from '@/agent/tools/delegation/worker-proposal';
 import { ripgrepBinaryPath } from '@/config/runtime';
 import { MAX_OUTPUT_LENGTH } from '@/config/shell';
 import type { CheckpointRecorder } from '@/modules/conversations';
 import { createLogger } from '@/platform/logging/index';
 import { commandEnv, writeChecked, type Boundary } from '@/platform/sandbox';
 
-import { versionOf, ProposalConflict, type ApplyProposal } from './worker-proposal';
 import { hostWriteGuard, fileWrites, isProtectedWrite, writeIdentity } from './write-protection';
 
 const log = createLogger('EditSearch');

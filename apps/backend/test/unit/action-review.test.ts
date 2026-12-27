@@ -2,8 +2,8 @@ import type * as AiSdk from 'ai';
 import { generateText } from 'ai';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { createActionReview } from '@/agent/tools/action-review';
-import { createApprovalPipeline } from '@/agent/tools/approval-pipeline';
+import { createActionReview } from '@/agent/tools/core/action-review';
+import { createApprovalPipeline } from '@/agent/tools/core/approval-pipeline';
 
 vi.mock('ai', async (importOriginal) => ({
     ...(await importOriginal<typeof AiSdk>()),

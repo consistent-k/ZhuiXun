@@ -4,7 +4,7 @@ import path from 'node:path';
 
 import { it, expect, vi } from 'vitest';
 
-import { createShellTools } from '@/agent/tools/shell-tools';
+import { createShellTools } from '@/agent/tools/shell/shell-tools';
 import { PolicyEngine } from '@/modules/permission';
 it.skipIf(process.platform === 'win32').each(['ask', 'deny'] as const)(
     '父目录检索遵守 Read %s，停止会终止 sleep 子进程',

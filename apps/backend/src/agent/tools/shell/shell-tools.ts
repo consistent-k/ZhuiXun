@@ -7,6 +7,8 @@ import type { ToolSet } from 'ai';
 import { createBashTool, type CommandResult, type Sandbox } from 'bash-tool';
 import dayjs from 'dayjs';
 
+import type { ApplyProposal } from '@/agent/tools/delegation/worker-proposal';
+import { isSeedableSkillResource } from '@/agent/tools/skills/skill-resources';
 import { paths } from '@/config/paths';
 import {
     KILL_GRACE_MS,
@@ -28,17 +30,15 @@ import {
     createBoundary,
     type Boundary
 } from '@/platform/sandbox';
-
-import { createEditSearchTools } from './edit-search-tools';
-import { hostOs, type HostOs } from './host-os';
-import { isSeedableSkillResource } from './skill-resources';
+import { hostOs, type HostOs } from '@/platform/shell/host-os';
 import {
     buildWindowsInvocation,
     createWindowsDecoder,
     resolveWindowsShell,
     type ShellInvocation
-} from './windows-shell';
-import type { ApplyProposal } from './worker-proposal';
+} from '@/platform/shell/windows-shell';
+
+import { createEditSearchTools } from './edit-search-tools';
 import { hostWriteGuard, fileWrites, writeIdentity, isProtectedWrite } from './write-protection';
 
 const log = createLogger('Shell');

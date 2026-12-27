@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 
 import { createModel } from '@/agent/model/provider';
-import { createSubagentTools, type SubagentContext } from '@/agent/tools/subagent-tools';
+import { createSubagentTools, type SubagentContext } from '@/agent/tools/delegation/subagent-tools';
 import type { ResolvedModel } from '@/config/types';
 import type { SkillRegistry } from '@/modules/skills';
 
@@ -185,7 +185,7 @@ describe('agent Task execute using a real ToolLoopAgent and fake model', () => {
                         type: 'json',
                         value: {
                             instructions: 'Read references/guide.md as needed.',
-                            availableTools: ['Read'],
+                            skillTools: ['Read'],
                             files: []
                         }
                     }

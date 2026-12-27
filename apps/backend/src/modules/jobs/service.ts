@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 
 import type { JobCreateRequest, JobView } from '@zhuixun/shared';
 
+import { executionError } from '@/agent/runtime/outcome';
 import type { AutomationRunFn } from '@/modules/chat';
 import type { IConversationService, StoredMessage } from '@/modules/conversations';
 import { createLogger } from '@/platform/logging/index';
@@ -177,10 +178,7 @@ export class JobService {
                 sessionId: conversationId,
                 abortSignal: controller.signal
             });
-            const error =
-                result.stopReason && result.stopReason !== 'stop'
-                    ? '执行提前结束（' + result.stopReason + '），请核对已完成的操作'
-                    : undefined;
+            const error = executionError(result.stopReason);
             const text = error
                 ? [error, result.text].filter(Boolean).join('\n')
                 : result.text?.trim() || '（后台任务没有产生文本输出）';
@@ -241,7 +239,7 @@ export function createJobService(deps: JobServiceDeps, store?: JobStore): JobSer
     return new JobService(deps, store);
 }
 
-export function setJobService(next: JobService): void {
+export function setJobService(next: JobService | null): void {
     service = next;
 }
 

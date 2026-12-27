@@ -9,7 +9,7 @@ import {
     type ProposalEdit,
     ProposalConflict,
     proposalFingerprint
-} from '@/agent/tools/worker-proposal';
+} from '@/agent/tools/delegation/worker-proposal';
 import { SerialQueue, writeJsonAtomic } from '@/config/atomic-json';
 import { paths } from '@/config/paths';
 import { type TaskBatchResult, type TaskUpdateInput, getTaskStore } from '@/modules/tasks';

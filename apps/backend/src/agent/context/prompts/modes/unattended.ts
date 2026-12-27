@@ -1,0 +1,37 @@
+import type { AgentCapabilities } from '@/agent/context/capabilities';
+
+import { webGuidance } from '../capabilities/environment';
+import { skillGuidance } from '../capabilities/skills';
+import { EXECUTION, IDENTITY } from '../core';
+
+export function buildUnattendedInstructions(
+    kind: 'channel' | 'automation' | 'job',
+    caps: AgentCapabilities,
+    catalog: string,
+    isolated: boolean
+) {
+    const channel = kind === 'channel';
+    const automation = kind === 'automation';
+    return [
+        IDENTITY,
+        EXECUTION,
+        channel
+            ? '## 渠道模式约束\n通过即时通讯服务，回复用纯文本或轻量 Markdown，结论先行。需审批的操作请用户回桌面端完成。'
+            : `## ${automation ? '定时任务' : '后台任务'}执行约束\n执行结果将写回会话。`,
+        '当前无人值守，无法弹出确认框或向用户提问。仅使用本轮提供的工具，无法执行时说明缺口。',
+        automation &&
+            '无法完成指定操作时，在回复最前面写 [AUTOMATION_FAILED]，后接简短原因。不能把仅生成文字当成已完成外部操作。',
+        automation && caps.active.has('WebFetch') && '若要求用 curl 读取 HTTP(S) 地址，使用 WebFetch 读取同一地址。',
+        automation &&
+            caps.active.has('read_memory') &&
+            caps.active.has('write_memory') &&
+            '仅在任务明确要求跨轮保存状态时，用 read_memory / write_memory 读写指定条目。',
+        automation &&
+            caps.active.has('Task') &&
+            '可使用 Task 委派独立的纯文本分析，不传密钥或无关材料，最终交付由本轮完成。',
+        webGuidance(caps),
+        skillGuidance(caps, catalog, isolated)
+    ]
+        .filter(Boolean)
+        .join('\n\n');
+}

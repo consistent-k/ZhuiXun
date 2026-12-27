@@ -8,7 +8,7 @@ import type { GoalService } from './service';
  */
 let service: GoalService | null = null;
 
-export function setGoalService(next: GoalService): void {
+export function setGoalService(next: GoalService | null): void {
     service = next;
 }
 

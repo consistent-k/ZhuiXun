@@ -5,7 +5,7 @@ import {
     askUserQuestionOutputSchema,
     validateQuestionMessages,
     validateQuestionAnswer
-} from '@/agent/tools/question-validation';
+} from '@/agent/tools/builtin/question-validation';
 
 import { pendingQuestionMessages, questionInput, questionOutput } from '../helpers/questions';
 

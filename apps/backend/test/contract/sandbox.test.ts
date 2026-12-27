@@ -51,7 +51,7 @@ describe.skipIf(process.platform !== 'darwin')('macOS 系统沙盒真实进程',
         vi.stubEnv('TMPDIR', root);
         vi.stubEnv('SETTINGS_CONFIG_PATH', path.join(root, 'settings.json'));
         try {
-            const { createShellTools } = await import('@/agent/tools/shell-tools');
+            const { createShellTools } = await import('@/agent/tools/shell/shell-tools');
             const { WORKSPACE_DIR } = await import('@/config/shell');
             expect(WORKSPACE_DIR).toBe(path.join(root, 'zhuixun-workspace'));
             const tools = await createShellTools(root, {

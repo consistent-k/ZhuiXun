@@ -141,7 +141,7 @@ export default defineConfig([
     },
     // 防止 Edit 再次反向依赖工具组合点；共享护栏位于 write-protection。
     {
-        files: ['apps/backend/src/agent/tools/edit-search-tools.ts'],
+        files: ['apps/backend/src/agent/tools/shell/edit-search-tools.ts'],
         rules: {
             'no-restricted-syntax': [
                 'error',

@@ -9,8 +9,8 @@ import { PassThrough } from 'node:stream';
 import type { ToolSet } from 'ai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type * as ShellTools from '@/agent/tools/shell-tools';
-import type * as WriteProtection from '@/agent/tools/write-protection';
+import type * as ShellTools from '@/agent/tools/shell/shell-tools';
+import type * as WriteProtection from '@/agent/tools/shell/write-protection';
 import type * as ShellConfig from '@/config/shell';
 
 const log = vi.hoisted(() => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn() }));
@@ -57,8 +57,8 @@ beforeEach(async () => {
     project = path.join(root, 'project');
     skills = path.join(root, 'skills');
     await Promise.all([fsp.mkdir(project), fsp.mkdir(skills)]);
-    ({ createShellTools } = await import('@/agent/tools/shell-tools'));
-    ({ isProtectedWrite } = await import('@/agent/tools/write-protection'));
+    ({ createShellTools } = await import('@/agent/tools/shell/shell-tools'));
+    ({ isProtectedWrite } = await import('@/agent/tools/shell/write-protection'));
     workspace = (await import('@/config/shell')).WORKSPACE_DIR;
     await fsp.rm(workspace, { recursive: true, force: true });
     tools = await createShellTools(skills, { primaryDir: project });
@@ -359,7 +359,7 @@ it.each(['win32', 'darwin'] as const)('按 %s 规则折叠保护目录大小写'
         expect(isProtectedWrite(path.join(os.homedir(), dir, 'config'), platform)).toBe(true);
 });
 it('软链和真实路径并发按同一版本编辑时只能成功一次', async () => {
-    const { versionOf } = await import('@/agent/tools/worker-proposal');
+    const { versionOf } = await import('@/agent/tools/delegation/worker-proposal');
     const target = path.join(project, 'shared');
     await put('project/shared', 'before');
     await fsp.symlink(target, path.join(project, 'alias'));

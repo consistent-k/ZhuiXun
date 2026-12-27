@@ -4,11 +4,13 @@ import path from 'node:path';
 import { tool, type ToolSet } from 'ai';
 import { z } from 'zod';
 
-import { resolveAllowedTools } from '@/agent/tools/binding';
-import { findSkillMetadata } from '@/agent/tools/skill-lookup';
-import { isSeedableSkillResource } from '@/agent/tools/skill-resources';
-import type { SkillMetadata, SkillUpsertInput } from '@/modules/skills';
-import type { SkillRegistry } from '@/modules/skills';
+import { capabilitiesOf, runtimeToolNames } from '@/agent/context/capabilities';
+import { loadGuidance } from '@/agent/context/prompts/capabilities/skills';
+import { resolveAllowedTools } from '@/agent/tools/core/binding';
+import { BINDABLE_TOOLS } from '@/agent/tools/core/tool-names';
+import { findSkillMetadata } from '@/agent/tools/skills/skill-lookup';
+import { isSeedableSkillResource } from '@/agent/tools/skills/skill-resources';
+import type { SkillMetadata, SkillRegistry, SkillUpsertInput } from '@/modules/skills';
 import { createLogger } from '@/platform/logging/index';
 
 const log = createLogger('SkillTool');
@@ -42,7 +44,7 @@ export interface SkillToolOptions {
     onSkillLoaded?: (tools: ToolSet) => void;
     /**
      * 返回解析 allowed-tools 用的候选池。传入后才会把技能声明的
-     * `Bash`/`Read`/`Write`/`mcp__*` 规则解析成真实工具。
+     * `Bash`/`Read`/`Write`/`Edit`/`mcp__*` 规则解析成真实工具。
      */
     getBindingPools?: () => Promise<SkillBindingPools>;
     /** 当前实际工具集，避免把未挂载的技能工具误报为可调用（渠道 / 子 agent 尤其如此）。 */
@@ -99,7 +101,9 @@ const skillCreateFields = {
     allowedTools: z
         .array(z.string())
         .optional()
-        .describe('声明式可用工具，如 Bash、Read、Write、mcp__server__tool；技能里用不到工具就省略'),
+        .describe(
+            `声明基础工具（${BINDABLE_TOOLS.join('、')}）或 mcp__server__tool。按需填写，声明不保证运行环境提供该工具。`
+        ),
     disallowedTools: z.array(z.string()).optional().describe('从 allowedTools 中排除的工具规则')
 };
 
@@ -138,7 +142,7 @@ export function createSkillTools(registry: SkillRegistry, options: SkillToolOpti
 
     const metaTools = {
         load_skill: tool({
-            description: '加载指定技能的完整指令和可用工具。根据用户意图选择合适的技能 ID 进行加载。',
+            description: '读取技能流程和本轮工具信息。加载不会执行流程，收到 instructions 后按需调用工具。',
             inputSchema: z.object({
                 skillId: z.string().describe('要加载的技能 ID（取自 list_skills / 技能目录中列出的 id）')
             }),
@@ -207,28 +211,11 @@ export function createSkillTools(registry: SkillRegistry, options: SkillToolOpti
                 // 渐进模式下先接入工具，再以实际工具集核对；只读 agent 不能把未注入的工具报为可用。
                 onSkillLoaded?.(extraTools);
                 const currentTools = getAvailableTools?.();
-                const availableTools = Object.keys(extraTools).filter((name) =>
-                    currentTools ? Object.hasOwn(currentTools, name) : !!onSkillLoaded
-                );
-                // 无新增工具不等于无需工具：搜索类流程仍需已有 WebFetch。正文作为工具结果返回，
-                // 不会改写 system instructions，故命名为 instructions；不能用空工具列表指引模型编造结果。
-                const guidance = [
-                    '按 instructions 执行技能流程；availableTools 仅列出本技能关联且本轮已可用的工具，不是本轮工具全集。',
-                    '列表为空只表示没有额外提供工具，需要时仍应使用本轮已有的相关工具；不要为使用技能而调用无关工具。',
-                    '技能 id 不是工具名。技能示例可能来自其他运行环境，工具名称和参数以本轮实际工具定义为准。',
-                    ...(currentTools && Object.hasOwn(currentTools, 'WebFetch')
-                        ? [
-                              '本环境的网页读取工具名为 WebFetch；技能示例中的 web_fetch 应按 WebFetch 的实际参数定义调用。'
-                          ]
-                        : []),
-                    options.documentsOnly
-                        ? '当前沙盒仅提供技能说明，未挂载技能脚本及资源。'
-                        : 'files 中的资源路径相对于 directory；仅在本轮具备相应工具且权限允许时按需读取。',
-                    location.inWorkspace
-                        ? 'directory 是该技能在当前工作目录下的副本，可在其中按说明运行脚本；不要修改其中文件，产出写成新文件。'
-                        : '技能源目录保持只读。',
-                    '资源清单不会自动执行脚本，也不授予额外权限。'
-                ].join('\n');
+                // 流程型技能可直接复用本轮工具。只列已挂载的基础工具，避免把渐进模式的候选池或延迟 MCP 当作可调用工具。
+                const capabilities = capabilitiesOf(currentTools ?? (onSkillLoaded ? extraTools : {}));
+                const runtimeTools = runtimeToolNames(capabilities);
+                const skillTools = Object.keys(extraTools).filter((name) => capabilities.active.has(name));
+                const guidance = loadGuidance(runtimeTools, !!options.documentsOnly, location.inWorkspace);
                 return {
                     success: true,
                     skillId: skill.id,
@@ -237,14 +224,15 @@ export function createSkillTools(registry: SkillRegistry, options: SkillToolOpti
                     instructions: skill.systemPrompt,
                     directory: location.directory,
                     files: location.files,
-                    availableTools,
+                    runtimeTools,
+                    skillTools,
                     guidance
                 };
             }
         }),
 
         list_skills: tool({
-            description: '列出所有可用技能及其描述，帮助判断应该使用哪个技能。',
+            description: '列出启用的技能。declaredTools 仅表示声明的基础工具，实际能力以本轮工具定义为准。',
             inputSchema: z.object({}),
             execute: async () => {
                 log.info('list_skills 被调用');
@@ -257,6 +245,7 @@ export function createSkillTools(registry: SkillRegistry, options: SkillToolOpti
                         name: s.name,
                         description: s.description,
                         triggers: s.triggers,
+                        declaredTools: s.declaredTools,
                         // update_skill 只能改用户技能；只读根（~/.agents 等）的技能标 editable=false
                         editable: s.editable
                     }))

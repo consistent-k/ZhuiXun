@@ -1,7 +1,7 @@
 import type { GoalRound, GoalView, Task, AgentRun, WorkspaceSummary } from '@zhuixun/shared';
 import { getToolName, isToolUIPart, type UIMessage } from 'ai';
 
-import { executionUsage } from './usage';
+import { executionUsage } from '@/agent/runtime/usage';
 
 /** 只统计本轮服务端生成的消息。任务工具返回的是整份会话清单，不能把旧待办误认成本轮创建的任务。 */
 export function goalReport(

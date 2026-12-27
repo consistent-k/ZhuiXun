@@ -4,20 +4,9 @@ import { matchesCommandScope } from '@/platform/command';
 import { createLogger } from '@/platform/logging/index';
 import { buildPrefixedToolName } from '@/platform/tool-naming';
 
+import { BINDABLE_TOOLS, ruleBase } from './tool-names';
+
 const log = createLogger('ToolBinding');
-
-/** 内置 shell 工具名（与 agent.ts 的 SHELL_TOOL_NAMES 保持一致）。 */
-const SHELL_TOOLS = ['Bash', 'Read', 'Write'];
-
-/** 内置 Web 工具名（与 runner 的 WEB_TOOL_NAMES 保持一致）。 */
-const WEB_TOOLS = ['WebFetch', 'WebSearch'];
-
-/** 取规则的基名：去掉 `Bash(...)` 的括号限定部分，只保留工具名。 */
-function ruleBase(rule: string): string {
-    const trimmed = rule.trim();
-    const paren = trimmed.indexOf('(');
-    return paren >= 0 ? trimmed.slice(0, paren).trim() : trimmed;
-}
 
 /** 解析 `Bash` / `Bash(git log:*)` 规则：返回是否为 Bash 规则，及命令级 scope 模式（无括号表示不限制）。 */
 function parseBashScope(rule: string): { isBash: boolean; pattern?: string } {
@@ -35,7 +24,7 @@ function parseBashScope(rule: string): { isBash: boolean; pattern?: string } {
  * 命中 0 个时返回 false（供调用方记 warning）。
  *
  * 映射（Claude Code 风格 → 本项目运行时名）：
- * - `Bash`/`Read`/`Write`、`Bash(cmd:*)` → 内置 shell 工具（命令级 scoping 是二期，这里只认基名）
+ * - `Bash`/`Read`/`Write`、`Edit`、`Bash(cmd:*)` → 内置 shell 工具（命令范围由包装器校验）
  * - `WebFetch`/`WebSearch` → 内置 Web 工具（是否真正可用取决于设置页开关）
  * - `mcp__<server>__<tool>` → buildPrefixedToolName(server, tool)
  * - `mcp__<server>` / `mcp__<server>__*` → 该 server 下全部工具（前缀匹配）
@@ -44,7 +33,7 @@ function applyRule(rule: string, mcpNames: string[], sink: (name: string) => voi
     const base = ruleBase(rule);
     let matched = false;
 
-    if (SHELL_TOOLS.includes(base) || WEB_TOOLS.includes(base)) {
+    if (BINDABLE_TOOLS.includes(base)) {
         sink(base);
         return true;
     }

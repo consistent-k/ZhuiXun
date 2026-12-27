@@ -59,11 +59,11 @@ describe('architecture boundaries enforced by the root ESLint config', () => {
 
     it.each([
         "import { value } from './shell-tools';",
-        "import { value } from '@/agent/tools/shell-tools';",
+        "import { value } from '@/agent/tools/shell/shell-tools';",
         "void import('./shell-tools');",
         "void import('@/modules/chat');"
     ])('prevents edit/search from depending on shell assembly again: %s', async (code) => {
-        expect(await violations(code, 'apps/backend/src/agent/tools/edit-search-tools.ts')).not.toEqual([]);
+        expect(await violations(code, 'apps/backend/src/agent/tools/shell/edit-search-tools.ts')).not.toEqual([]);
     });
     it.each([
         "import { parse } from '@/pages/home/model';",

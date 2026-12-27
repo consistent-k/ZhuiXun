@@ -8,7 +8,7 @@ import path from 'node:path';
 import type { ToolSet } from 'ai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { createEditSearchTools } from '@/agent/tools/edit-search-tools';
+import { createEditSearchTools } from '@/agent/tools/shell/edit-search-tools';
 import { MAX_OUTPUT_LENGTH } from '@/config/shell';
 import { createBoundary, workspacePolicy } from '@/platform/sandbox';
 
@@ -263,7 +263,7 @@ describe('agent Grep execute with fake ripgrep process', () => {
         await fs.writeFile(fakePath, 'fake');
         vi.stubEnv('ZHUIXUN_RG_PATH', fakePath);
         vi.resetModules();
-        tools = (await import('@/agent/tools/edit-search-tools')).createEditSearchTools(root);
+        tools = (await import('@/agent/tools/shell/edit-search-tools')).createEditSearchTools(root);
         for (let index = 0; index < 2; index++) {
             fakeSpawn((child) => child.emit('close', 1));
             await execute('Grep', { pattern: 'test' });
@@ -283,7 +283,7 @@ describe('agent Grep execute with fake ripgrep process', () => {
                     throw new Error('module absent');
                 });
             vi.resetModules();
-            tools = (await import('@/agent/tools/edit-search-tools')).createEditSearchTools(root);
+            tools = (await import('@/agent/tools/shell/edit-search-tools')).createEditSearchTools(root);
             fakeSpawn((child) => child.emit('close', 1));
             await execute('Grep', { pattern: 'test' });
             expect(rgModule.load).toHaveBeenCalledWith('@vscode/ripgrep');

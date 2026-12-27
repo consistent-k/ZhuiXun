@@ -2,7 +2,7 @@ import type { Context } from 'hono';
 
 import { isProd } from '@/config/runtime';
 import type { ApiResponse } from '@/config/types';
-import { fail } from '@/http/respond';
+import { notReady, fail } from '@/http/respond';
 import { createLogger, getLogger, getRequestId } from '@/platform/logging/index';
 
 /**
@@ -30,7 +30,9 @@ export function errorPayload(err: unknown, code = 500): ApiResponse {
     };
 }
 
+export class ServiceUnavailable extends Error {}
 export async function errorHandler(err: Error, c: Context) {
+    if (err instanceof ServiceUnavailable) return notReady(c);
     return c.json(errorPayload(err), 500);
 }
 

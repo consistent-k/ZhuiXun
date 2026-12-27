@@ -261,7 +261,11 @@ pnpm exec electron-builder --mac --dir       # 只产出未打包目录，最快
 | `~/.agents/skills`、`~/.agents` | builtin（只读） | 兼容跨工具技能约定，只发现不写入；可启停、导出，不可编辑/删除。`SKILLS_EXTERNAL_DIRS` 可覆盖 |
 | `~/.zhuixun/skills` | user（可写） | 主技能根，前端增删改、导入的技能都落这里。`SKILLS_USER_DIR` 可覆盖 |
 
-每个技能是一个目录，含 `SKILL.md`（YAML frontmatter + 正文作为 systemPrompt），frontmatter 支持 `name`、`description`、`triggers`、`allowed-tools` / `disallowed-tools`（Claude Code 风格的单行逗号串）、`metadata.display_name`（中文展示名）等。
+每个技能是一个目录，含 `SKILL.md`（YAML frontmatter + 流程正文，加载后作为 instructions 返回），frontmatter 支持 `name`、`description`、`triggers`、`allowed-tools` / `disallowed-tools`（Claude Code 风格的单行逗号串）、`metadata.display_name`（中文展示名）等。
+
+技能目录与 `list_skills` 中的 `declaredTools` 列出扣除排除项后的基础工具声明。渐进模式可在加载匹配技能时绑定候选池中的 Bash、Read、Write、Edit 和 Web 工具。沙盒限制、命令范围与审批仍然生效。
+
+`load_skill` 返回的 `runtimeTools` 列出此时已挂载的基础工具，`skillTools` 列出技能关联且已挂载的工具。仅提供操作流程的技能也可以使用本轮已有工具。加载不会自动执行命令。资源位置以返回的 `directory` 和 `files` 为准。
 
 获取技能的方式：
 
@@ -368,6 +372,7 @@ pnpm package:win                   # Windows x64 安装版 + 免安装版（可�
 pnpm package:all                   # macOS + Windows 一次出齐（仅 macOS 上可执行）
 
 # 校验
+pnpm --filter @zhuixun/backend test:eval  # 离线运行对话场景和两种模式的行为评测
 pnpm verify                        # 与 PR/发布相同：lint、全 workspace 类型、测试类型、默认测试及全后端覆盖率门禁
 pnpm build                         # 构建全部应用：backend（由 CLI bundle）、CLI 与 desktop
 pnpm --filter @zhuixun/cli smoke    # 构建后验证 CLI --help / --version，不启动后端

@@ -3,7 +3,7 @@ import { bodyLimit } from 'hono/body-limit';
 import { cors } from 'hono/cors';
 
 import { apiGuard, corsOriginResolver } from '@/http/middleware/auth';
-import { errorHandler, notFoundHandler } from '@/http/middleware/error-handler';
+import { ServiceUnavailable, errorHandler, notFoundHandler } from '@/http/middleware/error-handler';
 import { httpLogger } from '@/http/middleware/request-logger';
 import {
     createAutomationRouter,
@@ -146,8 +146,16 @@ export function createApp(getServices: () => ServiceContainer | undefined = getC
     app.route('/', createAutomationRouter());
 
     // 后台任务（手动触发的长跑）列表/取消 + 自驱循环状态/解除
-    app.route('/', createJobsRouter());
-    app.route('/', createGoalRouter());
+    // 仅访问当前实例。初始化失败或已关闭时不能回落到进程内另一个容器的服务。
+    function requireServices() {
+        const services = getServices();
+        if (!services) throw new ServiceUnavailable();
+        return services;
+    }
+    const jobs = () => requireServices().jobService;
+    const goals = () => requireServices().goalService;
+    app.route('/', createJobsRouter(jobs));
+    app.route('/', createGoalRouter(goals, jobs));
     app.route('/', createDelegationRouter());
 
     // 会话运行事件 SSE（后台完成唤醒 / 自驱轮次 / Job 状态）

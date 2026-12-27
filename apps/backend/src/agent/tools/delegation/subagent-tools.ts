@@ -4,11 +4,13 @@ import type { AgentProfile, AgentRun } from '@zhuixun/shared';
 import { ToolLoopAgent, stepCountIs, tool, type ToolLoopAgentSettings, type ToolSet } from 'ai';
 import { z } from 'zod';
 
+import { capabilitiesOf } from '@/agent/context/capabilities';
 import { buildSubagentInstructions } from '@/agent/context/prompts';
 import { createModel } from '@/agent/model/provider';
-import type { ToolApprovalFn } from '@/agent/tools/approval-pipeline';
-import { createSkillCallRepair } from '@/agent/tools/skill-call-repair';
-import { createSkillTools } from '@/agent/tools/skill-tools';
+import type { ToolApprovalFn } from '@/agent/tools/core/approval-pipeline';
+import { SEARCH_TOOLS } from '@/agent/tools/core/tool-names';
+import { createSkillCallRepair } from '@/agent/tools/skills/skill-call-repair';
+import { createSkillTools } from '@/agent/tools/skills/skill-tools';
 import type { ResolvedModel } from '@/config/types';
 import type { SkillRegistry } from '@/modules/skills';
 import { createLogger } from '@/platform/logging/index';
@@ -23,7 +25,7 @@ const SUBAGENT_MAX_STEPS = 25;
 const TOKEN_LIMIT = 100_000;
 
 /** 传给子 agent 的只读工具名（从主 agent 已构建的 shell 工具集里取子集）。 */
-const READ_ONLY_SHELL = ['Read', 'Grep', 'Glob', 'LS'];
+const READ_ONLY_SHELL = ['Read', ...SEARCH_TOOLS];
 
 export interface SubagentContext {
     canPropose?: () => boolean;
@@ -184,13 +186,12 @@ export function createSubagentTools(ctx: SubagentContext): ToolSet {
                             ? role
                             : 'general';
                     const instructions = [
-                        read
-                            ? buildSubagentInstructions(ctx.registry.getCatalog(), base)
-                            : '你是文本子任务助手，只可依据给定材料工作，不能使用工具或声称已经执行外部操作。',
+                        buildSubagentInstructions(
+                            read ? ctx.registry.getCatalog({ omitEmpty: true }) : '',
+                            base,
+                            capabilitiesOf(available)
+                        ),
                         profile?.instructions,
-                        '本次可调用工具仅有：' +
-                            (Object.keys(available).join('、') || '无') +
-                            '。不具备的能力不要假称已尝试。若无法完成或仅部分完成，以 [BLOCKED] 开头说明缺口和已有证据。',
                         role === 'worker' ? workerInstructions : undefined
                     ]
                         .filter(Boolean)

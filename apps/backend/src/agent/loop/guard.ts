@@ -10,6 +10,8 @@
 import type { TurnStopReason } from '@zhuixun/shared';
 import type { Instructions, StopCondition, ToolSet } from 'ai';
 
+import { correctionHint } from './prompts';
+
 /** 护栏产生的停止原因（跨 HTTP 契约 TurnStopReason 的子集；`error` 由 chat service 判定）。 */
 export type LoopStopReason = Exclude<TurnStopReason, 'error'>;
 
@@ -177,15 +179,6 @@ export function appendInstructions(instructions: Instructions | undefined, hint:
     if (typeof instructions === 'string') return `${instructions}\n\n${hint}`;
     const list = Array.isArray(instructions) ? instructions : [instructions];
     return [...list, { role: 'system', content: hint }];
-}
-
-function correctionHint(kind: 'repeated-error' | 'repeated-call', count: number, toolName?: string): string {
-    const what = kind === 'repeated-error' ? `连续失败 ${count} 次` : `以相同参数连续调用 ${count} 次且结果相同`;
-    return [
-        '## 运行提示（系统）',
-        `工具 ${toolName ?? ''} 已${what}。不要再以相同方式重试：请换一种方法，`,
-        '或停止调用工具，直接向用户说明遇到的阻塞与需要用户提供的信息。'
-    ].join('\n');
 }
 
 /**

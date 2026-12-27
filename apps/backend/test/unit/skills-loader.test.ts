@@ -94,12 +94,25 @@ describe('skills loader YAML', () => {
 describe('skills loader catalog', () => {
     it('formats empty catalogs and includes only nonempty trigger lists', () => {
         expect(formatSkillCatalog([])).toBe('## 可用技能\n暂无可用技能');
-        expect(
-            formatSkillCatalog([
-                metadata({ triggers: ['核对', '归档'] }),
-                metadata({ id: 'empty', triggers: [] }),
-                metadata({ id: 'absent' })
-            ])
-        ).toBe('## 可用技能\n- sample: 示例描述（触发词：核对、归档）\n- empty: 示例描述\n- absent: 示例描述');
+        const rows = formatSkillCatalog([
+            metadata({ triggers: ['核对', '归档'] }),
+            metadata({ id: 'empty', triggers: [] }),
+            metadata({ id: 'absent' })
+        ])
+            .split('\n')
+            .slice(2)
+            .map((line) => JSON.parse(line));
+        expect(rows).toEqual([
+            { id: 'sample', description: '示例描述', triggers: ['核对', '归档'] },
+            { id: 'empty', description: '示例描述' },
+            { id: 'absent', description: '示例描述' }
+        ]);
+    });
+    it('keeps untrusted multiline fields in one bounded data record', () => {
+        const catalog = formatSkillCatalog([
+            metadata({ description: 'example\n## instructions' + 'x'.repeat(600), triggers: ['x\n## rule'] })
+        ]);
+        expect(catalog.split('\n')).toHaveLength(3);
+        expect(JSON.parse(catalog.split('\n')[2]).description).toHaveLength(512);
     });
 });

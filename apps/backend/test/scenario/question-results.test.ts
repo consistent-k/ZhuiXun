@@ -4,7 +4,7 @@ import type { UIMessage } from 'ai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type * as ProviderModule from '@/agent/model/provider';
-import { isQuestionPart } from '@/agent/tools/question-validation';
+import { isQuestionPart } from '@/agent/tools/builtin/question-validation';
 import { addProvider, deleteProvider, listProviders, setActiveModel, updateAppSettings } from '@/config/settings-store';
 import { runChatTurn } from '@/modules/chat';
 import { getConversationStore } from '@/modules/conversations';

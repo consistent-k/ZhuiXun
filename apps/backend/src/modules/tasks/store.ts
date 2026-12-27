@@ -69,13 +69,6 @@ type PatchResult = { ok: true } | { ok: false; message: string };
 export type TaskBatchResult =
     { ok: true; tasks: Task[]; failed: { taskId: string; message: string }[] } | { ok: false; message: string };
 
-/** 状态图标，用于 push 注入系统提示词时的紧凑展示 */
-const STATUS_ICON: Record<TaskStatus, string> = {
-    pending: '⬜',
-    in_progress: '🔄',
-    completed: '✅'
-};
-
 /**
  * id 会拼进文件名，必须杜绝路径穿越；与会话 id 校验一致（字母数字下划线连字符）。
  * 会话恒有 id（前端 crypto.randomUUID）；缺失或非法 sessionId 直接拒绝，避免误写固定任务文件。
@@ -83,25 +76,6 @@ const STATUS_ICON: Record<TaskStatus, string> = {
 function isValidSessionId(id: string): boolean {
     return isValidId(id);
 }
-
-/** 拼进系统提示词：空清单不注入。列出 id/状态/依赖，让模型按 id 精确更新并据依赖决定下一步。 */
-export function buildInjectedTasks(tasks: Task[]): string {
-    if (tasks.length === 0) return '';
-    const lines = tasks.map((t) => {
-        const dep = t.blockedBy.length > 0 ? ` 依赖[${t.blockedBy.join(',')}]` : '';
-        const active = t.status === 'in_progress' && t.activeForm ? `（${t.activeForm}）` : '';
-        return `- [${t.id}] ${STATUS_ICON[t.status]} ${t.subject}${active}${dep}`;
-    });
-    return [
-        '## 当前任务清单',
-        '这是本会话的任务清单（真源在服务端）。请按 id 用 TaskUpdate 更新状态；',
-        '同一时刻最多一个任务 in_progress；被未完成任务阻塞的任务不可置 in_progress。',
-        '',
-        ...lines
-    ].join('\n');
-}
-
-// PLACEHOLDER_STORE
 
 /** 是否存在环：在 blockedBy 有向图上做 DFS（灰/黑着色）。 */
 function hasCycle(tasks: Task[]): boolean {

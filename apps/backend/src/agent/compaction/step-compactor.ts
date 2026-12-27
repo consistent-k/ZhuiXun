@@ -12,6 +12,7 @@ import { isDeepStrictEqual } from 'node:util';
 
 import { pruneMessages, type ModelMessage } from 'ai';
 
+import type { RunTrace } from '@/agent/runtime/trace';
 import { getAppSettings } from '@/config/settings-store';
 import type { ResolvedModel } from '@/config/types';
 import { createLogger } from '@/platform/logging/index';
@@ -27,7 +28,11 @@ const log = createLogger('ContextCompaction');
  *
  * @param model 已解析模型（取 contextWindow 走统一策略；缺省用兜底常量）
  */
-export function createStepCompactor(model: ResolvedModel) {
+export function createStepCompactor(
+    model: ResolvedModel,
+    overhead = { stable: 0, volatile: 0, tools: 0 },
+    trace?: RunTrace
+) {
     return ({
         messages,
         steps
@@ -41,7 +46,8 @@ export function createStepCompactor(model: ResolvedModel) {
             const policy = resolveCompactionPolicy(model, cfg.autoCompactThreshold);
             // 轮内没有新的 provider usage 可读，只能估算；但上一步的 usage 是真实值，取两者较大值，
             // 避免系统提示词/技能目录等未计入消息文本的部分导致严重低估。
-            const estimated = estimateMessagesTokens(messages);
+            const history = estimateMessagesTokens(messages);
+            const estimated = history + overhead.stable + overhead.volatile + overhead.tools;
             const lastStep = steps.at(-1);
             const lastUsage = lastStep?.usage;
             const lastTotal =
@@ -49,6 +55,13 @@ export function createStepCompactor(model: ResolvedModel) {
                 (lastUsage && (lastUsage.inputTokens != null || lastUsage.outputTokens != null)
                     ? (lastUsage.inputTokens ?? 0) + (lastUsage.outputTokens ?? 0)
                     : 0);
+            trace?.budget({
+                ...overhead,
+                messages: history,
+                lastUsage: lastTotal,
+                threshold: policy.compactThreshold,
+                reserve: policy.outputReserveTokens
+            });
             if (Math.max(estimated, lastTotal) <= policy.compactThreshold) {
                 return undefined;
             }

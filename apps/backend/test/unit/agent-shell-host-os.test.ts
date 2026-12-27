@@ -19,7 +19,7 @@ async function detect(
 ) {
     vi.resetModules();
     Object.defineProperty(process, 'platform', { value: platform, configurable: true });
-    const { hostOs } = await import('@/agent/tools/host-os');
+    const { hostOs } = await import('@/platform/shell/host-os');
     vi.spyOn(os, 'arch').mockReturnValue(arch);
     vi.spyOn(os, 'release').mockReturnValue(release);
     vi.spyOn(os, 'cpus').mockReturnValue(model ? [{ model } as os.CpuInfo] : []);

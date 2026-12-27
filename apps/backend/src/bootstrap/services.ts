@@ -2,7 +2,6 @@ import path from 'node:path';
 
 import { processMessage, sleep } from '@zhuixun/channels-core';
 
-import { prewarmWindowsShell } from '@/agent/tools/windows-shell';
 import { isDangerouslySkipPermissions } from '@/config/danger-mode';
 import { ensureDirSafe, paths } from '@/config/paths';
 import {
@@ -32,6 +31,7 @@ import { SkillRegistry } from '@/modules/skills';
 import { createLogger } from '@/platform/logging/index';
 import { createRuntimeStatus, type RuntimeStatus } from '@/platform/runtime-status';
 import { workspacePolicy } from '@/platform/sandbox';
+import { prewarmWindowsShell } from '@/platform/shell/windows-shell';
 
 const appLog = createLogger('App');
 const mcpLog = createLogger('MCP');
@@ -132,6 +132,7 @@ export async function initializeServices(
     if (shutdownPromise) await shutdownPromise;
     if (initializing) return initializing;
     if (!shutdownPromise && container) return container;
+    // 关闭承诺只属于一次启动，否则同进程重启后第二次关闭会跳过全部清理。
     shutdownPromise = undefined;
     initializing = buildServices(channelPlugins, notify);
     try {
@@ -140,12 +141,30 @@ export async function initializeServices(
         initializing = undefined;
     }
 }
+type Resources = Partial<Pick<ServiceContainer, 'mcp' | 'jobService' | 'goalService' | 'automationScheduler'>>;
+
+// 初始化后半段也会失败。每个资源在创建时登记，容器仅在全部就绪后发布。
 async function buildServices(
     channelPlugins?: Readonly<Record<string, string>>,
     notify?: AutomationDispatchDeps['notify']
 ) {
-    // 关闭承诺只属于一次启动，否则同进程重启后第二次关闭会跳过全部清理。
+    const owned: Resources = {};
+    try {
+        return await assembleServices(owned, channelPlugins, notify);
+    } catch (error) {
+        if (owned.mcp) {
+            lifecycle++;
+            await disposeServices(owned);
+        }
+        throw error;
+    }
+}
 
+async function assembleServices(
+    owned: Resources,
+    channelPlugins?: Readonly<Record<string, string>>,
+    notify?: AutomationDispatchDeps['notify']
+) {
     container = undefined;
     lifecycle++;
     const runtime = createRuntimeStatus();
@@ -166,8 +185,8 @@ async function buildServices(
         await mcp.disconnectAll().catch(() => undefined);
         throw error;
     }
+    owned.mcp = mcp;
     runtime.skills = registry.listMetadata().length;
-
     setConfigResolver((name) => mcp.getConfig(name));
     connectMcpInBackground(mcp, runtime);
     // Windows：后台预探测 shell（pwsh/powershell/cmd）与系统代码页，首轮对话不必为此等待
@@ -196,6 +215,7 @@ async function buildServices(
         conversations: getConversationStore()
     };
     const automationScheduler = createScheduler(getAutomationStore(), dispatchDeps);
+    owned.automationScheduler = automationScheduler;
     try {
         await automationScheduler.start();
     } catch (error) {
@@ -218,6 +238,7 @@ async function buildServices(
             sessionRuntime.deliver(sessionId, text, source);
         }
     });
+    owned.jobService = jobService;
     await jobService.recover().catch((err) => appLog.warn('恢复后台任务失败', { err }));
     setJobService(jobService);
 
@@ -238,6 +259,7 @@ async function buildServices(
         },
         true
     );
+    owned.goalService = goalService;
     await goalService.start();
     setGoalService(goalService);
 
@@ -261,18 +283,28 @@ export async function shutdownServices(): Promise<void> {
     shutdownPromise = (async () => {
         if (initializing) await initializing.catch(() => undefined);
         lifecycle++;
-        // 停机期间不再由队列或延迟重试唤醒新轮次。
-        sessionRuntime.setStarter(null);
-        await Promise.allSettled([
-            // 完成的回放仍持有一分钟的过期计时器，关闭时释放内存和文件句柄，保留磁盘回放。
-            getResumableStreamStore().dispose(),
-            disposeCliConnectors(),
-            container?.mcp.disconnectAll() ?? Promise.resolve(),
-            channelManager.stopAll(),
-            container?.jobService.dispose(),
-            container?.automationScheduler.dispose() ?? Promise.resolve(),
-            Promise.resolve(container?.goalService.dispose())
-        ]);
+        const current = container;
+        container = undefined;
+        await disposeServices(current ?? {});
     })();
     return shutdownPromise;
+}
+
+async function disposeServices(owned: Resources) {
+    sessionRuntime.setStarter(null);
+    configureBackgroundTurns(() => undefined);
+    setGoalService(null);
+    setJobService(null);
+    setConfigResolver(() => undefined);
+    // 同步抛错也只影响该资源，其他清理必须继续。
+    const close = [
+        () => getResumableStreamStore().dispose(),
+        () => disposeCliConnectors(),
+        () => owned.mcp?.disconnectAll(),
+        () => channelManager.stopAll(),
+        () => owned.jobService?.dispose(),
+        () => owned.automationScheduler?.dispose(),
+        () => owned.goalService?.dispose()
+    ];
+    await Promise.allSettled(close.map(async (dispose) => dispose()));
 }

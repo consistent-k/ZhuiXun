@@ -3,218 +3,38 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 
-import type {
-    ApprovalMode,
-    CompactionMarker,
-    ConversationExportPackage,
-    ConversationMeta,
-    ConversationOrigin,
-    ConversationSaveResult
-} from '@zhuixun/shared';
+import type { ConversationMeta, ConversationSaveResult } from '@zhuixun/shared';
 import dayjs from 'dayjs';
 
-import { validateQuestionMessages } from '@/agent/tools/question-validation';
+import { validateQuestionMessages } from '@/agent/tools/builtin/question-validation';
 import { SerialQueue, writeFileAtomic } from '@/config/atomic-json';
 import { paths } from '@/config/paths';
 import type { ProjectRoot } from '@/modules/projects';
 import { getTaskStore } from '@/modules/tasks';
-import { isValidId } from '@/platform/fs/id';
 import { createLogger } from '@/platform/logging/index';
 
-export type { ConversationMeta, ConversationOrigin } from '@zhuixun/shared';
+import { guardAppend } from './history-guard';
+import { snapshotPersistedData, preserveMessageTimestamps, mergeMessages, deriveTitleFromMessages } from './messages';
+export { isValidConversationId } from './metadata';
+import { isValidConversationId, toMeta, sortMetas, isConversationMeta } from './metadata';
+import type {
+    StoredMessage,
+    SavedConversation,
+    TurnMeta,
+    ConversationUpsert,
+    ConversationHistoryEvent,
+    IConversationService,
+    CompactionCheckpoint,
+    ConversationExport
+} from './types';
+import { ConversationConflictError } from './types';
+export * from './types';
+export { deriveTitleFromMessages } from './messages';
 
 const log = createLogger('Conversations');
 
 /** 序列化版本，便于后续演进会话文件结构 */
 const CURRENT_VERSION = 1;
-
-/**
- * 单条消息（与前端 `types/chat.d.ts` 的 `Message` 对齐）。
- * `parts` 为 AI SDK 的 `UIMessagePart`，后端仅透明持久化、不解析其结构
- * （前后端通过 HTTP JSON 契约解耦，这里的 opaque payload 不引入 SDK 类型）。
- */
-export interface StoredMessage {
-    id: string;
-    role: 'user' | 'assistant';
-    content: string;
-    timestamp?: number;
-    parts?: unknown[];
-    /** UIMessage.metadata（如本轮最后一步 usage）；后端仅透明持久化、不解析其结构，供历史会话还原用量展示。 */
-    metadata?: unknown;
-}
-
-/**
- * 上下文压缩检查点：问答过程中自动压缩上下文（类 Claude Code /compact）的持久化状态。
- * 发生压缩后记录「早期消息摘要 + 保留边界」，后续每轮据此重建喂给模型的输入（摘要 + 边界之后的近期消息），
- * 避免每轮重复摘要。磁盘与界面始终保留全量原始 messages（非破坏式），本检查点仅服务端重建模型输入时使用。
- */
-export interface CompactionCheckpoint {
-    /** 对边界之前所有消息生成的摘要文本（滚动压缩时会把旧摘要并入新摘要）。 */
-    summary: string;
-    /** 保留区首条消息的 id（该消息及其之后原样保留，之前的被摘要替代）。 */
-    boundaryMessageId: string;
-    /** 本检查点生成时间戳。 */
-    createdAt: number;
-    /** 被折叠进摘要的消息条数（累计），仅供展示/排障。 */
-    summarizedCount: number;
-    /** 压缩前的估算/已知 token 数，仅供展示/排障。 */
-    tokensBefore?: number;
-}
-
-/** 会话全量（落盘为单文件 `<id>.json`） */
-export interface SavedConversation {
-    version: number;
-    id: string;
-    title: string;
-    /** 标题是否由 AI 自动生成；置位后整单 upsert 不再覆盖标题（见 upsert 的标题锁），保证自动标题稳定。 */
-    titleAuto?: boolean;
-    /** 仅服务端写入，用于审批与客户端交互续跑。 */
-    approvalTurn?: ApprovalTurn;
-    /** 归属项目 id；缺省（undefined）表示「未分组」。移动会话只改此字段，不搬文件。 */
-    projectId?: string;
-    /** 会话级表达风格覆盖；缺省表示跟随全局默认。 */
-    personaId?: string;
-    /** 仅记录手动选择的提供方/模型，缺省时随全局默认变化。 */
-    modelRef?: string;
-    /** 会话来源；缺省表示桌面端普通会话，渠道会话带 origin。 */
-    origin?: ConversationOrigin;
-    createdAt: number;
-    updatedAt: number;
-    messages: StoredMessage[];
-    /** 上下文压缩检查点；缺省表示该会话尚未发生自动压缩。 */
-    compaction?: CompactionCheckpoint;
-    /**
-     * 工作目录快照：发起会话时冻结的项目根集合（primary=shell cwd）。一旦写入即不随项目后续改动变化，
-     * 保证历史会话仍在各自发起时的目录执行；缺省表示该会话未绑定项目目录（走临时工作区）。
-     */
-    roots?: ProjectRoot[];
-}
-
-/** 导出包：全部会话的全量快照，供下载/导入 */
-export type ConversationExport = ConversationExportPackage<SavedConversation>;
-
-/** upsert 入参；`updatedAt` 由服务端赋值，`createdAt` 缺省时沿用已存在值或取当前时间 */
-export interface ConversationUpsert {
-    /** 客户端上一次读取的消息顺序。缺省兼容既有导入和内部整单写入。 */
-    baseMessageIds?: string[];
-    title: string;
-    /** 自动标题标记；缺省时 upsert 沿用已存值，不会把已置位的标记清掉。 */
-    titleAuto?: boolean;
-    /** 初始项目和表达风格仅在建档时写入，后续通过各自的元数据接口更新。 */
-    projectId?: string;
-    personaId?: string;
-    /** 仅记录手动选择的提供方/模型，缺省时随全局默认变化。 */
-    modelRef?: string;
-    origin?: ConversationOrigin;
-    createdAt?: number;
-    messages: StoredMessage[];
-    /** 压缩检查点；缺省时 upsert 沿用会话已存检查点（避免每轮落库把检查点清掉）。 */
-    compaction?: CompactionCheckpoint;
-    /** 工作目录快照（仅首轮写入；已存快照则冻结不覆盖）。 */
-    roots?: ProjectRoot[];
-}
-
-/** 追加消息（一轮对话落库）时可选的会话元信息。 */
-export interface ApprovalTurn {
-    turnId: string;
-    mode: ApprovalMode;
-    pending?: Pick<StoredMessage, 'id' | 'parts'>;
-}
-
-export interface TurnMeta {
-    historyGuard?: { baseMessageIds?: string[]; expectedReplyId?: string; finishing?: boolean };
-    /** 对话轮次携带的是启动时的快照，仅建档时采用，避免迟到的结果还原已清空的归属或风格。 */
-    initialSettingsOnly?: boolean;
-    /** 后台任务结果仅能追加到仍有原始触发消息的会话。 */
-    replyToUserId?: string;
-    /** 已绑定的后台任务可能在排队期间失去所属会话。 */
-    requireExisting?: boolean;
-    approvalTurn?: ApprovalTurn;
-    /** 非 AI 命名（titleAuto 未置位）时可用于更新标题。 */
-    title?: string;
-    projectId?: string;
-    /** 会话级表达风格覆盖；缺省时沿用已存值。 */
-    personaId?: string;
-    /** 仅记录手动选择的提供方/模型，缺省时随全局默认变化。 */
-    modelRef?: string;
-    /** 工作目录快照；仅首轮（尚无快照）写入。 */
-    roots?: ProjectRoot[];
-}
-
-export class ConversationConflictError extends Error {
-    constructor(message = '这项设置已在其他位置更改，请核对最新内容后重试') {
-        super(message);
-    }
-}
-
-/**
- * 会话模块对外契约（模块外只经此接口使用）。
- * 实现是 ConversationStore；接口刻意不含私有队列/缓存细节。
- */
-export interface IConversationService {
-    readHistory(): Promise<ConversationHistoryEvent[]>;
-    list(projectId?: string | null): Promise<ConversationMeta[]>;
-    get(id: string): Promise<SavedConversation | null>;
-    upsert(id: string, input: ConversationUpsert): Promise<ConversationSaveResult<StoredMessage>>;
-    appendMessages(id: string, incoming: StoredMessage[], meta?: TurnMeta): Promise<ConversationMeta>;
-    updateProjectId(id: string, projectId: string | null, expected?: string | null): Promise<ConversationMeta | null>;
-    updateModelRef(id: string, modelRef: string | null, expected?: string | null): Promise<ConversationMeta | null>;
-    reconcileModels(name: string, next?: { name: string; models: string[] }): Promise<void>;
-    updatePersonaId(id: string, personaId: string | null, expected?: string | null): Promise<ConversationMeta | null>;
-    updateTitle(
-        id: string,
-        title: string,
-        opts?: { auto?: boolean; onlyIfUnlocked?: boolean; expected?: string }
-    ): Promise<ConversationMeta | null>;
-    truncateFrom(
-        id: string,
-        messageId: string,
-        restoreFiles?: (turnIds: string[]) => Promise<void>
-    ): Promise<ConversationMeta | null>;
-    updateCompaction(
-        id: string,
-        checkpoint: CompactionCheckpoint,
-        commit?: {
-            expected: Pick<SavedConversation, 'messages' | 'compaction'>;
-            manualMarker?: CompactionMarker;
-        }
-    ): Promise<boolean>;
-    handleProjectRemoval(
-        projectId: string,
-        cascade: boolean,
-        guard?: (ids: readonly string[], remove: () => Promise<void>) => Promise<void>
-    ): Promise<string[]>;
-    delete(id: string): Promise<void>;
-    clear(beforeRemove?: (ids: readonly string[]) => Promise<void>): Promise<number>;
-    exportOne(id: string): Promise<SavedConversation | null>;
-    exportAll(): Promise<ConversationExport>;
-    importMany(
-        conversations: unknown
-    ): Promise<{ imported: number; remapped: Record<string, string>; mappings?: Array<{ from: string; to: string }> }>;
-}
-
-/** history.jsonl 的一行：会话变更事件的 append-only 审计日志 */
-export interface ConversationHistoryEvent {
-    /** 事件时间（ISO 8601） */
-    time: string;
-    /** 事件类型 */
-    event: 'save' | 'delete' | 'clear';
-    id?: string;
-    title?: string;
-    createdAt?: number;
-    updatedAt?: number;
-    /** 保存时的消息条数 */
-    messageCount?: number;
-}
-
-/**
- * 仅允许安全字符的 id：id 会拼进文件名，必须杜绝路径穿越（如 `../`）。
- * 前端用 `crypto.randomUUID()` 生成，形如 uuid；这里放宽到字母数字下划线连字符。
- */
-export function isValidConversationId(id: string): boolean {
-    // 会话文件与 index.json 同目录，大小写不敏感的文件系统也不能让写入覆盖索引。
-    return isValidId(id) && id.toLowerCase() !== 'index';
-}
 
 /**
  * 会话根目录：与技能/记忆同源，落在用户可写目录 `~/.zhuixun/sessions/`，不写进代码库。
@@ -223,98 +43,6 @@ export function isValidConversationId(id: string): boolean {
  */
 function resolveSessionsDir(): string {
     return paths.sessionsDir();
-}
-
-function toMeta(conv: SavedConversation): ConversationMeta {
-    return {
-        id: conv.id,
-        title: conv.title,
-        titleAuto: conv.titleAuto,
-        projectId: conv.projectId,
-        personaId: conv.personaId,
-        modelRef: conv.modelRef,
-        origin: conv.origin,
-        createdAt: conv.createdAt,
-        updatedAt: conv.updatedAt
-    };
-}
-
-/** 列表按最近更新倒序，与侧栏展示一致 */
-function sortMetas(metas: ConversationMeta[]): ConversationMeta[] {
-    return [...metas].sort((a, b) => b.updatedAt - a.updatedAt);
-}
-
-function isConversationMeta(value: unknown): value is ConversationMeta {
-    if (!value || typeof value !== 'object') return false;
-    const meta = value as Partial<ConversationMeta>;
-    return (
-        typeof meta.id === 'string' &&
-        isValidConversationId(meta.id) &&
-        typeof meta.title === 'string' &&
-        typeof meta.createdAt === 'number' &&
-        Number.isFinite(meta.createdAt) &&
-        typeof meta.updatedAt === 'number' &&
-        Number.isFinite(meta.updatedAt)
-    );
-}
-
-/**
- * 按既有落盘 JSON 语义捕获 opaque 消息/工具输出（支持 toJSON，忽略函数属性）。
- * 不能对这些载荷直接 structuredClone：SDK finalMessages 可保留工具结果的 toJSON 方法。
- * 压缩 CAS 的 expected 不经过此投影，避免抹平 undefined 等严格比较差异。
- */
-function snapshotPersistedData<T>(value: T): T {
-    return JSON.parse(JSON.stringify(value)) as T;
-}
-
-/**
- * 消息时间戳以**首次落库**为准：同 id 的消息沿用已存时间戳，新消息才取调用方值（缺省为本次保存时刻）。
- *
- * 前端写穿与后端 persistTurn 每次都整单 upsert、且都给每条消息填 `Date.now()`，若不在这里收口，
- * 每保存一次所有历史消息的时间都被改写为同一时刻（实测会话里 user/assistant 时间戳完全相同）。
- * 后端在请求开始时先落 user 消息、流结束再落 assistant，因此两者各自得到真实的发生时刻。
- */
-function preserveMessageTimestamps(
-    incoming: StoredMessage[],
-    previous: StoredMessage[] | undefined,
-    now: number
-): StoredMessage[] {
-    const known = new Map<string, number>();
-    for (const m of previous ?? []) {
-        if (typeof m.timestamp === 'number') known.set(m.id, m.timestamp);
-    }
-    return incoming.map((m) => ({ ...m, timestamp: known.get(m.id) ?? m.timestamp ?? now }));
-}
-
-function isToolOrFile(part: unknown) {
-    const type = (part as { type?: unknown } | null)?.type;
-    return typeof type === 'string' && (type.startsWith('tool-') || type === 'dynamic-tool' || type === 'file');
-}
-
-/**
- * 合并消息：已存顺序为底，新 id 追加，同 id 以新内容覆盖但保留首次落库时间戳。
- * 用于 `appendMessages` —— 请求起始与 onFinish 各自带来同一批历史消息，按 id 去重才不会重复落盘。
- */
-function mergeMessages(existing: StoredMessage[], incoming: StoredMessage[], now: number): StoredMessage[] {
-    const positions = new Map(existing.map((m, i) => [m.id, i]));
-    const merged = existing.map((m) => ({ ...m }));
-    for (const msg of incoming) {
-        const at = positions.get(msg.id);
-        if (at === undefined) {
-            positions.set(msg.id, merged.length);
-            merged.push({ ...msg, timestamp: msg.timestamp ?? now });
-        } else {
-            merged[at] = { ...msg, timestamp: merged[at].timestamp ?? msg.timestamp ?? now };
-        }
-    }
-    return merged;
-}
-
-/** 由首条用户消息派生标题（与前端 send() 的截断规则一致）。 */
-export function deriveTitleFromMessages(messages: StoredMessage[]): string {
-    const firstUser = messages.find((m) => m.role === 'user');
-    const text = firstUser?.content?.trim() || '新会话';
-    return text.slice(0, 20) + (text.length > 20 ? '...' : '');
 }
 
 /**
@@ -601,48 +329,8 @@ export class ConversationStore {
                 roots: meta.roots
             };
 
-            // 在同一写队列内复核客户端快照，避免旧窗口的流式追加复活已回滚的历史。
-            const guard = meta.historyGuard;
-            const expected = guard?.expectedReplyId;
-            const history = base.messages;
-            const conflict = () => new ConversationConflictError('会话历史已变更，请重新加载后重试');
-            const alreadyReplaced =
-                expected &&
-                guard?.finishing &&
-                incoming.at(-1)?.role === 'assistant' &&
-                history.length === incoming.length &&
-                history.every((m, i) => m.id === incoming[i].id);
-            if (
-                guard?.baseMessageIds?.some(
-                    (key, i) => history[i]?.id !== key && !(alreadyReplaced && i === history.length - 1)
-                )
-            )
-                throw conflict();
-            let previous = history;
-            if (expected) {
-                // 重发期间不提前覆盖原问题。仅在拿到有效回复后，一次写入新问答，断线也无需前端补写。
-                const oldReply = history.at(-1);
-                const question = history.at(-2);
-                if (
-                    (!alreadyReplaced && oldReply?.id !== expected) ||
-                    oldReply?.role !== 'assistant' ||
-                    question?.role !== 'user' ||
-                    incoming[history.length - 2]?.role !== 'user' ||
-                    history.slice(0, -1).some((m, i) => incoming[i]?.id !== m.id)
-                )
-                    throw conflict();
-                // 手工构造重发也不能借替换末条回复移除审批、工具执行记录或附件。
-                if (!alreadyReplaced && oldReply.parts?.some(isToolOrFile)) throw conflict();
-                if (incoming.length === history.length - 1) return toMeta(base);
-                if (!guard?.finishing || incoming.length !== history.length || incoming.at(-1)?.role !== 'assistant')
-                    throw conflict();
-                // 与桌面 hasReply 一致，只有空白的中断回复不能挤掉上一个有效版本。
-                const reply = incoming.at(-1)!;
-                if (!reply.content.trim() && !reply.parts?.some(isToolOrFile)) return toMeta(base);
-                previous = history.slice(0, -1);
-                incoming = incoming.slice(-2);
-            }
-
+            const guarded = guardAppend(base, incoming, meta);
+            if (!guarded) return toMeta(base);
             const conv: SavedConversation = {
                 ...base,
                 // 标题锁：AI 已命名（titleAuto）则任何追加都不覆盖；否则允许用 meta.title 更新。
@@ -653,7 +341,7 @@ export class ConversationStore {
                 roots: base.roots ?? meta.roots,
                 approvalTurn: meta.approvalTurn ?? base.approvalTurn,
                 updatedAt: now,
-                messages: mergeMessages(previous, incoming, now)
+                messages: mergeMessages(guarded.previous, guarded.incoming, now)
             };
 
             validateQuestionMessages(conv.messages);

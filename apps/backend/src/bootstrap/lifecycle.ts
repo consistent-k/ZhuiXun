@@ -70,7 +70,11 @@ export async function startServer(
 ): Promise<RunningBackend> {
     const instance = await claimBackendInstance();
     try {
-        const backend = await startListening(channelPlugins, notify);
+        // 探测后端口仍可能被抢占，此时服务已启动却没有可供宿主 close 的句柄。
+        const backend = await startListening(channelPlugins, notify).catch(async (error) => {
+            await shutdownServices();
+            throw error;
+        });
         try {
             await instance.publish(backend.port, getContainer()?.runtime.instanceId);
         } catch (error) {

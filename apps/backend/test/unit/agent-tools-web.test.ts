@@ -2,7 +2,7 @@ import type { WebSettingsView } from '@zhuixun/shared';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { z } from 'zod';
 
-import { createWebTools } from '@/agent/tools/web-tools';
+import { createWebTools } from '@/agent/tools/builtin/web-tools';
 import { getWebSettings } from '@/config/settings-store';
 import { fetchReadablePage, WebAccessError } from '@/platform/web';
 

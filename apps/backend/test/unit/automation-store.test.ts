@@ -273,7 +273,7 @@ it('旧时区记录按本地时区编辑及重新启用', async () => {
 });
 
 it('工具侧拒绝无绑定任务', async () => {
-    const { createAutomationTools } = await import('@/agent/tools/automation-tools');
+    const { createAutomationTools } = await import('@/agent/tools/builtin/automation-tools');
     const { CronCreate } = createAutomationTools(store, 'current');
     await expect(
         CronCreate.execute!(

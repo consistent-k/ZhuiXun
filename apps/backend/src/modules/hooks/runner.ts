@@ -6,8 +6,8 @@ import path from 'node:path';
 import type { HookAuditEntry, HookEventName } from '@zhuixun/shared';
 import dayjs from 'dayjs';
 
-import type { HookPostResult, HookToolCall, HookVerdict, ToolHookRunner } from '@/agent/tools/hook-wrapper';
-import { buildInvocation, killProcessGroup, resolveShell } from '@/agent/tools/shell-tools';
+import type { HookPostResult, HookToolCall, HookVerdict, ToolHookRunner } from '@/agent/tools/core/hook-wrapper';
+import { buildInvocation, killProcessGroup, resolveShell } from '@/agent/tools/shell/shell-tools';
 import { paths } from '@/config/paths';
 import { KILL_GRACE_MS, WORKSPACE_DIR } from '@/config/shell';
 import { createLogger } from '@/platform/logging/index';
