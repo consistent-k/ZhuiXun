@@ -44,7 +44,6 @@ const useStyles = createStyles(({ css }) => {
             },
 
             '& .term-chevron': {
-                fontSize: 10,
                 color: colors.muted,
                 transition: 'transform var(--motion-fast) var(--motion-ease)',
                 flex: 'none'

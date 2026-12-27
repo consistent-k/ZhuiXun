@@ -1,12 +1,6 @@
-import {
-    CheckCircleFilled,
-    ClockCircleOutlined,
-    LoadingOutlined,
-    LockOutlined,
-    OrderedListOutlined
-} from '@ant-design/icons';
 import { getToolName, isToolUIPart, type UIMessage } from 'ai';
 import { Button, Popover } from 'antd';
+import { CircleCheck, Clock, ListOrdered, LoaderCircle, Lock } from 'lucide-react';
 import { memo, useMemo, useState } from 'react';
 
 import type { Task, TaskToolOutput } from '@/types/task';
@@ -45,10 +39,10 @@ function isBlocked(task: Task, completedIds: Set<string>): boolean {
 }
 
 function StatusIcon({ task, blocked }: { task: Task; blocked: boolean }) {
-    if (task.status === 'completed') return <CheckCircleFilled className="task-panel-icon--done" />;
-    if (task.status === 'in_progress') return <LoadingOutlined className="task-panel-icon--doing" />;
-    if (blocked) return <LockOutlined className="task-panel-icon--blocked" />;
-    return <ClockCircleOutlined className="task-panel-icon--pending" />;
+    if (task.status === 'completed') return <CircleCheck className="task-panel-icon--done" />;
+    if (task.status === 'in_progress') return <LoaderCircle className="task-panel-icon--doing" />;
+    if (blocked) return <Lock className="task-panel-icon--blocked" />;
+    return <Clock className="task-panel-icon--pending" />;
 }
 
 interface TaskPanelViewProps {
@@ -114,7 +108,7 @@ const TaskPanelView = memo(function TaskPanelView({ tasks }: TaskPanelViewProps)
             <Button
                 type="text"
                 size="small"
-                icon={<OrderedListOutlined />}
+                icon={<ListOrdered />}
                 aria-label={`任务清单，已完成 ${doneCount}/${tasks.length}`}
                 aria-expanded={open}
                 onKeyDown={(event) => {

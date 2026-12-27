@@ -1,4 +1,4 @@
-import { BulbOutlined, ThunderboltOutlined } from '@ant-design/icons';
+import { Lightbulb, Zap } from 'lucide-react';
 
 import { truncateSingleLine } from '../format';
 import { readInput, readString, type ToolItem } from '../model';
@@ -38,7 +38,7 @@ export function memoryPresentation(item: ToolItem): ToolPresentation {
     const input = readInput(item);
     const name = readString(input, ['name']);
     return {
-        icon: <BulbOutlined />,
+        icon: <Lightbulb />,
         kindLabel: '记忆',
         primary: truncateSingleLine(memoryLabel(item, name), 90),
         sourceLabel: '内置',
@@ -51,7 +51,7 @@ export function skillPresentation(item: ToolItem): ToolPresentation {
     const input = readInput(item);
     const name = readString(input, ['skillId', 'name']);
     return {
-        icon: <ThunderboltOutlined />,
+        icon: <Zap />,
         kindLabel: '技能',
         primary: truncateSingleLine(skillLabel(item, name), 90),
         sourceLabel: '内置',

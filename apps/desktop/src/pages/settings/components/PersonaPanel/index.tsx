@@ -1,6 +1,6 @@
-import { CopyOutlined, DeleteOutlined, EditOutlined, PlusOutlined } from '@ant-design/icons';
 import { useRequest } from 'ahooks';
 import { App, Button, Select, Space, Tag, Typography } from 'antd';
+import { Copy, Pencil, Plus, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 
 import { EmptyState, LoadFailure, LoadingState } from '@/components/ContentState';
@@ -94,7 +94,7 @@ export function PersonaPanel() {
     return (
         <div className={cx('persona-panel', styles.toString())}>
             <div className="persona-panel-header">
-                <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>
+                <Button type="primary" icon={<Plus />} onClick={openCreate}>
                     新建风格
                 </Button>
             </div>
@@ -145,18 +145,13 @@ export function PersonaPanel() {
                                     <Button
                                         type="link"
                                         size="small"
-                                        icon={<EditOutlined />}
+                                        icon={<Pencil />}
                                         onClick={() => openEdit(persona)}
                                     >
                                         编辑
                                     </Button>
                                 )}
-                                <Button
-                                    type="link"
-                                    size="small"
-                                    icon={<CopyOutlined />}
-                                    onClick={() => openCopy(persona)}
-                                >
+                                <Button type="link" size="small" icon={<Copy />} onClick={() => openCopy(persona)}>
                                     {persona.kind === 'custom' ? '复制' : '另存为'}
                                 </Button>
                                 {persona.kind === 'custom' && (
@@ -164,7 +159,7 @@ export function PersonaPanel() {
                                         type="link"
                                         danger
                                         size="small"
-                                        icon={<DeleteOutlined />}
+                                        icon={<Trash2 />}
                                         onClick={() => handleDelete(persona)}
                                     >
                                         删除

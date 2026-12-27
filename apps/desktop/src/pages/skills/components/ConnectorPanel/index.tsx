@@ -1,16 +1,17 @@
-import {
-    CloudServerOutlined,
-    DeleteOutlined,
-    EditOutlined,
-    KeyOutlined,
-    PauseCircleOutlined,
-    PlayCircleOutlined,
-    PlusOutlined,
-    ReloadOutlined,
-    ToolOutlined
-} from '@ant-design/icons';
 import { useRequest } from 'ahooks';
 import { App, Button, Card, Popconfirm, Space, Spin, Switch, Tag } from 'antd';
+import {
+    CircleAlert,
+    CirclePause,
+    CirclePlay,
+    KeyRound,
+    Pencil,
+    Plus,
+    RefreshCw,
+    Server,
+    Trash2,
+    Wrench
+} from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { EmptyState, LoadFailure, LoadingState } from '@/components/ContentState';
@@ -170,7 +171,7 @@ export function ConnectorPanel() {
         <div className={cx('connector-panel', styles.toString())}>
             <div className="connector-panel-toolbar">
                 <h2 className="connector-panel-heading">应用连接器</h2>
-                <Button type="primary" icon={<PlusOutlined />} onClick={handleAdd}>
+                <Button type="primary" icon={<Plus />} onClick={handleAdd}>
                     自定义 MCP
                 </Button>
             </div>
@@ -199,7 +200,7 @@ export function ConnectorPanel() {
                         >
                             <div className="connector-panel-card-header">
                                 <div className="connector-panel-card-title">
-                                    <CloudServerOutlined />
+                                    <Server />
                                     {server.name}
                                     {server.disabled ? (
                                         <Tag color="default">已禁用</Tag>
@@ -212,7 +213,7 @@ export function ConnectorPanel() {
                                         <Button
                                             type="text"
                                             size="small"
-                                            icon={<KeyOutlined />}
+                                            icon={<KeyRound />}
                                             onClick={() => handleAuth(server.name)}
                                             style={
                                                 server.authenticated
@@ -229,13 +230,13 @@ export function ConnectorPanel() {
                                         disabled={loading || !!error || pending.has(server.name)}
                                         checked={!server.disabled}
                                         onChange={() => handleToggle(server.name)}
-                                        checkedChildren={<PlayCircleOutlined />}
-                                        unCheckedChildren={<PauseCircleOutlined />}
+                                        checkedChildren={<CirclePlay />}
+                                        unCheckedChildren={<CirclePause />}
                                     />
                                     <Button
                                         type="text"
                                         size="small"
-                                        icon={<ReloadOutlined />}
+                                        icon={<RefreshCw />}
                                         onClick={() => handleReconnect(server.name)}
                                         disabled={
                                             loading ||
@@ -250,12 +251,13 @@ export function ConnectorPanel() {
                                     <Button
                                         type="text"
                                         size="small"
-                                        icon={<EditOutlined />}
+                                        icon={<Pencil />}
                                         onClick={() => handleEdit(server)}
                                     >
                                         编辑
                                     </Button>
                                     <Popconfirm
+                                        icon={<CircleAlert />}
                                         title="确定删除此连接器？"
                                         description="删除后将断开连接并移除配置"
                                         onConfirm={() => handleDelete(server.name)}
@@ -263,7 +265,7 @@ export function ConnectorPanel() {
                                         cancelText="取消"
                                         okButtonProps={{ danger: true }}
                                     >
-                                        <Button type="text" size="small" danger icon={<DeleteOutlined />}>
+                                        <Button type="text" size="small" danger icon={<Trash2 />}>
                                             删除
                                         </Button>
                                     </Popconfirm>
@@ -278,7 +280,7 @@ export function ConnectorPanel() {
                                 {(server.transport === 'sse' || server.transport === 'streamableHttp') &&
                                     server.url && <span>URL: {server.url}</span>}
                                 <span className="connector-panel-tool-badge">
-                                    <ToolOutlined />
+                                    <Wrench />
                                     {server.toolCount} 个工具
                                 </span>
                                 {server.error && <span className="connector-panel-error">{server.error}</span>}

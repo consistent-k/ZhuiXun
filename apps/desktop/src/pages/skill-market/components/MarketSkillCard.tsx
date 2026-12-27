@@ -1,5 +1,5 @@
-import { DownloadOutlined, KeyOutlined, StarOutlined } from '@ant-design/icons';
 import { Avatar, Button, Card, Tag } from 'antd';
+import { Download, KeyRound, Star } from 'lucide-react';
 
 import type { MarketSkillCard as Card$, SkillHubSecurityStatus } from '@/types/skillhub';
 
@@ -37,7 +37,7 @@ export function MarketSkillCard({ skill, installing, onShowDetail, onInstall }: 
                 {skill.categoryLabel && <Tag>{skill.categoryLabel}</Tag>}
                 {skill.verified && <Tag color="blue">认证</Tag>}
                 {skill.requiresApiKey && (
-                    <Tag icon={<KeyOutlined />} color="gold">
+                    <Tag icon={<KeyRound />} color="gold">
                         API Key
                     </Tag>
                 )}
@@ -46,10 +46,10 @@ export function MarketSkillCard({ skill, installing, onShowDetail, onInstall }: 
             <div className="market-grid-desc">{skill.description || '暂无简介'}</div>
             <div className="market-grid-foot" onClick={(e) => e.stopPropagation()}>
                 <span className="market-grid-stat">
-                    <StarOutlined /> {formatCount(skill.stars)}
+                    <Star /> {formatCount(skill.stars)}
                 </span>
                 <span className="market-grid-stat">
-                    <DownloadOutlined /> {formatCount(skill.downloads)}
+                    <Download /> {formatCount(skill.downloads)}
                 </span>
                 <Button
                     type={skill.installed ? 'default' : 'primary'}

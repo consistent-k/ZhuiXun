@@ -1,7 +1,7 @@
-import { DeleteOutlined, EditOutlined, PlusOutlined } from '@ant-design/icons';
 import { clearCache, useRequest } from 'ahooks';
 import { App, Button, Form, Input, Popconfirm, Table, Tag } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
+import { CircleAlert, Pencil, Plus, Trash2 } from 'lucide-react';
 import { useRef, useState } from 'react';
 
 import { EmptyState, LoadFailure, LoadingState } from '@/components/ContentState';
@@ -126,19 +126,20 @@ export function CommandPanel() {
                     <Button
                         type="text"
                         size="small"
-                        icon={<EditOutlined />}
+                        icon={<Pencil />}
                         aria-label="编辑命令"
                         loading={detail.loading && detail.params[0] === row.name}
                         onClick={() => detail.run(row.name)}
                     />
                     <Popconfirm
+                        icon={<CircleAlert />}
                         title={`删除 /${row.name}？`}
                         onConfirm={() => handleDelete(row.name)}
                         okText="删除"
                         cancelText="取消"
                         okButtonProps={{ danger: true }}
                     >
-                        <Button type="text" size="small" danger icon={<DeleteOutlined />} aria-label="删除命令" />
+                        <Button type="text" size="small" danger icon={<Trash2 />} aria-label="删除命令" />
                     </Popconfirm>
                 </span>
             )
@@ -153,7 +154,7 @@ export function CommandPanel() {
                 <span className="command-panel-hint">
                     输入 <code>/命令名 参数</code> 使用提示词模板。
                 </span>
-                <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>
+                <Button type="primary" icon={<Plus />} onClick={openCreate}>
                     新建命令
                 </Button>
             </div>

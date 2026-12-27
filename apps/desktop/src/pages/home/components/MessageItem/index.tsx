@@ -1,21 +1,12 @@
-import {
-    LeftOutlined,
-    RightOutlined,
-    CopyOutlined,
-    EditOutlined,
-    ReloadOutlined,
-    ThunderboltOutlined,
-    UndoOutlined
-} from '@ant-design/icons';
 import type { CommandPartData, TurnStopReason } from '@zhuixun/shared';
-import { getToolName, type UIMessage } from 'ai';
+import type { UIMessage } from 'ai';
 import { App, Button, Popconfirm, Popover, Tag } from 'antd';
+import { ChevronLeft, ChevronRight, CircleAlert, Copy, Pencil, RefreshCw, Undo2, Zap } from 'lucide-react';
 import { memo, useMemo, useState, type ReactNode } from 'react';
 
 import { attachmentWarnings } from '@/chat/attachment-label';
 import { citationDisplay } from '@/chat/file-citation';
 import { versions } from '@/chat/revisions';
-import Disclosure from '@/components/Disclosure';
 import ReviewSuggestion from '@/components/WorkspaceFiles/ReviewSuggestion';
 import { SUCCESS_CODE } from '@/constant/code';
 import { previewRewindApi, rewindConversationApi } from '@/services';
@@ -25,12 +16,12 @@ import { useComposerDraftStore } from '@/stores/composerDraftStore';
 import { useInlineEditStore, editableAnswerId } from '@/stores/inlineEditStore';
 
 import { ActivityGroup } from '../activity/ActivityGroup';
-import { buildTimeline, processRanges } from '../activity/model';
+import { isActiveStatus, buildTimeline, transcriptSegments, replyText } from '../activity/model';
 import { AskQuestionCard } from '../AskQuestionCard';
 import { useChatActions, usePendingQuestionIds } from '../chat-context';
 import { LoopGuardNotice } from '../LoopGuardNotice';
+import { TurnArtifacts } from '../MessageList/TurnArtifacts';
 import { StreamingMarkdown } from '../StreamingMarkdown';
-import { TaskListCard } from '../TaskListCard';
 import { ThinkingBlock } from '../ThinkingBlock';
 import { FileTurnContext, parseFileReference } from '../WorkspacePanel/file-reference';
 import { FileReference } from '../WorkspacePanel/FileReference';
@@ -59,6 +50,8 @@ function renderFilePart(part: { mediaType?: string; url?: string; filename?: str
 interface MessageRowProps {
     message: UIMessage;
     turnId?: string;
+    endsTurn?: boolean;
+    searchTerm?: string;
     request?: UIMessage;
     lastReply?: UIMessage;
     /** 该消息是否正在流式生成 */
@@ -88,6 +81,8 @@ interface StopMeta {
 export const MessageRow = memo(function MessageRow({
     message,
     turnId,
+    endsTurn,
+    searchTerm,
     request,
     lastReply,
     streaming,
@@ -105,6 +100,9 @@ export const MessageRow = memo(function MessageRow({
     const scheduled = source === 'reminder' || source === 'automation';
     const author = source === 'reminder' ? '固定提醒' : source === 'automation' ? '定时任务' : '你';
     const timeline = useMemo(() => (isUser ? [] : buildTimeline(message.parts)), [isUser, message.parts]);
+
+    // 展示和复制共用分组结果，避免流式输出时反复扫描整轮工具及进度说明。
+    const segments = useMemo(() => transcriptSegments(timeline), [timeline]);
 
     /** 回滚到本条用户消息：还原该轮及其后 Write/Edit 触碰的文件，并把对话截断到此。 */
     const handleRewind = async (turns: string[]) => {
@@ -194,8 +192,11 @@ export const MessageRow = memo(function MessageRow({
     const [selected, setSelected] = useState<number | null>(null);
     const history = useMemo(() => versions(request), [request]);
     const index = selected ?? history.length;
-    const revision = history[index];
-    const text = useMemo(() => revision?.answer ?? messageText(message), [message, revision]);
+    const revision = searchTerm ? undefined : history[index];
+    const text = useMemo(
+        () => revision?.answer ?? (isUser ? messageText(message) : replyText(timeline, segments)),
+        [message, revision, isUser, timeline, segments]
+    );
     const editable = isUser && message.parts.every((part) => part.type === 'text') && !text.trim().startsWith('/');
 
     const handleCopy = async () => {
@@ -242,14 +243,14 @@ export const MessageRow = memo(function MessageRow({
         renderUserParts(message, cx('message-item-command-popover', styles.toString()))
     ) : (
         renderAssistantParts(
-            timeline,
+            segments,
             message.id,
             Boolean(streaming),
-            'message-item-cursor',
             actions,
             currentConversationId ?? '',
             pendingQuestionIds,
-            Boolean((message.metadata as StopMeta | undefined)?.interrupted)
+            Boolean((message.metadata as StopMeta | undefined)?.interrupted),
+            searchTerm
         )
     );
 
@@ -277,13 +278,31 @@ export const MessageRow = memo(function MessageRow({
 
     // 助手消息无任何可见内容且非流式时，renderAssistantParts 返回 null：
     // 整条消息都不渲染，避免留下空的消息容器；出错的空消息仍保留停止提示以便重试。
-    if (!isUser && content === null && !stopNotice && !warnings.length) return null;
+    const showFiles = endsTurn && turnId && !revision;
+    // 只有执行记录时给出明确提示。待审批、暂停或中断已有独立状态，不能把它们误报成正常结束。
+    const toolsOnly =
+        endsTurn &&
+        !busy &&
+        !reason &&
+        !stop?.interrupted &&
+        !revision &&
+        segments.length > 0 &&
+        segments.every(
+            (node) =>
+                node.kind === 'activity' &&
+                node.items.length > 0 &&
+                node.items.every((item) => !isActiveStatus(item.status)) &&
+                !node.steps.some((step) => step.kind === 'task')
+        );
+    if (!isUser && content === null && !stopNotice && !warnings.length)
+        return showFiles ? <TurnArtifacts turnId={turnId} /> : null;
 
     return (
         <FileTurnContext.Provider value={turnId}>
             <div
                 className={cx(
                     'message-item',
+                    isLast && !isUser && !streaming && 'is-latest-reply',
                     editing && 'is-editing',
                     isUser ? 'message-item--user' : 'message-item--assistant',
                     styles.toString()
@@ -292,41 +311,41 @@ export const MessageRow = memo(function MessageRow({
                 id={isUser ? `chat-request-${message.id}` : undefined}
             >
                 <div className="message-item-main">
-                    <div className="message-item-author">
-                        {!isUser && <img src="/favicon.svg" width={24} height={24} alt="" />}
-                        <span>{isUser ? author : source === 'reminder' ? '提醒内容' : '追寻'}</span>
-                        {history.length > 0 && !streaming && (
-                            <div className="reply-versions">
-                                <Button
-                                    type="text"
-                                    size="small"
-                                    aria-label="上一版回答"
-                                    icon={<LeftOutlined />}
-                                    disabled={!index}
-                                    onClick={() => setSelected(index - 1)}
-                                />
-                                <span role="status">
-                                    {index + 1} / {history.length + 1}
-                                </span>
-                                <Button
-                                    type="text"
-                                    size="small"
-                                    aria-label="下一版回答"
-                                    icon={<RightOutlined />}
-                                    disabled={!revision}
-                                    onClick={() => setSelected(index + 1 === history.length ? null : index + 1)}
-                                />
-                                {revision && (
-                                    <Button type="text" size="small" onClick={() => setSelected(null)}>
-                                        返回最新版
-                                    </Button>
-                                )}
-                            </div>
-                        )}
-                    </div>
+                    <span className={scheduled ? 'message-item-author' : 'message-item-author-hidden'}>
+                        {isUser ? author : source === 'reminder' ? '提醒内容' : scheduled ? '任务结果' : '追寻'}
+                    </span>
+                    {history.length > 0 && !streaming && !searchTerm && (
+                        <div className="reply-versions">
+                            <Button
+                                type="text"
+                                size="small"
+                                aria-label="上一版回答"
+                                icon={<ChevronLeft />}
+                                disabled={!index}
+                                onClick={() => setSelected(index - 1)}
+                            />
+                            <span role="status">
+                                {index + 1} / {history.length + 1}
+                            </span>
+                            <Button
+                                type="text"
+                                size="small"
+                                aria-label="下一版回答"
+                                icon={<ChevronRight />}
+                                disabled={!revision}
+                                onClick={() => setSelected(index + 1 === history.length ? null : index + 1)}
+                            />
+                            {revision && (
+                                <Button type="text" size="small" onClick={() => setSelected(null)}>
+                                    返回最新版
+                                </Button>
+                            )}
+                        </div>
+                    )}
                     <div
                         className={cx(
                             'message-item-bubble',
+                            streaming && timeline.at(-1)?.kind === 'text' && 'is-writing',
                             isUser ? 'message-item-bubble--user' : 'message-item-bubble--assistant'
                         )}
                     >
@@ -349,21 +368,21 @@ export const MessageRow = memo(function MessageRow({
                             content
                         )}
                     </div>
+                    {toolsOnly && <div className="message-item-no-answer">本次执行没有返回文字答复。</div>}
                     {!revision && stopNotice}
-                    {/* 操作条：用户/助手都常驻占位（高度恒定），保证每条消息结构一致、间距均匀；
-                    默认隐藏，悬停该条消息时淡入。回滚只对用户消息有意义。 */}
-                    {!editing && content !== null && (
+                    {showFiles && <TurnArtifacts turnId={turnId} />}
+                    {!editing && content !== null && (isUser || text.trim()) && (
                         <div className="message-item-actions">
                             {text.trim() && (
                                 <Button
                                     className="message-item-action-btn"
                                     type="text"
                                     size="small"
-                                    icon={<CopyOutlined />}
+                                    icon={<Copy />}
                                     onClick={handleCopy}
-                                >
-                                    复制
-                                </Button>
+                                    aria-label={isUser ? '复制问题' : '复制答复'}
+                                    title={isUser ? '复制问题' : '复制答复'}
+                                />
                             )}
                             {!scheduled && request && !revision && !busy && !streaming && !reason && text.trim() && (
                                 <ReviewSuggestion key={message.id} prompt={messageText(request)} answer={text} />
@@ -374,11 +393,10 @@ export const MessageRow = memo(function MessageRow({
                                     size="small"
                                     className="message-item-action-btn"
                                     title={editable ? '编辑并重发' : '将文字带回输入框，保留原消息'}
-                                    icon={<EditOutlined />}
+                                    icon={<Pencil />}
                                     onClick={edit}
-                                >
-                                    编辑
-                                </Button>
+                                    aria-label="编辑"
+                                />
                             )}
                             {!scheduled &&
                                 request &&
@@ -388,6 +406,7 @@ export const MessageRow = memo(function MessageRow({
                                 !reason &&
                                 canReplaceReply(message) && (
                                     <Popconfirm
+                                        icon={<CircleAlert />}
                                         title="重新生成回复？"
                                         description="原回答将保留在历史版本中。"
                                         okText="重新生成"
@@ -398,10 +417,10 @@ export const MessageRow = memo(function MessageRow({
                                             type="text"
                                             size="small"
                                             className="message-item-action-btn"
-                                            icon={<ReloadOutlined />}
-                                        >
-                                            重新生成
-                                        </Button>
+                                            icon={<RefreshCw />}
+                                            aria-label="重新生成"
+                                            title="重新生成"
+                                        />
                                     </Popconfirm>
                                 )}
                             {isUser && currentConversationId && (
@@ -410,11 +429,11 @@ export const MessageRow = memo(function MessageRow({
                                     type="text"
                                     size="small"
                                     loading={previewing}
-                                    icon={<UndoOutlined />}
+                                    icon={<Undo2 />}
                                     onClick={() => void previewRewind()}
-                                >
-                                    回滚
-                                </Button>
+                                    aria-label="回滚"
+                                    title="回滚"
+                                />
                             )}
                         </div>
                     )}
@@ -453,7 +472,7 @@ function renderUserParts(message: UIMessage, popoverClass: string): ReactNode {
                 title="命令展开内容"
                 content={<pre className="message-item-command-expanded">{command.data.expanded ?? ''}</pre>}
             >
-                <Tag className="message-item-command-tag" icon={<ThunderboltOutlined />}>
+                <Tag className="message-item-command-tag" icon={<Zap />}>
                     /{command.data.name}
                 </Tag>
             </Popover>
@@ -493,52 +512,19 @@ function renderUserParts(message: UIMessage, popoverClass: string): ReactNode {
     return nodes;
 }
 
-function ProcessSummary({ count, issues, children }: { count: number; issues: number; children: ReactNode }) {
-    const [open, setOpen] = useState(false);
-    return (
-        <div className="message-process">
-            <Button
-                type="text"
-                size="small"
-                aria-expanded={open}
-                onClick={() => setOpen(!open)}
-                icon={<RightOutlined rotate={open ? 90 : 0} />}
-            >
-                过程记录 · {count} 个操作{issues > 0 && <Tag color="warning">{issues} 项需注意</Tag>}
-            </Button>
-            <Disclosure open={open}>{children}</Disclosure>
-        </div>
-    );
-}
-
 function renderAssistantParts(
-    nodes: ReturnType<typeof buildTimeline>,
+    segments: ReturnType<typeof transcriptSegments>,
     messageId: string,
     streaming: boolean,
-    cursorClass: string,
     actions: ReturnType<typeof useChatActions>,
     conversationId: string,
     pendingQuestionIds: ReadonlySet<string>,
-    interrupted: boolean
+    interrupted: boolean,
+    searchTerm?: string
 ): ReactNode {
     const rendered: ReactNode[] = [];
-    const ranges = streaming ? new Map<number, { end: number; count: number; issues: number }>() : processRanges(nodes);
-    let active: ReactNode[] = rendered;
-    let end = -1;
     let hasVisibleContent = false;
-
-    nodes.forEach((node, index) => {
-        if (index === end) active = rendered;
-        const range = ranges.get(index);
-        if (range) {
-            end = range.end;
-            active = [];
-            rendered.push(
-                <ProcessSummary key={'process:' + node.key} count={range.count} issues={range.issues}>
-                    {active}
-                </ProcessSummary>
-            );
-        }
+    segments.forEach((node, index) => {
         if (node.kind === 'text') {
             if (!node.part.text) return;
             hasVisibleContent = true;
@@ -546,11 +532,11 @@ function renderAssistantParts(
             // 命中主进程 setWindowOpenHandler → shell.openExternal 用系统默认浏览器打开，避免替换当前应用地址。
             // StreamingMarkdown：按顶层块切分逐块渲染，已完成的块被 memo 冻结，流式中只重算末尾一块。
             // 只有「消息仍在流式 且 该 text 是最后一个节点」才算增长中，末尾块才开 XMarkdown 的流式缓存。
-            active.push(
+            rendered.push(
                 <StreamingMarkdown
                     key={node.key}
                     text={node.part.text}
-                    streaming={streaming && index === nodes.length - 1}
+                    streaming={streaming && index === segments.length - 1}
                 />
             );
             return;
@@ -558,7 +544,7 @@ function renderAssistantParts(
         if (node.kind === 'reasoning') {
             if (!node.part.text) return;
             hasVisibleContent = true;
-            active.push(
+            rendered.push(
                 <ThinkingBlock
                     key={node.key}
                     text={node.part.text}
@@ -571,7 +557,7 @@ function renderAssistantParts(
         }
         if (node.kind === 'file') {
             hasVisibleContent = true;
-            active.push(
+            rendered.push(
                 <div key={node.key} className="message-item-attachments">
                     {renderFilePart(node.part, `file-inner-${node.key}`)}
                 </div>
@@ -580,7 +566,7 @@ function renderAssistantParts(
         }
         if (node.kind === 'question') {
             hasVisibleContent = true;
-            active.push(
+            rendered.push(
                 <AskQuestionCard
                     key={node.key}
                     conversationId={conversationId}
@@ -595,27 +581,22 @@ function renderAssistantParts(
             );
             return;
         }
-        if (node.kind === 'task') {
-            hasVisibleContent = true;
-            active.push(
-                <TaskListCard
-                    key={node.key}
-                    toolName={getToolName(node.part)}
-                    state={node.part.state}
-                    output={'output' in node.part ? node.part.output : undefined}
-                    errorText={'errorText' in node.part ? node.part.errorText : undefined}
-                />
-            );
-            return;
-        }
-
         hasVisibleContent = true;
         // 首个工具出现时就挂载分组，流式追加第二个工具时保留用户的展开态。
-        active.push(<ActivityGroup key={node.key} items={node.items} streaming={streaming} />);
+        rendered.push(
+            <ActivityGroup
+                key={node.key}
+                items={node.items}
+                steps={node.steps}
+                searchTerm={searchTerm}
+                showProgress={index === segments.length - 1}
+                streaming={streaming}
+            />
+        );
     });
 
     // 旧版中断消息只有末尾未闭合的思考片段，不改写历史数据。
-    const tail = nodes.at(-1);
+    const tail = segments.at(-1);
     if (!streaming && (interrupted || (tail?.kind === 'reasoning' && tail.part.state === 'streaming'))) {
         hasVisibleContent = true;
         rendered.push(
@@ -626,9 +607,7 @@ function renderAssistantParts(
             </div>
         );
     }
-    if (streaming && hasVisibleContent && nodes.at(-1)?.kind === 'text') {
-        rendered.push(<span key="cursor" className={cursorClass} />);
-    } else if (!hasVisibleContent) {
+    if (!hasVisibleContent) {
         // 空的 assistant 消息（如出错且无任何输出）不留空白气泡
         return null;
     }

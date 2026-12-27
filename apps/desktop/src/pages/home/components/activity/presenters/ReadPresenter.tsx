@@ -1,4 +1,4 @@
-import { FileTextOutlined } from '@ant-design/icons';
+import { FileText } from 'lucide-react';
 
 import { basename } from '../format';
 import { readInput, readString, type ToolItem } from '../model';
@@ -10,7 +10,7 @@ export function readPresentation(item: ToolItem): ToolPresentation {
     const input = readInput(item);
     const path = readString(input, ['path']);
     return {
-        icon: <FileTextOutlined />,
+        icon: <FileText />,
         kindLabel: '读取文件',
         primary: path ? basename(path) : '读取文件',
         secondary: path || undefined,

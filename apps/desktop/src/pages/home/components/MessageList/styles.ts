@@ -6,22 +6,30 @@ const useStyles = createStyles(({ css }) => {
         '&.message-list': {
             display: 'flex',
             flexDirection: 'column',
-            gap: spacing.md,
+            gap: 16,
+            '& .message-item--assistant:has(.message-item-actions) + .message-item--user': { marginTop: -10 },
+            '& .message-item--user + .message-item--user': { marginTop: 10 },
             '& .turn-artifacts': {
                 display: 'flex',
-                flexWrap: 'wrap',
-                gap: spacing.sm,
+                flexDirection: 'column',
+                marginTop: 12,
+                gap: spacing.xs,
                 '& .workspace-file-reference': {
                     display: 'inline-flex',
                     gap: spacing.sm,
                     alignItems: 'center',
                     maxWidth: '100%',
+                    fontSize: 14,
+                    '& > svg': { color: colors.primary, fontSize: 18 },
+                    '& button': { flexShrink: 0 },
                     padding: '6px 8px 6px 12px',
                     border: '1px solid ' + colors.hairline,
                     borderRadius: rounded.lg,
                     background: colors['surface-soft']
                 },
                 '& .workspace-file-reference > span:nth-child(2)': {
+                    flex: 1,
+                    minWidth: 0,
                     whiteSpace: 'nowrap',
                     overflow: 'hidden',
                     textOverflow: 'ellipsis'

@@ -1,13 +1,5 @@
-import {
-    CheckCircleFilled,
-    CloseCircleFilled,
-    DownOutlined,
-    UpOutlined,
-    LoadingOutlined,
-    SafetyOutlined,
-    WarningFilled
-} from '@ant-design/icons';
 import { Button, Segmented, Tag, Typography } from 'antd';
+import { ChevronDown, ChevronUp, CircleCheck, CircleX, LoaderCircle, Shield, TriangleAlert } from 'lucide-react';
 import { useContext, useId, useMemo, useState, type ReactNode } from 'react';
 
 import type { RememberScope } from '@/types/permission';
@@ -136,7 +128,7 @@ export function ApprovalCardBody({
     if (actions === 'none' && status === 'pending' && !isAutomatic) {
         return (
             <div className={cx('approval-inline', styles.toString())} data-approval-id={approvalId}>
-                <SafetyOutlined />
+                <Shield />
                 <span>{actionable ? `${displayName} 待确认` : `${displayName} · 该轮已结束`}</span>
                 {fileTarget && (
                     <bdi className="approval-inline-path" title={fileTarget}>
@@ -183,7 +175,7 @@ export function ApprovalCardBody({
             >
                 <div className="approval-card-bar">
                     <div className="approval-card-heading">
-                        <SafetyOutlined className="approval-card-icon" />
+                        <Shield className="approval-card-icon" />
                         <div className="approval-card-summary" role="status" aria-live="polite">
                             <span className="approval-card-summary-title">{displayName}待确认</span>
                             {target && (
@@ -199,7 +191,7 @@ export function ApprovalCardBody({
                             type="text"
                             aria-expanded={detailOpen}
                             aria-controls={detailsId}
-                            icon={detailOpen ? <UpOutlined /> : <DownOutlined />}
+                            icon={detailOpen ? <ChevronUp /> : <ChevronDown />}
                             onClick={() => setDetailOpen((open) => !open)}
                         >
                             {detailOpen ? '收起' : detailLabel}
@@ -293,7 +285,7 @@ export function ApprovalCardBody({
     return (
         <div className={cx('approval-card', styles.toString())} data-approval-id={approvalId}>
             <div className="approval-card-header">
-                <SafetyOutlined className="approval-card-icon" />
+                <Shield className="approval-card-icon" />
                 <Title level={5} className="approval-card-title">
                     {status === 'pending' ? `${displayName} 需要确认` : `${displayName} 审批记录`}
                 </Title>
@@ -349,7 +341,7 @@ export function ApprovalCardBody({
 
             {status === 'approved' && (
                 <div className="approval-card-status">
-                    <CheckCircleFilled className="approval-card-status-icon-success" />
+                    <CircleCheck className="approval-card-status-icon-success" />
                     <Text className="approval-card-status-text">{isAutomatic ? '自动批准' : '已批准'}</Text>
                 </div>
             )}
@@ -357,9 +349,9 @@ export function ApprovalCardBody({
             {status === 'denied' && (
                 <div className="approval-card-status approval-card-status--denied">
                     {isAutomatic ? (
-                        <WarningFilled className="approval-card-status-icon-error" />
+                        <TriangleAlert className="approval-card-status-icon-error" />
                     ) : (
-                        <CloseCircleFilled className="approval-card-status-icon-error" />
+                        <CircleX className="approval-card-status-icon-error" />
                     )}
                     <Text className="approval-card-status-text">
                         {isAutomatic ? '已被策略拒绝' : '已拒绝'}
@@ -370,7 +362,7 @@ export function ApprovalCardBody({
 
             {status === 'pending' && isAutomatic && (
                 <div className="approval-card-status">
-                    <LoadingOutlined className="approval-card-status-icon-pending" />
+                    <LoaderCircle className="approval-card-status-icon-pending" />
                     <Text className="approval-card-status-text">自动处理中...</Text>
                 </div>
             )}

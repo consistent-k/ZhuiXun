@@ -1,4 +1,4 @@
-import { CodeOutlined } from '@ant-design/icons';
+import { Terminal } from 'lucide-react';
 
 import { truncateSingleLine } from '../format';
 import { readInput, readOutputRecord, readString, type ToolItem } from '../model';
@@ -10,7 +10,7 @@ export function bashPresentation(item: ToolItem): ToolPresentation {
     const input = readInput(item);
     const command = readString(input, ['command']);
     return {
-        icon: <CodeOutlined />,
+        icon: <Terminal />,
         kindLabel: item.status === 'running' ? '执行中' : '执行命令',
         primary: command ? <code>{truncateSingleLine(command, 90)}</code> : '执行命令',
         sourceLabel: '内置',

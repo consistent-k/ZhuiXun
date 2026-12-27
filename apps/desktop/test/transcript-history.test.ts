@@ -70,3 +70,18 @@ it('侧栏命中优先于已保存的阅读位置，失效命中恢复原位置'
     expect(initialHistory('jump', history, 'gone').saved).toEqual(saved);
     savePosition('jump');
 });
+
+it('同轮多条助手消息跨过渲染组边界，仅最后一条承载成果', () => {
+    const rows = [
+        ...Array.from({ length: 31 }, (_, i) => ({ id: String(i), role: 'user' as const })),
+        { id: 'a', role: 'assistant' as const },
+        { id: 'b', role: 'assistant' as const },
+        { id: 'next', role: 'user' as const }
+    ];
+    expect(visibleRows(rows, 0, 32).at(-1)?.endsTurn).toBe(false);
+    expect(
+        visibleRows(rows, 0)
+            .filter((r) => r.endsTurn)
+            .map((r) => [r.message.id, r.turnId])
+    ).toEqual([['b', '30']]);
+});

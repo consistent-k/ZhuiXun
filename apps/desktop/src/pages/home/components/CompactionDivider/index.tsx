@@ -1,6 +1,6 @@
-import { CompressOutlined } from '@ant-design/icons';
 import type { CompactionMarker } from '@zhuixun/shared';
 import { Tooltip } from 'antd';
+import { Minimize2 } from 'lucide-react';
 
 import useStyles from './styles';
 
@@ -26,7 +26,7 @@ export function CompactionDivider({ marker, manual }: CompactionDividerProps) {
             <span className="compaction-divider-line" />
             <Tooltip title={detail}>
                 <span className="compaction-divider-label">
-                    <CompressOutlined />
+                    <Minimize2 />
                     {manual ? '上下文已手动压缩' : '上下文已自动压缩'}
                 </span>
             </Tooltip>

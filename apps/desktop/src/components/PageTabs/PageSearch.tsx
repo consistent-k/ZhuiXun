@@ -1,5 +1,5 @@
-import { SearchOutlined } from '@ant-design/icons';
 import { Input, type InputProps } from 'antd';
+import { CircleX, Search } from 'lucide-react';
 
 import { colors, controlHeights, rounded } from '@/theme/tokens';
 import createStyles from '@/utils/createStyles';
@@ -12,7 +12,7 @@ const useStyles = createStyles(({ css }) =>
             background: colors['surface-soft'],
             borderColor: 'transparent',
             '&:focus-within': { borderColor: colors.muted, boxShadow: 'none' },
-            '& .anticon-search': { color: colors.muted, marginRight: 4 },
+            '& .lucide-search': { color: colors.muted, marginRight: 4 },
             '& input': { fontSize: 13 }
         }
     })
@@ -21,5 +21,12 @@ const useStyles = createStyles(({ css }) =>
 /** 列表即时筛选。宽度由所在工具栏决定。 */
 export default function PageSearch({ className, ...props }: InputProps) {
     const { styles, cx } = useStyles();
-    return <Input {...props} className={cx(styles.toString(), className)} prefix={<SearchOutlined />} allowClear />;
+    return (
+        <Input
+            {...props}
+            className={cx(styles.toString(), className)}
+            prefix={<Search />}
+            allowClear={{ clearIcon: <CircleX /> }}
+        />
+    );
 }

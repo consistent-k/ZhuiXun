@@ -1,4 +1,5 @@
 import { Button, Input, Select } from 'antd';
+import { CircleX } from 'lucide-react';
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 
 import { codeTokens, sourceIndex } from './source';
@@ -48,7 +49,7 @@ export default function SourcePreview({ text, line, markdown }: { text: string; 
                 )}
                 <Input
                     size="small"
-                    allowClear
+                    allowClear={{ clearIcon: <CircleX /> }}
                     aria-label="搜索内容"
                     placeholder="搜索内容"
                     value={query}

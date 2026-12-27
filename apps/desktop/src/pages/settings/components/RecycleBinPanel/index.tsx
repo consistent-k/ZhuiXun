@@ -1,6 +1,6 @@
-import { ReloadOutlined } from '@ant-design/icons';
 import { useRequest } from 'ahooks';
 import { App, Button, Flex, Listy, Popconfirm, Space, Spin, Typography } from 'antd';
+import { CircleAlert, RefreshCw } from 'lucide-react';
 import { useRef, useState } from 'react';
 
 import { EmptyState, LoadFailure, LoadingState } from '@/components/ContentState';
@@ -49,7 +49,7 @@ export function RecycleBinPanel() {
                 <span className="settings-page-hint">
                     恢复项目会保留项目指令与记忆。已移至未分组的会话不会自动移回。
                 </span>
-                <Button size="small" icon={<ReloadOutlined />} disabled={busy} onClick={refresh}>
+                <Button size="small" icon={<RefreshCw />} disabled={busy} onClick={refresh}>
                     刷新
                 </Button>
             </div>
@@ -76,6 +76,7 @@ export function RecycleBinPanel() {
                                         恢复
                                     </Button>
                                     <Popconfirm
+                                        icon={<CircleAlert />}
                                         title="彻底删除该项目？"
                                         description="将连同项目指令与项目记忆一并永久删除，不可恢复。其会话已在删除时移到未分组、不受影响。"
                                         okText="彻底删除"

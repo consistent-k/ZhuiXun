@@ -1,4 +1,5 @@
 import { App, DatePicker, Form, Input, InputNumber, Select, Space, TimePicker, Typography } from 'antd';
+import { Check, Search } from 'lucide-react';
 import { useId } from 'react';
 
 import Modal from '@/components/Modal';
@@ -281,7 +282,13 @@ function AutomationForm({
             </div>
             {kind === 'weekly' && (
                 <Form.Item name="weekdays" label="星期" rules={[{ required: true, message: '请选择星期' }]}>
-                    <Select mode="multiple" options={WEEKDAY_OPTIONS} placeholder="选择每周哪几天" />
+                    <Select
+                        mode="multiple"
+                        menuItemSelectedIcon={<Check />}
+                        showSearch={{ searchIcon: <Search /> }}
+                        options={WEEKDAY_OPTIONS}
+                        placeholder="选择每周哪几天"
+                    />
                 </Form.Item>
             )}
             {kind === 'cron' && (

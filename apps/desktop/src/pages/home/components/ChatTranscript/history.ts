@@ -57,6 +57,8 @@ export function visibleRows<T extends Row>(messages: readonly T[], start: number
             message,
             turnId,
             isLast: i === messages.length - 1,
+            // 以完整消息序列判断轮末，避免跨渲染批次时重复展示交付物。
+            endsTurn: message.role === 'assistant' && (!messages[i + 1] || messages[i + 1].role === 'user'),
             request: message.role === 'assistant' && messages[i - 1]?.role === 'user' ? messages[i - 1] : undefined,
             lastReply: message.role === 'user' && i === messages.length - 2 ? messages[i + 1] : undefined
         });

@@ -1,4 +1,4 @@
-import { FolderOpenOutlined, SearchOutlined } from '@ant-design/icons';
+import { FolderOpen, Search } from 'lucide-react';
 
 import { truncateSingleLine } from '../format';
 import { readInput, readOutputRecord, readString, type ToolItem } from '../model';
@@ -14,7 +14,7 @@ export function grepPresentation(item: ToolItem): ToolPresentation {
     const matched = output.matched === true;
     const matchedLines = text ? text.split('\n').filter(Boolean).length : 0;
     return {
-        icon: <SearchOutlined />,
+        icon: <Search />,
         kindLabel: '检索内容',
         primary: pattern ? <code>{truncateSingleLine(pattern, 80)}</code> : '检索内容',
         secondary: matched ? `${matchedLines} 条匹配` : '无匹配',
@@ -30,7 +30,7 @@ export function globPresentation(item: ToolItem): ToolPresentation {
     const pattern = readString(input, ['pattern']);
     const count = typeof output.count === 'number' ? output.count : 0;
     return {
-        icon: <FolderOpenOutlined />,
+        icon: <FolderOpen />,
         kindLabel: '查找文件',
         primary: pattern ? <code>{truncateSingleLine(pattern, 80)}</code> : '查找文件',
         secondary: `${count} 个文件`,

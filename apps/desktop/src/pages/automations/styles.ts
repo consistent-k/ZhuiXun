@@ -107,8 +107,7 @@ const useStyles = createStyles(({ css }) => {
                     whiteSpace: 'nowrap',
                     overflow: 'hidden',
                     textOverflow: 'ellipsis'
-                },
-                '& > .anticon': { fontSize: 11 }
+                }
             },
             flex: 1,
             minWidth: 0,
@@ -162,8 +161,8 @@ const useStyles = createStyles(({ css }) => {
                 lineHeight: 1.6,
                 color: colors.body,
                 fontVariantNumeric: 'tabular-nums',
-                '& .anticon': { marginRight: 3, color: colors.muted },
-                '& span:not(.anticon)': { display: 'block', marginTop: 4, fontSize: 12, color: colors.muted }
+                '& .lucide': { marginRight: 3, color: colors.muted },
+                '& span': { display: 'block', marginTop: 4, fontSize: 12, color: colors.muted }
             },
             '& .automation-actions': {
                 display: 'flex',

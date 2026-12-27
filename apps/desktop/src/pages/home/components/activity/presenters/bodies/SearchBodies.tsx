@@ -1,4 +1,4 @@
-import { FileOutlined } from '@ant-design/icons';
+import { FileIcon } from 'lucide-react';
 
 import { readOutputRecord, readString, type ToolItem } from '../../model';
 import useStyles from '../styles';
@@ -26,7 +26,7 @@ export function GlobBody({ item }: { item: ToolItem }) {
             <ul className="tool-presenter-list">
                 {files.map((file) => (
                     <li key={`glob-file-${file}`} className="tool-presenter-list-item">
-                        <FileOutlined className="tool-presenter-list-icon" />
+                        <FileIcon className="tool-presenter-list-icon" />
                         <span className="tool-presenter-list-name" title={file}>
                             {file}
                         </span>

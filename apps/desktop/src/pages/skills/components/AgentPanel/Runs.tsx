@@ -1,7 +1,7 @@
-import { ArrowLeftOutlined, RightOutlined } from '@ant-design/icons';
 import type { AgentRun } from '@zhuixun/shared';
 import { useRequest } from 'ahooks';
 import { App, Button, Drawer, Space, Tag } from 'antd';
+import { ArrowLeft, ChevronRight } from 'lucide-react';
 import { useState } from 'react';
 import { useNavigate } from 'react-router';
 
@@ -70,7 +70,7 @@ export function Runs({ back }: { back: () => void }) {
         <>
             <header>
                 <div className="agent-head">
-                    <Button type="text" icon={<ArrowLeftOutlined />} onClick={back} aria-label="返回智能体" />
+                    <Button type="text" icon={<ArrowLeft />} onClick={back} aria-label="返回智能体" />
                     <h2>执行记录</h2>
                 </div>
                 <span className="agent-note">保留最近 100 条已结束记录</span>
@@ -92,7 +92,7 @@ export function Runs({ back }: { back: () => void }) {
                         </div>
                         <span className="agent-note">{usage(r)}</span>
                         <Tag>{states[r.state]}</Tag>
-                        <RightOutlined />
+                        <ChevronRight />
                     </button>
                 ))
             )}

@@ -1,5 +1,5 @@
-import { DeleteOutlined, DownloadOutlined, EditOutlined } from '@ant-design/icons';
 import { Button, Popconfirm, Switch, Tag, Typography } from 'antd';
+import { CircleAlert, Download, Pencil, Trash2 } from 'lucide-react';
 
 import Modal from '@/components/Modal';
 import type { SkillListItem } from '@/types/skill';
@@ -52,14 +52,14 @@ export function SkillDetailModal({
                         checkedChildren="已启用"
                         unCheckedChildren="已停用"
                     />
-                    <Button size="small" icon={<DownloadOutlined />} onClick={() => onExport?.(skill)}>
+                    <Button size="small" icon={<Download />} onClick={() => onExport?.(skill)}>
                         导出
                     </Button>
                     {skill.editable && (
                         <>
                             <Button
                                 size="small"
-                                icon={<EditOutlined />}
+                                icon={<Pencil />}
                                 onClick={() => {
                                     onEdit?.(skill);
                                     onClose();
@@ -68,6 +68,7 @@ export function SkillDetailModal({
                                 编辑
                             </Button>
                             <Popconfirm
+                                icon={<CircleAlert />}
                                 title="删除该技能？"
                                 description="删除后不可恢复"
                                 okText="删除"
@@ -78,7 +79,7 @@ export function SkillDetailModal({
                                     onClose();
                                 }}
                             >
-                                <Button size="small" danger icon={<DeleteOutlined />}>
+                                <Button size="small" danger icon={<Trash2 />}>
                                     删除
                                 </Button>
                             </Popconfirm>

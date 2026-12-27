@@ -1,6 +1,6 @@
-import { AppstoreOutlined, BarsOutlined, LeftOutlined } from '@ant-design/icons';
 import { useMount, useRequest } from 'ahooks';
 import { App, Button, Input, Segmented, Select } from 'antd';
+import { ChevronLeft, CircleX, LayoutGrid, List } from 'lucide-react';
 import { useCallback, useState } from 'react';
 import { useNavigate } from 'react-router';
 
@@ -49,8 +49,8 @@ const SOURCE_OPTIONS = [
 ];
 
 const VIEW_OPTIONS = [
-    { value: 'list', icon: <BarsOutlined /> },
-    { value: 'grid', icon: <AppstoreOutlined /> }
+    { value: 'list', icon: <List /> },
+    { value: 'grid', icon: <LayoutGrid /> }
 ];
 
 // 技能的唯一身份：优先 canonicalName（`@namespace/slug`），回退 slug。
@@ -216,7 +216,7 @@ export function SkillMarketPage() {
     return (
         <div className={cx('skill-market-page', styles.toString())}>
             <PageHeader>
-                <Button type="text" icon={<LeftOutlined />} onClick={() => navigate('/skills?tab=skills')}>
+                <Button type="text" icon={<ChevronLeft />} onClick={() => navigate('/skills?tab=skills')}>
                     返回
                 </Button>
                 <PageTitle>技能广场</PageTitle>
@@ -262,7 +262,7 @@ export function SkillMarketPage() {
                         <Input.Search
                             style={{ width: '100%' }}
                             placeholder="搜索技能名称、描述或关键词..."
-                            allowClear
+                            allowClear={{ clearIcon: <CircleX /> }}
                             value={query}
                             onChange={(e) => setQuery(e.target.value)}
                             onSearch={doSearch}

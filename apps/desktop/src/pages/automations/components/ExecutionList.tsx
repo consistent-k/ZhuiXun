@@ -1,7 +1,7 @@
-import { CheckCircleOutlined, ClockCircleOutlined, PlusOutlined, RightOutlined } from '@ant-design/icons';
 import type { GoalArmRequest, GoalView } from '@zhuixun/shared';
 import { useRequest } from 'ahooks';
 import { App, Button, Drawer, Input, Popconfirm, Segmented, Space, Tag, Typography } from 'antd';
+import { ChevronRight, CircleAlert, CircleCheck, Clock, Plus } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 
@@ -54,7 +54,7 @@ function Evidence({
                     <h4>任务清单</h4>
                     {data.tasks.map((t) => (
                         <p key={t.id}>
-                            {t.status === 'completed' ? <CheckCircleOutlined /> : <ClockCircleOutlined />} {t.subject}
+                            {t.status === 'completed' ? <CircleCheck /> : <Clock />} {t.subject}
                         </p>
                     ))}
                 </section>
@@ -154,7 +154,11 @@ function Detail({
                     </Button>
                 )}
                 {row.job && !finished(row) && (
-                    <Popconfirm title="取消后台任务？" onConfirm={() => act(() => cancelJob(row.job!.id))}>
+                    <Popconfirm
+                        icon={<CircleAlert />}
+                        title="取消后台任务？"
+                        onConfirm={() => act(() => cancelJob(row.job!.id))}
+                    >
                         <Button danger disabled={busy}>
                             取消任务
                         </Button>
@@ -162,6 +166,7 @@ function Detail({
                 )}
                 {row.rule && finished(row) && (
                     <Popconfirm
+                        icon={<CircleAlert />}
                         title="按当前自动化规则再执行一次？"
                         description="请先确认之前的写入或发送结果。"
                         onConfirm={() => act(() => runAutomationApi(row.rule!))}
@@ -178,6 +183,7 @@ function Detail({
                                 <Tag>当前轮结束后可继续</Tag>
                             ) : (
                                 <Popconfirm
+                                    icon={<CircleAlert />}
                                     title="确认已核对上次执行结果？"
                                     description="继续使用剩余轮数，不会撤销已经生效的操作。"
                                     onConfirm={() => act(() => controlGoal(g, 'resume'))}
@@ -195,6 +201,7 @@ function Detail({
                             )
                         )}
                         <Popconfirm
+                            icon={<CircleAlert />}
                             title="停止后续轮次？"
                             description="当前轮仍会执行到结束。"
                             onConfirm={() => act(() => controlGoal(g, 'disarm'))}
@@ -353,7 +360,7 @@ export default function ExecutionList({ history }: { history: boolean }) {
                             onChange={(e) => setQuery(e.target.value)}
                         />
                         {!history && (
-                            <Button type="primary" icon={<PlusOutlined />} onClick={() => setDraft({ goal: '' })}>
+                            <Button type="primary" icon={<Plus />} onClick={() => setDraft({ goal: '' })}>
                                 新建任务
                             </Button>
                         )}
@@ -361,7 +368,7 @@ export default function ExecutionList({ history }: { history: boolean }) {
                 </div>
                 {!history && pending > 0 && !error && (
                     <Button type="link" onClick={() => setParams({ tab: 'history', filter: 'pendingReview' })}>
-                        查看 {pending} 项待验收交付 <RightOutlined />
+                        查看 {pending} 项待验收交付 <ChevronRight />
                     </Button>
                 )}
                 {error ? (
@@ -370,7 +377,7 @@ export default function ExecutionList({ history }: { history: boolean }) {
                     <LoadingState title="正在加载任务" />
                 ) : !visible.length ? (
                     <EmptyState
-                        icon={<ClockCircleOutlined />}
+                        icon={<Clock />}
                         title={
                             term || filter !== 'all' ? '没有匹配的任务' : history ? '暂无执行历史' : '没有进行中的任务'
                         }
@@ -396,7 +403,7 @@ export default function ExecutionList({ history }: { history: boolean }) {
                                     {r.detail && <small>{r.detail}</small>}
                                 </div>
                                 <Tag color={statusColors[state]}>{displayLabels[state]}</Tag>
-                                <RightOutlined />
+                                <ChevronRight />
                             </button>
                         );
                     })

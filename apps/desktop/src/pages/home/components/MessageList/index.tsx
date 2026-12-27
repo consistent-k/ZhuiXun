@@ -1,39 +1,36 @@
-import { EditOutlined, FileSearchOutlined, OrderedListOutlined } from '@ant-design/icons';
 import type { CompactionMetadata } from '@zhuixun/shared';
 import type { UIMessage } from 'ai';
 import { Button } from 'antd';
+import { FileSearch, ListOrdered, Pencil } from 'lucide-react';
 import { Fragment, memo } from 'react';
 
 import { useChatStore } from '@/stores';
 import { useComposerDraftStore } from '@/stores/composerDraftStore';
-import { useWorkspacePanelStore } from '@/stores/workspacePanelStore';
 
 import { useChatMessages, useChatRun } from '../chat-context';
 import { rowGroups, type visibleRows } from '../ChatTranscript/history';
 import { CompactionDivider } from '../CompactionDivider';
 import { MessageRow } from '../MessageItem';
-import { FileReference } from '../WorkspacePanel/FileReference';
 
 import useStyles from './styles';
-import { registeredFiles } from './turn-artifacts';
 
 const starters = [
     {
         label: '整理资料',
         detail: '提取结论与依据',
-        icon: <FileSearchOutlined />,
+        icon: <FileSearch />,
         text: '请从以下资料中提取关键结论，列出依据和仍需核实的信息。\n'
     },
     {
         label: '制定计划',
         detail: '拆解步骤与优先级',
-        icon: <OrderedListOutlined />,
+        icon: <ListOrdered />,
         text: '请帮我把这个目标拆成可执行的步骤，标出优先级和第一步。我的目标是：'
     },
     {
         label: '润色文字',
         detail: '让表达更简洁自然',
-        icon: <EditOutlined />,
+        icon: <Pencil />,
         text: '请保留原意，把下面这段话改得简洁、自然。\n'
     }
 ];
@@ -64,24 +61,8 @@ function ConversationStarters() {
     );
 }
 
-/** 只挂在该轮首条回复下，历史消息跨组渲染时避免重复展示。 */
-function TurnArtifacts({ turnId }: { turnId: string }) {
-    const id = useChatStore((state) => state.currentConversationId);
-    const summary = useWorkspacePanelStore((state) =>
-        id ? state.summaries[id]?.find((turn) => turn.turnId === turnId) : undefined
-    );
-    const files = registeredFiles(summary, id, turnId);
-    if (!files.length) return null;
-    return (
-        <div className="turn-artifacts">
-            {files.map((file) => (
-                <FileReference delivery key={file.path} reference={file} />
-            ))}
-        </div>
-    );
-}
-
 interface GroupProps {
+    location?: { id: string; query: string };
     rows: ReturnType<typeof visibleRows<UIMessage>>;
     isStreaming: boolean;
     error: Error | null;
@@ -90,8 +71,8 @@ interface GroupProps {
 
 // 已加载的历史只比较消息引用。流式更新只需重建尾组的行元素，避免每个 token 重新协调全部历史。
 const MessageGroup = memo(
-    function MessageGroup({ rows, isStreaming, error, pendingInteractionCount }: GroupProps) {
-        return rows.map(({ message, turnId, isLast, request, lastReply }) => {
+    function MessageGroup({ location, rows, isStreaming, error, pendingInteractionCount }: GroupProps) {
+        return rows.map(({ message, turnId, endsTurn, isLast, request, lastReply }) => {
             const streaming = isStreaming && isLast && message.role === 'assistant';
             // 本轮若触发过上下文压缩，metadata.compaction 存在：在该消息前渲染「上下文已压缩」分隔条
             const meta = message.metadata as CompactionMetadata | undefined;
@@ -103,6 +84,8 @@ const MessageGroup = memo(
                     {compaction && <CompactionDivider marker={compaction} />}
                     <MessageRow
                         message={message}
+                        endsTurn={endsTurn}
+                        searchTerm={location?.id === message.id ? location.query : undefined}
                         turnId={turnId}
                         request={request}
                         lastReply={lastReply}
@@ -112,13 +95,13 @@ const MessageGroup = memo(
                         // 停止提示的按钮只在最后一条上出现，其余行固定 false，避免 status 变化让历史行重渲染
                         busy={isLast && (isStreaming || pendingInteractionCount > 0)}
                     />
-                    {request && turnId && <TurnArtifacts turnId={turnId} />}
                     {manualCompaction && <CompactionDivider marker={manualCompaction} manual />}
                 </Fragment>
             );
         });
     },
     (before, after) =>
+        before.location === after.location &&
         before.isStreaming === after.isStreaming &&
         before.error === after.error &&
         before.pendingInteractionCount === after.pendingInteractionCount &&
@@ -129,13 +112,22 @@ const MessageGroup = memo(
                 row.message === next.message &&
                 row.request === next.request &&
                 row.lastReply === next.lastReply &&
+                row.endsTurn === next.endsTurn &&
                 row.turnId === next.turnId &&
                 row.isLast === next.isLast
             );
         })
 );
 
-export function MessageList({ start, end }: { start: number; end?: number }) {
+export function MessageList({
+    start,
+    end,
+    location
+}: {
+    start: number;
+    end?: number;
+    location?: GroupProps['location'];
+}) {
     const { styles, cx } = useStyles();
     const messages = useChatMessages();
     const { loading: isStreaming, error, pendingInteractionCount } = useChatRun();
@@ -167,6 +159,7 @@ export function MessageList({ start, end }: { start: number; end?: number }) {
                 <MessageGroup
                     key={key}
                     rows={rows}
+                    location={location}
                     isStreaming={isStreaming}
                     error={error}
                     pendingInteractionCount={pendingInteractionCount}

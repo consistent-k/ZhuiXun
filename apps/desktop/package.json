@@ -27,7 +27,6 @@
     },
     "devDependencies": {
         "@ai-sdk/react": "^4.0.216",
-        "@ant-design/icons": "^6.3.4",
         "@ant-design/x": "^2.10.0",
         "@ant-design/x-markdown": "^2.10.0",
         "@types/node": "^26.6.12",
@@ -47,6 +46,7 @@
         "htmlparser2": "10.1.0",
         "jspdf": "^4.2.1",
         "jspdf-autotable": "^5.0.9",
+        "lucide-react": "^1.96.0",
         "marked": "^18.2.0",
         "pdfjs-dist": "^6.5.438",
         "react": "^19.3.1",

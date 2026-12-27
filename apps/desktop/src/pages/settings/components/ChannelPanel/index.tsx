@@ -1,6 +1,6 @@
-import { LinkOutlined, PauseCircleOutlined, PlayCircleOutlined, ReloadOutlined } from '@ant-design/icons';
 import { useRequest } from 'ahooks';
 import { App, Alert, Button, Card, Popconfirm, Space, Tag } from 'antd';
+import { CircleAlert, CirclePause, CirclePlay, LinkIcon, RefreshCw } from 'lucide-react';
 import { useState } from 'react';
 
 import { EmptyState, LoadFailure, LoadingState } from '@/components/ContentState';
@@ -91,7 +91,7 @@ export function ChannelPanel() {
         <div className={cx('channel-panel', styles.toString())}>
             <div className="channel-panel-toolbar">
                 <span className="channel-panel-hint">渠道会话仅支持只读工具。</span>
-                <Button disabled={!!acting} loading={loading} icon={<ReloadOutlined />} onClick={refresh}>
+                <Button disabled={!!acting} loading={loading} icon={<RefreshCw />} onClick={refresh}>
                     刷新
                 </Button>
             </div>
@@ -143,7 +143,7 @@ export function ChannelPanel() {
                                 <Space wrap className="channel-actions">
                                     {ch.running ? (
                                         <Button
-                                            icon={<PauseCircleOutlined />}
+                                            icon={<CirclePause />}
                                             loading={busy === 'stop'}
                                             disabled={locked}
                                             onClick={() => handleStop(ch)}
@@ -153,7 +153,7 @@ export function ChannelPanel() {
                                     ) : (
                                         <Button
                                             type="primary"
-                                            icon={<PlayCircleOutlined />}
+                                            icon={<CirclePlay />}
                                             disabled={locked || !ch.configured}
                                             loading={busy === 'start'}
                                             onClick={() => handleStart(ch)}
@@ -163,7 +163,7 @@ export function ChannelPanel() {
                                     )}
                                     {(ch.supportsBind || ch.supportsQr) && (
                                         <Button
-                                            icon={<LinkOutlined />}
+                                            icon={<LinkIcon />}
                                             disabled={locked || ch.running}
                                             onClick={() => setBinding(ch)}
                                         >
@@ -172,6 +172,7 @@ export function ChannelPanel() {
                                     )}
                                     {ch.configured && (
                                         <Popconfirm
+                                            icon={<CircleAlert />}
                                             title={`解绑 ${ch.name}`}
                                             description="将清除该渠道的凭据配置。"
                                             okText="解绑"

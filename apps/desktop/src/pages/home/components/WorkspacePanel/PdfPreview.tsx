@@ -1,5 +1,5 @@
-import { MinusOutlined, PlusOutlined } from '@ant-design/icons';
 import { Alert, Button } from 'antd';
+import { Minus, Plus } from 'lucide-react';
 import { getDocument, GlobalWorkerOptions, type PDFDocumentProxy } from 'pdfjs-dist';
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { useEffect, useRef, useState } from 'react';
@@ -132,7 +132,7 @@ export default function PdfPreview({ blob, positionKey }: { blob: Blob; position
                         <Button
                             size="small"
                             aria-label="缩小 PDF"
-                            icon={<MinusOutlined />}
+                            icon={<Minus />}
                             disabled={!ready || zoom <= 1}
                             onClick={() => changeZoom(zoom - 0.25)}
                         />
@@ -148,7 +148,7 @@ export default function PdfPreview({ blob, positionKey }: { blob: Blob; position
                         <Button
                             size="small"
                             aria-label="放大 PDF"
-                            icon={<PlusOutlined />}
+                            icon={<Plus />}
                             disabled={!ready || zoom >= 3}
                             onClick={() => changeZoom(zoom + 0.25)}
                         />

@@ -1,31 +1,32 @@
-import {
-    PlusOutlined,
-    SearchOutlined,
-    SettingOutlined,
-    DeleteOutlined,
-    ApiOutlined,
-    ClockCircleOutlined,
-    FileDoneOutlined,
-    ClearOutlined,
-    FolderOutlined,
-    FormOutlined,
-    FolderAddOutlined,
-    EditOutlined,
-    InboxOutlined,
-    LoadingOutlined,
-    MessageOutlined,
-    SwapOutlined,
-    ExportOutlined,
-    ImportOutlined,
-    MoreOutlined,
-    SafetyOutlined,
-    ExclamationCircleOutlined,
-    DownloadOutlined,
-    EllipsisOutlined
-} from '@ant-design/icons';
 import { Conversations } from '@ant-design/x';
 import { App, Button, Collapse, Dropdown, Form, Input, Popconfirm, Tooltip } from 'antd';
 import type { InputRef, MenuProps } from 'antd';
+import {
+    ArrowLeftRight,
+    CircleAlert,
+    CircleX,
+    Clock,
+    Download,
+    Ellipsis,
+    EllipsisVertical,
+    Eraser,
+    FileCheck,
+    FileInput,
+    FileOutput,
+    Folder,
+    FolderPlus,
+    Inbox,
+    LoaderCircle,
+    MessageSquare,
+    Pencil,
+    Plug,
+    Plus,
+    Search,
+    Settings,
+    Shield,
+    SquarePen,
+    Trash2
+} from 'lucide-react';
 import type { ReactNode, Ref } from 'react';
 import { useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router';
@@ -266,7 +267,7 @@ export function Sidebar({
             {
                 key: 'rename',
                 label: '重命名',
-                icon: <EditOutlined />,
+                icon: <Pencil />,
                 onClick: () => openRename(conv)
             }
         ];
@@ -275,7 +276,7 @@ export function Sidebar({
                 key: 'move',
                 label: '移动到项目',
                 popupClassName: cx('sidebar-move-menu', styles.toString()),
-                icon: <SwapOutlined />,
+                icon: <ArrowLeftRight />,
                 disabled: targets.length === 0,
                 children: targets
             });
@@ -284,13 +285,13 @@ export function Sidebar({
             {
                 key: 'export',
                 label: '导出会话',
-                icon: <DownloadOutlined />,
+                icon: <Download />,
                 onClick: () => void handleExportOne(conv.id)
             },
             {
                 key: 'delete',
                 label: '删除会话',
-                icon: <DeleteOutlined style={{ color: colors.error }} />,
+                icon: <Trash2 style={{ color: colors.error }} />,
                 onClick: () =>
                     modal.confirm({
                         title: '删除这个会话？',
@@ -326,13 +327,7 @@ export function Sidebar({
                 )}
                 {status && (
                     <span className={`sidebar-conv-state is-${status}`} title={label} aria-label={label} role="img">
-                        {status === 'running' ? (
-                            <LoadingOutlined />
-                        ) : status === 'waiting' ? (
-                            <SafetyOutlined />
-                        ) : (
-                            <ExclamationCircleOutlined />
-                        )}
+                        {status === 'running' ? <LoaderCircle /> : status === 'waiting' ? <Shield /> : <CircleAlert />}
                     </span>
                 )}
                 {/* Conversations 内置菜单固定为点击触发，行内菜单自行配置悬停，并保留触屏和键盘点击。 */}
@@ -352,7 +347,7 @@ export function Sidebar({
                         <time className="sidebar-conv-time" dateTime={dayjs(conv.updatedAt).toISOString()}>
                             {formatConversationTime(conv.updatedAt)}
                         </time>
-                        <EllipsisOutlined className="sidebar-conv-menu-icon" />
+                        <Ellipsis className="sidebar-conv-menu-icon" />
                     </button>
                 </Dropdown>
             </span>
@@ -439,7 +434,7 @@ export function Sidebar({
             key: group.key,
             label: (
                 <div className="sidebar-group-label">
-                    {group.isProject ? <FolderOutlined /> : <InboxOutlined className="sidebar-group-inbox-icon" />}
+                    {group.isProject ? <Folder /> : <Inbox />}
                     <span className="sidebar-group-name" title={group.name}>
                         {group.name}
                     </span>
@@ -458,7 +453,7 @@ export function Sidebar({
                             type="text"
                             size="small"
                             aria-label={group.name + '的文件'}
-                            icon={<FileDoneOutlined />}
+                            icon={<FileCheck />}
                             onClick={() => setFileGroup({ name: group.name, id: group.isProject ? group.key : null })}
                         />
                     </Tooltip>
@@ -467,7 +462,7 @@ export function Sidebar({
                             type="text"
                             size="small"
                             aria-label={`在${group.name}新建对话`}
-                            icon={<PlusOutlined />}
+                            icon={<Plus />}
                             onClick={() => onNewConversationInProject(group.isProject ? group.key : null)}
                         />
                     </Tooltip>
@@ -478,11 +473,12 @@ export function Sidebar({
                                     type="text"
                                     size="small"
                                     aria-label={`项目设置：${group.name}`}
-                                    icon={<EditOutlined />}
+                                    icon={<Pencil />}
                                     onClick={() => onOpenProjectSettings(group.key)}
                                 />
                             </Tooltip>
                             <Popconfirm
+                                icon={<CircleAlert />}
                                 title="删除项目"
                                 description="删除后该项目下的会话将移到「未分组」，不会被删除。"
                                 onConfirm={() => onDeleteProject(group.key)}
@@ -496,7 +492,7 @@ export function Sidebar({
                                         type="text"
                                         size="small"
                                         aria-label={`删除项目：${group.name}`}
-                                        icon={<DeleteOutlined />}
+                                        icon={<Trash2 />}
                                     />
                                 </Tooltip>
                             </Popconfirm>
@@ -530,7 +526,7 @@ export function Sidebar({
         key: `channel:${group.key}`,
         label: (
             <div className="sidebar-group-label">
-                <MessageOutlined />
+                <MessageSquare />
                 <span className="sidebar-group-name" title={group.name}>
                     {group.name}
                 </span>
@@ -638,15 +634,15 @@ export function Sidebar({
             </div>
 
             <nav className="sidebar-nav">
-                <NavRow icon={<FormOutlined />} label="新建对话" hint="new" onClick={onNewConversation} />
+                <NavRow icon={<SquarePen />} label="新建对话" hint="new" onClick={onNewConversation} />
                 <NavRow
-                    icon={<ApiOutlined />}
+                    icon={<Plug />}
                     label="能力中心"
                     onClick={handleNavigateToSkills}
                     active={pathname.startsWith('/skills') || pathname.startsWith('/skill-market')}
                 />
                 <NavRow
-                    icon={<ClockCircleOutlined />}
+                    icon={<Clock />}
                     label="任务中心"
                     onClick={handleNavigateToAutomations}
                     active={pathname.startsWith('/automations')}
@@ -669,7 +665,7 @@ export function Sidebar({
                             size="small"
                             aria-label="搜索会话"
                             aria-expanded={searchOpen}
-                            icon={<SearchOutlined />}
+                            icon={<Search />}
                             onClick={() => {
                                 if (searchOpen) closeSearch();
                                 else setSearchOpen(true);
@@ -680,7 +676,7 @@ export function Sidebar({
                                 type="text"
                                 size="small"
                                 aria-label="新建项目"
-                                icon={<FolderAddOutlined />}
+                                icon={<FolderPlus />}
                                 onClick={onCreateProject}
                             />
                         </Tooltip>
@@ -693,21 +689,21 @@ export function Sidebar({
                                         key: 'import',
                                         label: transfer === 'import' ? '正在导入…' : '导入会话…',
                                         disabled: !!transfer,
-                                        icon: <ImportOutlined />,
+                                        icon: <FileInput />,
                                         onClick: () => importInput.current?.click()
                                     },
                                     {
                                         key: 'export',
                                         label: transfer === 'export' ? '正在导出…' : '导出全部会话',
                                         disabled: !!transfer,
-                                        icon: <ExportOutlined />,
+                                        icon: <FileOutput />,
                                         onClick: () => void runTransfer('export', handleExportAll)
                                     },
                                     { type: 'divider' },
                                     {
                                         key: 'clear',
                                         label: '清空所有会话…',
-                                        icon: <ClearOutlined />,
+                                        icon: <Eraser />,
                                         danger: true,
                                         disabled: !!transfer || !conversations.length || !onClearAll,
                                         onClick: () => {
@@ -725,7 +721,7 @@ export function Sidebar({
                                 ]
                             }}
                         >
-                            <Button type="text" size="small" aria-label="会话管理" icon={<MoreOutlined />} />
+                            <Button type="text" size="small" aria-label="会话管理" icon={<EllipsisVertical />} />
                         </Dropdown>
                         <input
                             hidden
@@ -747,7 +743,7 @@ export function Sidebar({
                         suffix={
                             <span className="sidebar-search-count" role="status">
                                 {searchingBody ? (
-                                    <LoadingOutlined aria-label="搜索正文中" />
+                                    <LoaderCircle aria-label="搜索正文中" />
                                 ) : query && matches.count ? (
                                     matches.count === 1 ? (
                                         '回车打开'
@@ -761,10 +757,10 @@ export function Sidebar({
                         }
                         size="small"
                         autoFocus
-                        allowClear
+                        allowClear={{ clearIcon: <CircleX /> }}
                         aria-label="按会话名称、消息或附件名搜索"
                         placeholder="搜索标题、消息或附件"
-                        prefix={<SearchOutlined />}
+                        prefix={<Search />}
                         value={searchText}
                         onChange={(event) => setSearchText(event.target.value)}
                         onKeyDown={(event) => {
@@ -830,7 +826,7 @@ export function Sidebar({
                                 </>
                             ) : (
                                 <>
-                                    <LoadingOutlined />
+                                    <LoaderCircle />
                                     正在加载会话…
                                 </>
                             )}
@@ -889,7 +885,7 @@ export function Sidebar({
 
             <div className="sidebar-footer">
                 <NavRow
-                    icon={<SettingOutlined />}
+                    icon={<Settings />}
                     label="设置"
                     hint="settings"
                     onClick={handleNavigateToSettings}

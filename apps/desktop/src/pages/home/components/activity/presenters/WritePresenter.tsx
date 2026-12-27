@@ -1,4 +1,4 @@
-import { FileAddOutlined } from '@ant-design/icons';
+import { FilePlus } from 'lucide-react';
 
 import { basename, lineCount } from '../format';
 import { readInput, readString, type ToolItem } from '../model';
@@ -12,7 +12,7 @@ export function writePresentation(item: ToolItem): ToolPresentation {
     const content = readString(input, ['content']);
     const lines = lineCount(content);
     return {
-        icon: <FileAddOutlined />,
+        icon: <FilePlus />,
         kindLabel: '写入文件',
         primary: path ? basename(path) : '写入文件',
         secondary: `${lines} 行${path ? ` · ${path}` : ''}`,

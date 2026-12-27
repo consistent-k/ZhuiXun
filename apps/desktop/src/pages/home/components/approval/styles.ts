@@ -25,7 +25,7 @@ const useStyles = createStyles(({ css }) => {
                 fontFamily: typography.code.fontFamily,
                 fontSize: 12
             },
-            '& > .anticon': {
+            '& > .lucide': {
                 color: colors.warning
             },
             '& button': {

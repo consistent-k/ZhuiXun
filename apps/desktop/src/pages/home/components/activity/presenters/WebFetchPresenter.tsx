@@ -1,4 +1,4 @@
-import { GlobalOutlined } from '@ant-design/icons';
+import { Globe } from 'lucide-react';
 
 import { hostOf } from '../format';
 import { readInput, readOutputRecord, readString, type ToolItem } from '../model';
@@ -13,7 +13,7 @@ export function webFetchPresentation(item: ToolItem): ToolPresentation {
     const title = readString(output, ['title']);
     const ok = output.ok !== false;
     return {
-        icon: <GlobalOutlined />,
+        icon: <Globe />,
         kindLabel: ok ? '读取网页' : '网页读取失败',
         primary: url ? hostOf(url) : '读取网页',
         secondary: title || url,

@@ -1,6 +1,6 @@
-import { DeleteOutlined, EditOutlined, PlusOutlined } from '@ant-design/icons';
 import { useRequest } from 'ahooks';
 import { App, Button, Flex, Form, Input, Listy, Popconfirm, Select, Space, Spin, Tag, Typography } from 'antd';
+import { CircleAlert, Pencil, Plus, Trash2 } from 'lucide-react';
 import { useRef, useState } from 'react';
 
 import { EmptyState, LoadFailure, LoadingState } from '@/components/ContentState';
@@ -141,7 +141,7 @@ export function MemoryList({
     return (
         <Spin spinning={loading} className={cx('memory-items', styles.toString())}>
             <div className="memory-items-toolbar">
-                <Button type="primary" icon={<PlusOutlined />} disabled={loading} onClick={openCreate}>
+                <Button type="primary" icon={<Plus />} disabled={loading} onClick={openCreate}>
                     新建记忆
                 </Button>
             </div>
@@ -171,19 +171,17 @@ export function MemoryList({
                                 <Button
                                     type="text"
                                     size="small"
-                                    icon={<EditOutlined />}
+                                    icon={<Pencil />}
                                     aria-label="编辑记忆"
                                     loading={detail.loading && detail.params[0] === it.name}
                                     onClick={() => detail.run(it.name)}
                                 />
-                                <Popconfirm title="删除这条记忆？" onConfirm={() => handleDelete(it.name)}>
-                                    <Button
-                                        type="text"
-                                        size="small"
-                                        danger
-                                        icon={<DeleteOutlined />}
-                                        aria-label="删除记忆"
-                                    />
+                                <Popconfirm
+                                    icon={<CircleAlert />}
+                                    title="删除这条记忆？"
+                                    onConfirm={() => handleDelete(it.name)}
+                                >
+                                    <Button type="text" size="small" danger icon={<Trash2 />} aria-label="删除记忆" />
                                 </Popconfirm>
                             </Space>
                         </Flex>

@@ -110,7 +110,6 @@ const useStyles = createStyles(({ css }) => {
                 '&:hover': { background: colors['surface-card'] },
                 '&:focus-within': { boxShadow: `0 0 0 1px ${colors.primary}` },
                 '& .zhuixun-select': { minWidth: 0, maxWidth: 144, fontSize: 12, color: colors.body },
-                '& .zhuixun-select-suffix': { fontSize: 10 },
                 '@media (max-width: 560px)': {
                     '& .zhuixun-select': { maxWidth: 120 }
                 }

@@ -25,14 +25,6 @@ vi.mock('use-stick-to-bottom', () => ({
         scrollRef: { current: null }
     })
 }));
-vi.mock('@ant-design/icons', () => ({
-    DownOutlined: () => null,
-    LoadingOutlined: () => null,
-    CloseOutlined: () => null,
-    UpOutlined: () => null,
-    SearchOutlined: () => null,
-    VerticalAlignTopOutlined: () => null
-}));
 vi.mock('antd', () => ({
     Button: ({ onClick, children, 'aria-label': label }: React.ComponentProps<'button'>) =>
         createElement('button', { onClick, 'aria-label': label }, children),

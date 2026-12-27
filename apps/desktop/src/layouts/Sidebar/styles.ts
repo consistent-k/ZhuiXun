@@ -220,7 +220,7 @@ const useStyles = createStyles(({ css }) => {
                     boxShadow: `0 0 0 3px color-mix(in srgb, ${colors.primary} 6%, transparent)`
                 },
                 '& input': { fontSize: 13 },
-                '& .anticon-search': { color: colors.muted, marginRight: 4 }
+                '& .lucide-search': { color: colors.muted, marginRight: 4 }
             },
 
             '& .sidebar-conversations': {
@@ -247,8 +247,7 @@ const useStyles = createStyles(({ css }) => {
                 },
                 '& .zhuixun-collapse-expand-icon': {
                     marginInlineEnd: spacing.xs,
-                    color: colors.muted,
-                    '& .anticon': { fontSize: 10 }
+                    color: colors.muted
                 },
                 '& .zhuixun-collapse-body': {
                     padding: '0 !important'
@@ -282,13 +281,8 @@ const useStyles = createStyles(({ css }) => {
                 color: colors.body,
                 fontSize: 13,
                 fontWeight: 500,
-                '& .anticon': { fontSize: 15, color: colors.muted },
+                '& .lucide': { fontSize: 15, color: colors.muted },
                 overflow: 'hidden'
-            },
-
-            // 收件箱图形在 SVG 内的左右留白比文件夹更大，放大绘制尺寸以对齐视觉宽度。
-            '& .sidebar-group-inbox-icon > svg': {
-                transform: 'scale(1.2)'
             },
 
             '& .sidebar-group-name': {
@@ -304,9 +298,12 @@ const useStyles = createStyles(({ css }) => {
                 flexShrink: 0,
                 gap: 0,
                 '& button': { width: 24, height: 24, fontSize: 14 },
-                '& .anticon-plus, & .anticon-edit': { color: colors.muted },
-                paddingLeft: spacing.xxs,
-                color: colors.muted
+                // 普通操作共用次级色，删除按钮保留组件的危险色和交互反馈。
+                '& button:not(.zhuixun-btn-dangerous):enabled': {
+                    '& .lucide': { color: colors.muted },
+                    '&:hover .lucide, &:focus-visible .lucide': { color: colors.ink }
+                },
+                paddingLeft: spacing.xxs
             },
 
             '& .sidebar-list-status': {

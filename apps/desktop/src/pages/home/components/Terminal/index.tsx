@@ -1,12 +1,5 @@
-import {
-    CheckOutlined,
-    CodeOutlined,
-    CopyOutlined,
-    DeleteOutlined,
-    DownOutlined,
-    LoadingOutlined
-} from '@ant-design/icons';
 import { App, Button, Tooltip } from 'antd';
+import { Check, ChevronDown, Copy, LoaderCircle, TerminalIcon, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import Disclosure from '@/components/Disclosure';
@@ -75,13 +68,13 @@ export function Terminal({
     // 标题（命令）+ 运行态：trigger 可点/静态两种形态共用
     const headline = (
         <>
-            <CodeOutlined className="term-icon" />
+            <TerminalIcon className="term-icon" />
             <span className="term-title" title={title}>
                 {title}
             </span>
             {running && (
                 <span className="term-status">
-                    <LoadingOutlined /> 运行中
+                    <LoaderCircle /> 运行中
                 </span>
             )}
         </>
@@ -97,7 +90,7 @@ export function Terminal({
                         aria-expanded={open}
                         onClick={() => setManualOpen(!open)}
                     >
-                        <DownOutlined className="term-chevron" />
+                        <ChevronDown className="term-chevron" />
                         {headline}
                     </button>
                 ) : (
@@ -110,14 +103,14 @@ export function Terminal({
                                 type="text"
                                 size="small"
                                 aria-label={copied ? '已复制' : '复制终端输出'}
-                                icon={copied ? <CheckOutlined /> : <CopyOutlined />}
+                                icon={copied ? <Check /> : <Copy />}
                                 onClick={onCopy}
                             />
                         </Tooltip>
                     )}
                     {onClear && (
                         <Tooltip title="清空">
-                            <Button type="text" size="small" icon={<DeleteOutlined />} onClick={onClear} />
+                            <Button type="text" size="small" icon={<Trash2 />} onClick={onClear} />
                         </Tooltip>
                     )}
                 </div>

@@ -1,6 +1,6 @@
-import { MoreOutlined, PlusOutlined } from '@ant-design/icons';
 import { useRequest } from 'ahooks';
 import { App, Button, Dropdown, Empty, Flex, Select, Tag, Typography } from 'antd';
+import { Search, EllipsisVertical, Plus } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 
 import { LoadFailure, LoadingState } from '@/components/ContentState';
@@ -128,7 +128,7 @@ export function ModelProviderPanel() {
     }
     const common = { busy: saving, close };
     const add = (
-        <Button disabled={locked} icon={<PlusOutlined />} onClick={() => show({ type: 'create' })}>
+        <Button disabled={locked} icon={<Plus />} onClick={() => show({ type: 'create' })}>
             添加提供方
         </Button>
     );
@@ -140,7 +140,7 @@ export function ModelProviderPanel() {
                     aria-label="默认模型"
                     className="settings-page-active-select"
                     placeholder="添加模型后可选择"
-                    showSearch={{ optionFilterProp: 'label' }}
+                    showSearch={{ optionFilterProp: 'label', searchIcon: <Search /> }}
                     disabled={locked || !options.length}
                     value={activeModel || undefined}
                     options={options}
@@ -222,7 +222,7 @@ export function ModelProviderPanel() {
                                 <Button
                                     type="primary"
                                     disabled={locked}
-                                    icon={<PlusOutlined />}
+                                    icon={<Plus />}
                                     onClick={() => show({ type: 'add' })}
                                 >
                                     添加模型
@@ -325,7 +325,7 @@ export function ModelProviderPanel() {
                                                 aria-label={id + ' 更多操作'}
                                                 type="text"
                                                 size="small"
-                                                icon={<MoreOutlined />}
+                                                icon={<EllipsisVertical />}
                                             />
                                         </Dropdown>
                                     </Flex>

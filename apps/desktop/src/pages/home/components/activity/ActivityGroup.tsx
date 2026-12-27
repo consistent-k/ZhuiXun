@@ -1,35 +1,73 @@
-import { DownOutlined, ToolOutlined, WarningFilled } from '@ant-design/icons';
+import { getToolName } from 'ai';
+import { ChevronRight, TriangleAlert } from 'lucide-react';
 import { memo, useContext, useEffect, useMemo, useRef, useState } from 'react';
 
 import Disclosure from '@/components/Disclosure';
+import type { TaskToolOutput } from '@/types/task';
 
 import { usePendingApprovalIds } from '../chat-context';
 import { ChatScrollContext } from '../chat-scroll-context';
+import { StreamingMarkdown } from '../StreamingMarkdown';
+import { TaskListCard } from '../TaskListCard';
+import { ThinkingBlock } from '../ThinkingBlock';
 
 import useStyles from './ActivityGroup/styles';
 import { formatDuration } from './format';
-import { CATEGORY_LABEL, readInput, readString, summarizeWork, type ToolItem } from './model';
+import { isSoftFailure, isActiveStatus, activityLabel, summarizeWork, type ActivityStep, type ToolItem } from './model';
 import { TimelineToolItem } from './TimelineToolItem';
 
 interface ActivityGroupProps {
     items: ToolItem[];
+    steps: ActivityStep[];
+    searchTerm?: string;
+    showProgress: boolean;
     streaming: boolean;
 }
 
-function countsText(summary: ReturnType<typeof summarizeWork>): string {
-    return summary.counts.map(({ category, count }) => `${CATEGORY_LABEL[category]} ${count}`).join(' · ');
+type TaskStep = Extract<ActivityStep, { kind: 'task' }>;
+
+function taskOutput({ part }: TaskStep) {
+    return 'output' in part ? (part.output as TaskToolOutput | undefined) : undefined;
 }
 
-/**
- * 连续工具调用的聚合组。
- *
- * 默认显示组头摘要，待审批的工具在折叠时也保留操作入口。
- */
-export const ActivityGroup = memo(function ActivityGroup({ items, streaming }: ActivityGroupProps) {
+function taskFailed(step: TaskStep) {
+    return step.part.state === 'output-error' || isSoftFailure(taskOutput(step));
+}
+
+/** 清单是整轮最新快照，失败记录单独计数，不把同一份任务列表重复计入操作。 */
+function taskSummary(steps: ActivityStep[]) {
+    const records = steps.filter((step) => step.kind === 'task');
+    const snapshot = records.find((step) => !taskFailed(step));
+    const tasks = snapshot && taskOutput(snapshot)?.tasks;
+    const total = tasks?.length ?? 0;
+    const done = tasks?.filter((task) => task.status === 'completed').length ?? 0;
+    const complete = total > 0 && total === done;
+    const label = complete ? `已完成 ${done} 项任务` : total ? `任务进度 ${done}/${total}` : '任务清单';
+    // 最新快照代表整轮进度，展开时放在顶部；其余记录保持原始时间顺序。
+    const details = snapshot ? [snapshot, ...steps.filter((step) => step !== snapshot)] : steps;
+    return { complete, label: records.length ? label : '', errors: records.filter(taskFailed).length, details };
+}
+
+export const ActivityGroup = memo(function ActivityGroup({
+    items,
+    steps,
+    streaming,
+    searchTerm,
+    showProgress
+}: ActivityGroupProps) {
     const { styles, cx } = useStyles();
     const { stopScroll } = useContext(ChatScrollContext);
     const summary = useMemo(() => summarizeWork(items), [items]);
+    const tasks = useMemo(() => taskSummary(steps), [steps]);
     const [expanded, setExpanded] = useState(false);
+    const notes = steps.filter((step) => step.kind === 'text');
+    const latest = notes.at(-1);
+    const matched =
+        !!searchTerm && notes.some((note) => note.part.text.toLowerCase().includes(searchTerm.toLowerCase()));
+    // 搜索可以临时展开命中项，但不能锁住用户的折叠按钮或改写原有展开偏好。
+    const [dismissed, setDismissed] = useState<string>();
+    if (dismissed && dismissed !== searchTerm) setDismissed(undefined);
+    const open = expanded || (matched && dismissed !== searchTerm);
     const activeSinceRef = useRef<number | null>(null);
     const accumulatedRef = useRef(0);
     const [durationMs, setDurationMs] = useState<number | null>(null);
@@ -65,70 +103,111 @@ export const ActivityGroup = memo(function ActivityGroup({ items, streaming }: A
         [items, pendingIds]
     );
     const hasPending = pendingItems.length > 0;
-    const visibleItems = expanded ? items : pendingItems;
-    const [retainedItems, setRetainedItems] = useState<ToolItem[]>([]);
-    // 收起期间保留刚才可见的行，不能因最后一个审批结束而突然塞入所有历史工具。
-    if (visibleItems.length > 0 && retainedItems !== visibleItems) setRetainedItems(visibleItems);
-    const statusLabel = summary.allSettled ? '已结束' : '正在执行';
+    // 折叠动画结束前保留已显示的内容，审批结束时不能把其它历史工具突然展开。
+    const pinnedSteps = useMemo<ActivityStep[]>(() => {
+        // 有后续正文时收起历史错误。仍需用户处理的审批、未完成清单和终止错误始终可见。
+        const pinned: ActivityStep[] = [];
+        for (const step of steps) {
+            if (step.kind === 'task') {
+                if (streaming || (taskFailed(step) ? showProgress : !tasks.complete)) pinned.push(step);
+            } else if (step.kind === 'work') {
+                const visibleItems = step.items.filter(
+                    (item) => pendingItems.includes(item) || (item.status === 'error' && (streaming || showProgress))
+                );
+                if (visibleItems.length) pinned.push({ ...step, items: visibleItems });
+            }
+        }
+        return pinned;
+    }, [steps, streaming, showProgress, tasks.complete, pendingItems]);
+    const visible = open ? tasks.details : pinnedSteps;
+    const [retained, setRetained] = useState<ActivityStep[]>([]);
+    if (visible.length && visible !== retained) setRetained(visible);
+    const unfinished = items.filter((item) => isActiveStatus(item.status)).length;
+    const process = steps.some((step) => step.kind === 'reasoning');
+    const compact = tasks.label || (summary.counts.length > 1 && process);
+    const description = compact
+        ? [tasks.label || '执行过程', items.length ? `${items.length} 次操作` : ''].filter(Boolean).join(' · ')
+        : (process ? '执行过程 · ' : '') + activityLabel(items, summary);
     const label = hasPending
-        ? `${pendingItems.length} 项待确认`
-        : !summary.allSettled && !anyRunning
-          ? `${items.length} 个操作 · 未完成`
-          : `${statusLabel} ${items.length} 个操作`;
-    const attention = [
-        summary.errorCount ? `失败 ${summary.errorCount}` : '',
-        summary.warningCount ? `需注意 ${summary.warningCount}` : ''
-    ]
+        ? pendingItems.length + ' 项待确认'
+        : anyRunning
+          ? '正在执行'
+          : !summary.allSettled
+            ? unfinished + ' 个操作未完成'
+            : description;
+    const canceled = items.filter((item) => item.status === 'canceled').length;
+    const issues = tasks.errors + summary.errorCount + summary.warningCount;
+    const attention = [canceled ? '已取消 ' + canceled : '', issues ? `${issues} 项异常` : '']
         .filter(Boolean)
         .join(' · ');
-    // 折叠时只展示文件名，长路径、命令和正文留在展开详情中。
-    const single = items.length === 1 ? items[0] : undefined;
-    const filename =
-        single && ['Read', 'Write', 'Edit'].includes(single.toolName) && summary.allSettled
-            ? readString(readInput(single), ['path', 'file_path']).split(/[\\/]/).at(-1)
-            : undefined;
-    const counts = single && filename ? CATEGORY_LABEL[single.category] + ' · ' + filename : countsText(summary);
-
     return (
-        <div className={cx('activity-group', (hasPending || attention) && 'has-attention', styles.toString())}>
+        <div className={cx('activity-group', styles.toString())}>
             <button
                 type="button"
                 className="activity-group-header"
-                aria-expanded={expanded}
+                aria-expanded={open}
                 onClick={() => {
                     stopScroll();
-                    setExpanded(!expanded);
+                    if (matched) setDismissed(searchTerm);
+                    setExpanded(!open);
                 }}
             >
-                <ToolOutlined className="activity-group-icon" />
-                <span className="activity-group-label">{label}</span>
-                {durationMs != null && <span className="activity-group-duration">· {formatDuration(durationMs)}</span>}
-                {counts && (
-                    <span className="activity-group-counts" title={counts}>
-                        {counts}
-                    </span>
+                <ChevronRight className={cx('activity-group-chevron', open && 'is-expanded')} />
+                <span className="activity-group-label" title={label}>
+                    {label}
+                </span>
+                {durationMs != null && !anyRunning && (
+                    <span className="activity-group-duration">· 工具用时 {formatDuration(durationMs)}</span>
                 )}
                 {anyRunning && !hasPending && summary.running && (
                     <span className="activity-group-running" title={summary.running.detail}>
                         {summary.running.detail}
                     </span>
                 )}
-                {summary.autoApprovedCount > 0 && (
-                    <span className="activity-group-auto">自动放行 {summary.autoApprovedCount}</span>
-                )}
                 {summary.deniedCount > 0 && <span className="activity-group-auto">已拒绝 {summary.deniedCount}</span>}
                 {attention && (
                     <span className="activity-group-attention">
-                        <WarningFilled /> {attention}
+                        <TriangleAlert /> {attention}
                     </span>
                 )}
-                <DownOutlined className={cx('activity-group-chevron', expanded && 'is-expanded')} />
             </button>
-            <Disclosure open={expanded || hasPending}>
+            {!open && showProgress && latest && (
+                <div className="activity-note">
+                    <StreamingMarkdown
+                        text={latest.part.text}
+                        streaming={streaming && latest.part.state === 'streaming'}
+                    />
+                </div>
+            )}
+            <Disclosure open={open || pinnedSteps.length > 0} instant={matched}>
                 <div className="activity-group-body">
-                    {(visibleItems.length > 0 ? visibleItems : retainedItems).map((item) => (
-                        <TimelineToolItem key={item.toolCallId} item={item} streaming={streaming} />
-                    ))}
+                    {open && summary.autoApprovedCount > 0 && (
+                        <div className="activity-group-auto">自动放行 {summary.autoApprovedCount} 次</div>
+                    )}
+                    {(visible.length ? visible : retained).map((step) =>
+                        step.kind === 'text' ? (
+                            <div key={step.key} className="activity-note">
+                                <StreamingMarkdown
+                                    text={step.part.text}
+                                    streaming={streaming && step.part.state === 'streaming'}
+                                />
+                            </div>
+                        ) : step.kind === 'task' ? (
+                            <TaskListCard
+                                key={step.key}
+                                toolName={getToolName(step.part)}
+                                state={step.part.state}
+                                output={taskOutput(step)}
+                                errorText={'errorText' in step.part ? step.part.errorText : undefined}
+                            />
+                        ) : step.kind === 'reasoning' ? (
+                            <ThinkingBlock key={step.key} text={step.part.text} count={step.count} done />
+                        ) : (
+                            step.items.map((item) => (
+                                <TimelineToolItem key={item.toolCallId} item={item} streaming={streaming} />
+                            ))
+                        )
+                    )}
                 </div>
             </Disclosure>
         </div>

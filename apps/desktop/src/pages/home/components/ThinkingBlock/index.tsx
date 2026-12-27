@@ -1,5 +1,7 @@
-import { Think } from '@ant-design/x';
+import { Brain, ChevronDown, ChevronRight, LoaderCircle } from 'lucide-react';
 import { memo, useContext, useEffect, useRef, useState } from 'react';
+
+import Disclosure from '@/components/Disclosure';
 
 import { formatDuration, lastLine, truncateSingleLine } from '../activity/format';
 import { ChatScrollContext } from '../chat-scroll-context';
@@ -49,26 +51,26 @@ export const ThinkingBlock = memo(function ThinkingBlock({ text, done, interrupt
           : '思考中…';
     const summaryText = done ? '' : truncateSingleLine(lastLine(text), 100);
 
-    const handleExpand = (next: boolean) => {
-        stopScroll();
-        setExpanded(next);
-    };
-
+    // Think 内置的加载图标和展开箭头无法替换；用原生按钮保留键盘操作和展开状态。
     return (
         <div className={cx('thinking-block', styles.toString())}>
-            <Think
-                title={
-                    <span className="thinking-title">
-                        <span className={cx('thinking-label', !done && 'is-running')}>{label}</span>
-                        {!expanded && !done && summaryText && <span className="thinking-summary">{summaryText}</span>}
-                    </span>
-                }
-                loading={!done}
-                expanded={expanded}
-                onExpand={handleExpand}
+            <button
+                type="button"
+                className="thinking-title"
+                aria-expanded={expanded}
+                onClick={() => {
+                    stopScroll();
+                    setExpanded(!expanded);
+                }}
             >
+                {done ? <Brain /> : <LoaderCircle />}
+                <span className={cx('thinking-label', !done && 'is-running')}>{label}</span>
+                {!expanded && summaryText && <span className="thinking-summary">{summaryText}</span>}
+                {expanded ? <ChevronDown /> : <ChevronRight />}
+            </button>
+            <Disclosure open={expanded}>
                 <StreamingMarkdown text={text} streaming={!done} />
-            </Think>
+            </Disclosure>
         </div>
     );
 });

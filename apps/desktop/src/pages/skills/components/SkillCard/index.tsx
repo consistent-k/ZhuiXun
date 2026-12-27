@@ -1,5 +1,5 @@
-import { DeleteOutlined, DownloadOutlined, EditOutlined } from '@ant-design/icons';
 import { Button, Popconfirm, Switch } from 'antd';
+import { CircleAlert, Download, Pencil, Trash2 } from 'lucide-react';
 import type { MouseEvent } from 'react';
 
 import type { SkillListItem } from '@/types/skill';
@@ -74,7 +74,7 @@ export function SkillCard({
                     <Button
                         type="text"
                         size="small"
-                        icon={<DownloadOutlined />}
+                        icon={<Download />}
                         title="导出为 zip"
                         onClick={() => onExport?.(skill)}
                     />
@@ -83,11 +83,12 @@ export function SkillCard({
                             <Button
                                 type="text"
                                 size="small"
-                                icon={<EditOutlined />}
+                                icon={<Pencil />}
                                 title="编辑"
                                 onClick={() => onEdit?.(skill)}
                             />
                             <Popconfirm
+                                icon={<CircleAlert />}
                                 title="删除该技能？"
                                 description="删除后不可恢复"
                                 okText="删除"
@@ -95,7 +96,7 @@ export function SkillCard({
                                 okButtonProps={{ danger: true }}
                                 onConfirm={() => onDelete?.(skill)}
                             >
-                                <Button type="text" size="small" danger icon={<DeleteOutlined />} title="删除" />
+                                <Button type="text" size="small" danger icon={<Trash2 />} title="删除" />
                             </Popconfirm>
                         </>
                     )}

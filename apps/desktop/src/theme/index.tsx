@@ -3,6 +3,19 @@ import xZhCN from '@ant-design/x/locale/zh_CN';
 import { App } from 'antd';
 import antdZhCN from 'antd/locale/zh_CN';
 import { ThemeProvider } from 'antd-style';
+import {
+    ChevronDown,
+    ChevronRight,
+    CircleCheck,
+    CircleX,
+    Ellipsis,
+    Eye,
+    EyeOff,
+    Info,
+    LoaderCircle,
+    TriangleAlert,
+    X
+} from 'lucide-react';
 import { useEffect, useLayoutEffect, type PropsWithChildren } from 'react';
 
 import { staticApi } from '@/utils/antdStatic';
@@ -10,6 +23,13 @@ import { staticApi } from '@/utils/antdStatic';
 import { applyThemeVars } from './cssVars';
 import { getTheme, type ThemeId } from './themes';
 
+const statusIcons = {
+    closeIcon: <X />,
+    infoIcon: <Info />,
+    successIcon: <CircleCheck />,
+    warningIcon: <TriangleAlert />,
+    errorIcon: <CircleX />
+};
 const chineseLocale = { ...antdZhCN, ...xZhCN };
 
 /**
@@ -46,7 +66,20 @@ const BaseThemeProvider = ({
             prefixCls="zhuixun"
             theme={{ ...theme.config, token: { ...theme.config.token, motion: !reducedMotion } }}
         >
-            <XProvider locale={chineseLocale} wave={{ disabled: true }}>
+            <XProvider
+                locale={chineseLocale}
+                wave={{ disabled: true }}
+                tabs={{ more: { icon: <Ellipsis /> } }}
+                alert={statusIcons}
+                modal={statusIcons}
+                drawer={{ closeIcon: <X /> }}
+                notification={{ closeIcon: <X /> }}
+                button={{ loadingIcon: <LoaderCircle /> }}
+                spin={{ indicator: <LoaderCircle /> }}
+                select={{ suffix: <ChevronDown />, loadingIcon: <LoaderCircle />, removeIcon: <X /> }}
+                inputPassword={{ iconRender: (visible) => (visible ? <Eye /> : <EyeOff />) }}
+                collapse={{ expandIcon: ({ isActive }) => (isActive ? <ChevronDown /> : <ChevronRight />) }}
+            >
                 <App
                     component={false}
                     // 右上角的更新通知要避开 Windows/Linux 原生窗口按钮。

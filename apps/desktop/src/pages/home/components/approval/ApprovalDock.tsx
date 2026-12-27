@@ -1,5 +1,5 @@
-import { QuestionCircleOutlined, SafetyOutlined } from '@ant-design/icons';
 import { Button } from 'antd';
+import { CircleQuestionMark, Shield } from 'lucide-react';
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { flushSync } from 'react-dom';
 
@@ -191,7 +191,7 @@ export function ApprovalDock() {
                                         queueButton.current?.focus({ preventScroll: true });
                                     }}
                                 >
-                                    {item.kind === 'approval' ? <SafetyOutlined /> : <QuestionCircleOutlined />}
+                                    {item.kind === 'approval' ? <Shield /> : <CircleQuestionMark />}
                                     <span title={target || undefined}>
                                         {index + 1}.{' '}
                                         {item.kind === 'approval'
@@ -240,7 +240,7 @@ export function ApprovalDock() {
                 />
             ) : (
                 <div className="approval-dock-question">
-                    <QuestionCircleOutlined />
+                    <CircleQuestionMark />
                     <span>模型有一组问题待回答</span>
                     <Button type="link" onClick={() => locateQuestion(active.toolCallId)}>
                         去回答

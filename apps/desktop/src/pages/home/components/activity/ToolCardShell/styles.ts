@@ -4,11 +4,10 @@ import createStyles from '@/utils/createStyles';
 const useStyles = createStyles(({ css }) => {
     return css({
         '&.tool-card': {
-            border: `1px solid ${colors.hairline}`,
             borderRadius: rounded.md,
             background: 'transparent',
-            padding: `${spacing.xxs}px ${spacing.sm}px`,
-            marginBottom: spacing.xs,
+            padding: '2px 6px',
+            marginBottom: 2,
             fontSize: typography['body-sm'].fontSize,
             minWidth: 0,
 

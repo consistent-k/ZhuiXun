@@ -1,7 +1,7 @@
-import { DeleteOutlined, ExperimentOutlined, PlusOutlined } from '@ant-design/icons';
 import { useRequest } from 'ahooks';
 import { Alert, App, Button, Form, Input, Popconfirm, Select, Table, Tag } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
+import { CircleAlert, FlaskConical, Plus, Trash2 } from 'lucide-react';
 import { useMemo, useRef, useState } from 'react';
 
 import { EmptyState, LoadFailure, LoadingState } from '@/components/ContentState';
@@ -153,6 +153,7 @@ export function PolicyRules() {
                     <span className="policy-rules-readonly">只读</span>
                 ) : (
                     <Popconfirm
+                        icon={<CircleAlert />}
                         title="删除此规则？"
                         onConfirm={() => handleDelete(row)}
                         okText="删除"
@@ -163,7 +164,7 @@ export function PolicyRules() {
                             type="text"
                             size="small"
                             danger
-                            icon={<DeleteOutlined />}
+                            icon={<Trash2 />}
                             disabled={saving}
                             aria-label="删除规则"
                         />
@@ -200,10 +201,10 @@ export function PolicyRules() {
             <div className="policy-rules-toolbar">
                 <span className="policy-rules-hint">外部基线路径：{data?.baselinePath ?? '-'}</span>
                 <div className="policy-rules-actions">
-                    <Button icon={<ExperimentOutlined />} onClick={() => setEvaluating(true)}>
+                    <Button icon={<FlaskConical />} onClick={() => setEvaluating(true)}>
                         试算
                     </Button>
-                    <Button type="primary" icon={<PlusOutlined />} onClick={() => setAdding(true)} disabled={saving}>
+                    <Button type="primary" icon={<Plus />} onClick={() => setAdding(true)} disabled={saving}>
                         新增规则
                     </Button>
                 </div>

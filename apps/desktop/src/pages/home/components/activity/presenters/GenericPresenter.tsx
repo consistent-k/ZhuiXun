@@ -1,4 +1,4 @@
-import { ApiOutlined } from '@ant-design/icons';
+import { Plug } from 'lucide-react';
 
 import { parseMcpName, truncateSingleLine } from '../format';
 import { readInput, readString, type ToolItem } from '../model';
@@ -13,7 +13,7 @@ export function genericPresentation(item: ToolItem): ToolPresentation {
     const detail = readString(input, ['command', 'query', 'path', 'url', 'name', 'description', 'prompt']);
     const label = mcp ? `${mcp.server} · ${mcp.tool}` : item.toolName;
     return {
-        icon: <ApiOutlined />,
+        icon: <Plug />,
         kindLabel: label,
         primary: detail ? truncateSingleLine(detail, 90) : mcp ? mcp.tool : item.toolName,
         sourceLabel: mcp ? 'MCP' : undefined,

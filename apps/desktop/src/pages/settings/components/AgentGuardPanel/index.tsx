@@ -1,5 +1,5 @@
-import { SaveOutlined } from '@ant-design/icons';
 import { Button, InputNumber, Space, Switch } from 'antd';
+import { Save } from 'lucide-react';
 import { useState } from 'react';
 
 import { LoadFailure, LoadingState } from '@/components/ContentState';
@@ -92,7 +92,7 @@ export function AgentGuardPanel() {
 
             <Button
                 type="primary"
-                icon={<SaveOutlined />}
+                icon={<Save />}
                 loading={saving && !toggling}
                 disabled={saving || Object.keys(draft).length === 0}
                 onClick={handleSave}

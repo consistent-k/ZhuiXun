@@ -1,7 +1,7 @@
-import { CodeOutlined, CopyOutlined, EyeOutlined } from '@ant-design/icons';
 import { CodeHighlighter, Mermaid } from '@ant-design/x';
 import type { ComponentProps } from '@ant-design/x-markdown';
 import { App, Button, Flex } from 'antd';
+import { Copy, Eye, CodeXml } from 'lucide-react';
 import { isValidElement, useMemo, useState, type ReactNode } from 'react';
 
 import { codeLayout } from './code-layout';
@@ -84,12 +84,12 @@ export function CodeBlock(props: ComponentProps & { chat?: boolean }) {
                         <Button
                             type="text"
                             size="small"
-                            icon={showSource ? <EyeOutlined /> : <CodeOutlined />}
+                            icon={showSource ? <Eye /> : <CodeXml />}
                             onClick={() => setShowSource((v) => !v)}
                         >
                             {showSource ? '预览' : '源码'}
                         </Button>
-                        <Button type="text" size="small" icon={<CopyOutlined />} onClick={copy}>
+                        <Button type="text" size="small" icon={<Copy />} onClick={copy}>
                             复制
                         </Button>
                     </Flex>
@@ -134,7 +134,7 @@ export function CodeBlock(props: ComponentProps & { chat?: boolean }) {
                 <Button
                     size="small"
                     type="text"
-                    icon={<CopyOutlined />}
+                    icon={<Copy />}
                     aria-label="复制代码"
                     onClick={async () => {
                         try {

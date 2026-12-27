@@ -1,4 +1,5 @@
 import { Alert, Button, Checkbox, Form, Input, Select, Tag } from 'antd';
+import { Search } from 'lucide-react';
 import { useRef, useState } from 'react';
 
 import { Modal } from '@/components/Modal';
@@ -132,7 +133,7 @@ export function RuleEvaluateModal({ open, onClose }: RuleEvaluateModalProps) {
                     rules={[{ required: true, whitespace: true, message: '请选择或输入工具名' }]}
                 >
                     <Select
-                        showSearch
+                        showSearch={{ searchIcon: <Search /> }}
                         options={[...Object.keys(TOOL_FIELD), 'create_skill', 'update_skill'].map((name) => ({
                             value: name,
                             label: name

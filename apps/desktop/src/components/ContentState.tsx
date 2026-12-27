@@ -1,5 +1,5 @@
-import { ExclamationCircleOutlined, InboxOutlined, ReloadOutlined } from '@ant-design/icons';
 import { Button } from 'antd';
+import { CircleAlert, Inbox, RefreshCw } from 'lucide-react';
 import type { ReactNode } from 'react';
 
 import './ContentState.css';
@@ -19,7 +19,7 @@ function StateContent({ title, hint, icon, children, failed }: StateProps & { fa
     return (
         <div className={failed ? 'content-state content-state-error' : 'content-state'}>
             <span className="content-state-icon" aria-hidden>
-                {icon ?? <InboxOutlined />}
+                {icon ?? <Inbox />}
             </span>
             <div role={failed ? 'alert' : 'status'}>
                 <div className="content-state-title">{title}</div>
@@ -49,8 +49,8 @@ export function LoadFailure({
     loading?: boolean;
 }) {
     return (
-        <StateContent title={title} hint={hint} failed icon={<ExclamationCircleOutlined />}>
-            <Button size="small" icon={<ReloadOutlined />} loading={loading} onClick={() => retry()}>
+        <StateContent title={title} hint={hint} failed icon={<CircleAlert />}>
+            <Button size="small" icon={<RefreshCw />} loading={loading} onClick={() => retry()}>
                 重试
             </Button>
         </StateContent>

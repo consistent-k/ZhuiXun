@@ -1,6 +1,6 @@
-import { DownloadOutlined, ReloadOutlined } from '@ant-design/icons';
 import { useRequest } from 'ahooks';
 import { Alert, App, Button, Select, Tag } from 'antd';
+import { Download, RefreshCw } from 'lucide-react';
 
 import { EmptyState, LoadFailure, LoadingState } from '@/components/ContentState';
 import { SUCCESS_CODE } from '@/constant/code';
@@ -97,10 +97,10 @@ export function LogPanel() {
                         { value: 'debug', label: 'debug（全部）' }
                     ]}
                 />
-                <Button size="small" icon={<ReloadOutlined />} onClick={refresh}>
+                <Button size="small" icon={<RefreshCw />} onClick={refresh}>
                     刷新
                 </Button>
-                <Button size="small" icon={<DownloadOutlined />} loading={exporting} onClick={() => download()}>
+                <Button size="small" icon={<Download />} loading={exporting} onClick={() => download()}>
                     导出当天日志
                 </Button>
                 {!error && !loading && <span className="log-panel-hint">最新 {records.length} 条</span>}

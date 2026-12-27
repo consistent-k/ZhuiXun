@@ -1,6 +1,7 @@
 import type { AgentProfile } from '@zhuixun/shared';
 import { useRequest } from 'ahooks';
 import { App, Button, Form, Input, InputNumber, Modal, Popconfirm, Select, Switch } from 'antd';
+import { Search, CircleAlert, CircleX } from 'lucide-react';
 import { useState } from 'react';
 
 import { SUCCESS_CODE } from '@/constant/code';
@@ -62,6 +63,7 @@ export function Editor({ agent, close, refresh }: { agent: AgentProfile; close: 
                 >
                     {agent.builtin && (
                         <Popconfirm
+                            icon={<CircleAlert />}
                             title="恢复默认配置？"
                             description={
                                 <div style={{ maxWidth: 260 }}>
@@ -104,7 +106,13 @@ export function Editor({ agent, close, refresh }: { agent: AgentProfile; close: 
                     <Input.TextArea rows={4} maxLength={5000} placeholder="说明工作范围、核对依据和输出格式" />
                 </Form.Item>
                 <Form.Item label="使用模型" name="model" extra="指定模型会接收子任务材料。不可用时停止执行。">
-                    <Select loading={models.loading} allowClear showSearch options={choices} placeholder="跟随主模型" />
+                    <Select
+                        loading={models.loading}
+                        allowClear={{ clearIcon: <CircleX /> }}
+                        showSearch={{ searchIcon: <Search /> }}
+                        options={choices}
+                        placeholder="跟随主模型"
+                    />
                 </Form.Item>
                 <Form.Item
                     label="工具权限"
@@ -161,7 +169,7 @@ export function Editor({ agent, close, refresh }: { agent: AgentProfile; close: 
                     </Form.Item>
                 )}
                 {agent.id && !agent.builtin && (
-                    <Popconfirm title="删除此智能体？" onConfirm={() => save('delete')}>
+                    <Popconfirm icon={<CircleAlert />} title="删除此智能体？" onConfirm={() => save('delete')}>
                         <Button disabled={busy} danger type="text">
                             删除智能体
                         </Button>
