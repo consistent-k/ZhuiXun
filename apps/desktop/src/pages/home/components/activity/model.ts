@@ -42,7 +42,7 @@ export interface ToolItem {
 
 export type TimelineNode =
     | { kind: 'reasoning'; key: string; part: ReasoningUIPart; count: number }
-    | { kind: 'text'; key: string; part: TextUIPart }
+    | { kind: 'text'; key: string; part: TextUIPart; beforeTool?: boolean }
     | { kind: 'file'; key: string; part: FileUIPart }
     | { kind: 'work'; key: string; items: ToolItem[] }
     | { kind: 'task'; key: string; part: AnyToolPart }
@@ -214,13 +214,20 @@ export function buildTimeline(parts: UIMessage['parts'] = []): TimelineNode[] {
         bucket = [];
     };
 
+    // 必须有明确的 SDK 步骤边界。只标记本步内先于工具的文本，不能跨步回溯历史结论。
+    let pendingNotes: Note[] | undefined;
     parts.forEach((part, index) => {
         // SDK 每步可能只调用一个工具，步骤标记没有可见内容，不应把连续工具拆成单卡。
-        if (part.type === 'step-start') return;
+        if (part.type === 'step-start') {
+            pendingNotes = [];
+            return;
+        }
         if (part.type === 'text') {
             if (!part.text) return;
             flush();
-            nodes.push({ kind: 'text', key: `text:${index}`, part });
+            const note: Note = { kind: 'text', key: `text:${index}`, part };
+            nodes.push(note);
+            pendingNotes?.push(note);
             return;
         }
         if (part.type === 'reasoning') {
@@ -237,6 +244,7 @@ export function buildTimeline(parts: UIMessage['parts'] = []): TimelineNode[] {
             return;
         }
         if (part.type === 'file') {
+            if (pendingNotes) pendingNotes.length = 0;
             flush();
             nodes.push({ kind: 'file', key: `file:${index}`, part });
             return;
@@ -244,6 +252,13 @@ export function buildTimeline(parts: UIMessage['parts'] = []): TimelineNode[] {
         if (!isToolUIPart(part)) return;
 
         const toolName = getToolName(part);
+        if (pendingNotes) {
+            // 提问是独立交互，前面的说明需与问题一起保留。
+            if (toolName !== ASK_USER_QUESTION_TOOL) {
+                for (const note of pendingNotes) note.beforeTool = true;
+            }
+            pendingNotes.length = 0;
+        }
         if (toolName === ASK_USER_QUESTION_TOOL) {
             flush();
             nodes.push({ kind: 'question', key: part.toolCallId, part });
@@ -403,8 +418,13 @@ type DisplayNode =
       };
 
 function commentary(node: Note) {
-    // 工具前的短句也可能是结论。仅将服务明确标记的进度说明归入执行过程。
-    return node.part.providerMetadata?.openai?.phase === 'commentary';
+    const phase = node.part.providerMetadata?.openai?.phase;
+    if (phase != null) return phase === 'commentary';
+    if (!node.beforeTool || node.part.state === 'streaming') return false;
+
+    // 同一步也可能先输出报告再调用工具，保留长文和结构化正文，不按具体措辞推断。
+    const text = node.part.text.trim();
+    return text.length <= 120 && !/[\r\n`|]|^[-*#>+]|^\d+[.)、]|https?:|\]\(/i.test(text);
 }
 
 export function transcriptSegments(nodes: TimelineNode[]): DisplayNode[] {

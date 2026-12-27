@@ -154,7 +154,7 @@ const step = { type: 'step-start' as const };
 const thoughtPart = { type: 'reasoning' as const, state: 'done' as const, text: '分析' };
 const plain = (text: string) => ({ type: 'text' as const, text });
 
-it('无阶段标记时，工具前的短句、长报告和总结均按原顺序展示和复制', () => {
+it('无标记时仅收起同一步工具前的短文本，保留长报告和总结', () => {
     const report = '我来整理结果。' + '内容'.repeat(100);
     const nodes = buildTimeline([
         step,
@@ -174,9 +174,9 @@ it('无阶段标记时，工具前的短句、长报告和总结均按原顺序�
         plain('完成')
     ]);
     const segments = transcriptSegments(nodes);
-    const expected = ['我先看看文件', '改用备用数据源。', report, '完成'];
+    const expected = [report, '完成'];
     expect(segments.filter((node) => node.kind === 'text').map((node) => node.part.text)).toEqual(expected);
-    expect(segments.filter((node) => node.kind === 'activity')).toHaveLength(3);
+    expect(segments.map((node) => node.kind)).toEqual(['activity', 'text', 'activity', 'text']);
     expect(replyText(nodes)).toBe(expected.join('\n\n'));
 });
 
@@ -185,14 +185,32 @@ it('保留跨步骤短句、无步骤记录、明确答案、结构化正文和�
     for (const parts of [
         [note, read('a', 'a')],
         [step, note, step, read('a', 'a')],
-        [step, plain('不建议发布'), read('a', 'a')],
-        [step, plain('建议改用备用方案。'), read('a', 'a')],
-        [step, plain('我用本地样例验证过，结果正常。'), read('a', 'a')],
+        [step, plain('字'.repeat(121)), read('a', 'a')],
+        [step, { ...note, state: 'streaming' as const }, read('a', 'a')],
         [step, plain('我先核实\n- 清单'), read('a', 'a')],
         [step, { ...note, providerMetadata: { openai: { phase: 'final_answer' } } }, read('a', 'a')]
     ])
         expect(transcriptSegments(buildTimeline(parts))[0].kind).toBe('text');
     const nodes = buildTimeline([step, note, read('a', 'a'), step, { ...thoughtPart, state: 'streaming' }]);
-    expect(transcriptSegments(nodes).map((s) => s.kind)).toEqual(['text', 'activity', 'reasoning']);
+    expect(transcriptSegments(nodes).map((s) => s.kind)).toEqual(['activity', 'reasoning']);
     expect(replyText(nodes)).toBe(note.text);
+});
+
+it('同一步有后续工具时不依赖行动词，120 字仍可折叠，工具后的文字保留', () => {
+    for (const text of ['备用方案', '不建议发布', '字'.repeat(120)]) {
+        const nodes = buildTimeline([step, plain(text), thoughtPart, read('a', 'a'), plain('我先核实')]);
+        expect(transcriptSegments(nodes).map((node) => node.kind)).toEqual(['activity', 'text']);
+        expect(replyText(nodes)).toBe('我先核实');
+    }
+});
+
+it('提问及其说明不随前后工具折叠', () => {
+    const nodes = buildTimeline([
+        step,
+        read('a', 'a'),
+        plain('请选择主题'),
+        { type: 'tool-askUserQuestion', state: 'input-available', toolCallId: 'q', input: {} },
+        read('b', 'b')
+    ]);
+    expect(transcriptSegments(nodes).map((node) => node.kind)).toEqual(['activity', 'text', 'question', 'activity']);
 });
