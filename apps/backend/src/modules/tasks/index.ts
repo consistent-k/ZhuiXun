@@ -4,4 +4,5 @@
  */
 export type { Task, TaskStatus } from '@zhuixun/shared';
 export type { TaskBatchResult, TaskCreateInput, TaskUpdateInput } from './store';
-export { buildInjectedTasks, createTaskStore, getTaskStore } from './store';
+export { createTaskStore, getTaskStore } from './store';
+export { buildInjectedTasks } from './inject';

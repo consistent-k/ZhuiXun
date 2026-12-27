@@ -39,7 +39,7 @@ afterEach(() => {
     vi.restoreAllMocks();
 });
 
-const load = () => import('@/agent/tools/windows-shell');
+const load = () => import('@/platform/shell/windows-shell');
 
 describe('Windows shell resolution with fake execFile', () => {
     it.each([

@@ -5,7 +5,7 @@ import { tool, type ToolSet } from 'ai';
 import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 
-import { createSkillTools } from '@/agent/tools/skill-tools';
+import { createSkillTools } from '@/agent/tools/skills/skill-tools';
 import type { LoadedSkill, SkillMetadata, SkillRegistry, SkillUpsertInput } from '@/modules/skills';
 
 const options = { toolCallId: 'skill-call', messages: [], context: {} };
@@ -77,8 +77,8 @@ describe('agent skill tools execute', () => {
             instructions: source.systemPrompt,
             directory: meta.dirPath,
             files: ['references/guide.md'],
-            availableTools: [],
-            guidance: expect.stringContaining('需要时仍应使用本轮已有的相关工具')
+            skillTools: [],
+            runtimeTools: []
         });
     });
 
@@ -202,8 +202,8 @@ describe('agent skill tools execute', () => {
         const tools = createSkillTools(f.registry, { onSkillLoaded, getBindingPools });
         expect(await tools.load_skill.execute!({ skillId: meta.id }, options)).toMatchObject({
             success: true,
-            availableTools: ['Read', 'WebFetch', 'docs_lookup'],
-            guidance: expect.stringContaining('不是本轮工具全集')
+            skillTools: ['Read', 'WebFetch', 'docs_lookup'],
+            guidance: expect.stringContaining('调用仍受权限和审批限制')
         });
         expect(getBindingPools).toHaveBeenCalledOnce();
         const injected: ToolSet = onSkillLoaded.mock.calls[0][0];
@@ -225,8 +225,8 @@ describe('agent skill tools execute', () => {
         });
         expect(await tools.load_skill.execute!({ skillId: meta.id }, options)).toMatchObject({
             success: true,
-            availableTools: [],
-            guidance: expect.stringContaining('需要时仍应使用本轮已有的相关工具')
+            skillTools: [],
+            runtimeTools: []
         });
         expect(onSkillLoaded).toHaveBeenCalledWith({});
     });
@@ -238,7 +238,7 @@ describe('agent skill tools execute', () => {
         const getBindingPools = vi.fn();
         const tools = createSkillTools(f.registry, { getBindingPools });
         expect(await tools.load_skill.execute!({ skillId: meta.id }, options)).toMatchObject({
-            availableTools: []
+            skillTools: []
         });
         expect(getBindingPools).not.toHaveBeenCalled();
     });
@@ -246,11 +246,14 @@ describe('agent skill tools execute', () => {
     it('keeps existing WebFetch usable for workflow-only skills without pretending to add tools', async () => {
         const f = fixture();
         const WebFetch = tool({ inputSchema: z.object({}), execute: async () => 'page' });
-        const tools = createSkillTools(f.registry, { getAvailableTools: () => ({ WebFetch }) });
+        const tools = createSkillTools(f.registry, {
+            getAvailableTools: () => ({ WebFetch, Bash: { ...WebFetch, deferLoading: true } })
+        });
         const result = await tools.load_skill.execute!({ skillId: meta.id }, options);
         expect(result).toMatchObject({
             instructions: source.systemPrompt,
-            availableTools: [],
+            skillTools: [],
+            runtimeTools: ['WebFetch'],
             guidance: expect.stringContaining('web_fetch 应按 WebFetch 的实际参数定义调用')
         });
         expect(result).not.toHaveProperty('systemPrompt');
@@ -268,7 +271,7 @@ describe('agent skill tools execute', () => {
             getAvailableTools: () => liveTools
         });
         expect(await tools.load_skill.execute!({ skillId: meta.id }, options)).toMatchObject({
-            availableTools: ['custom'],
+            skillTools: ['custom'],
             guidance: expect.not.stringContaining('web_fetch 应按 WebFetch')
         });
     });

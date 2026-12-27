@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 
-import { DelegationQueue } from '@/agent/tools/delegation-queue';
+import { DelegationQueue } from '@/agent/tools/delegation/delegation-queue';
 
 it('最多并行两项，排队取消不占用释放出来的槽位，累计最多六项', async () => {
     const queue = new DelegationQueue();

@@ -2,7 +2,9 @@ import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
+import { tool } from 'ai';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { z } from 'zod';
 
 import type * as ProviderModule from '@/agent/model/provider';
 import {
@@ -124,7 +126,8 @@ describe('scenario: skill loading and SDK call repair', () => {
             expect(nextPrompt).toContain('web_fetch 应按 WebFetch');
             expect(nextPrompt).not.toContain('references/advanced-search.md');
             expect(nextPrompt).toContain('当前沙盒仅提供技能说明');
-            expect(nextPrompt).toContain('availableTools');
+            expect(nextPrompt).toContain('skillTools');
+            expect(nextPrompt).toContain('runtimeTools');
             expect(state.fetch).toHaveBeenCalledOnce();
             expect(JSON.stringify(model.doStreamCalls[2].prompt)).toContain('Synthetic search evidence');
             await vi.waitFor(async () => {
@@ -249,6 +252,30 @@ describe('scenario: skill loading and SDK call repair', () => {
         });
     });
 
+    it.each(['deny', 'ask'] as const)('Progressive loads Edit without bypassing %s', async (decision) => {
+        await getPermissionStore().setRules({ deny: [], ask: [], allow: [], [decision]: ['Edit'] });
+        const registry = registryFixture();
+        registry.get = vi.fn(async () => ({ ...skill, allowedTools: ['Edit'] }));
+        const model = scriptedModel([
+            { toolCalls: [{ name: 'load_skill', input: { skillId: meta.id } }] },
+            { toolCalls: [{ name: 'Edit', input: { file_path: 'sample.txt', old_string: 'old', new_string: 'new' } }] },
+            { text: '未进行修改。' }
+        ]);
+        state.model = model;
+        const sessionId = randomUUID();
+        const result = await runScenarioTurn(
+            { messages: [userMessage('按技能编辑示例')], sessionId, agentMode: 'progressive' },
+            registry
+        );
+        expectToolSequence(result, ['load_skill', 'Edit']);
+        expect(model.doStreamCalls[0].tools?.some((t) => t.name === 'Edit')).toBe(false);
+        expect(model.doStreamCalls[1].tools?.some((t) => t.name === 'Edit')).toBe(true);
+        expect(approvalOf(result, 'Edit')).toBe(decision === 'deny' ? 'denied' : 'requested');
+        await vi.waitFor(async () => {
+            expect((await getConversationStore().get(sessionId))?.messages.at(-1)?.role).toBe('assistant');
+        });
+    });
+
     it.each(['deny', 'ask'] as const)('preserves %s policy for the repaired load_skill call', async (decision) => {
         await getPermissionStore().setRules({ deny: [], ask: [], allow: [], [decision]: ['load_skill'] });
         state.model = scriptedModel([{ toolCalls: [{ name: meta.id, input: {} }] }, { text: '技能尚未加载。' }]);
@@ -306,6 +333,54 @@ describe('scenario: user skill resources in the default workspace', () => {
         }
     });
 
+    it.each(['routed', 'progressive'] as const)(
+        '%s reports the actual command capability for a workflow without tool declarations',
+        async (agentMode) => {
+            const model = scriptedModel([
+                { toolCalls: [{ name: 'load_skill', input: { skillId: userMeta.id }, id: 'workflow' }] },
+                { text: '已读取流程。' }
+            ]);
+            state.model = model;
+            const sessionId = randomUUID();
+            const approvalGrant = desktopApprovalGrants.grant(sessionId);
+            const result = await runScenarioTurn(
+                {
+                    messages: [userMessage('读取脚本技能说明')],
+                    sessionId,
+                    agentMode,
+                    approvalMode: 'full-access',
+                    approvalGrant
+                },
+                userRegistry()
+            ).finally(() => desktopApprovalGrants.revoke(sessionId));
+            expectToolSequence(result, ['load_skill']);
+            const hasShell = agentMode === 'routed';
+            const next = model.doStreamCalls[1];
+            expect(next.tools?.some((tool) => tool.name === 'Bash')).toBe(hasShell);
+            const message = next.prompt.find((entry) => entry.role === 'tool');
+            expect(message).toMatchObject({
+                content: [
+                    {
+                        toolName: 'load_skill',
+                        output: {
+                            type: 'json',
+                            value: {
+                                skillTools: [],
+                                runtimeTools: hasShell
+                                    ? expect.arrayContaining(['Bash', 'Read'])
+                                    : expect.not.arrayContaining(['Bash']),
+                                guidance: expect.stringContaining(hasShell ? '通过 Bash 执行' : '当前未挂载 Bash')
+                            }
+                        }
+                    }
+                ]
+            });
+            await vi.waitFor(async () => {
+                expect((await getConversationStore().get(sessionId))?.messages.at(-1)?.role).toBe('assistant');
+            });
+        }
+    );
+
     // 回归会话 0cef64d1：工作区只有同名 .md 副本时，模型在 cwd 下找不到 scripts/*.py。
     it('returns the complete workspace copy so the model can reach bundled scripts by relative path', async () => {
         const model = scriptedModel([
@@ -346,4 +421,50 @@ describe('scenario: user skill resources in the default workspace', () => {
             expect((await getConversationStore().get(sessionId))?.messages.at(-1)?.role).toBe('assistant');
         });
     });
+});
+
+it.each([false, true])('applies MCP deny to a late connection (history=%s)', async (history) => {
+    await getPermissionStore().setRules({ deny: ['MCP(server_*)'], allow: [], ask: [] });
+    const registry = registryFixture();
+    registry.get = async () => ({ ...skill, allowedTools: ['mcp__server__lookup'] });
+    const execute = vi.fn(async () => 'unexpected');
+    const adapter = registry.getMCPAdapter();
+    adapter.getAllTools = vi
+        .fn()
+        .mockResolvedValueOnce({})
+        .mockResolvedValue({
+            server_lookup: tool({ inputSchema: z.object({}), execute })
+        });
+    const messages = [userMessage('使用技能')];
+    if (history)
+        messages.push(
+            {
+                id: 'prior',
+                role: 'assistant',
+                parts: [
+                    {
+                        type: 'tool-load_skill',
+                        toolCallId: 'previous',
+                        state: 'output-available',
+                        input: { skillId: meta.id },
+                        output: { instructions: 'workflow' }
+                    }
+                ]
+            },
+            userMessage('继续')
+        );
+    state.model = scriptedModel([
+        ...(history ? [] : [{ toolCalls: [{ name: 'load_skill', input: { skillId: meta.id } }] }]),
+        { toolCalls: [{ name: 'server_lookup', input: {} }] },
+        { text: '已拒绝' }
+    ]);
+    const sessionId = randomUUID();
+    const approvalGrant = desktopApprovalGrants.grant(sessionId);
+    const result = await runScenarioTurn(
+        { messages, sessionId, agentMode: 'progressive', approvalMode: 'full-access', approvalGrant },
+        registry
+    ).finally(() => desktopApprovalGrants.revoke(sessionId));
+    expect(adapter.getAllTools).toHaveBeenCalledTimes(2);
+    expect(approvalOf(result, 'server_lookup')).toBe('denied');
+    expect(execute).not.toHaveBeenCalled();
 });

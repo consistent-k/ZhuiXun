@@ -45,7 +45,7 @@ const deps = vi.hoisted(() => {
 });
 
 vi.mock('@zhuixun/channels-core', () => ({ processMessage: deps.processMessage, sleep: deps.sleep }));
-vi.mock('@/agent/tools/windows-shell', () => ({ prewarmWindowsShell: deps.prewarm }));
+vi.mock('@/platform/shell/windows-shell', () => ({ prewarmWindowsShell: deps.prewarm }));
 vi.mock('@/config/danger-mode', () => ({ isDangerouslySkipPermissions: deps.dangerous }));
 vi.mock('@/config/paths', () => ({
     ensureDirSafe: deps.ensureDir,
@@ -320,6 +320,20 @@ describe('bootstrap services composition', () => {
 });
 
 describe('bootstrap service shutdown', () => {
+    it('releases unpublished services after late startup failure and permits restart', async () => {
+        const { GoalService } = await import('@/modules/goal');
+        const { initializeServices, getContainer, shutdownServices } = await import('@/bootstrap/services');
+        vi.spyOn(GoalService.prototype, 'start').mockRejectedValueOnce(new Error('goal failed'));
+        const dispose = vi.spyOn(GoalService.prototype, 'dispose');
+        await expect(initializeServices()).rejects.toThrow('goal failed');
+        expect(getContainer()).toBeUndefined();
+        expect(dispose).toHaveBeenCalledOnce();
+        expect(deps.manager.disconnectAll).toHaveBeenCalledOnce();
+        expect(deps.stopChannels).toHaveBeenCalledOnce();
+        await initializeServices();
+        await shutdownServices();
+        expect(deps.manager.disconnectAll).toHaveBeenCalledTimes(2);
+    });
     it('waits for replay handles once across concurrent shutdowns', async () => {
         const pending = deferred();
         deps.disposeStreams.mockReturnValue(pending.promise);

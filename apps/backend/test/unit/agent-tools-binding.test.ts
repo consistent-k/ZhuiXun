@@ -2,7 +2,7 @@ import { tool, type ToolSet } from 'ai';
 import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 
-import { resolveAllowedTools } from '@/agent/tools/binding';
+import { resolveAllowedTools } from '@/agent/tools/core/binding';
 
 const options = { toolCallId: 'binding-call', messages: [], context: {} };
 
@@ -24,6 +24,14 @@ async function execute(tools: ToolSet, input: unknown) {
 }
 
 describe('agent allowed-tools binding', () => {
+    it('binds the original Edit only when declared, present and not excluded', () => {
+        const { Read } = fixture();
+        const pools = { shellTools: { Edit: Read }, mcpTools: {} };
+        expect(resolveAllowedTools(['Edit'], [], pools).Edit).toBe(Read);
+        expect(resolveAllowedTools(['Edit'], ['Edit'], pools)).toEqual({});
+        expect(resolveAllowedTools(['Edit'], [], fixture().pools)).toEqual({});
+    });
+
     it.each([undefined, []])('returns no extras for absent/empty rules %s', (allowed) => {
         expect(resolveAllowedTools(allowed, undefined, fixture().pools)).toEqual({});
     });

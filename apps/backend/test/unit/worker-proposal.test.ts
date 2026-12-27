@@ -4,9 +4,9 @@ import path from 'node:path';
 
 import { expect, it } from 'vitest';
 
-import { createApprovalPipeline } from '@/agent/tools/approval-pipeline';
-import { createEditSearchTools } from '@/agent/tools/edit-search-tools';
-import { workerProposal, proposalFingerprint } from '@/agent/tools/worker-proposal';
+import { createApprovalPipeline } from '@/agent/tools/core/approval-pipeline';
+import { workerProposal, proposalFingerprint } from '@/agent/tools/delegation/worker-proposal';
+import { createEditSearchTools } from '@/agent/tools/shell/edit-search-tools';
 import { paths } from '@/config/paths';
 import { getCheckpointStore } from '@/modules/conversations';
 import { delegationOptions, listRuns, proposalHandler, rejectProposal, updatePlan } from '@/modules/delegation';

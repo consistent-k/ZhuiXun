@@ -158,6 +158,38 @@ describe('runChatTurn real UI stream orchestration', () => {
         expect(turn.result).toEqual({ outcome: 'completed', goalDone });
         expect(turn.goalOutput).toMatchObject({ pending: false, message: { role: 'assistant' } });
     });
+    it.each(['job', 'goal'] as const)('后台 %s 回复未写回时不能宣告完成或验收', async (origin) => {
+        f.append.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('disk failure'));
+        agent.stream.mockResolvedValueOnce({ stream: streamOf(responseParts(usage(), '<goal_done>')) });
+        const turn = await consume({ messages: [user()], sessionId: 'session', origin, manageSession: false });
+        expect(turn.result).toEqual({ outcome: 'failed', goalDone: false });
+        expect(turn.goalOutput).toBeUndefined();
+        expect(f.maintenance).not.toHaveBeenCalled();
+        expect((await workspace.workspaceSummaries('session', new Set(['user']))).at(-1)?.status).toBe('failed');
+    });
+
+    it.each(['job', 'goal'] as const)('后台 %s 仅生成推理时不能将历史写入当作交付', async (origin) => {
+        const parts = responseParts();
+        parts.splice(
+            2,
+            3,
+            part({ type: 'reasoning-start', id: 'r' }),
+            part({ type: 'reasoning-delta', id: 'r', text: '推理' }),
+            part({ type: 'reasoning-end', id: 'r' })
+        );
+        agent.stream.mockResolvedValueOnce({ stream: streamOf(parts) });
+        const turn = await consume({ messages: [user()], sessionId: 'session', origin, manageSession: false });
+        expect(turn.result).toEqual({ outcome: 'failed', goalDone: false });
+        expect(turn.goalOutput).toBeUndefined();
+    });
+    it('后台初始消息无法保存时不触发模型', async () => {
+        f.append.mockRejectedValueOnce(new Error('write failed'));
+        await expect(
+            runChatTurn({ messages: [user()], sessionId: 'session', origin: 'goal', manageSession: false }, registry)
+        ).rejects.toThrow('write failed');
+        expect(f.routed).not.toHaveBeenCalled();
+    });
+
     it('rejects unavailable registry, missing keys and invalid explicit model before side effects', async () => {
         await expect(runChatTurn({ messages: [] }, undefined)).rejects.toMatchObject({
             status: 503,
@@ -345,7 +377,12 @@ describe('runChatTurn real UI stream orchestration', () => {
             '最新问题',
             'blank',
             undefined,
-            { background: false, loopGuard: f.guard, hooks: f.hooks }
+            {
+                background: false,
+                loopGuard: f.guard,
+                hooks: f.hooks,
+                trace: expect.objectContaining({ finish: expect.any(Function), approval: expect.any(Function) })
+            }
         );
         expect(f.title).not.toHaveBeenCalled();
     });
@@ -391,7 +428,12 @@ describe('runChatTurn real UI stream orchestration', () => {
             '问题',
             'user',
             undefined,
-            { background: false, loopGuard: f.guard, hooks: f.hooks }
+            {
+                background: false,
+                loopGuard: f.guard,
+                hooks: f.hooks,
+                trace: expect.objectContaining({ finish: expect.any(Function), approval: expect.any(Function) })
+            }
         );
         expect(f.routed).not.toHaveBeenCalled();
     });
@@ -410,7 +452,12 @@ describe('runChatTurn real UI stream orchestration', () => {
             '问题',
             'user',
             'teaching',
-            { background: false, loopGuard: f.guard, hooks: f.hooks }
+            {
+                background: false,
+                loopGuard: f.guard,
+                hooks: f.hooks,
+                trace: expect.objectContaining({ finish: expect.any(Function), approval: expect.any(Function) })
+            }
         );
         expect(f.append).toHaveBeenCalledWith(
             'session',
@@ -434,7 +481,12 @@ describe('runChatTurn real UI stream orchestration', () => {
             '问题',
             'user',
             'concise',
-            { background: false, loopGuard: f.guard, hooks: f.hooks }
+            {
+                background: false,
+                loopGuard: f.guard,
+                hooks: f.hooks,
+                trace: expect.objectContaining({ finish: expect.any(Function), approval: expect.any(Function) })
+            }
         );
     });
 

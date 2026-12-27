@@ -1,0 +1,82 @@
+import { type PrepareStepFunction, type ToolSet } from 'ai';
+
+import { createStepCompactor } from '@/agent/compaction';
+import { instructionBudget } from '@/agent/compaction/budget';
+import { buildInstructionParts, type InstructionParts } from '@/agent/context/builder';
+import { createLoopGuard, type LoopGuard } from '@/agent/loop/guard';
+import { boundCommandHistory, composePrepareStep, type PrepareStepPart } from '@/agent/loop/prepare-step';
+import { markLastMessageForCache, toInstructions, usesExplicitPromptCache } from '@/agent/model/provider';
+import { getAppSettings } from '@/config/settings-store';
+import type { ResolvedModel } from '@/config/types';
+import type { AgentRuntimeOptions, TurnFlags } from '@/modules/chat/agents/types';
+import { createChatSections } from '@/modules/chat/context';
+import { createLogger } from '@/platform/logging/index';
+
+const log = createLogger('Agent');
+
+/**
+ * 组合动态上下文：基础指令 + 项目/记忆/运行时/任务清单。
+ * 各段定义在 `modules/chat/context.ts`，agent 层只提供有序拼装器。
+ */
+export async function buildChatInstructions(
+    base: string,
+    opts: { projectId?: string; sessionId?: string; latestUserText?: string; personaId?: string }
+): Promise<InstructionParts> {
+    return buildInstructionParts(base, createChatSections(), opts, (section, error) => {
+        log.error('上下文段注入失败，本轮跳过', { section: section.id, err: error });
+    });
+}
+
+export function createTurnFlags(): TurnFlags {
+    return { automationCreated: false };
+}
+
+/** 按应用设置新建护栏（步数上限 / 重复阈值已在 config 层 clamp）。 */
+export function createTurnLoopGuard(): LoopGuard {
+    const prefs = getAppSettings();
+    return createLoopGuard({ maxSteps: prefs.maxAgentSteps, repeatLimit: prefs.repeatErrorLimit });
+}
+
+/**
+ * 主对话 agent 共用的循环控制与模型调用参数：
+ * - stopWhen：显式护栏（不再依赖 AI SDK 隐式默认 isStepCount(20) 的静默截停）；
+ * - prepareStep：轮内压缩 → 缓存断点（Anthropic）→ 护栏纠偏提示，依次合并；
+ * - maxRetries：请求建立阶段的自动重试次数；
+ * - instructions：Anthropic 下为带缓存断点的系统消息数组，其余 provider 为字符串。
+ */
+export function loopSettings(
+    modelConfig: ResolvedModel,
+    parts: InstructionParts,
+    runtime?: AgentRuntimeOptions,
+    tools: ToolSet = {}
+) {
+    const prefs = getAppSettings();
+    const guard = runtime?.loopGuard ?? createTurnLoopGuard();
+    const caching = usesExplicitPromptCache(modelConfig.kind, prefs.promptCaching);
+    // 建任务后锁本轮工具：CronCreate 成功后 activeTools 清空 + toolChoice=none，
+    // 模型只能输出一次纯文本确认，避免「建完任务继续调别的工具」把交互拖长（§11 决策）。
+    const automationLock: PrepareStepPart = () => {
+        if (!runtime?.turnFlags?.automationCreated) return undefined;
+        return { activeTools: [], toolChoice: 'none' };
+    };
+    const budget = instructionBudget(parts, tools);
+    const compact: PrepareStepPart = async (input) => {
+        if (!getAppSettings().autoCompactEnabled) return;
+        const overhead = await budget(runtime?.turnFlags?.automationCreated);
+        const apply = createStepCompactor(modelConfig, overhead, runtime?.trace) as unknown as PrepareStepPart;
+        return apply(input);
+    };
+    const prepareStep = composePrepareStep(
+        boundCommandHistory,
+        compact,
+        caching ? (markLastMessageForCache as unknown as PrepareStepPart) : undefined,
+        guard.prepareStep as unknown as PrepareStepPart,
+        automationLock
+    ) as unknown as PrepareStepFunction<ToolSet>;
+    return {
+        instructions: toInstructions(parts, modelConfig.kind, prefs.promptCaching),
+        stopWhen: guard.stopWhen,
+        prepareStep,
+        maxRetries: prefs.modelMaxRetries
+    };
+}

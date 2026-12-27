@@ -23,7 +23,7 @@ vi.mock('@/bootstrap/instance', () => ({
 vi.mock('@/bootstrap/app', () => ({ default: { fetch: deps.fetch } }));
 vi.mock('@hono/node-server', () => ({ serve: deps.serve }));
 vi.mock('@zhuixun/channels-core', () => ({ processMessage: vi.fn(), sleep: vi.fn() }));
-vi.mock('@/agent/tools/windows-shell', () => ({ prewarmWindowsShell: vi.fn() }));
+vi.mock('@/platform/shell/windows-shell', () => ({ prewarmWindowsShell: vi.fn() }));
 vi.mock('@/config/danger-mode', () => ({ isDangerouslySkipPermissions: () => false }));
 vi.mock('@/config/paths', () => ({
     ensureDirSafe: vi.fn(),
@@ -323,6 +323,9 @@ describe('bootstrap lifecycle startup and runtime failures', () => {
             } else {
                 await expect(starting).rejects.toBe(error);
             }
+            expect(deps.disconnect).toHaveBeenCalledOnce();
+            expect(deps.stopChannels).toHaveBeenCalledOnce();
+            expect((await import('@/bootstrap/services')).getContainer()).toBeUndefined();
             expect(deps.log.error).not.toHaveBeenCalledWith('HTTP 服务运行期错误', expect.anything());
         }
     );

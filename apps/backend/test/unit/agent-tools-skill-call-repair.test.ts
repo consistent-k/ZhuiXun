@@ -11,9 +11,9 @@ import { MockLanguageModelV4 } from 'ai/test';
 import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 
-import { createApprovalPipeline } from '@/agent/tools/approval-pipeline';
-import { wrapToolsWithHooks } from '@/agent/tools/hook-wrapper';
-import { createSkillCallRepair } from '@/agent/tools/skill-call-repair';
+import { createApprovalPipeline } from '@/agent/tools/core/approval-pipeline';
+import { wrapToolsWithHooks } from '@/agent/tools/core/hook-wrapper';
+import { createSkillCallRepair } from '@/agent/tools/skills/skill-call-repair';
 import type { SkillMetadata } from '@/modules/skills';
 
 const meta: SkillMetadata = {

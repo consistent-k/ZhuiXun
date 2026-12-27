@@ -10,7 +10,7 @@ import type { CommandResult } from 'bash-tool';
 import iconv from 'iconv-lite';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type * as ShellTools from '@/agent/tools/shell-tools';
+import type * as ShellTools from '@/agent/tools/shell/shell-tools';
 import type * as PathsConfig from '@/config/paths';
 import type * as ShellConfig from '@/config/shell';
 
@@ -88,7 +88,7 @@ beforeEach(async () => {
         .mockReturnValue(child as unknown as ReturnType<typeof spawn>);
     vi.spyOn(process, 'kill').mockReturnValue(true);
     cwd = await fsp.mkdtemp(path.join(process.env.ZHUIXUN_TEST_HOME!, 'shell-exec-'));
-    ({ createShellTools } = await import('@/agent/tools/shell-tools'));
+    ({ createShellTools } = await import('@/agent/tools/shell/shell-tools'));
     tools = await createShellTools(cwd, { primaryDir: cwd, additionalDirs: ['/extra/project'] });
 });
 

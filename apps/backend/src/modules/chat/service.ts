@@ -1,56 +1,18 @@
 import { randomUUID } from 'node:crypto';
-import path from 'node:path';
 
-import type {
-    AgentMode,
-    ApprovalMode,
-    AttachmentFailure,
-    SessionEventSource,
-    SessionTurnOutcome
-} from '@zhuixun/shared';
-import {
-    convertToModelMessages,
-    createAgentUIStream,
-    createUIMessageStream,
-    getToolName,
-    isToolUIPart,
-    type LanguageModelUsage,
-    type UIMessage
-} from 'ai';
+import type { SessionEventSource, SessionTurnOutcome } from '@zhuixun/shared';
+import { createAgentUIStream, createUIMessageStream, type LanguageModelUsage, type UIMessage } from 'ai';
 import type { UIMessageChunk } from 'ai';
 
-import {
-    createOverflowHandler,
-    maybeCompactContext,
-    reactiveCompactContext,
-    withPreOutputRecovery,
-    type CompactionMarker,
-    type PreOutputRecoveryHandler
-} from '@/agent/compaction';
-import type { LoopStopReason } from '@/agent/loop/guard';
-import { createRetryHandler, describeModelError } from '@/agent/model/resilience';
-import { QuestionValidationError, validateQuestionMessages } from '@/agent/tools/question-validation';
-import type { ProposalEdit } from '@/agent/tools/worker-proposal';
-import { activeModel, modelByRef } from '@/config/model';
-import { WORKSPACE_DIR } from '@/config/shell';
-import type { ResolvedModel } from '@/config/types';
-import { normalizeAttachments } from '@/modules/chat/attachments/normalize';
-import { expandCommandParts } from '@/modules/chat/commands';
+import { maybeCompactContext, withPreOutputRecovery, type CompactionMarker } from '@/agent/compaction';
+import { describeModelError } from '@/agent/model/resilience';
+import { startTrace } from '@/agent/runtime/trace';
+import { estimateTurn } from '@/agent/runtime/usage';
 import { withStreamObserver } from '@/modules/chat/stream-observer';
-import type { ApprovalTurn, IConversationService, StoredMessage, TurnMeta } from '@/modules/conversations';
-import {
-    ConversationConflictError,
-    generateConversationTitle,
-    getConversationStore,
-    isValidConversationId
-} from '@/modules/conversations';
+import { getConversationStore, isValidConversationId } from '@/modules/conversations';
 import { rejectProposal } from '@/modules/delegation';
 import { goalApprovalResolved } from '@/modules/goal';
 import { createHookRunner } from '@/modules/hooks';
-import type { TranscriptMessage } from '@/modules/memory';
-import { runMemoryMaintenance } from '@/modules/memory';
-import type { ProjectRoot } from '@/modules/projects';
-import { getProjectStore, resolveEffectiveRoots } from '@/modules/projects';
 import type { SkillRegistry } from '@/modules/skills';
 import {
     beginWorkspace,
@@ -61,305 +23,21 @@ import {
     updateWorkspace
 } from '@/modules/workspace';
 import { createLogger } from '@/platform/logging/index';
-import { hostPolicy, workspacePolicy } from '@/platform/sandbox';
 
-import {
-    createProgressiveAgent,
-    createRoutedAgent,
-    createTurnLoopGuard,
-    type AgentWorkspace,
-    type HistoryMessage
-} from './agents/runner';
-import { hasDesktopApprovalGrant } from './approval-grants';
+import { createProgressiveAgent, createRoutedAgent, createTurnLoopGuard, type HistoryMessage } from './agents/runner';
 import { sessionRuntime } from './session-runtime';
+import { resolveStopReason, finalizeTurn } from './turn/finalize';
+import { extractLatestUserText, toUsageMetadata } from './turn/messages';
+import { persistTurn, maybeGenerateFirstTurnTitle } from './turn/persistence';
+import { prepareTurn, prepareAttachments } from './turn/prepare';
+import { recoveryHandlers } from './turn/recovery';
+import { ChatTurnError, type ChatTurnInput, type ChatTurnHandle } from './turn/types';
 import { TurnMachine } from './turn-machine';
 import type { TurnPhase } from './turn-state';
-import { estimateTurn } from './usage';
+
+export { ChatTurnError, type ChatTurnInput, type ChatTurnHandle, type ChatTurnStream } from './turn/types';
 
 const log = createLogger('Chat');
-
-function assertValidQuestionMessages(messages: UIMessage[]): void {
-    try {
-        validateQuestionMessages(messages);
-    } catch (error) {
-        if (error instanceof QuestionValidationError) throw new ChatTurnError(error.status, error.message);
-        throw error;
-    }
-}
-
-/** 一轮对话的输入（已完成 HTTP 层 zod 校验）。 */
-export interface ChatTurnInput {
-    baseMessageIds?: string[];
-    expectedReplyId?: string;
-    messages: UIMessage[];
-    /** 单次覆盖：`providerName/modelName`；缺省用激活模型。 */
-    model?: string;
-    agentMode?: AgentMode;
-    /** 单次风格覆盖；缺省时会话已存 id，再缺省跟随全局默认。 */
-    personaId?: string;
-    approvalMode?: ApprovalMode;
-    approvalGrant?: string;
-    sessionId?: string;
-    projectId?: string;
-    /**
-     * 内部字段（不来自 HTTP）：本轮触发来源。后台唤醒/自驱轮次传 job/goal，
-     * 用于会话忙闲登记与唤醒预算重置；缺省按真人输入（user）。
-     */
-    origin?: SessionEventSource;
-    goalExecutionId?: string;
-    /**
-     * 内部字段：是否由 runChatTurn 登记会话忙闲。后台轮次由 background.ts 提前同步登记，
-     * 这里传 false 避免重复计数；HTTP 路径缺省 true。
-     */
-    manageSession?: boolean;
-}
-
-export type ChatTurnStream = ReturnType<typeof createUIMessageStream<UIMessage>>;
-
-export interface ChatTurnHandle {
-    /** 直接交给 createUIMessageStreamResponse 的 UI 消息流。 */
-    stream: ChatTurnStream;
-    chatId: string;
-    /** 有合法 sessionId 时才录制可恢复流（无会话 id 无法恢复）。 */
-    canResume: boolean;
-    /** 仅在本次流收尾后可用，后台消费方无需再次读取可能已更新的会话。 */
-    readonly result?: { outcome: SessionTurnOutcome; goalDone: boolean };
-    /** 自驱验收独立读取当前回复，不改变所有消费方共用的轮次结果契约。 */
-    readonly goalOutput?: { message: UIMessage; pending: boolean };
-}
-
-/** 带 HTTP 语义的业务错误：路由据此映射状态码，其余异常按 500 处理。 */
-export class ChatTurnError extends Error {
-    constructor(
-        readonly status: number,
-        message: string
-    ) {
-        super(message);
-        this.name = 'ChatTurnError';
-    }
-}
-
-/** 从 file part 派生一个可读标签（用于仅附件消息的标题/内容兜底）。 */
-function attachmentLabel(parts: Array<{ type?: string; mediaType?: string; filename?: string }>): string {
-    const file = parts.find((p) => p.type === 'file');
-    if (!file) return '';
-    const isImage = (file.mediaType ?? '').startsWith('image/');
-    const name = file.filename ? ` ${file.filename}` : '';
-    return isImage ? `[图片]${name}` : `[文件]${name}`;
-}
-
-/**
- * usage → 落库/下发形态。
- *
- * 关键：totalTokens 是压缩判阈的基线，必须代表「本轮结束时的上下文大小」。provider 未给 totalTokens 时
- * 用 input+output 兜底；不要用整轮所有 step 的累加（见 stream 的 finish-step 处理）。
- */
-function toUsageMetadata(usage: LanguageModelUsage) {
-    const { inputTokens, outputTokens, totalTokens, inputTokenDetails } = usage;
-    const fallbackTotal =
-        inputTokens != null || outputTokens != null ? (inputTokens ?? 0) + (outputTokens ?? 0) : undefined;
-    return {
-        inputTokens,
-        outputTokens,
-        totalTokens: totalTokens ?? fallbackTotal,
-        cachedInputTokens: inputTokenDetails?.cacheReadTokens,
-        cacheWriteTokens: inputTokenDetails?.cacheWriteTokens
-    };
-}
-
-/** UIMessage[] → 落库结构：抽出文本、透明保留 parts，丢弃无内容/无工具/无附件的消息 */
-function toStoredMessages(messages: UIMessage[]): StoredMessage[] {
-    return messages
-        .map((msg) => {
-            const parts = (msg.parts ?? []) as Array<{
-                type?: string;
-                text?: string;
-                mediaType?: string;
-                filename?: string;
-            }>;
-            const text = parts
-                .filter((p) => p.type === 'text')
-                .map((p) => p.text ?? '')
-                .join('');
-            const hasTool = parts.some(
-                (p) => typeof p.type === 'string' && (p.type.startsWith('tool-') || p.type === 'dynamic-tool')
-            );
-            const hasFile = parts.some((p) => p.type === 'file');
-            // 仅附件（无文本）消息：content 兜底为附件标签，避免落库后气泡/标题为空
-            const content = text || (hasFile ? attachmentLabel(parts) : '');
-            return {
-                id: msg.id,
-                role: msg.role === 'assistant' ? ('assistant' as const) : ('user' as const),
-                content,
-                parts: msg.parts as unknown[],
-                // 透传 metadata（含本轮最后一步 usage），供历史会话还原 token 用量展示
-                metadata: msg.metadata,
-                timestamp: Date.now(),
-                _keep: content.length > 0 || hasTool || hasFile
-            };
-        })
-        .filter((m) => m._keep)
-        .map(({ _keep, ...m }) => m);
-}
-
-/** 取最新一条用户消息的纯文本（供记忆召回按当前问题挑相关条目）。 */
-function extractLatestUserText(messages: UIMessage[], latestOnly = false): string | undefined {
-    for (let i = messages.length - 1; i >= 0; i--) {
-        const msg = messages[i];
-        if (msg.role !== 'user') continue;
-        const parts = (msg.parts ?? []) as Array<{ type?: string; text?: string }>;
-        const text = parts
-            .filter((p) => p.type === 'text')
-            .map((p) => p.text ?? '')
-            .join('')
-            .trim();
-        if (text || latestOnly) return text || undefined;
-    }
-    return undefined;
-}
-
-/** 最近一条用户消息的 id，作为文件检查点的「用户轮」key（回滚以此消息为边界）。 */
-function extractLatestUserMessageId(messages: UIMessage[]): string | undefined {
-    for (let i = messages.length - 1; i >= 0; i--) {
-        if (messages[i]?.role === 'user') return messages[i]?.id;
-    }
-    return undefined;
-}
-
-/** 近 N 条消息转为抽取用的纯文本转写（丢弃无文本消息）。 */
-function toTranscript(messages: UIMessage[], limit = 12): TranscriptMessage[] {
-    return (
-        messages
-            .slice(-limit)
-            // 自动派发记录不是用户表达的长期偏好。
-            .filter(
-                (m) =>
-                    !['automation', 'reminder'].includes((m.metadata as { source?: string } | undefined)?.source ?? '')
-            )
-            .map((m) => {
-                const parts = (m.parts ?? []) as Array<{ type?: string; text?: string }>;
-                const content = parts
-                    .filter((p) => p.type === 'text')
-                    .map((p) => p.text ?? '')
-                    .join('')
-                    .trim();
-                return { role: m.role === 'assistant' ? ('assistant' as const) : ('user' as const), content };
-            })
-            .filter((m) => m.content.length > 0)
-    );
-}
-
-/**
- * 落库前合并：以原始（引用式、全量）历史为底，追加本轮模型新产出的消息（新 id）。
- * 关键点：
- * 1) 归一化会把附件展开成 base64；用原始消息保证落库是引用式，不撑大会话文件。
- * 2) 上下文自动压缩后，喂给模型的是「摘要 + 近期消息」，finalMessages 不含被摘要的早期消息；
- *    这里以原始全量 uiMessages 为底，保证磁盘与界面始终保留完整历史（非破坏式压缩）。
- */
-function mergeOriginalParts(original: UIMessage[], final: UIMessage[]): UIMessage[] {
-    const origIds = new Set(original.filter((m) => m.id).map((m) => m.id));
-    const appended = final.filter((m) => !(m.id && origIds.has(m.id)));
-    // SDK 续跑可能沿用最后一条 assistant id；不能因为 id 已存在就丢掉本轮新工具调用。
-    const finalById = new Map(final.map((m) => [m.id, m]));
-    return [
-        ...original.map((m, i) =>
-            i === original.length - 1 && m.role === 'assistant' ? (finalById.get(m.id) ?? m) : m
-        ),
-        ...appended
-    ];
-}
-
-/**
- * 落库一轮会话：`appendMessages` 内部串行 + 按 id 合并，起始 user 与 onEnd assistant
- * 两次并发调用不会互相覆盖（旧实现是队列外读 + 整单覆盖，存在覆盖风险）。
- * 幂等、best-effort，失败不影响流式；问题答案也走既有会话保存，不要求独立 ACK。
- */
-async function persistTurn(
-    store: IConversationService,
-    chatId: string,
-    messages: UIMessage[],
-    ctx: {
-        projectId?: string;
-        roots?: ProjectRoot[];
-        personaId?: string;
-        modelRef?: string;
-        approvalTurn?: ApprovalTurn;
-    },
-    requireSave = false,
-    guard?: TurnMeta['historyGuard']
-): Promise<boolean> {
-    if (!isValidConversationId(chatId)) return false;
-    const stored = toStoredMessages(messages);
-    if (stored.length === 0) return false;
-    try {
-        await store.appendMessages(chatId, stored, {
-            initialSettingsOnly: true,
-            historyGuard: guard,
-            projectId: ctx.projectId,
-            roots: ctx.roots,
-            personaId: ctx.personaId,
-            modelRef: ctx.modelRef,
-            approvalTurn: ctx.approvalTurn
-        });
-        return true;
-    } catch (err) {
-        if (err instanceof ConversationConflictError) throw new ChatTurnError(409, err.message);
-        if (requireSave) throw err;
-        log.warn('服务端落库失败（忽略，前端仍会落库）', { chatId, err });
-        return false;
-    }
-}
-
-/**
- * 首轮会话标题生成（并发、不阻塞流式）：仅当会话尚无 AI 标题且处于首轮（无 assistant 消息）时，
- * 用激活模型总结首条用户消息，落库为权威标题（`updateTitle` 置 titleAuto 锁），
- * 并在生成成功时回调上报，供流末 finish metadata 即时下发前端。
- * best-effort：任何失败都忽略，标题沿用派生值。
- */
-async function maybeGenerateFirstTurnTitle(
-    store: IConversationService,
-    chatId: string,
-    messages: UIMessage[],
-    model: ResolvedModel,
-    onTitle: (title: string) => void
-): Promise<void> {
-    try {
-        const firstUser = toStoredMessages(messages).find((m) => m.role === 'user')?.content;
-        if (!firstUser) return;
-        const existing = await store.get(chatId);
-        const hasAssistant = (existing?.messages ?? []).some((m) => m.role === 'assistant');
-        if (existing?.titleAuto || hasAssistant) return; // 已 AI 命名或非首轮
-        const title = await generateConversationTitle(firstUser, model);
-        if (!title) return;
-        // 只有已落库的标题才能下发，避免手动改名或保存失败后前端显示过期结果。
-        const saved = await store.updateTitle(chatId, title, { auto: true, onlyIfUnlocked: true });
-        if (saved) onTitle(saved.title);
-    } catch (err) {
-        log.warn('首轮标题生成失败（忽略）', { chatId, err });
-    }
-}
-
-/**
- * 本轮停止原因（写入 finish metadata，前端据此提示「继续」/「重试」）：
- * 护栏截停优先；否则流出错记为 error；正常结束不写。
- */
-function resolveStopReason(guard: LoopStopReason | undefined, failed: boolean): LoopStopReason | 'error' | undefined {
-    return guard ?? (failed ? 'error' : undefined);
-}
-
-/** 解析模型：请求指定引用优先，否则用激活模型；密钥始终留在后端。 */
-function resolveModel(ref?: string): ResolvedModel {
-    const config = ref ? modelByRef(ref) : activeModel();
-    if (!config || !config.apiKey) {
-        throw new ChatTurnError(
-            400,
-            ref
-                ? `模型引用无效或未配置密钥：${ref}`
-                : '未配置激活模型，请先在「设置 → 模型配置」中添加 provider 并选择激活模型'
-        );
-    }
-    return config;
-}
 
 /**
  * 执行一轮对话。
@@ -378,7 +56,7 @@ export async function runChatTurn(
 
     const machine = new TurnMachine();
     const { agentMode, sessionId, projectId: requestedProjectId } = input;
-    let { messages } = input;
+
     const store = getConversationStore();
     // 后台轮次在投递时已登记。前台必须在首个 await 之前占用，以免准备期间会话被回滚。
     const prepare = !!sessionId && isValidConversationId(sessionId) && input.manageSession !== false;
@@ -395,149 +73,24 @@ export async function runChatTurn(
             if (!leaveProject) throw new ChatTurnError(409, '项目正在删除，请刷新后重试');
         }
         // ---------- preparing ----------
-        assertValidQuestionMessages(messages);
-        const sessionConv = sessionId && isValidConversationId(sessionId) ? await store.get(sessionId) : null;
-        const turnId = extractLatestUserMessageId(messages);
-        const latest = messages.at(-1);
-        const saved = sessionConv?.messages?.at(-1);
-        const stepStart = latest?.parts?.map((part) => part.type).lastIndexOf('step-start') ?? -1;
-        const submitted =
-            latest?.role === 'assistant'
-                ? (latest.parts ?? [])
-                      .slice(stepStart + 1)
-                      .filter(isToolUIPart)
-                      .filter(
-                          (part) =>
-                              part.state === 'approval-responded' ||
-                              (getToolName(part) === 'askUserQuestion' && part.state === 'output-available')
-                      )
-                : [];
-        const submittedById = new Map(submitted.map((part) => [part.toolCallId, part]));
-        const continuing = submitted.length > 0;
-        const rejectedProposals: ProposalEdit[] = [];
-
-        if (continuing) {
-            const savedTurnId = sessionConv?.messages?.filter((msg) => msg.role === 'user').at(-1)?.id;
-            if (
-                !saved ||
-                saved.role !== 'assistant' ||
-                saved.id !== latest?.id ||
-                savedTurnId !== turnId ||
-                submittedById.size !== submitted.length
-            ) {
-                throw new ChatTurnError(409, '会话交互已更新，请重新打开会话');
-            }
-            const pending =
-                sessionConv?.approvalTurn?.turnId === turnId ? sessionConv?.approvalTurn?.pending : undefined;
-            // 会话整单写入接口可编辑历史。工具批准只认流结束时由服务端登记的待执行快照。
-            if (
-                (!pending || pending.id !== saved.id) &&
-                submitted.some((part) => part.state === 'approval-responded')
-            ) {
-                throw new ChatTurnError(409, '待审批工具已失效，请重新发起请求');
-            }
-            const savedParts = ((pending?.id === saved.id ? pending.parts : saved.parts) ?? []) as UIMessage['parts'];
-            const savedStep = savedParts.map((part) => part.type).lastIndexOf('step-start');
-            // SDK 会执行续跑消息中的已批准调用。入参和工具名必须使用服务端保存的快照。
-            const parts = savedParts.map((part, index): UIMessage['parts'][number] => {
-                if (index <= savedStep || !isToolUIPart(part)) return part;
-                const response = submittedById.get(part.toolCallId);
-                if (!response) return part;
-                submittedById.delete(part.toolCallId);
-                if (
-                    part.state === 'approval-requested' &&
-                    response.state === 'approval-responded' &&
-                    part.approval.id === response.approval?.id &&
-                    typeof response.approval.approved === 'boolean'
-                ) {
-                    // 只信任服务端保存的提案正文，客户端仅提供匹配的审批决定。
-                    if (!response.approval.approved && getToolName(part) === 'Edit') {
-                        const edit = part.input as ProposalEdit | undefined;
-                        if (edit?.proposal_id) rejectedProposals.push(edit);
-                    }
-                    return {
-                        ...part,
-                        state: 'approval-responded',
-                        approval: {
-                            ...part.approval,
-                            approved: response.approval.approved
-                        }
-                    };
-                }
-                if (
-                    part.state === 'input-available' &&
-                    getToolName(part) === 'askUserQuestion' &&
-                    response.state === 'output-available' &&
-                    getToolName(response) === 'askUserQuestion'
-                ) {
-                    return { ...part, state: 'output-available', output: response.output };
-                }
-                throw new ChatTurnError(409, '会话交互已更新，请重新打开会话');
-            });
-            if (submittedById.size) throw new ChatTurnError(409, '会话交互已更新，请重新打开会话');
-            messages = [...messages.slice(0, -1), { ...latest, parts }];
-            assertValidQuestionMessages(messages);
-        } else if (
-            latest?.role === 'assistant' &&
-            latest.parts?.some(
-                (part) =>
-                    isToolUIPart(part) && (part.state === 'approval-requested' || part.approval?.approved === true)
-            )
-        ) {
-            throw new ChatTurnError(409, '待审批工具已失效，请重新发起请求');
-        }
-
-        // 续跑只认服务端记录。旧会话没有记录时按默认审批处理。
-        const approvalMode = continuing
-            ? sessionConv?.approvalTurn?.turnId === turnId
-                ? sessionConv?.approvalTurn?.mode
-                : undefined
-            : input.approvalMode;
-        // 完全访问必须由前台本轮提交仍有效的桌面授权。后台投递不继承会话曾用过的模式。
-        if (
-            approvalMode === 'full-access' &&
-            ((input.origin ?? 'user') !== 'user' ||
-                input.manageSession === false ||
-                !turnId ||
-                !hasDesktopApprovalGrant(sessionId, input.approvalGrant))
-        ) {
-            throw new ChatTurnError(403, '完全访问只对当前已授权的桌面会话有效，请重新确认');
-        }
-        const sandbox = approvalMode === 'full-access' ? hostPolicy : workspacePolicy;
-        const approvalTurn: ApprovalTurn | undefined = turnId ? { turnId, mode: approvalMode ?? 'ask' } : undefined;
-        // 只保存显式选择，默认模型在发起每轮对话时解析。
-        const modelRef = input.model ?? sessionConv?.modelRef;
-        const config = resolveModel(modelRef);
-        // 回收站项目仍可读取文件，不能重新启用原来的信任和工作目录。
-        const savedProject = requestedProjectId ? await getProjectStore().get(requestedProjectId) : null;
-        const project = savedProject?.deleted ? null : savedProject;
-        const projectId = project ? requestedProjectId : undefined;
-        // slash 命令展开只作用于喂模型的副本，落库保留用户原文。
-        const expandedMessages = await expandCommandParts(messages);
-        const latestUserText = extractLatestUserText(expandedMessages);
-        const sourceRoots = sessionConv?.roots ?? project?.roots;
-        const personaId = input.personaId ?? sessionConv?.personaId;
-        const resolvedRoots = await resolveEffectiveRoots(sourceRoots);
-        const scratchDir = path.join(
-            WORKSPACE_DIR,
-            sessionId && isValidConversationId(sessionId) ? sessionId : randomUUID()
-        );
-        const workspace: AgentWorkspace = {
+        const {
+            messages,
+            turnId,
+            continuing,
+            rejectedProposals,
+            approvalMode,
             sandbox,
-            scratchDir,
-            primaryDir: resolvedRoots.primaryDir,
-            ...(!resolvedRoots.primaryDir ? { temporaryDir: scratchDir } : {}),
-            additionalDirs: resolvedRoots.additionalDirs,
-            warnings: resolvedRoots.warnings,
-            trusted: project?.trusted,
-            // 已冻结的主根必须仍在当前可信项目的根集合内，移动项目后不沿用旧根做自动审查。
-            ...(approvalMode === 'auto-review' &&
-            project?.trusted &&
-            project.roots?.some((root) => root.path === resolvedRoots.primaryDir)
-                ? { reviewRoot: resolvedRoots.primaryDir }
-                : {})
-        };
-
+            approvalTurn,
+            modelRef,
+            config,
+            project,
+            projectId,
+            expandedMessages,
+            latestUserText,
+            sourceRoots,
+            personaId,
+            workspace
+        } = await prepareTurn(input, store);
         const uiMessages = messages;
         const canResume = !!sessionId && isValidConversationId(sessionId);
         const chatId = sessionId && canResume ? sessionId : randomUUID();
@@ -545,6 +98,7 @@ export async function runChatTurn(
         // 会话忙闲登记（供后台唤醒/自驱判断「该会话是否正在跑」）。后台路径由 background.ts 提前登记，
         // 这里传 manageSession:false 跳过；没有合法会话 id 的草稿轮无从唤醒，也不登记。
         const origin: SessionEventSource = input.origin ?? 'user';
+        const trace = startTrace(origin, chatId, turnId);
         const trackSession = canResume && input.manageSession !== false;
         let sessionEnded = false;
         // 续跑开始时已消费审批，即使模型失败也要解除等待。只有新审批落库成功时才保留入口。
@@ -552,6 +106,7 @@ export async function runChatTurn(
         let result: ChatTurnHandle['result'];
         let goalOutput: ChatTurnHandle['goalOutput'];
         endSession = (outcome: SessionTurnOutcome) => {
+            trace.finish(outcome);
             if (!trackSession || sessionEnded) return;
             sessionEnded = true;
             try {
@@ -567,53 +122,11 @@ export async function runChatTurn(
         // ---------- starting ----------
         machine.start(chatId);
 
-        // 附件归一化：远端 provider 取不到 localhost，调模型前展开为内联字节；原始消息仍用于落库。
-        let dropped: AttachmentFailure[] = [];
-        const attachmentNotices: string[] = [];
-        const normalized = await normalizeAttachments(
+        const { modelMessages, dropped, attachmentNotices } = await prepareAttachments(
             expandedMessages,
             chatId,
-            (message, failures) => {
-                // 历史附件在每轮都会重新解析，只提示本次发送，避免审批续跑和追问重复弹窗。
-                if (message === expandedMessages.at(-1)) dropped = failures;
-            },
-            (message, notice) => {
-                if (message === expandedMessages.at(-1)) attachmentNotices.push(notice);
-            }
+            config
         );
-
-        // SDK 也校验 file.mediaType，仅放宽门禁仍会在流启动时失败。只在模型副本中补全明确的图片类型。
-        const modelMessages = normalized.map((m) => {
-            if (!m.parts?.some((p) => p.type === 'file' && !p.mediaType)) return m;
-            return {
-                ...m,
-                parts: m.parts.map((p) => {
-                    if (p.type !== 'file' || p.mediaType) return p;
-                    const ext = (
-                        /^data:image\/(png|jpeg|gif|webp)[;,]/i.exec(p.url)?.[1] ??
-                        (!p.url.startsWith('data:')
-                            ? (/\.(png|jpe?g|gif|webp)$/i.exec(p.url.split(/[?#]/)[0])?.[1] ??
-                              /\.(png|jpe?g|gif|webp)$/i.exec(p.filename ?? '')?.[1])
-                            : undefined)
-                    )?.toLowerCase();
-                    return ext ? { ...p, mediaType: 'image/' + (ext === 'jpg' ? 'jpeg' : ext) } : p;
-                })
-            };
-        });
-        // 限制来自后端保存的模型配置。检查展开后的实际模型输入，CSV 等已转成文本的附件不受影响。
-        if (config.attachmentMode) {
-            const unsupported = modelMessages.some((m) =>
-                m.parts?.some(
-                    (p) => p.type === 'file' && (config.attachmentMode === 'text' || !p.mediaType?.startsWith('image/'))
-                )
-            );
-            if (unsupported)
-                throw new ChatTurnError(
-                    400,
-                    `当前模型已设置为仅接收${config.attachmentMode === 'text' ? '文本' : '文本和图片'}。请切换兼容模型或移除不支持的附件，历史消息中的附件也会参与检查。`
-                );
-        }
-
         const guard =
             input.baseMessageIds || input.expectedReplyId
                 ? { baseMessageIds: input.baseMessageIds, expectedReplyId: input.expectedReplyId }
@@ -627,7 +140,7 @@ export async function runChatTurn(
                 chatId,
                 uiMessages,
                 { projectId, roots: sourceRoots, personaId, modelRef, approvalTurn },
-                continuing || !!guard,
+                origin !== 'user' || continuing || !!guard,
                 guard
             );
             approvalConsumed = continuing && origin === 'user';
@@ -737,6 +250,7 @@ export async function runChatTurn(
                     // ---------- streaming ----------
                     machine.to('streaming');
                     const runtime = {
+                        trace,
                         background: origin !== 'user',
                         loopGuard,
                         hooks,
@@ -777,72 +291,27 @@ export async function runChatTurn(
                                   runtime
                               );
 
-                    // 首输出前错误恢复链（重试复用同一 agent 实例）：
-                    // 1) 超窗 → 用更激进的检查点重压一次再重试（仅合法会话，需读写检查点）；
-                    // 2) 限流/过载/断连 → 退避重试，期间下发瞬态 data-retry 供前端展示「正在重试」。
-                    const handlers: PreOutputRecoveryHandler[] = [];
-                    if (canResume) {
-                        handlers.push(
-                            createOverflowHandler(async (options) => {
-                                try {
-                                    const outcome = await reactiveCompactContext(
-                                        {
-                                            store,
-                                            sessionId: chatId,
-                                            messages: modelMessages,
-                                            model: config,
-                                            signal,
-                                            onCompacting: () =>
-                                                writer.write({
-                                                    type: 'data-compaction',
-                                                    data: { phase: 'start' },
-                                                    transient: true
-                                                })
-                                        },
-                                        streamMessages
-                                    );
-                                    if (!outcome.changed) return null;
-                                    streamMessages = outcome.modelInput;
-                                    compactionUsageScope = outcome.usageScope;
-                                    if (outcome.marker) {
-                                        compactionMarker = outcome.marker;
-                                        writer.write({
-                                            type: 'data-compaction',
-                                            data: { phase: 'done', ...outcome.marker },
-                                            transient: true
-                                        });
-                                    }
-                                    const prompt = await convertToModelMessages(outcome.modelInput, {
-                                        tools: agent.tools
-                                    });
-                                    const nextOptions = { ...options, prompt };
-                                    const retried = await agent.stream(
-                                        nextOptions as Parameters<typeof agent.stream>[0]
-                                    );
-                                    return { stream: retried.stream, options: nextOptions };
-                                } catch (err) {
-                                    log.warn('上下文超限后的反应式压缩失败', { err });
-                                    return null;
-                                }
-                            })
-                        );
-                    }
-                    handlers.push(
-                        createRetryHandler({
-                            onRetry: (event) => {
-                                log.warn('模型请求失败，准备重试', { chatId, ...event });
-                                writer.write({
-                                    type: 'data-retry',
-                                    data: { phase: 'start', ...event },
-                                    transient: true
-                                });
-                            },
-                            onRecovered: () =>
-                                writer.write({ type: 'data-retry', data: { phase: 'done' }, transient: true })
-                        })
-                    );
+                    const handlers = recoveryHandlers({
+                        trace,
+                        agent,
+                        config,
+                        store,
+                        chatId,
+                        canResume,
+                        signal,
+                        writer,
+                        modelMessages,
+                        streamMessages,
+                        onCompact(scope, marker) {
+                            compactionUsageScope = scope;
+                            if (marker) compactionMarker = marker;
+                        }
+                    });
                     // 观察放在恢复层外：已被重试恢复的首输出前错误不会到这里，只看到最终下发的 part。
                     const reactiveAgent = withStreamObserver(withPreOutputRecovery(agent, handlers), (part) => {
+                        trace.observe(part);
+                        if (part.type === 'finish')
+                            trace.usage(part.totalUsage?.inputTokens, part.totalUsage?.outputTokens);
                         if (canResume && turnId && (part.type === 'tool-result' || part.type === 'source')) {
                             workspaceUpdates = workspaceUpdates
                                 .then(() => observeWorkspacePart(chatId, turnId, part))
@@ -904,117 +373,54 @@ export async function runChatTurn(
                         // 轮结束（含审批暂停、出错、中断）落库：客户端已离开也不丢回复。
                         onEnd: canResume
                             ? async ({ messages: finalMessages, isAborted }) => {
-                                  // SDK 在 abort part 后仍调用 onEnd，保留部分回复，但不能记成 completed。
-                                  if (isAborted && machine.phase === 'streaming') machine.abort();
-                                  const merged = mergeOriginalParts(uiMessages, finalMessages);
-                                  // 出错/中止时 onError 可能已把状态推进到终态；此时仍要落库，但不再迁移。
-                                  if (machine.phase === 'streaming' || machine.phase === 'compacting') {
-                                      machine.to('finalizing');
-                                  }
-                                  const lastMessage = merged.at(-1);
-                                  const pending =
-                                      lastMessage?.role === 'assistant' &&
-                                      lastMessage.parts.some(
-                                          (part) =>
-                                              isToolUIPart(part) &&
-                                              (part.state === 'approval-requested' ||
-                                                  (getToolName(part) === 'askUserQuestion' &&
-                                                      part.state === 'input-available'))
-                                      )
-                                          ? { id: lastMessage.id, parts: lastMessage.parts }
-                                          : undefined;
-                                  // 中断没有 finish 帧。结束流式状态，同时独立记录中断，避免历史回放显示仍在思考。
-                                  if (
-                                      (isAborted || streamFailed) &&
-                                      !pending &&
-                                      lastMessage?.role === 'assistant' &&
-                                      lastMessage.id !== uiMessages.at(-1)?.id
-                                  ) {
-                                      merged[merged.length - 1] = {
-                                          ...lastMessage,
-                                          metadata: { ...(lastMessage.metadata ?? {}), interrupted: true },
-                                          parts: lastMessage.parts.map((part) =>
-                                              (part.type === 'text' || part.type === 'reasoning') &&
-                                              part.state === 'streaming'
-                                                  ? { ...part, state: 'done' as const }
-                                                  : part
-                                          )
-                                      };
-                                  }
                                   try {
-                                      const saved = await persistTurn(
-                                          store,
+                                      const settled = await finalizeTurn({
                                           chatId,
-                                          merged,
-                                          {
+                                          turnId,
+                                          origin,
+                                          uiMessages,
+                                          finalMessages,
+                                          isAborted,
+                                          streamFailed,
+                                          stopReason: loopGuard.state.stopReason,
+                                          machine,
+                                          store,
+                                          settings: {
                                               projectId,
                                               roots: sourceRoots,
                                               personaId,
                                               modelRef,
-                                              approvalTurn: approvalTurn ? { ...approvalTurn, pending } : undefined
+                                              approvalTurn
                                           },
-                                          false,
-                                          guard && { ...guard, finishing: true }
-                                      );
-                                      // 没有落库的审批无法续跑，不能留下没有审批卡的 waiting 摘要。
-                                      if (pending && !saved) {
-                                          streamFailed = true;
-                                          throw new Error('未能保存待确认操作，请重新提交请求');
-                                      }
-                                      if (saved && pending) approvalConsumed = false;
-                                      try {
-                                          await workspaceUpdates;
-                                          if (turnId)
-                                              await updateWorkspace(chatId, turnId, (turn) => {
-                                                  turn.summary.status = pending
-                                                      ? 'waiting'
-                                                      : isAborted || loopGuard.state.stopReason
-                                                        ? 'stopped'
-                                                        : streamFailed
-                                                          ? 'failed'
-                                                          : 'completed';
-                                              });
-                                      } catch (err) {
-                                          log.warn('工作区收尾失败，保留模型结果', { chatId, err });
-                                      }
-                                      unsubscribeWorkspace();
-                                      void runMemoryMaintenance({
-                                          transcript: toTranscript(merged),
-                                          projectId,
-                                          sessionId: chatId
-                                      }).catch((err) => {
-                                          // 维护是后台 best-effort，拒绝必须被观察，不能成为未处理 Promise。
-                                          log.warn('记忆维护失败（忽略）', { chatId, err });
+                                          guard,
+                                          hooks,
+                                          workspaceUpdates
                                       });
-                                      if (machine.phase === 'finalizing') machine.to('completed');
-                                      // Stop hooks：fire-and-forget，仅通知 / 记录，不阻止结束
-                                      void hooks
-                                          .stop({
-                                              stopReason: resolveStopReason(loopGuard.state.stopReason, streamFailed),
-                                              lastAssistantText: lastAssistantText(merged)
-                                          })
-                                          .catch((err) => log.warn('Stop hooks 执行失败（忽略）', { chatId, err }));
+                                      if (settled.saved && settled.pending) approvalConsumed = false;
+                                      result = settled.result;
+                                      trace.finish(
+                                          result.outcome,
+                                          settled.saved,
+                                          settled.pending,
+                                          loopGuard.state.stopReason
+                                      );
+                                      goalOutput = settled.goalOutput;
+                                  } catch (error) {
+                                      // 写盘和历史冲突异常也必须先标记失败，不能在 finally 中误报成功。
+                                      result = { outcome: 'failed', goalDone: false };
+                                      failTurn(error);
+                                      throw error;
                                   } finally {
-                                      // 会话忙闲收尾：onEnd 在正常结束、出错与中断时都会触发（含客户端断开）。
-                                      const outcome = isAborted ? 'aborted' : streamFailed ? 'failed' : 'completed';
-                                      // 后台轮次自行管理忙闲。审批待处理、护栏截停时不能继续派发自驱轮次。
-                                      const stopped = origin === 'goal' && (pending || loopGuard.state.stopReason);
-                                      const finalText =
-                                          lastMessage?.role === 'assistant' ? lastAssistantText([lastMessage]) : '';
-                                      if (origin === 'goal' && lastMessage?.role === 'assistant')
-                                          goalOutput = { message: lastMessage, pending: !!pending };
-                                      result = {
-                                          outcome: stopped && outcome === 'completed' ? 'aborted' : outcome,
-                                          goalDone:
-                                              origin === 'goal' &&
-                                              !stopped &&
-                                              outcome === 'completed' &&
-                                              finalText.trimEnd().split('\n').at(-1)?.trim() === '<goal_done>'
-                                      };
-                                      endSession(outcome);
+                                      endSession(result?.outcome ?? 'failed');
                                   }
                               }
-                            : undefined,
+                            : ({ isAborted }) =>
+                                  trace.finish(
+                                      streamFailed ? 'failed' : isAborted ? 'aborted' : 'completed',
+                                      undefined,
+                                      undefined,
+                                      loopGuard.state.stopReason
+                                  ),
                         onError: toClientError
                     });
                     // 顺序消费，确保 execute 出错时也释放摘要监听器，避免向已结束 writer 写入。
@@ -1072,19 +478,6 @@ export async function runChatTurn(
     } finally {
         release?.();
     }
-}
-
-/** 取最后一条 assistant 消息的文本（Stop hooks 输入）。 */
-function lastAssistantText(messages: UIMessage[]): string {
-    for (let i = messages.length - 1; i >= 0; i--) {
-        const message = messages[i];
-        if (message.role !== 'assistant') continue;
-        return message.parts
-            .filter((p): p is Extract<typeof p, { type: 'text' }> => p.type === 'text')
-            .map((p) => p.text)
-            .join('\n');
-    }
-    return '';
 }
 
 /** 供路由使用的阶段快照（诊断/日志，不参与业务）。 */

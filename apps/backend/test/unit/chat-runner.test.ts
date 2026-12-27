@@ -5,7 +5,7 @@ import { z } from 'zod';
 
 import type { ContextSection } from '@/agent/context/builder';
 import type * as ProviderModule from '@/agent/model/provider';
-import type { MemoryToolContext, MemoryToolDeps } from '@/agent/tools/memory-tools';
+import type { MemoryToolContext, MemoryToolDeps } from '@/agent/tools/builtin/memory-tools';
 import type { ResolvedModel } from '@/config/types';
 import {
     createChannelRunAgent,
@@ -73,12 +73,12 @@ vi.mock('@/config/settings-store', () => ({
 }));
 vi.mock('@/config/danger-mode', () => ({ isDangerouslySkipPermissions: state.danger }));
 vi.mock('@/platform/logging/index', () => ({ createLogger: () => state.log }));
-vi.mock('@/agent/tools/shell-tools', () => ({ createShellTools: state.shell }));
-vi.mock('@/agent/tools/web-tools', () => ({ createWebTools: state.web }));
-vi.mock('@/agent/tools/memory-tools', () => ({ createMemoryTools: state.memory }));
-vi.mock('@/agent/tools/interaction-tools', () => ({ createInteractionTools: state.interaction }));
-vi.mock('@/agent/tools/task-tools', () => ({ createTaskTools: state.tasks }));
-vi.mock('@/agent/tools/subagent-tools', () => ({ createSubagentTools: state.subagent }));
+vi.mock('@/agent/tools/shell/shell-tools', () => ({ createShellTools: state.shell }));
+vi.mock('@/agent/tools/builtin/web-tools', () => ({ createWebTools: state.web }));
+vi.mock('@/agent/tools/builtin/memory-tools', () => ({ createMemoryTools: state.memory }));
+vi.mock('@/agent/tools/builtin/interaction-tools', () => ({ createInteractionTools: state.interaction }));
+vi.mock('@/agent/tools/builtin/task-tools', () => ({ createTaskTools: state.tasks }));
+vi.mock('@/agent/tools/delegation/subagent-tools', () => ({ createSubagentTools: state.subagent }));
 vi.mock('@/modules/chat/context', () => ({ createChatSections: state.sections }));
 vi.mock('@/modules/permission', () => ({
     createPermissionBroker: () => state.broker,
@@ -332,14 +332,15 @@ describe('chat runner / routed composition', () => {
         expect(lastAgent().instructions).not.toContain('### MCP 工具');
     });
 
-    it.each([new Error('MCP unavailable'), 'MCP rejected'])('MCP 错误 %s 不阻断，错误原因进入提示词', async (error) => {
+    it.each([new Error('MCP unavailable'), 'MCP rejected'])('MCP 错误 %s 不阻断，仅日志保留原始错误', async (error) => {
         const f = fixture();
         f.adapter.getAllTools.mockRejectedValue(error);
         await createRoutedAgent(f.registryPort, config, f.adapterPort, undefined, undefined, undefined, {
             primaryDir: '/project'
         });
         expect(lastAgent().tools).toHaveProperty('Bash');
-        expect(lastAgent().instructions).toContain(error instanceof Error ? error.message : error);
+        expect(lastAgent().instructions).toContain('MCP 工具加载失败');
+        expect(lastAgent().instructions).not.toContain(error instanceof Error ? error.message : error);
         expect(lastAgent().instructions).not.toContain('该项目还包含附加目录');
         expect(state.log.error).toHaveBeenCalledWith('加载 MCP 工具失败', { err: error });
     });
@@ -699,8 +700,22 @@ describe('chat runner / progressive live tools and history', () => {
         expect(f.registry.loadEnabled).not.toHaveBeenCalled();
         expect(state.recorder).toHaveBeenCalledWith('session', 'turn');
         expect(agent.instructions).toContain('CATALOG: all enabled skills');
-        expect(agent.instructions).toContain('本模式默认没有 Bash/Read/Write');
+        expect(agent.instructions).toContain('候选工具（尚未挂载）：Bash、Read、Write、Edit');
         expect(state.shell.mock.calls[0][1].recordAfterWrite).toBeTypeOf('function');
+    });
+
+    it('隔离并禁止联网时，不承诺技能写入、网络或 MCP 发现能力', async () => {
+        const f = fixture();
+        await createProgressiveAgent(f.registryPort, config, f.adapterPort, f.discoveryPort, 'session', 'project', {
+            sandbox: { mode: 'workspace', network: 'deny' }
+        });
+        const agent = lastAgent();
+        for (const name of ['create_skill', 'update_skill', 'WebFetch']) {
+            expect(agent.tools).not.toHaveProperty(name);
+            expect(agent.instructions).not.toContain(name);
+        }
+        expect(agent.instructions).not.toContain('发现 MCP');
+        expect(agent.instructions).toContain('未挂载技能脚本');
     });
 
     it('实际执行 load_skill 后 prepareCall 与初始 tools 保持同一引用，立即可调新工具', async () => {
@@ -710,7 +725,7 @@ describe('chat runner / progressive live tools and history', () => {
         const f = fixture([
             skill('dynamic', {
                 tools: { custom, Read: ownRead },
-                allowedTools: ['Bash', 'Read', 'Write', 'WebFetch', 'mcp__server__tool'],
+                allowedTools: ['Bash', 'Read', 'Edit', 'Write', 'WebFetch', 'mcp__server__tool'],
                 disallowedTools: ['Write']
             })
         ]);
@@ -737,7 +752,8 @@ describe('chat runner / progressive live tools and history', () => {
         const loaded = await execute(agent.tools, 'load_skill', { skillId: 'dynamic' });
         expect(loaded).toMatchObject({
             success: true,
-            availableTools: expect.arrayContaining(['Bash', 'Read', 'WebFetch', 'server_tool', 'custom'])
+            runtimeTools: expect.arrayContaining(['Bash', 'Read', 'Edit', 'WebFetch']),
+            skillTools: expect.arrayContaining(['Bash', 'Read', 'Edit', 'WebFetch', 'server_tool', 'custom'])
         });
         // 不重建 agent、不再次 prepareCall：正在使用的同一个工具引用已包含新加载工具。
         expect(before.tools?.custom).toBe(custom);
@@ -759,7 +775,7 @@ describe('chat runner / progressive live tools and history', () => {
         const f = fixture([
             skill('history', {
                 tools: { custom, Read: ownRead },
-                allowedTools: ['Bash', 'Read', 'Write', 'WebFetch', 'mcp__server__tool'],
+                allowedTools: ['Bash', 'Read', 'Edit', 'Write', 'WebFetch', 'mcp__server__tool'],
                 disallowedTools: ['Write']
             }),
             { id: 'no-tools' } as LoadedSkill,
@@ -841,7 +857,7 @@ describe('chat runner / progressive live tools and history', () => {
         f.adapter.getAllTools.mockResolvedValueOnce({}).mockRejectedValue(new Error('binding unavailable'));
         await progressive(f);
         const result = await execute(lastAgent().tools, 'load_skill', { skillId: 'own' });
-        expect(result).toMatchObject({ success: true, availableTools: ['custom'] });
+        expect(result).toMatchObject({ success: true, skillTools: ['custom'] });
         expect(lastAgent().tools).toHaveProperty('custom');
         expect(lastAgent().tools).not.toHaveProperty('Bash');
     });
@@ -928,7 +944,8 @@ describe('chat runner / channel headless contract', () => {
         expect(await execute(agent.tools, 'load_skill', { skillId: 'excluded' })).toMatchObject({
             success: true,
             instructions: 'excluded instructions',
-            availableTools: []
+            runtimeTools: [],
+            skillTools: []
         });
         expect(agent.tools).not.toHaveProperty('excluded');
         expect(agent.tools).not.toHaveProperty('Bash');
@@ -1020,7 +1037,7 @@ it.each(['routed', 'progressive'])(
 it('无界面别名写入拒绝后登记提案', async () => {
     const { buildToolApproval } = await import('@/modules/chat/agents/runner');
     const delegation = await import('@/modules/delegation');
-    const guard = await import('@/agent/tools/write-protection');
+    const guard = await import('@/agent/tools/shell/write-protection');
     const rejected = vi.spyOn(delegation, 'rejectProposal').mockResolvedValue(true);
     const alias = vi
         .spyOn(guard, 'writeIdentity')

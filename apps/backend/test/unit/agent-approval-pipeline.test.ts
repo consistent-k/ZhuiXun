@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { createApprovalPipeline, type ApprovalPipelineOptions } from '@/agent/tools/approval-pipeline';
-import { mergeHookContext, wrapToolsWithHooks, type ToolHookRunner } from '@/agent/tools/hook-wrapper';
+import { createApprovalPipeline, type ApprovalPipelineOptions } from '@/agent/tools/core/approval-pipeline';
+import { mergeHookContext, wrapToolsWithHooks, type ToolHookRunner } from '@/agent/tools/core/hook-wrapper';
 
 function pipeline(overrides: Partial<ApprovalPipelineOptions> = {}) {
     const fallback = vi.fn(async (toolName: string) => (toolName === 'Bash' ? 'user-approval' : 'not-applicable'));

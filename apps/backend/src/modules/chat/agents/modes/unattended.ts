@@ -1,0 +1,238 @@
+import type { RunAgentFn } from '@zhuixun/channels-core';
+import type { ExecutionUsage } from '@zhuixun/shared';
+import { ToolLoopAgent, toUIMessageStream, type ToolSet } from 'ai';
+import type { ModelMessage } from 'ai';
+
+import { capabilitiesOf } from '@/agent/context/capabilities';
+import { buildUnattendedInstructions, buildRuntimeContext } from '@/agent/context/prompts';
+import { createLoopGuard } from '@/agent/loop/guard';
+import { createModel } from '@/agent/model/provider';
+import { estimateTurn, executionUsage } from '@/agent/runtime/usage';
+import { ToolAssembly } from '@/agent/tools/core/assembly';
+import { createSubagentTools } from '@/agent/tools/delegation/subagent-tools';
+import { createSkillCallRepair } from '@/agent/tools/skills/skill-call-repair';
+import { createSkillTools } from '@/agent/tools/skills/skill-tools';
+import { activeModel } from '@/config/model';
+import { getAppSettings, getWebSettings } from '@/config/settings-store';
+import { delegationOptions } from '@/modules/delegation';
+import { buildPersonaSection } from '@/modules/persona';
+import type { SkillRegistry } from '@/modules/skills';
+import { createLogger } from '@/platform/logging/index';
+import type { SandboxPolicy } from '@/platform/sandbox';
+
+import { asToolApproval, buildToolApproval } from '../assembly/approval';
+import { createWebToolsSafely, memoryTools } from '../assembly/tools';
+
+const log = createLogger('Agent');
+
+/** 渠道（IM）agent 单轮最大步数：无人值守、无「继续」入口，取保守值。 */
+const CHANNEL_MAX_STEPS = 20;
+
+async function unattendedTools(
+    registry: SkillRegistry,
+    allowedSkills: string[] | undefined,
+    sandbox: SandboxPolicy | undefined,
+    kind: 'channel' | 'automation' | 'job'
+) {
+    const isolated = !!sandbox && sandbox.mode !== 'host';
+    let mcpTools: ToolSet = {};
+    try {
+        mcpTools = isolated ? {} : await registry.getMCPAdapter().getAllTools();
+    } catch (error) {
+        log.error(
+            kind === 'channel'
+                ? '渠道 agent 加载 MCP 工具失败，本轮仅用技能工具'
+                : '自动化任务加载 MCP 工具失败，本轮仅用技能工具',
+            { err: error }
+        );
+    }
+
+    const preset = allowedSkills && allowedSkills.length > 0 ? new Set(allowedSkills) : null;
+    const skillTools: ToolSet = {};
+    for (const skill of isolated ? [] : await registry.loadEnabled()) {
+        if ((!preset || preset.has(skill.id)) && skill.tools) Object.assign(skillTools, skill.tools);
+    }
+
+    // load_skill / list_skills 只读（仅返回技能说明，不注入工具），无人值守下安全；
+    // 若不挂载，systemPrompt 中的技能目录将无法使用。
+    const metaTools = createSkillTools(registry, {
+        documentsOnly: isolated,
+        getAvailableTools: () => tools
+    }) as ToolSet;
+    const assembly = new ToolAssembly();
+    const tools = assembly.tools;
+    assembly.mount('meta', metaTools);
+    assembly.mount('mcp', mcpTools);
+    assembly.mount('skill', skillTools);
+
+    return { assembly, tools, isolated };
+}
+
+function unattendedAgent(
+    model: ReturnType<typeof createModel>,
+    registry: SkillRegistry,
+    assembly: ToolAssembly,
+    instructions: string,
+    sessionId?: string,
+    sandbox?: SandboxPolicy
+) {
+    const tools = assembly.tools;
+    const prefs = getAppSettings();
+    const guard = createLoopGuard({ maxSteps: CHANNEL_MAX_STEPS, repeatLimit: prefs.repeatErrorLimit });
+    const agent = new ToolLoopAgent({
+        model,
+        instructions,
+        tools,
+        repairToolCall: createSkillCallRepair(registry),
+        stopWhen: guard.stopWhen,
+        maxRetries: prefs.modelMaxRetries,
+        toolApproval: asToolApproval(
+            buildToolApproval(sessionId, sandbox ? { sandbox } : undefined, {
+                hasUi: false,
+                mcpToolNames: assembly.mcpNames
+            })
+        )
+    });
+    return { agent, guard };
+}
+/**
+ * 渠道（IM）headless runAgent 工厂：无 HTTP、直接吃 ModelMessage[]、吐 UI message stream，
+ * 供 core/channels 的 processMessage 调用（见 tech-design 的 headless runAgent 契约）。
+ *
+ * 受限工具集（无人值守安全底线）：只挂 **MCP 工具 + 白名单技能工具 + 只读技能元工具（load_skill / list_skills）**，
+ * **不挂 Bash/Write/交互/记忆**——渠道场景没有前端确认 UI，绝不能自动放行高危工具。
+ * 仍挂同一套声明式策略（无确认 UI，ask 一律拒绝），让团队基线对 MCP 工具同样生效。每次调用重新解析激活模型，随「设置」热更。
+ *
+ * @param registry 技能注册表
+ * @param allowedSkills 渠道可用技能白名单（缺省=全部已启用技能的工具）
+ */
+export function createChannelRunAgent(
+    registry: SkillRegistry,
+    allowedSkills?: string[],
+    policy?: SandboxPolicy
+): RunAgentFn {
+    return async (messages: ModelMessage[], opts) => {
+        const config = activeModel();
+        if (!config || !config.apiKey) {
+            throw new Error('未配置激活模型，无法在渠道中调用 AI');
+        }
+        const model = createModel(config);
+
+        const sandbox = policy;
+        const { assembly, tools, isolated } = await unattendedTools(registry, allowedSkills, sandbox, 'channel');
+        const catalog = registry.getCatalog({ omitEmpty: true });
+        const instructions = [
+            buildUnattendedInstructions('channel', capabilitiesOf(tools), catalog, isolated),
+            buildPersonaSection(),
+            buildRuntimeContext()
+        ]
+            .filter((section): section is string => !!section)
+            .join('\n\n');
+
+        log.info('创建 ChannelAgent', { toolCount: Object.keys(tools).length, sessionId: opts.sessionId });
+        // 无人值守：显式步数上限（20）+ 重复熔断，避免静默截停或绕圈消耗；渠道无「继续」按钮，上限保守。
+        const { agent } = unattendedAgent(model, registry, assembly, instructions, opts.sessionId, sandbox);
+        const result = await agent.stream({ messages, abortSignal: opts.abortSignal });
+        // AI SDK v7 已弃用 result.toUIMessageStream()（v8 移除），改用独立 toUIMessageStream({ stream })。
+        return { toUIMessageStream: () => toUIMessageStream({ stream: result.stream }) };
+    };
+}
+
+/** 自动化任务一次无人值守执行的结果。 */
+export interface AutomationRunResult {
+    usage?: ExecutionUsage;
+    text: string;
+    steps: number;
+    stopReason?: string;
+}
+
+/** 自动化任务 headless 执行函数：吃一段 prompt、跑到完成、返回最终文本与步数。 */
+export type AutomationRunFn = (
+    prompt: string,
+    opts: { sessionId?: string; abortSignal?: AbortSignal; onToolStart?: () => void }
+) => Promise<AutomationRunResult>;
+
+/**
+ * 定时任务与后台 Job 的 headless 执行工厂。
+ *
+ * 不挂终端、文件、交互和 Cron/Job/Goal 工具。定时任务可使用受控 Web 抓取与记忆读写，
+ * Job 沿用原有工具集。复用审批管线并声明没有确认 UI。
+ */
+export function createAutomationRunAgent(
+    registry: SkillRegistry,
+    {
+        kind = 'automation',
+        allowedSkills,
+        policy
+    }: {
+        policy?: SandboxPolicy;
+        kind?: 'automation' | 'job';
+        allowedSkills?: string[];
+    } = {}
+): AutomationRunFn {
+    return async (prompt, opts) => {
+        const config = activeModel();
+        if (!config || !config.apiKey) throw new Error('未配置激活模型，无法执行自动化任务');
+        const model = createModel(config);
+
+        const sandbox = policy;
+        const { assembly, tools, isolated } = await unattendedTools(registry, allowedSkills, sandbox, kind);
+        if (kind === 'automation') {
+            // 定时检查可用受控抓取替代 curl，并用全局记忆保存进度，只挂载读写能力。
+            if (sandbox?.network !== 'ask' || getWebSettings().allowedHosts?.length)
+                assembly.mount('web', createWebToolsSafely(sandbox));
+            // 无人值守场景需显式启用，子任务只接收文本，不能继承主任务连接器、文件或技能工具。
+            const delegation = await delegationOptions(true);
+            if (delegation.agents.length)
+                assembly.mount(
+                    'delegation',
+                    createSubagentTools({
+                        ...delegation,
+                        registry,
+                        modelConfig: config,
+                        shellTools: {},
+                        sessionId: opts.sessionId
+                    })
+                );
+            const { read_memory, write_memory } = await memoryTools({ sessionId: opts.sessionId });
+            if (read_memory && write_memory) assembly.mount('builtin', { read_memory, write_memory });
+        }
+
+        const instructions = [
+            buildUnattendedInstructions(
+                kind,
+                capabilitiesOf(tools),
+                registry.getCatalog({ omitEmpty: true }),
+                isolated
+            ),
+            buildRuntimeContext()
+        ]
+            .filter((section): section is string => !!section)
+            .join('\n\n');
+
+        const { agent, guard } = unattendedAgent(model, registry, assembly, instructions, opts.sessionId, sandbox);
+        const result = await agent.generate({
+            prompt,
+            abortSignal: opts.abortSignal,
+            onToolExecutionStart: opts.onToolStart
+        });
+        const steps = result.steps ?? [];
+        const children = steps.flatMap((s) =>
+            (s.toolResults ?? []).filter((t) => t.toolName === 'Task').map((t) => t.output)
+        );
+        const usage = result.totalUsage
+            ? executionUsage(
+                  result.totalUsage.totalTokens,
+                  estimateTurn(config, result.totalUsage).estimatedCost,
+                  steps.reduce((n, s) => n + (s.toolCalls?.length ?? 0), 0),
+                  children
+              )
+            : undefined;
+        return {
+            text: result.text,
+            steps: steps.length,
+            stopReason: guard.state.stopReason ?? result.finishReason,
+            ...(usage ? { usage } : {})
+        };
+    };
+}

@@ -27,5 +27,5 @@ export {
 export type { CheckpointRecorder, RewindResult } from './checkpoint-store';
 export { createCheckpointStore, getCheckpointStore } from './checkpoint-store';
 export { generateConversationTitle } from './title-generator';
-export { QuestionValidationError } from '@/agent/tools/question-validation';
+export { QuestionValidationError } from '@/agent/tools/builtin/question-validation';
 export { searchConversationBodies } from './search';

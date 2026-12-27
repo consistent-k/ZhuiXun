@@ -333,6 +333,17 @@ describe('skills registry lazy loading', () => {
         expect(registry.listLoaded()).toHaveLength(1);
     });
 
+    it('预览声明的基础工具，扣除排除项且不提前执行技能', async () => {
+        await addSkill(external, 'sample', {
+            ...input(),
+            allowedTools: ['Bash(git log:*)', 'Read', 'Edit', 'Write'],
+            disallowedTools: ['Write']
+        });
+        await registry.scan();
+        expect(registry.getCatalog()).toContain('"declaredTools":["Bash","Read","Edit"]');
+        expect(registry.listLoaded()).toEqual([]);
+    });
+
     it('loadAll and loadEnabled skip disabled and failed skills', async () => {
         const broken = await addSkill(temp.skills, 'broken');
         await addSkill(temp.skills, 'disabled');
@@ -344,8 +355,8 @@ describe('skills registry lazy loading', () => {
         expect((await registry.loadAll()).map((s) => s.id)).toEqual(['enabled']);
         expect(registry.getEnabledMetadata().map((s) => s.id)).toEqual(['broken', 'enabled']);
         expect(registry.getCatalog({ omitEmpty: true })).toBe(registry.getCatalog());
-        expect(registry.getCatalog()).not.toContain('- disabled:');
-        expect(registry.getCatalog()).toContain('- enabled: 描述（触发词：示例）');
+        expect(registry.getCatalog()).not.toContain('"id":"disabled"');
+        expect(registry.getCatalog()).toContain('"id":"enabled","description":"描述","triggers":["示例"]');
     });
 });
 

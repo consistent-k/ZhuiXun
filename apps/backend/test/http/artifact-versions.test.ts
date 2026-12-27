@@ -5,7 +5,7 @@ import path from 'node:path';
 import type { ApiResponse, ArtifactHistory } from '@zhuixun/shared';
 import { afterEach, expect, it, vi } from 'vitest';
 
-import { createShellTools } from '@/agent/tools/shell-tools';
+import { createShellTools } from '@/agent/tools/shell/shell-tools';
 import { paths } from '@/config/paths';
 import { createConversationsRouter } from '@/http/routes/conversations';
 import { createWorkspaceRouter } from '@/http/routes/workspace';

@@ -1,9 +1,7 @@
 /**
  * 系统提示词的有序拼装器。
  *
- * 改造前这段逻辑散在三处：`agent/context/prompts.ts`（基础人设）、`runner.ts` 的
- * withProject/withMemory/withTasks、以及各模块自己的注入文本。现在统一为：
- *
+ * 基础行为与能力提示由 prompts/ 生成，各领域按以下顺序供应动态上下文：
  *   base（各模式指令）→ 风格 → 项目 → 记忆 → 运行时 → 任务清单
  *
  * 各段由调用方（modules/chat、modules/channels）通过 ContextSection 提供，agent 层不认识

@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
+import { declaredBuiltins } from '@/agent/tools/core/tool-names';
 import { SerialQueue } from '@/config/atomic-json';
 import { MCPToolAdapter } from '@/modules/mcp';
 import { MCPToolDiscovery } from '@/modules/mcp';
@@ -112,8 +113,11 @@ export class SkillRegistry {
 
             const id = frontmatter.name || entry.name;
             // 仅识别显式 MCP 声明，不能从提示词猜测依赖或据此授予权限。
-            const excluded = new Set(parseToolRules(frontmatter['disallowed-tools']));
-            const servers = (parseToolRules(frontmatter['allowed-tools']) ?? []).flatMap((rule) => {
+            const allowed = parseToolRules(frontmatter['allowed-tools']);
+            const denied = parseToolRules(frontmatter['disallowed-tools']);
+            const excluded = new Set(denied);
+            const declaredTools = declaredBuiltins(allowed, denied);
+            const servers = (allowed ?? []).flatMap((rule) => {
                 const match = /^mcp__(.+?)__(.+)$/.exec(rule);
                 if (!match || match[1].includes('*') || excluded.has(rule) || excluded.has('mcp__' + match[1] + '__*'))
                     return [];
@@ -131,6 +135,7 @@ export class SkillRegistry {
                 editable,
                 disabled: disabled?.has(id) ?? true,
                 sourceCanonical: frontmatter.metadata?.source_canonical || undefined,
+                ...(declaredTools.length ? { declaredTools } : {}),
                 ...(servers.length ? { requiredServers: [...new Set(servers)] } : {}),
                 ...(typeof frontmatter.metadata?.source_version === 'string'
                     ? { sourceVersion: frontmatter.metadata.source_version }

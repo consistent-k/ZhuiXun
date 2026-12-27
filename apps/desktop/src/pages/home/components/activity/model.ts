@@ -48,7 +48,7 @@ export type TimelineNode =
     | { kind: 'task'; key: string; part: AnyToolPart }
     | { kind: 'question'; key: string; part: AnyToolPart };
 
-/** 任务清单工具（后端 agent/tools/task-tools.ts） */
+/** 任务清单工具（后端 agent/tools/builtin/task-tools.ts） */
 export const TASK_TOOLS: ReadonlySet<string> = new Set(['TaskCreate', 'TaskUpdate', 'TaskList']);
 
 /** 是否为业务软失败（工具 execute 正常返回，但业务上未生效） */

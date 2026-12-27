@@ -58,7 +58,15 @@ describe('HTTP composition root', () => {
 
     it('lazily resolves every service getter before and after initialization', async () => {
         const unavailable = createApp(() => undefined);
-        for (const url of ['/api/debug/tools', '/api/skills', '/api/skillhub/search', '/api/mcp/servers']) {
+        for (const url of [
+            '/api/debug/tools',
+            '/api/skills',
+            '/api/skillhub/search',
+            '/api/mcp/servers',
+            '/api/jobs',
+            '/api/task-center',
+            '/api/goal'
+        ]) {
             const response = await unavailable.request(url);
             expect(response.status).toBe(503);
             expect(await response.json()).toMatchObject({ code: 503 });

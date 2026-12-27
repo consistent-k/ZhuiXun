@@ -2,9 +2,9 @@ import type { MemoryRecord, MemoryScope, MemoryType, Task } from '@zhuixun/share
 import { describe, expect, it, vi } from 'vitest';
 import type { z } from 'zod';
 
-import { createInteractionTools } from '@/agent/tools/interaction-tools';
-import { createMemoryTools, type MemoryToolStore } from '@/agent/tools/memory-tools';
-import { createTaskTools, type TaskToolStore } from '@/agent/tools/task-tools';
+import { createInteractionTools } from '@/agent/tools/builtin/interaction-tools';
+import { createMemoryTools, type MemoryToolStore } from '@/agent/tools/builtin/memory-tools';
+import { createTaskTools, type TaskToolStore } from '@/agent/tools/builtin/task-tools';
 
 const options = { toolCallId: 'unit-call', messages: [], context: {} };
 const record: MemoryRecord = {

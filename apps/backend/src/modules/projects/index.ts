@@ -6,7 +6,6 @@
 export type { ProjectMeta, ProjectRoot, ProjectUpsert, SavedProject } from './store';
 export {
     allRootPaths,
-    buildInjectedProject,
     createProjectStore,
     getProjectStore,
     isValidProjectId,
@@ -16,3 +15,4 @@ export {
 } from './store';
 export type { ResolvedRoots } from './roots';
 export { resolveEffectiveRoots, validateDir } from './roots';
+export { buildInjectedProject } from './inject';
