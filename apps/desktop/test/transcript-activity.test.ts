@@ -116,11 +116,11 @@ it('收起时仅暴露本轮待审批入口，审批结束后不展开其它记�
     expect(host.textContent).toContain('已拒绝 1');
 });
 
-it('兼容模型的说明可搜索，收起已结束的工具错误并保留异常数量', () => {
+it('明确标记的进度说明可搜索，收起已结束的工具错误并保留异常数量', () => {
     const parts = [
         { type: 'step-start' as const },
         { type: 'reasoning' as const, text: '分析', state: 'done' as const },
-        { type: 'text' as const, text: '我先读取文件' },
+        { ...note, text: '我先读取文件' },
         read('ok'),
         {
             type: 'tool-Read' as const,

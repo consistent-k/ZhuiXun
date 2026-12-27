@@ -42,7 +42,7 @@ export interface ToolItem {
 
 export type TimelineNode =
     | { kind: 'reasoning'; key: string; part: ReasoningUIPart; count: number }
-    | { kind: 'text'; key: string; part: TextUIPart; beforeTool?: boolean }
+    | { kind: 'text'; key: string; part: TextUIPart }
     | { kind: 'file'; key: string; part: FileUIPart }
     | { kind: 'work'; key: string; items: ToolItem[] }
     | { kind: 'task'; key: string; part: AnyToolPart }
@@ -214,20 +214,13 @@ export function buildTimeline(parts: UIMessage['parts'] = []): TimelineNode[] {
         bucket = [];
     };
 
-    let hasStep = false;
     parts.forEach((part, index) => {
         // SDK 每步可能只调用一个工具，步骤标记没有可见内容，不应把连续工具拆成单卡。
-        if (part.type === 'step-start') {
-            hasStep = true;
-            return;
-        }
+        if (part.type === 'step-start') return;
         if (part.type === 'text') {
             if (!part.text) return;
             flush();
-            // 先在原始步骤内判断，避免清单更新被合并、步骤标记被移除后把上一轮结论误当进度。
-            const next = parts[index + 1];
-            const beforeTool = hasStep && next && isToolUIPart(next) && getToolName(next) !== ASK_USER_QUESTION_TOOL;
-            nodes.push({ kind: 'text', key: `text:${index}`, part, beforeTool });
+            nodes.push({ kind: 'text', key: `text:${index}`, part });
             return;
         }
         if (part.type === 'reasoning') {
@@ -410,18 +403,8 @@ type DisplayNode =
       };
 
 function commentary(node: Note) {
-    const phase = node.part.providerMetadata?.openai?.phase;
-    if (phase != null) return phase === 'commentary';
-
-    // 兼容接口没有 phase。只推断同一步工具前的短行动说明，保留多行、链接、代码和报告正文。
-    if (!node.beforeTool || node.part.state === 'streaming') return false;
-    const text = node.part.text.trim();
-    if (text.length > 120 || /[\r\n`|]|^[-*#>+]|^\d+[.)、]|https?:|\]\(/i.test(text)) return false;
-    // 「建议改用…」「我用…验证过」也可能是结论，不能只靠句中出现某个动词就丢掉可复制正文。
-    if (/(?:建议|结论|结果是|原因是|不支持|不能|无需|已经确认|[？?])/.test(text)) return false;
-    const action =
-        /(?:我(?:来|先|再|准备)|让我|我用.{1,32}(?:提取|查找|搜索|读取)|(?:^|[，。；！]\s*|我)改用|(?:现在|接下来|下一步|继续|正在|先|再|同时)(?:用|看|查|搜|读|抓|拉取|获取|核|检查|加载|打开|关闭|提取|整理|执行|尝试|调用|分析|确认|验证|处理)|交叉核实)/;
-    return action.test(text) || /\b(?:I'll|I’ll|let me|I am going to)\b/i.test(text);
+    // 工具前的短句也可能是结论。仅将服务明确标记的进度说明归入执行过程。
+    return node.part.providerMetadata?.openai?.phase === 'commentary';
 }
 
 export function transcriptSegments(nodes: TimelineNode[]): DisplayNode[] {

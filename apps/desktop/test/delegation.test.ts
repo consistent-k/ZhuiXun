@@ -154,7 +154,7 @@ const step = { type: 'step-start' as const };
 const thoughtPart = { type: 'reasoning' as const, state: 'done' as const, text: '分析' };
 const plain = (text: string) => ({ type: 'text' as const, text });
 
-it('兼容模型按步骤收起思考、行动说明和工具，保留工具前的报告与后续总结', () => {
+it('无阶段标记时，工具前的短句、长报告和总结均按原顺序展示和复制', () => {
     const report = '我来整理结果。' + '内容'.repeat(100);
     const nodes = buildTimeline([
         step,
@@ -174,17 +174,10 @@ it('兼容模型按步骤收起思考、行动说明和工具，保留工具前�
         plain('完成')
     ]);
     const segments = transcriptSegments(nodes);
-    expect(segments.map((s) => s.kind)).toEqual(['activity', 'text', 'activity', 'text']);
-    expect(segments[0].kind === 'activity' && segments[0].steps.map((s) => s.kind)).toEqual([
-        'reasoning',
-        'text',
-        'work',
-        'reasoning',
-        'text',
-        'work',
-        'reasoning'
-    ]);
-    expect(replyText(nodes)).toBe(report + '\n\n完成');
+    const expected = ['我先看看文件', '改用备用数据源。', report, '完成'];
+    expect(segments.filter((node) => node.kind === 'text').map((node) => node.part.text)).toEqual(expected);
+    expect(segments.filter((node) => node.kind === 'activity')).toHaveLength(3);
+    expect(replyText(nodes)).toBe(expected.join('\n\n'));
 });
 
 it('保留跨步骤短句、无步骤记录、明确答案、结构化正文和仍在生成的思考', () => {
@@ -200,6 +193,6 @@ it('保留跨步骤短句、无步骤记录、明确答案、结构化正文和�
     ])
         expect(transcriptSegments(buildTimeline(parts))[0].kind).toBe('text');
     const nodes = buildTimeline([step, note, read('a', 'a'), step, { ...thoughtPart, state: 'streaming' }]);
-    expect(transcriptSegments(nodes).map((s) => s.kind)).toEqual(['activity', 'reasoning']);
+    expect(transcriptSegments(nodes).map((s) => s.kind)).toEqual(['text', 'activity', 'reasoning']);
     expect(replyText(nodes)).toBe(note.text);
 });
