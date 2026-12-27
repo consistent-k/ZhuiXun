@@ -5,7 +5,6 @@ import { z } from 'zod';
 
 import { fail, ok } from '@/http/respond';
 import { getConversationStore } from '@/modules/conversations';
-import { profiles } from '@/modules/delegation';
 import { getGoalService, goalOptions } from '@/modules/goal';
 import { getJobService } from '@/modules/jobs';
 import { taskCenter, goalDetail, decideGoal } from '@/modules/task-center';
@@ -50,8 +49,6 @@ export function createGoalRouter(goals = () => getGoalService(), jobs = () => ge
             })
             .safeParse(await c.req.json().catch(() => null));
         if (!input.success) return fail(c, 400, '请检查任务描述、轮数和预算');
-        if (input.data.requireReview && !(await profiles()).some((p) => p.id === 'reviewer' && p.enabled))
-            return fail(c, 409, '请先在能力中心启用审查助手');
         const service = goals();
         const id = randomUUID();
         const { goal, maxRounds, ...options } = input.data;

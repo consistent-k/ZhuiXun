@@ -74,7 +74,8 @@ function unattendedAgent(
     assembly: ToolAssembly,
     instructions: string,
     sessionId?: string,
-    sandbox?: SandboxPolicy
+    sandbox?: SandboxPolicy,
+    hasPending?: () => boolean
 ) {
     const tools = assembly.tools;
     const prefs = getAppSettings();
@@ -84,6 +85,7 @@ function unattendedAgent(
         instructions,
         tools,
         repairToolCall: createSkillCallRepair(registry),
+        prepareStep: hasPending ? () => (hasPending() ? { toolChoice: 'required' as const } : undefined) : undefined,
         stopWhen: guard.stopWhen,
         maxRetries: prefs.modelMaxRetries,
         toolApproval: asToolApproval(
@@ -177,12 +179,16 @@ export function createAutomationRunAgent(
 
         const sandbox = policy;
         const { assembly, tools, isolated } = await unattendedTools(registry, allowedSkills, sandbox, kind);
+        let dispose: (() => void) | undefined;
+        let hasPending: (() => boolean) | undefined;
         if (kind === 'automation') {
             // 定时检查可用受控抓取替代 curl，并用全局记忆保存进度，只挂载读写能力。
             if (sandbox?.network !== 'ask' || getWebSettings().allowedHosts?.length)
                 assembly.mount('web', createWebToolsSafely(sandbox));
             // 无人值守场景需显式启用，子任务只接收文本，不能继承主任务连接器、文件或技能工具。
             const delegation = await delegationOptions(true);
+            dispose = () => delegation.pool.dispose();
+            hasPending = () => delegation.pool.pending().length > 0;
             if (delegation.agents.length)
                 assembly.mount(
                     'delegation',
@@ -210,15 +216,29 @@ export function createAutomationRunAgent(
             .filter((section): section is string => !!section)
             .join('\n\n');
 
-        const { agent, guard } = unattendedAgent(model, registry, assembly, instructions, opts.sessionId, sandbox);
-        const result = await agent.generate({
-            prompt,
-            abortSignal: opts.abortSignal,
-            onToolExecutionStart: opts.onToolStart
-        });
+        const { agent, guard } = unattendedAgent(
+            model,
+            registry,
+            assembly,
+            instructions,
+            opts.sessionId,
+            sandbox,
+            hasPending
+        );
+        const result = await agent
+            .generate({
+                prompt,
+                abortSignal: opts.abortSignal,
+                onToolExecutionStart: opts.onToolStart
+            })
+            .then((result) => {
+                if (hasPending?.()) throw Error('定时任务未领取全部子任务结果');
+                return result;
+            })
+            .finally(dispose);
         const steps = result.steps ?? [];
         const children = steps.flatMap((s) =>
-            (s.toolResults ?? []).filter((t) => t.toolName === 'Task').map((t) => t.output)
+            (s.toolResults ?? []).filter((t) => t.toolName === 'wait_agent').map((t) => t.output)
         );
         const usage = result.totalUsage
             ? executionUsage(

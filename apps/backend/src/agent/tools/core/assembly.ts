@@ -7,6 +7,10 @@ export type ToolSource = 'meta' | 'builtin' | 'skill' | 'connector' | 'shell' | 
 // 保持 SDK 持有的引用不变。来源表示最后一次挂载路径，不能据此放宽审批规则。
 export class ToolAssembly {
     readonly tools: ToolSet = {};
+    private readonly originals = new Map<string, ToolSet[string]>();
+    original(name: string) {
+        return this.originals.get(name);
+    }
     private readonly sources = new Map<string, ToolSource>();
     readonly mcpNames = new Set<string>();
     constructor(private readonly hooks?: ToolHookRunner) {}
@@ -24,6 +28,7 @@ export class ToolAssembly {
                 enumerable: true,
                 configurable: true
             });
+            this.originals.set(name, group[name]);
             this.sources.set(name, source);
             // 同名覆盖仍保留 MCP 策略，避免技能注入导致既有约束失效。
             if (source === 'mcp') this.mcpNames.add(name);

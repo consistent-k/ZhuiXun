@@ -22,6 +22,7 @@ import { compressImage } from '@/utils/image';
 
 import { TokenUsageIndicator } from '../TokenUsageIndicator';
 
+import { AgentProgress } from './AgentProgress';
 import { ApprovalModePicker } from './ApprovalModePicker';
 import { ModelPicker } from './ModelPicker';
 import useStyles from './styles';
@@ -375,6 +376,9 @@ export function InputBox({ expanding, onSend, onStop, disabled, loading, blocked
             onDragOver={handleDragOver}
             onDragLeave={handleDragLeave}
         >
+            {loading && currentConversationId && (
+                <AgentProgress key={currentConversationId} sessionId={currentConversationId} />
+            )}
             <input
                 type="file"
                 hidden

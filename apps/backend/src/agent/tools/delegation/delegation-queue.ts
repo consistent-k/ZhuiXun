@@ -1,4 +1,6 @@
 /** 一个主智能体实例独享队列。排队不占执行槽，已接纳的失败任务也计入总数，防止反复重派。 */
+export const RUN_LIMIT = 16;
+export const CONCURRENCY = 4;
 export class DelegationQueue {
     private active = 0;
     private accepted = 0;
@@ -6,7 +8,7 @@ export class DelegationQueue {
 
     async acquire(signal?: AbortSignal, admit?: () => Promise<boolean>): Promise<boolean> {
         signal?.throwIfAborted();
-        if (this.accepted >= 6) return false;
+        if (this.accepted >= RUN_LIMIT) return false;
         // 先预留名额再登记委派，避免超额请求替换旧提案。登记被拒时归还名额。
         this.accepted++;
         if (admit) {
@@ -19,7 +21,7 @@ export class DelegationQueue {
             if (!admitted) return false;
             signal?.throwIfAborted();
         }
-        if (this.active < 2) {
+        if (this.active < CONCURRENCY) {
             this.active++;
             return true;
         }

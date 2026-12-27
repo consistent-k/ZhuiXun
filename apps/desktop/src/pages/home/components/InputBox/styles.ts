@@ -17,6 +17,55 @@ const useStyles = createStyles(({ css }) => {
             marginInline: 'auto',
             padding: `${spacing.sm}px var(--chat-gutter) ${spacing.sm}px`,
 
+            '& .agent-progress': {
+                border: `1px solid ${colors.hairline}`,
+                borderRadius: 14,
+                color: colors.body,
+                fontSize: 12,
+                background: colors['surface-elevated'],
+                overflow: 'hidden',
+                '& button, & summary': {
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 8,
+                    padding: '6px 12px',
+                    cursor: 'pointer',
+                    minWidth: 0,
+                    '&:hover': { background: colors['surface-soft'] }
+                },
+                '& button': {
+                    width: '100%',
+                    border: 0,
+                    color: colors.ink,
+                    background: 'transparent',
+                    font: 'inherit',
+                    fontWeight: 600,
+                    '& span': { marginRight: 'auto', color: colors.body, fontWeight: 400 }
+                },
+                '& .agent-rows': {
+                    maxHeight: 'min(24vh, 200px)',
+                    overflowY: 'auto',
+                    borderTop: `1px solid ${colors.hairline}`
+                },
+                '& summary': {
+                    fontVariantNumeric: 'tabular-nums',
+                    color: colors.muted,
+                    '& strong, & .agent-task': { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+                    '& strong': { maxWidth: '32%', color: colors.ink },
+                    '& .agent-task': { flex: 1 },
+                    '& span:last-child': { minWidth: 34, textAlign: 'right' }
+                },
+                '& .agent-state[data-state=running]': { color: colors.primary },
+                '& .agent-state[data-state=completed]': { color: colors.success },
+                '& .agent-state[data-state=failed]': { color: colors.error },
+                '& .agent-detail': {
+                    padding: '4px 12px 10px',
+                    whiteSpace: 'pre-wrap',
+                    overflowWrap: 'anywhere',
+                    lineHeight: 1.6,
+                    '& div': { color: colors.muted }
+                }
+            },
             '& .input-box-composer': {
                 background: colors['surface-elevated'],
                 border: `1px solid ${colors.hairline}`,

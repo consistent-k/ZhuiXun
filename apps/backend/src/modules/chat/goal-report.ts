@@ -33,7 +33,7 @@ export function goalReport(
             metadata?.turnTokens,
             metadata?.estimatedCost,
             parts.length,
-            parts.filter((p) => getToolName(p) === 'Task').map((p) => p.output)
+            parts.filter((p) => getToolName(p) === 'wait_agent').map((p) => p.output)
         )
     };
     const ids = new Set(goal.rounds.flatMap((r) => r.taskIds));
@@ -41,20 +41,33 @@ export function goalReport(
     let failure = false;
     let rejectedReview = false;
     const proposals = new Set<string>();
-    // 同一步可能并行执行多个工具，数组先后顺序不能证明 reviewer 看过同一步的写入。
+    // 同一步可能并行执行多个工具，数组先后顺序不能证明 独立复核任务 看过同一步的写入。
     let step = 0;
     const steps = new Map<string, number>();
     for (const item of message.parts) {
         if (item.type === 'step-start') step++;
         if (isToolUIPart(item)) steps.set(item.toolCallId, step);
     }
+    const started = new Map<string, number>();
+    const uncollected = new Set<string>();
     let lastChange = -1;
     let reviewStep = -1;
-    for (const part of parts) {
+    // 批量结果逐项沿用原工具调用的步骤，不能把领取步骤当成审查开始时间。
+    const expanded = parts.flatMap<(typeof parts)[number]>((part) => {
+        const batch = (part.output as { results?: unknown[] } | undefined)?.results;
+        if (part.state !== 'output-available') return [part];
+        return ['spawn_agent', 'wait_agent'].includes(getToolName(part)) && Array.isArray(batch) && batch.length
+            ? batch.map((output) => ({ ...part, output }))
+            : [part];
+    });
+    for (const part of expanded) {
         const name = getToolName(part);
         const out = part.output as
             | {
-                  role?: string;
+                  mode?: string;
+                  agentId?: string;
+                  taskId?: string;
+                  tools?: string[];
                   runId?: string;
                   ok?: boolean;
                   success?: boolean;
@@ -94,13 +107,29 @@ export function goalReport(
             )
                 continue;
         }
-        if (name === 'Task') {
-            const taskId = (part.input as { taskId?: string } | undefined)?.taskId;
+        if (name === 'spawn_agent' || name === 'resume_agent') {
+            if (out?.runId) {
+                started.set(out.runId, steps.get(part.toolCallId) ?? 0);
+                uncollected.add(out.runId);
+            }
+            continue;
+        }
+        if (name === 'wait_agent') {
+            if (out?.runId) uncollected.delete(out.runId);
+            if (
+                out?.tools?.some(
+                    (name) => !['Read', 'LS', 'Glob', 'Grep', 'WebFetch', 'list_skills', 'load_skill'].includes(name)
+                )
+            )
+                lastChange = steps.get(part.toolCallId) ?? 0;
+            const taskId = out?.taskId;
             if (taskId && after.some((t) => t.id === taskId)) ids.add(taskId);
             if (out?.proposal?.proposal_id) proposals.add(out.proposal.proposal_id);
-            if (out?.role === 'reviewer') {
+            if (out?.mode === 'review') {
                 // 同步审查有分歧仍拒绝，后续步骤的复审可替代旧结论。
-                const current = steps.get(part.toolCallId) ?? 0;
+                // 审查以派发时点为准，晚领取的旧结果不能为期间发生的修改背书。
+                const current = started.get(out.runId ?? '') ?? -1;
+                if (current < reviewStep) continue;
                 if (current > reviewStep) rejectedReview = false;
                 reviewStep = current;
                 // 仅有通过标记不能证明已复核，必须能追溯到子任务并有独立的复核说明。
@@ -121,6 +150,10 @@ export function goalReport(
                 'Glob',
                 'LS',
                 'read_memory',
+                'list_agents',
+                'send_message',
+                'stop_agent',
+                'close_agent',
                 'TaskList',
                 'TaskGet',
                 'JobList',
@@ -143,11 +176,13 @@ export function goalReport(
         report.issue = '等待用户确认，连续两轮没有新的进展';
     } else if (done) {
         if (!summary) report.issue = '缺少交付说明，请说明实际结果和验收依据';
+        else if (uncollected.size) report.issue = '仍有子任务结果未领取';
         else if (failure) report.issue = '本轮有未成功的工具调用，请复核实际结果';
         else if ([...ids].some((id) => !after.some((t) => t.id === id && t.status === 'completed')))
             report.issue = '关联清单尚未全部完成';
         else if (goal.requireArtifact && !work.some((w) => w.artifacts.length)) report.issue = '尚未登记交付文件';
-        else if (goal.requireReview && !report.reviewed) report.issue = '请让 reviewer 对当前成果独立复核并确认通过';
+        else if (goal.requireReview && !report.reviewed)
+            report.issue = '请让 独立复核任务 对当前成果独立复核并确认通过';
     }
     return report;
 }

@@ -130,7 +130,7 @@ export function createApprovalPipeline(opts: ApprovalPipelineOptions): ToolAppro
         ) {
             return report('worker-proposal', {
                 type: opts.hasUi ? 'user-approval' : 'denied',
-                reason: '执行助手的文件提案需要人工复核'
+                reason: '文件修改提案需要人工复核'
             });
         }
         // 完全访问只跳过常规审批。系统目录和判定故障仍需用户确认。

@@ -23,7 +23,7 @@ function statusView(item: ToolItem): StatusView {
         case 'running':
             return { icon: <LoaderCircle />, text: '执行中' };
         case 'warning': {
-            if (item.toolName === 'Task') return { icon: <TriangleAlert />, text: '未完成' };
+            if (item.toolName === 'wait_agent') return { icon: <TriangleAlert />, text: '未完成' };
             const output = readOutput(item);
             if (item.toolName === 'Bash') {
                 const exitCode = bashExitCode(output);
@@ -38,7 +38,9 @@ function statusView(item: ToolItem): StatusView {
         case 'canceled':
             return { icon: <Ban />, text: '已取消' };
         default:
-            if (item.toolName === 'Task' && (readOutput(item) as { proposal?: unknown } | undefined)?.proposal)
+            if (item.toolName === 'wait_agent' && (readOutput(item) as { pending?: boolean } | undefined)?.pending)
+                return { icon: <CircleCheck />, text: '已唤醒' };
+            if (item.toolName === 'wait_agent' && (readOutput(item) as { proposal?: unknown } | undefined)?.proposal)
                 return { icon: <CircleCheck />, text: '提案已生成' };
             return { icon: <CircleCheck />, text: '完成' };
     }

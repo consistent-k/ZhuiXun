@@ -31,11 +31,11 @@ vi.mock('@/modules/chat/service', () => ({
                 id: 'a',
                 parts: [
                     {
-                        type: 'tool-Task',
+                        type: 'tool-wait_agent',
                         toolCallId: 'x',
                         input: {},
                         state: 'output-available',
-                        output: { role: 'worker', proposal: { proposal_id: 'new' } }
+                        output: { mode: 'propose', proposal: { proposal_id: 'new' } }
                     }
                 ]
             }

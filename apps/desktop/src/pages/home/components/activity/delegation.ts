@@ -1,19 +1,10 @@
-const roles = new Map([
-    ['general', '通用'],
-    ['worker', '执行'],
-    ['planner', '规划'],
-    ['explorer', '调研'],
-    ['reviewer', '复核'],
-    ['writer', '撰稿']
-]);
 export function delegationSummary(input: Record<string, unknown>, output: Record<string, unknown>) {
-    const role = output.role ?? input.subagent_type;
     const label =
         typeof output.agentName === 'string' && output.agentName
             ? output.agentName
-            : typeof role === 'string'
-              ? (roles.get(role) ?? '自定义')
-              : '调研';
+            : typeof input.name === 'string'
+              ? input.name
+              : '助手';
     const { steps, tokens } = output;
     const stats = [];
     if (Array.isArray(output.successfulTools)) {

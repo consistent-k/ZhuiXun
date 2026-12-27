@@ -142,6 +142,9 @@ describe('agent mode prompt contracts', () => {
         expect(child).toContain('EXPLORER_CATALOG');
         expect(child).toContain('不能修改任何文件或执行命令');
         expect(child).toContain('不要向用户提问');
+        const executor = buildSubagentInstructions('', 'general', capabilitiesOf(tools('Read', 'Edit')));
+        expect(executor).not.toContain('不能修改任何文件或执行命令');
+        expect(executor).toContain('Read、Edit');
         expect(child).toContain('load_skill、Read');
         for (const result of [
             channel,

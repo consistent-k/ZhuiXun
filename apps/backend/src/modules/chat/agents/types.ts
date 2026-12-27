@@ -1,4 +1,4 @@
-import type { ApprovalMode } from '@zhuixun/shared';
+import type { AgentProgressEvent, ApprovalMode } from '@zhuixun/shared';
 
 import { type LoopGuard } from '@/agent/loop/guard';
 import type { RunTrace } from '@/agent/runtime/trace';
@@ -27,12 +27,16 @@ export interface AgentWorkspace {
 
 /** 单轮内可变标记：工具 execute 置位、prepareStep 读取（同一轮共享）。 */
 export interface TurnFlags {
+    childStatus?: () => { agentId: string; state?: string }[];
+    interruptChildren?: () => Promise<void>;
     /** 本轮已创建定时任务：后续 step 收走全部工具，只允许一次纯文本确认（§11 决策）。 */
     automationCreated: boolean;
 }
 
 /** 单轮运行期选项：由 chat service 创建并持有，以便流结束后读取停止原因。 */
 export interface AgentRuntimeOptions {
+    continuing?: boolean;
+    onAgentProgress?: (event: AgentProgressEvent) => void;
     trace?: RunTrace;
     /** 后台任务不能重新武装目标，否则重置轮数上限后可无限自驱。 */
     background?: boolean;

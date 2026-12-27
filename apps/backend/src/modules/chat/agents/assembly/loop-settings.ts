@@ -6,6 +6,7 @@ import { buildInstructionParts, type InstructionParts } from '@/agent/context/bu
 import { createLoopGuard, type LoopGuard } from '@/agent/loop/guard';
 import { boundCommandHistory, composePrepareStep, type PrepareStepPart } from '@/agent/loop/prepare-step';
 import { markLastMessageForCache, toInstructions, usesExplicitPromptCache } from '@/agent/model/provider';
+import { delegationNotice } from '@/agent/tools/delegation/threads';
 import { getAppSettings } from '@/config/settings-store';
 import type { ResolvedModel } from '@/config/types';
 import type { AgentRuntimeOptions, TurnFlags } from '@/modules/chat/agents/types';
@@ -57,6 +58,8 @@ export function loopSettings(
     // 模型只能输出一次纯文本确认，避免「建完任务继续调别的工具」把交互拖长（§11 决策）。
     const automationLock: PrepareStepPart = () => {
         if (!runtime?.turnFlags?.automationCreated) return undefined;
+        if (runtime.turnFlags.childStatus?.().length && tools.wait_agent)
+            return { activeTools: ['wait_agent'], toolChoice: 'required' };
         return { activeTools: [], toolChoice: 'none' };
     };
     const budget = instructionBudget(parts, tools);
@@ -71,6 +74,20 @@ export function loopSettings(
         compact,
         caching ? (markLastMessageForCache as unknown as PrepareStepPart) : undefined,
         guard.prepareStep as unknown as PrepareStepPart,
+        ({ messages }) => {
+            const pending = runtime?.turnFlags?.childStatus?.();
+            if (!pending?.length || !tools.wait_agent) return;
+            return {
+                toolChoice: 'required',
+                messages: [
+                    ...messages,
+                    delegationNotice(
+                        '[运行状态] 用户要求取消或补充指令时，下一步先调用 stop_agent 或 send_message，不要先等待。之后用 wait_agent({all:true}) 一次领取全部未收结果，不要轮询 list_agents。' +
+                            JSON.stringify(pending)
+                    )
+                ]
+            };
+        },
         automationLock
     ) as unknown as PrepareStepFunction<ToolSet>;
     return {

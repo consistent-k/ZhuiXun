@@ -1,3 +1,4 @@
+import type { AgentProgressEvent } from '@zhuixun/shared';
 import { expect, it } from 'vitest';
 
 import { delegationSummary } from '@/pages/home/components/activity/delegation';
@@ -8,11 +9,12 @@ import {
     summarizeWork,
     activityLabel
 } from '@/pages/home/components/activity/model';
+import { useAgentProgressStore } from '@/stores/agentProgressStore';
 
-it('按角色展示子任务，不为旧记录补造 Token 用量', () => {
-    expect(delegationSummary({}, {})).toEqual({ kindLabel: '子任务 · 调研', secondary: undefined });
-    expect(delegationSummary({ subagent_type: 'writer' }, {}).kindLabel).toContain('撰稿');
-    expect(delegationSummary({}, { role: 'reviewer', steps: 2, tokens: 1234 })).toEqual({
+it('按动态名称展示子任务，不为旧记录补造 Token 用量', () => {
+    expect(delegationSummary({}, {})).toEqual({ kindLabel: '子任务 · 助手', secondary: undefined });
+    expect(delegationSummary({ name: '撰稿' }, {}).kindLabel).toContain('撰稿');
+    expect(delegationSummary({}, { agentName: '复核', steps: 2, tokens: 1234 })).toEqual({
         kindLabel: '子任务 · 复核',
         secondary: '2 步 · 1,234 Token'
     });
@@ -26,7 +28,7 @@ it('旧错误、空结论和预算终止不显示为成功', () => {
         { result: 'ok' }
     ]) {
         const [node] = buildTimeline([
-            { type: 'tool-Task', toolCallId: 'test', state: 'output-available', input: {}, output }
+            { type: 'tool-wait_agent', toolCallId: 'test', state: 'output-available', input: {}, output }
         ]);
         expect(node).toMatchObject({
             kind: 'work',
@@ -213,4 +215,30 @@ it('提问及其说明不随前后工具折叠', () => {
         read('b', 'b')
     ]);
     expect(transcriptSegments(nodes).map((node) => node.kind)).toEqual(['activity', 'text', 'question', 'activity']);
+});
+
+it('进度按会话隔离，回放不重复，续聊后旧运行的终态不能覆盖新运行', () => {
+    const { receive, clear } = useAgentProgressStore.getState();
+    const rows = (id: string) => useAgentProgressStore.getState().sessions.get(id);
+    const row: AgentProgressEvent = {
+        agentId: 'a',
+        id: '1',
+        name: '核对',
+        description: '核对文档',
+        createdAt: 1,
+        state: 'queued',
+        steps: 0
+    };
+    receive('s', row);
+    receive('other', row);
+    receive('s', row);
+    receive('s', { ...row, state: 'running', lastTool: 'Read' });
+    expect(rows('s')).toMatchObject([{ state: 'running', lastTool: 'Read' }]);
+    receive('s', { ...row, id: '2' });
+    receive('s', { ...row, state: 'completed' });
+    expect(rows('s')).toEqual([{ ...row, id: '2' }]);
+    clear('s');
+    expect(rows('s')).toBeUndefined();
+    expect(rows('other')).toEqual([row]);
+    clear('other');
 });

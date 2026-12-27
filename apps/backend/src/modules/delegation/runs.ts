@@ -4,6 +4,7 @@ import path from 'node:path';
 import type { AgentRun } from '@zhuixun/shared';
 import { z } from 'zod';
 
+import { MAX_RUN_ATTEMPTS } from '@/agent/tools/delegation/threads';
 import {
     type ApplyProposal,
     type ProposalEdit,
@@ -16,14 +17,16 @@ import { type TaskBatchResult, type TaskUpdateInput, getTaskStore } from '@/modu
 import { quarantineCorrupt } from '@/platform/fs/quarantine';
 import { createLogger } from '@/platform/logging/index';
 
+import { clearThreads, threadStatus } from './threads';
+
 const log = createLogger('Delegation');
 const queue = new SerialQueue();
 const active = new Map<string, AbortController>();
 const applying = new Set<string>();
 const file = () => path.join(paths.sessionsDir(), '.delegation', 'runs.json');
-const pending = (r: AgentRun) => r.state === 'running' || r.state === 'queued';
+const pending = (r: Pick<AgentRun, 'state'>) => r.state === 'running' || r.state === 'queued';
 type RecordRow = AgentRun & { fingerprint?: string };
-type Latest = Pick<AgentRun, 'id' | 'sessionId' | 'taskId' | 'state' | 'acceptance'>;
+type Latest = Pick<AgentRun, 'id' | 'sessionId' | 'taskId' | 'state' | 'acceptance'> & { collected?: boolean };
 interface Ledger {
     history: RecordRow[];
     latest: Latest[];
@@ -37,7 +40,7 @@ function latestFor(db: Ledger, row: Latest) {
     return db.latest.find((r) => sameTask(r, row));
 }
 function track(db: Ledger, row: AgentRun) {
-    if (row.role === 'worker' && row.sessionId && !row.automation) {
+    if (row.mode === 'propose' && row.sessionId && !row.automation) {
         const workers = (db.workers ??= []);
         const { id, sessionId, taskId, retryOf, state } = row;
         const existing = workers.find((w) => w.id === id);
@@ -47,7 +50,15 @@ function track(db: Ledger, row: AgentRun) {
     if (!row.taskId || !row.sessionId || row.automation) return;
     const { id, sessionId, taskId, state, acceptance } = row;
     const current = latestFor(db, row);
-    const record = { id, sessionId, taskId, state, acceptance };
+    // 同一提案应用时保留领取凭据，重派的新版本必须重新领取。
+    const record = {
+        id,
+        sessionId,
+        taskId,
+        state,
+        acceptance,
+        collected: current?.id === id && current.collected === true
+    };
     if (current) Object.assign(current, record);
     else db.latest.push(record);
 }
@@ -74,7 +85,7 @@ const identity = z.object({
 const ledgerSchema = z.object({
     history: z.array(
         identity.extend({
-            role: z.string(),
+            mode: z.enum(['task', 'review', 'propose']).optional(),
             name: z.string(),
             description: z.string(),
             model: z.string(),
@@ -85,7 +96,9 @@ const ledgerSchema = z.object({
             automation: z.boolean()
         })
     ),
-    latest: z.array(identity.extend({ sessionId: z.string().min(1), taskId: z.string().min(1) })),
+    latest: z.array(
+        identity.extend({ collected: z.boolean().optional(), sessionId: z.string().min(1), taskId: z.string().min(1) })
+    ),
     workers: z.array(identity).optional()
 });
 async function load(): Promise<Ledger> {
@@ -96,19 +109,11 @@ async function load(): Promise<Ledger> {
         if ((e as NodeJS.ErrnoException).code === 'ENOENT') return { history: [], latest: [] };
         throw e;
     }
-    const raw: Ledger | RecordRow[] = JSON.parse(data);
-    // 旧数组按新到旧排列。旧 Worker 的 completed 只表示已返回提案，不能据此确认文件交付。
-    const db: Ledger = Array.isArray(raw) ? { history: raw, latest: [] } : raw;
+    const db: Ledger = JSON.parse(data);
     if (!ledgerSchema.safeParse(db).success) throw new SyntaxError('委派记录格式错误');
-    if (Array.isArray(raw)) {
-        for (const row of [...raw].reverse()) {
-            if (row.role === 'worker' && row.state === 'completed') row.state = 'interrupted';
-            track(db, row);
-        }
-    }
     if (!db.workers)
         db.workers = db.history
-            .filter((r) => r.role === 'worker' && !r.automation)
+            .filter((r) => r.mode === 'propose' && !r.automation)
             .reverse()
             .map(({ id, sessionId, taskId, retryOf, state }) => ({ id, sessionId, taskId, retryOf, state }));
     for (const row of db.history) {
@@ -143,7 +148,7 @@ function retryable(db: Ledger, row: AgentRun) {
         !!row.sessionId &&
         !row.automation &&
         ['failed', 'interrupted', 'canceled', 'conflict', 'denied'].includes(row.state) &&
-        row.attempt < 3 &&
+        row.attempt < MAX_RUN_ATTEMPTS &&
         !db.history.some((r) => r.retryOf === row.id) &&
         (!row.taskId || latestFor(db, row)?.id === row.id)
     );
@@ -168,7 +173,14 @@ export const listRuns = () =>
     queue.run(async () => {
         const db = await load();
         return db.history.map((r) => {
-            const view: RecordRow = { ...r, canRetry: retryable(db, r) };
+            const status = threadStatus(r);
+            const canRetry = retryable(db, r);
+            const view: RecordRow = {
+                ...r,
+                canRetry,
+                parentWaiting: status.parentWaiting,
+                canResume: !!status.canResume && !r.acceptance && (r.state === 'completed' || canRetry)
+            };
             delete view.fingerprint;
             return view;
         });
@@ -180,6 +192,7 @@ export function cancelRun(id: string) {
     return true;
 }
 export function clearRuns(sessionId?: string, rewind = false) {
+    clearThreads(sessionId);
     return queue.run(async () => {
         const db = await load();
         const remove = (r: Latest) => sessionId === undefined || r.sessionId === sessionId;
@@ -215,7 +228,8 @@ export function startRun(row: AgentRun, controller: AbortController) {
             if (!row.sessionId) return '需要会话才能关联任务';
             const tasks = await getTaskStore().list(row.sessionId);
             const task = tasks.find((t) => t.id === row.taskId);
-            if (!task || task.status === 'completed') return '任务不存在或已经完成';
+            if (!task || task.status === 'completed')
+                return '任务不存在或已经完成，请使用 TaskCreate 返回的有效 taskId，独立任务省略 taskId';
             if (task.blockedBy.some((id) => !tasks.some((t) => t.id === id && t.status === 'completed')))
                 return '请先验收前置任务';
             const current = latestFor(db, row);
@@ -223,7 +237,13 @@ export function startRun(row: AgentRun, controller: AbortController) {
         }
         if (row.retryOf) {
             const prev = db.history.find((r) => r.id === row.retryOf);
-            if (!prev || !sameTask(prev, row) || prev.role !== row.role || !retryable(db, prev))
+            if (
+                !prev ||
+                !sameTask(prev, row) ||
+                prev.mode !== row.mode ||
+                prev.templateId !== row.templateId ||
+                !retryable(db, prev)
+            )
                 return '仅能重试当前失败版本，最多尝试三次';
             row.attempt = prev.attempt + 1;
         }
@@ -249,7 +269,7 @@ export async function recordRun(row: AgentRun, fingerprint?: string) {
             const db = await load();
             const i = db.history.findIndex((r) => r.id === snapshot.id);
             if (i < 0 || !active.has(row.id) || !pending(db.history[i])) return;
-            if (snapshot.role === 'worker' && snapshot.state === 'completed') throw Error('提案未经执行校验');
+            if (snapshot.mode === 'propose' && snapshot.state === 'completed') throw Error('提案未经执行校验');
             db.history[i] = snapshot;
             track(db, snapshot);
             await save(db);
@@ -263,7 +283,7 @@ function transition(sessionId: string, input: ProposalEdit, state: AgentRun['sta
     return queue.run(async () => {
         const db = await load();
         const row = db.history.find(
-            (r) => r.id === input.proposal_id && r.sessionId === sessionId && r.role === 'worker'
+            (r) => r.id === input.proposal_id && r.sessionId === sessionId && r.mode === 'propose'
         );
         const expected = state === 'applying' || state === 'denied' ? 'proposed' : 'applying';
         if (
@@ -317,6 +337,17 @@ export function proposalHandler(sessionId: string): ApplyProposal {
     };
 }
 
+// 领取与验收、新委派共用写队列。只标记实际领取的版本，迟到的旧结果不为新任务背书。
+export function collectRuns(ids: string[]) {
+    return queue.run(async () => {
+        const db = await load();
+        for (const row of db.latest) {
+            if (ids.includes(row.id) && !pending(row)) row.collected = true;
+        }
+        await save(db);
+    });
+}
+
 // 关联任务的完成判定与新委派共用串行队列，避免检查后又插入尚未结束的子任务。
 export function updatePlan(
     sessionId: string | undefined,
@@ -343,6 +374,10 @@ export function updatePlan(
             }
             if (p.status !== 'completed') return true;
             if (!latest) return true;
+            if (latest.state === 'completed' && !latest.collected) {
+                rejected.push({ taskId: p.taskId, message: '请先用 wait_agent 领取本次子任务结果再验收' });
+                return false;
+            }
             if (latest.state !== 'completed' || !p.acceptance?.trim()) {
                 rejected.push({
                     taskId: p.taskId,

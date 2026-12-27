@@ -7,7 +7,7 @@ export default createStyles(({ css }) =>
             minHeight: 0,
             overflowY: 'auto',
             color: colors.ink,
-            '& header,& .agent-row,& .agent-head': {
+            '& header,& .agent-head': {
                 display: 'flex',
                 alignItems: 'center',
                 gap: spacing.sm,
@@ -20,7 +20,6 @@ export default createStyles(({ css }) =>
                 '& header .zhuixun-btn': { paddingInline: 10 },
                 '& h2': { fontSize: 18 }
             },
-            '& h3': { fontSize: 13, color: colors.muted, margin: '22px 0 10px', fontWeight: 500 },
             '& .agent-grid': {
                 display: 'grid',
                 gridTemplateColumns: 'repeat(auto-fill,minmax(min(100%,284px),1fr))',
@@ -67,19 +66,7 @@ export default createStyles(({ css }) =>
                 overflowWrap: 'anywhere'
             },
             '& .agent-foot': { display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 },
-            '& .agent-model': { flex: 1, whiteSpace: 'nowrap', textOverflow: 'ellipsis', overflow: 'hidden' },
-            '& .agent-row': {
-                width: '100%',
-                border: 0,
-                borderBottom: '1px solid ' + colors.hairline,
-                background: 'transparent',
-                padding: '18px 12px',
-                textAlign: 'left',
-                cursor: 'pointer',
-                color: 'inherit',
-                '&:hover,&:focus-visible': { background: colors['surface-soft'], borderRadius: rounded.lg }
-            },
-            '& .agent-row-text': { minWidth: 0, flex: '1 1 220px', overflowWrap: 'anywhere' }
+            '& .agent-model': { flex: 1, whiteSpace: 'nowrap', textOverflow: 'ellipsis', overflow: 'hidden' }
         }
     })
 );

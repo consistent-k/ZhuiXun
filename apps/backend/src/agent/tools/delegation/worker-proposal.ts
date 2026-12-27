@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 
 import { z } from 'zod';
 export const workerInstructions =
-    '只读执行助手。先用 Read 读取目标文件，再仅返回一个 JSON 对象 {"file_path":"与 Read 完全相同的路径","old_string":"唯一命中的原文","new_string":"替换文本"}。无法确认时说明原因。不能直接落盘。';
+    '只读提案模式。先用 Read 读取目标文件，再仅返回一个 JSON 对象 {"file_path":"与 Read 完全相同的路径","old_string":"唯一命中的原文","new_string":"替换文本"}。无法确认时说明原因。不能直接落盘。';
 export function versionOf(content: string) {
     return createHash('sha256').update(content).digest('hex');
 }

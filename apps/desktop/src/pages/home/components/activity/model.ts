@@ -93,7 +93,13 @@ export function categorize(toolName: string): ToolCategory {
             return 'search';
         case 'WebFetch':
             return 'web';
-        case 'Task':
+        case 'spawn_agent':
+        case 'resume_agent':
+        case 'send_message':
+        case 'list_agents':
+        case 'stop_agent':
+        case 'close_agent':
+        case 'wait_agent':
             return 'subagent';
         case 'TaskCreate':
         case 'TaskUpdate':
@@ -132,11 +138,14 @@ export function normalizeToolStatus(part: AnyToolPart): ToolRunStatus {
         case 'output-error':
             return 'error';
         case 'output-available': {
-            if (getToolName(part) === 'Task' && (part.output as { canceled?: unknown } | undefined)?.canceled === true)
+            if (
+                getToolName(part) === 'wait_agent' &&
+                (part.output as { canceled?: unknown } | undefined)?.canceled === true
+            )
                 return 'canceled';
             if (isSoftFailure(part.output)) return 'warning';
-            // 历史子任务没有 ok 字段，失败或耗尽步数时可能只返回 error 或空文本。
-            if (getToolName(part) === 'Task') {
+            // 只有领取结果时才要求返回完整结论。
+            if (getToolName(part) === 'wait_agent') {
                 const output = part.output as { error?: unknown; result?: unknown } | undefined;
                 if (output?.error || typeof output?.result !== 'string' || !output.result.trim()) return 'warning';
             }

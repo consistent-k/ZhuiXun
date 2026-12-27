@@ -71,8 +71,8 @@
 两种模式由 `/api/chat/stream` 请求体决定（见 `http/routes/chat/index.ts` → `modules/chat/service.ts`）：
 
 - `createRoutedAgent`（默认）：合并元工具 + 记忆工具 + 交互工具 + 已启用技能工具 + shell 工具 + **全部** MCP 工具，systemPrompt 内联技能 catalog。
-- `createProgressiveAgent`（`agentMode: 'progressive'`）：元/搜索、记忆/交互/任务、只读检索（Grep/Glob/LS）、WebFetch（开启时）与子 Agent（Task）为初始活跃工具；全部 MCP 工具以 `deferLoading:true` 常驻 `liveTools`（schema 恒在），由 `search`（SDK `toolSearch`）发现后激活；技能工具与 Bash/Read/Write/Edit 由 `load_skill` 按声明绑定后加入。模型说「没有文件系统工具」时先查 `app.defaultAgentMode`。**坑**：`tools`、`prepareCall` 与 `onSkillLoaded` 必须共用同一个 `liveTools` 可变引用，加载时由 `ToolAssembly.mount` 包装 hooks 后原位挂载，本轮后续 step 才能立即调用；`prepareCall` 只在每轮 generate/stream 开始时执行一次，不能靠新快照逐步补工具。审批续跑按历史 `tool-load_skill` 预挂载技能工具，MCP 无需 seeding。
-- **工具审批**：`runner.ts` 的 `buildToolApproval` 返回 AI SDK **generic 审批函数**（不是按工具名的 map），由 `agent/tools/core/approval-pipeline.ts` 按顺序判定：策略 deny → PreToolUse hook deny → 策略 ask / hook ask / hook 故障（有 UI 弹确认、危险模式放行、无 UI 拒绝）→ hook allow / 策略 allow（Write/Edit 目标在系统目录仍需确认）→ 既有 broker（`modules/permission/broker.ts`：Bash/Write/Edit 查记忆规则与信任项目，其它工具 `not-applicable`）。**坑**：未命中规则且原本无需审批的工具必须返回 `not-applicable`，否则每个只读调用都弹审批卡；`askUserQuestion` 豁免。Write 入参字段是 `path`（bash-tool），Edit 才是 `file_path`。子 agent（Task）与渠道 agent 同一套策略、`hasUi:false`（需确认一律拒绝）。与「设置→命令授权」的自动放行是两个独立概念。
+- `createProgressiveAgent`（`agentMode: 'progressive'`）：元/搜索、记忆/交互/任务、只读检索（Grep/Glob/LS）、WebFetch（开启时）与子智能体编排工具为初始活跃工具；全部 MCP 工具以 `deferLoading:true` 常驻 `liveTools`（schema 恒在），由 `search`（SDK `toolSearch`）发现后激活；技能工具与 Bash/Read/Write/Edit 由 `load_skill` 按声明绑定后加入。模型说「没有文件系统工具」时先查 `app.defaultAgentMode`。**坑**：`tools`、`prepareCall` 与 `onSkillLoaded` 必须共用同一个 `liveTools` 可变引用，加载时由 `ToolAssembly.mount` 包装 hooks 后原位挂载，本轮后续 step 才能立即调用；`prepareCall` 只在每轮 generate/stream 开始时执行一次，不能靠新快照逐步补工具。审批续跑按历史 `tool-load_skill` 预挂载技能工具，MCP 无需 seeding。
+- **工具审批**：`runner.ts` 的 `buildToolApproval` 返回 AI SDK **generic 审批函数**（不是按工具名的 map），由 `agent/tools/core/approval-pipeline.ts` 按顺序判定：策略 deny → PreToolUse hook deny → 策略 ask / hook ask / hook 故障（有 UI 弹确认、危险模式放行、无 UI 拒绝）→ hook allow / 策略 allow（Write/Edit 目标在系统目录仍需确认）→ 既有 broker（`modules/permission/broker.ts`：Bash/Write/Edit 查记忆规则与信任项目，其它工具 `not-applicable`）。**坑**：未命中规则且原本无需审批的工具必须返回 `not-applicable`，否则每个只读调用都弹审批卡；`askUserQuestion` 豁免。Write 入参字段是 `path`（bash-tool），Edit 才是 `file_path`。子智能体与渠道 agent 同一套策略、`hasUi:false`（需确认一律拒绝）。与「设置→命令授权」的自动放行是两个独立概念。
 - **声明式策略**（`modules/permission`）：团队基线 = 内置 `baseline.ts`，或 `~/.zhuixun/policy/permissions.json` 存在时**整体替换**（损坏时全部工具降级为 ask，不回落内置）；用户规则存 `permissions.json` v3 的 `rules`。Bash 规则按命令头匹配并对复合命令切段（跳过 `env`/`nohup`/`sudo` 等包装），allow 规则要求每段命中且无重定向/命令替换；Read 规则同时作用于 Grep/Glob/LS，并下推为 rg 的 `--glob !…`；Bash 命令含 `.zhuixun` 一律 ask（保护 hooks.json 与权限文件本身）。审计写 `audit/permission-audit.jsonl`。
 - **Hooks**（`modules/hooks`）：`~/.zhuixun/hooks.json` 只手工编辑；仅在 `settings.hooks.enabled` 且文件 sha256 等于 `trustedHash` 时执行（mtime 变化即重读，`settings.hooks` 不参与导入导出）。PreToolUse 进审批管线；PostToolUse 由 `wrapToolsWithHooks` 包装 execute（routed 分组挂载时包装，progressive 通过 `ToolAssembly.mount` 原位挂载前包装，保持同一引用）；Stop 在 UI 消息流 `onEnd` fire-and-forget。执行器复用 Bash 的 shell 选择与进程组 kill。
 - **循环护栏与重试**：`loopSettings` 显式设置 `stopWhen`（`agent/loop/guard.ts`：步数上限 + 同错/同调用熔断，阈值前一步注入纠偏提示）与 `maxRetries`，`prepareStep` 经 `composePrepareStep` 合并轮内压缩 → Anthropic 缓存断点 → 纠偏提示。**坑**：不设 `stopWhen` 时 AI SDK 默认 20 步静默截停。首输出前的流式错误由 `withPreOutputRecovery` 处理（超窗压缩 handler、可重试错误 handler），已有输出后不重试。finish metadata 带 `stopReason`/`steps`。
@@ -81,6 +81,12 @@
 - **智能体风格**（`modules/persona`）：内置 + 自定义表达风格，默认「标准」零注入；请求体 `personaId` > 会话已存 `personaId` > `settings.persona.defaultId`。风格段只影响语气/结构/详略，显式声明不覆盖项目要求、记忆事实与工具审批；渠道 Agent 用默认风格，子 Agent 不注入。
 - **提示词与能力**：`agent/context/prompts/` 按 core、modes、capabilities 划分，runner 在工具合并和历史预挂载后调用 `capabilitiesOf`。不要根据模式硬编码工具存在性。渐进模式基础工具的声明、绑定和提示共用 `agent/tools/core/tool-names.ts`。技能目录是逐行 JSON 数据，`declaredTools` 仅供发现，加载结果从实际工具集取快照。新增能力时覆盖有工具、无工具和受限环境的测试。
 - **systemPrompt 拼装**：`agent/context/builder.ts` 按 `order` 拼 `base → persona → project → memory → runtime → tasks`；各段由 `modules/chat/context.ts` 提供，agent 层不认识具体模块。
+
+## 子智能体编排
+
+- 子智能体统一使用异步编排协议，不保留旧同步 `Task` 工具、别名或双轨逻辑。`TaskCreate`、`TaskUpdate` 等属于任务清单，独立维护。
+- 两种桌面模式在 `agents/assembly/delegation.ts` 统一挂载。主会话统一用 `spawn_agent({agents:[{name,instructions,task,capabilities}]})` 逐项定义分工和可选 templateId，单项也传数组。无内置模板，不根据用户文字强制指定人数、工具或专业身份。独立复核和修改提案分别用 mode=review 和 mode=propose。wait_agent 可传 all=true 批量领取，仅首次领取的终态结果计入消耗和验收。pending=true 表示用户唤醒主会话，不能消费结果。续聊失败或取消不得覆盖最近的成功上下文。审查时序按启动步骤判定。
+- 名称由主模型按分工生成，不参与寻址或授权。agentId 在同一会话内复用，runId 每次新建。线程只缓存消息和运行状态。续聊重新装配工具、审批与预算。自动化仅可委派文本。执行权限取任务能力声明、可选用户模板上限和实际挂载工具交集，不继承完全访问权限。
 
 ## 技能系统
 

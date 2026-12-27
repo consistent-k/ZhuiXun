@@ -184,7 +184,12 @@ beforeEach(() => {
     state.createModel.mockReturnValue({ modelId: 'captured-model' });
     state.activeModel.mockReturnValue(config);
     state.memorySettings.mockReturnValue({ enabled: false });
-    state.webSettings.mockReturnValue({ enabled: true, fetchEnabled: true, requireApproval: 'never' });
+    state.webSettings.mockReturnValue({
+        enabled: true,
+        fetchEnabled: true,
+        requireApproval: 'never',
+        allowedHosts: []
+    });
     state.appSettings.mockReturnValue({
         autoCompactEnabled: true,
         autoCompactThreshold: 80,
@@ -214,7 +219,7 @@ beforeEach(() => {
     state.memory.mockReturnValue({ read_memory: fakeTool('memory') });
     state.interaction.mockReturnValue({ askUserQuestion: fakeTool('interaction') });
     state.tasks.mockReturnValue({ TaskList: fakeTool('tasks') });
-    state.subagent.mockReturnValue({ Task: fakeTool('subagent') });
+    state.subagent.mockReturnValue({ spawn_agent: fakeTool('subagent') });
     state.sections.mockReturnValue([]);
     state.stream.mockResolvedValue({ stream: new ReadableStream({ start: (controller) => controller.close() }) });
     state.toUIMessageStream.mockReturnValue({ ui: 'converted-stream' });
@@ -267,7 +272,7 @@ describe('chat runner / routed composition', () => {
                 'update_skill',
                 'Bash',
                 'WebFetch',
-                'Task',
+                'spawn_agent',
                 'TaskList',
                 'askUserQuestion'
             ])
@@ -287,11 +292,14 @@ describe('chat runner / routed composition', () => {
         expect(state.recorder).toHaveBeenCalledWith('session', 'turn');
         expect(state.tasks).toHaveBeenCalledWith({ taskStore: 'test-task-store' }, 'session', expect.any(Function));
         expect(state.subagent).toHaveBeenCalledWith({
+            pool: expect.any(Object),
+            collectRuns: expect.any(Function),
+            onProgress: undefined,
+            scope: expect.any(String),
+            extraTools: expect.any(Function),
+            hooks: undefined,
             canPropose: expect.any(Function),
-            agents: expect.arrayContaining([
-                expect.objectContaining({ id: 'worker' }),
-                expect.objectContaining({ id: 'explorer' })
-            ]),
+            agents: [],
             automation: false,
             startRun: expect.any(Function),
             recordRun: expect.any(Function),
@@ -525,7 +533,7 @@ describe('chat runner / approval and step callbacks', () => {
         await createRoutedAgent(fixture().registryPort, config, undefined, 'session', undefined, undefined, {
             primaryDir: '/project'
         });
-        for (const name of ['Read', 'Grep', 'Glob', 'LS', 'Task', 'TaskList', 'askUserQuestion', 'mcp_tool']) {
+        for (const name of ['Read', 'Grep', 'Glob', 'LS', 'spawn_agent', 'TaskList', 'askUserQuestion', 'mcp_tool']) {
             expect(await approvals()[name]({})).toBe('not-applicable');
         }
         await approvals().Write({ path: '/project/a.txt', content: 'x' });
@@ -684,14 +692,23 @@ describe('chat runner / approval and step callbacks', () => {
 });
 
 describe('chat runner / progressive live tools and history', () => {
-    it('种子仅含只读检索/Web/Task，MCP schema 以副本 deferred 常驻', async () => {
+    it('种子仅含只读检索/Web/spawn_agent，MCP schema 以副本 deferred 常驻', async () => {
         const f = fixture([skill('not-eager', { tools: { custom: fakeTool('not eager') } })]);
         const raw = fakeTool('raw MCP');
         f.adapter.getAllTools.mockResolvedValue({ server_tool: raw });
         await progressive(f);
         const agent = lastAgent();
         expect(Object.keys(agent.tools)).toEqual(
-            expect.arrayContaining(['Grep', 'Glob', 'LS', 'WebFetch', 'Task', 'search', 'create_skill', 'update_skill'])
+            expect.arrayContaining([
+                'Grep',
+                'Glob',
+                'LS',
+                'WebFetch',
+                'spawn_agent',
+                'search',
+                'create_skill',
+                'update_skill'
+            ])
         );
         for (const name of ['Bash', 'Read', 'Write', 'Edit', 'custom']) expect(agent.tools).not.toHaveProperty(name);
         expect(agent.tools.server_tool).toEqual({ ...raw, deferLoading: true });
@@ -1060,4 +1077,39 @@ it('无界面别名写入拒绝后登记提案', async () => {
         alias.mockRestore();
         rejected.mockRestore();
     }
+});
+
+it.each(['routed', 'progressive'])('%s 不按用户文字强制选工具，逐页审批时子任务不挂载网络能力', async (mode) => {
+    const f = fixture();
+    const workspace: AgentWorkspace = { sandbox: { mode: 'workspace', network: 'ask' } };
+    const request = '派出10个智能体调研最新发布的资料';
+    if (mode === 'routed')
+        await createRoutedAgent(
+            f.registryPort,
+            config,
+            f.adapterPort,
+            'session',
+            undefined,
+            undefined,
+            workspace,
+            request
+        );
+    else
+        await createProgressiveAgent(
+            f.registryPort,
+            config,
+            f.adapterPort,
+            f.discoveryPort,
+            'session',
+            undefined,
+            workspace,
+            undefined,
+            request
+        );
+    expect(state.subagent.mock.lastCall?.[0].extraTools()).not.toHaveProperty('WebFetch');
+    const prepare = lastAgent().prepareStep as (input: {
+        messages: ModelMessage[];
+        steps: unknown[];
+    }) => Promise<{ toolChoice?: string } | undefined>;
+    expect((await prepare({ messages: [{ role: 'user', content: request }], steps: [] }))?.toolChoice).toBeUndefined();
 });

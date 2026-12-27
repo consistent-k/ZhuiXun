@@ -135,7 +135,7 @@ function runBackgroundTurn(
                         if (proposals.length) {
                             report.proposalIds = await unresolvedProposals(req.sessionId, proposals);
                             if (goalDone && !report.issue && report.proposalIds.length)
-                                report.issue = '执行助手的提案尚未验证，请核对审批和写入结果';
+                                report.issue = '修改提案尚未验证，请核对审批和写入结果';
                         }
                         // 登记之后文件可能已被外部移走或清空。复查同一会话的可访问范围和属性，不读取正文。
                         if (goalDone && goal.requireArtifact && !report.issue) {
