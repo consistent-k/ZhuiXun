@@ -4,7 +4,7 @@ import type { SessionEventSource, SessionTurnOutcome } from '@zhuixun/shared';
 import type { UIMessage, UIMessageChunk } from 'ai';
 
 import { getConversationStore, isValidConversationId, type StoredMessage } from '@/modules/conversations';
-import { unresolvedProposals } from '@/modules/delegation';
+import { goalEvidence, unresolvedProposals } from '@/modules/delegation';
 import { getGoalService } from '@/modules/goal';
 import type { SkillRegistry } from '@/modules/skills';
 import { getTaskStore } from '@/modules/tasks';
@@ -128,14 +128,15 @@ function runBackgroundTurn(
                             !!handle.goalOutput?.pending,
                             initial,
                             await getTaskStore().list(req.sessionId),
-                            work
+                            work,
+                            await goalEvidence(req.sessionId, turns, user.id)
                         );
                         // 未关联清单的 Worker 也只能在审批、写入、回读均成功后交付。
                         const proposals = [...(goal.rounds.at(-1)?.proposalIds ?? []), ...(report.proposalIds ?? [])];
                         if (proposals.length) {
                             report.proposalIds = await unresolvedProposals(req.sessionId, proposals);
                             if (goalDone && !report.issue && report.proposalIds.length)
-                                report.issue = '执行助手的提案尚未验证，请核对审批和写入结果';
+                                report.issue = '修改提案尚未验证，请核对审批和写入结果';
                         }
                         // 登记之后文件可能已被外部移走或清空。复查同一会话的可访问范围和属性，不读取正文。
                         if (goalDone && goal.requireArtifact && !report.issue) {

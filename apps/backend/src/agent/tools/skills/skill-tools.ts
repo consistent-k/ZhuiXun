@@ -7,6 +7,8 @@ import { z } from 'zod';
 import { capabilitiesOf, runtimeToolNames } from '@/agent/context/capabilities';
 import { loadGuidance } from '@/agent/context/prompts/capabilities/skills';
 import { resolveAllowedTools } from '@/agent/tools/core/binding';
+import { stepSnapshot } from '@/agent/tools/core/step-snapshot';
+import { DELEGATION_NAMES } from '@/agent/tools/core/tool-names';
 import { BINDABLE_TOOLS } from '@/agent/tools/core/tool-names';
 import { findSkillMetadata } from '@/agent/tools/skills/skill-lookup';
 import { isSeedableSkillResource } from '@/agent/tools/skills/skill-resources';
@@ -209,6 +211,9 @@ export function createSkillTools(registry: SkillRegistry, options: SkillToolOpti
                     ? { directory: undefined, files: [], inWorkspace: false }
                     : await resolveSkillLocation(meta, await registry.listResourceFiles(skillId), workspaceDir);
                 // 渐进模式下先接入工具，再以实际工具集核对；只读 agent 不能把未注入的工具报为可用。
+                extraTools = Object.fromEntries(
+                    Object.entries(extraTools).filter(([name]) => !DELEGATION_NAMES.has(name))
+                );
                 onSkillLoaded?.(extraTools);
                 const currentTools = getAvailableTools?.();
                 // 流程型技能可直接复用本轮工具。只列已挂载的基础工具，避免把渐进模式的候选池或延迟 MCP 当作可调用工具。
@@ -234,7 +239,7 @@ export function createSkillTools(registry: SkillRegistry, options: SkillToolOpti
         list_skills: tool({
             description: '列出启用的技能。declaredTools 仅表示声明的基础工具，实际能力以本轮工具定义为准。',
             inputSchema: z.object({}),
-            execute: async () => {
+            execute: stepSnapshot(() => {
                 log.info('list_skills 被调用');
                 // 只返回启用的技能：停用的技能对模型完全不可见，避免它据此路由/加载
                 const metadata = registry.listMetadata().filter((s) => !s.disabled);
@@ -250,7 +255,7 @@ export function createSkillTools(registry: SkillRegistry, options: SkillToolOpti
                         editable: s.editable
                     }))
                 };
-            }
+            })
         })
     };
 

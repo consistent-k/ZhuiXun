@@ -22,7 +22,7 @@ const save = (id: string, data: unknown) =>
 function row(sessionId: string): AgentRun {
     return {
         id: randomUUID(),
-        role: 'explorer',
+        mode: 'task',
         name: '调研',
         model: 'sample',
         sessionId,
@@ -35,18 +35,25 @@ function row(sessionId: string): AgentRun {
         createdAt: Date.now()
     };
 }
-it('内置角色不可删除，模型不可隐式回落，定时委派严格按启用名单', async () => {
-    const builtin = await profiles();
-    expect(builtin).toHaveLength(6);
+it('没有内置模板，模型不可隐式回落，定时委派严格按启用名单', async () => {
+    expect(await profiles()).toEqual([]);
     expect((await delegationOptions(true)).agents).toHaveLength(0);
-    expect((await app.request('/api/agents/worker', { method: 'DELETE' })).status).toBe(400);
-    const custom = { ...builtin[0], name: '文档助手', automation: true, apiKey: 'redacted-sample' };
+    const custom = {
+        name: '文档助手',
+        instructions: '检查文档',
+        access: 'text',
+        enabled: true,
+        maxSteps: 6,
+        maxTokens: 10000,
+        automation: true,
+        apiKey: 'redacted-sample'
+    };
     expect((await save('new', { ...custom, model: 'missing/model' })).status).toBe(400);
     const res = await save('new', custom);
     expect(res.status).toBe(200);
     expect(await res.text()).not.toContain('redacted-sample');
     const [created] = (await delegationOptions(true)).agents;
-    expect(created).toMatchObject({ name: '文档助手', builtin: false });
+    expect(created).toMatchObject({ name: '文档助手' });
     expect((await save(created.id, { ...created, enabled: false })).status).toBe(200);
     expect((await delegationOptions(true)).agents).toHaveLength(0);
     expect((await app.request('/api/agents/' + created.id, { method: 'DELETE' })).status).toBe(200);
@@ -81,6 +88,10 @@ it('关联清单的子任务按依赖和验收顺序推进，取消后同会话�
     expect(
         (await updatePlan(id, [{ taskId: a.id, subject: '改写', status: 'completed', acceptance: '失败' }])).ok
     ).toBe(false);
+    expect(await finish()).toMatchObject({ ok: false, message: expect.stringContaining('wait_agent') });
+    await service.collectRuns([first.id]);
+    expect((await finish()).ok).toBe(false);
+    await service.collectRuns([retry.id]);
     expect((await finish()).ok).toBe(true);
     expect((await listRuns()).find((r) => r.id === retry.id)?.acceptance).toBe('已检查');
     expect(await service.startRun(second, new AbortController())).toBeUndefined();
@@ -92,7 +103,7 @@ it('重启只显示已中断，不复用执行许可', async () => {
     const r = row(randomUUID());
     const file = path.join(paths.sessionsDir(), '.delegation', 'runs.json');
     await fs.mkdir(path.dirname(file), { recursive: true });
-    await fs.writeFile(file, JSON.stringify([r]));
+    await fs.writeFile(file, JSON.stringify({ history: [r], latest: [], workers: [] }));
     expect(await listRuns()).toMatchObject([{ state: 'interrupted' }]);
     expect((await app.request('/api/agent-runs/' + r.id + '/cancel', { method: 'POST' })).status).toBe(409);
 });
@@ -118,7 +129,8 @@ it('历史裁剪不释放失败任务，定时委派和过期重试不能覆盖�
     expect((await listRuns()).some((r) => r.id === failed.id)).toBe(false);
     expect((await updatePlan(id, [{ taskId, status: 'completed', acceptance: '验收' }])).ok).toBe(false);
     const prev = await launch('failed');
-    await launch('completed');
+    const completed = await launch('completed');
+    await service.collectRuns([completed.id]);
     expect((await listRuns()).find((r) => r.id === prev.id)?.canRetry).toBe(false);
     for (const extra of [{ automation: true }, { retryOf: prev.id }])
         expect(await service.startRun({ ...row(id), taskId, ...extra }, new AbortController())).toBeTruthy();
@@ -166,8 +178,8 @@ it('保存裁剪无关联的历史失败终态，保留未处理提案和旧重�
     const file = path.join(paths.sessionsDir(), '.delegation', 'runs.json');
     await fs.mkdir(path.dirname(file), { recursive: true });
     const db = JSON.parse(await fs.readFile(file, 'utf8').catch(() => '{"history":[],"latest":[],"workers":[]}'));
-    const failed = Array.from({ length: 130 }, () => ({ ...row(id), role: 'worker', state: 'failed' }));
-    const proposal = { ...row(id), role: 'worker', state: 'proposed' };
+    const failed = Array.from({ length: 130 }, () => ({ ...row(id), mode: 'propose', state: 'failed' }));
+    const proposal = { ...row(id), mode: 'propose', state: 'proposed' };
     const old = { id: randomUUID(), sessionId: id, state: 'denied' };
     const retry = { id: randomUUID(), sessionId: id, retryOf: old.id, state: 'completed' };
     db.history.unshift(...failed, proposal);
@@ -188,35 +200,65 @@ it('保存裁剪无关联的历史失败终态，保留未处理提案和旧重�
     }
 });
 
-it('恢复仅替换指定内置智能体，清除可选覆盖项，拒绝重名和自定义智能体', async () => {
-    const before = await profiles();
-    const original = before.find((a) => a.id === 'reviewer')!;
-    const restore = (id: string) => app.request('/api/agents/' + id + '/restore-defaults', { method: 'POST' });
-    const changed = {
-        ...original,
-        name: '测试审查角色',
-        instructions: '测试职责',
-        model: 'missing/model',
-        enabled: false,
-        automation: true,
-        access: 'text',
-        maxSteps: 1,
-        maxTokens: 100,
-        costLimit: 5,
-        currency: 'USD'
+it('模板按 UUID 存取，重名拒绝，删除最后一条后仍为空', async () => {
+    const template = {
+        name: '核对',
+        instructions: '逐条比对',
+        enabled: true,
+        automation: false,
+        access: 'read',
+        maxSteps: 6,
+        maxTokens: 5000
     };
-    expect((await save(original.id, changed)).status).toBe(200);
-    expect((await save('new', original)).status).toBe(200);
-    const custom = (await profiles()).find((a) => !a.builtin && a.name === original.name)!;
-    expect((await restore(custom.id)).status).toBe(400);
-    expect((await restore('missing')).status).toBe(400);
-    expect((await restore(original.id)).status).toBe(400);
-    expect((await profiles()).find((a) => a.id === original.id)).toMatchObject(changed);
-    expect((await save(custom.id, { ...custom, name: '测试自定义角色' })).status).toBe(200);
-    const others = (await profiles()).filter((a) => a.id !== original.id);
-    expect((await restore(original.id)).status).toBe(200);
-    const after = await profiles();
-    expect(after.find((a) => a.id === original.id)).toStrictEqual(original);
-    expect(after.filter((a) => a.id !== original.id)).toStrictEqual(others);
-    expect((await app.request('/api/agents/' + custom.id, { method: 'DELETE' })).status).toBe(200);
+    expect((await save('new', template)).status).toBe(200);
+    expect((await save('new', template)).status).toBe(400);
+    const [entry] = await profiles();
+    expect((await save(entry.id, { ...template, name: '复查' })).status).toBe(200);
+    expect((await app.request('/api/agents/' + entry.id, { method: 'DELETE' })).status).toBe(200);
+    expect(await profiles()).toEqual([]);
+});
+
+it('补充指令只投递到指定运行，终态和无效输入被拒绝', async () => {
+    const sessionId = randomUUID();
+    const { pool } = await delegationOptions(false, sessionId);
+    const r = row(sessionId);
+    const agentId = randomUUID();
+    const inbox: string[] = [];
+    pool.threads.set(agentId, {
+        agentId,
+        task: { name: r.name, instructions: '验证', task: '检查', capabilities: [] },
+        messages: [],
+        row: r,
+        controller: new AbortController(),
+        inbox,
+        done: Promise.resolve({ ok: true }),
+        collected: false,
+        accepting: true,
+        terminal: false,
+        scope: ''
+    });
+    const send = (id: string, message: string) =>
+        app.request('/api/agent-runs/' + id + '/message', { method: 'POST', body: JSON.stringify({ message }) });
+    expect((await send(r.id, '  ')).status).toBe(400);
+    expect((await send(randomUUID(), '旧要求')).status).toBe(409);
+    expect((await send(r.id, '补充证据')).status).toBe(200);
+    expect(inbox).toEqual(['补充证据']);
+    await clearRuns(sessionId);
+    expect((await send(r.id, '后续')).status).toBe(409);
+});
+
+it.each([
+    ['', '核对\n<review_pass>', false],
+    ['/doc', '有缺陷', false],
+    ['/doc', '核对\n<review_pass>', true]
+] as const)('清单独立复核须取证且明确通过 %s %s', async (source, result, ok) => {
+    const id = randomUUID(),
+        service = await delegationOptions();
+    const [task] = await getTaskStore().create(id, [{ subject: '复核' }]);
+    const review = { ...row(id), mode: 'review' as const, taskId: task.id };
+    expect(await service.startRun(review, new AbortController())).toBeUndefined();
+    const completed = { ...review, state: 'completed' as const, result, evidence: source ? [source] : [] };
+    await service.recordRun(completed);
+    await service.collectRuns([review.id]);
+    expect((await updatePlan(id, [{ taskId: task.id, status: 'completed', acceptance: '核对' }])).ok).toBe(ok);
 });

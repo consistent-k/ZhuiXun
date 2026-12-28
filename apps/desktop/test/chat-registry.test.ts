@@ -382,3 +382,48 @@ it('活动查询成功但回放连接断网，恢复后只重试失败项并核�
     expect(fetch).toHaveBeenCalledTimes(2);
     expect(api.saveConversationApi).not.toHaveBeenCalled();
 });
+
+it.each([true, false])('子智能体复用聊天流，审批暂停=%s 时保留进度，正常结束清理', async (paused) => {
+    let stream!: ReadableStreamDefaultController<Uint8Array>;
+    const response = new Response(
+        new ReadableStream<Uint8Array>({
+            start(c) {
+                stream = c;
+            }
+        }),
+        { headers: { 'Content-Type': 'text/event-stream' } }
+    );
+    vi.stubGlobal(
+        'fetch',
+        vi.fn(async () => response)
+    );
+    const { chatRegistry } = await import('@/stores/chatRegistry');
+    const { useAgentProgressStore } = await import('@/stores/agentProgressStore');
+    const chat = chatRegistry.acquire('progress');
+    const sent = chat.sendMessage({ id: 'user', parts: [{ type: 'text', text: '测试' }] });
+    const row = {
+        id: 'run',
+        agentId: 'agent',
+        name: '校对',
+        description: '核对材料',
+        state: 'running',
+        createdAt: 1,
+        steps: 0
+    };
+    const send = (part: unknown) => stream.enqueue(new TextEncoder().encode('data: ' + JSON.stringify(part) + '\n\n'));
+    send({ type: 'start' });
+    for (const data of [null, {}, { ...row, result: {} }, { ...row, state: 'unknown' }])
+        send({ type: 'data-agent-progress', transient: true, data });
+    send({ type: 'data-agent-progress', transient: true, data: row });
+    await vi.waitFor(() => expect(useAgentProgressStore.getState().sessions.get('progress')).toEqual([row]));
+    if (paused) {
+        send({ type: 'tool-input-available', toolCallId: 'call', toolName: 'Bash', input: { command: 'echo ok' } });
+        send({ type: 'tool-approval-request', approvalId: 'approval', toolCallId: 'call' });
+    }
+    send({ type: 'finish' });
+    stream.close();
+    await sent;
+    expect(useAgentProgressStore.getState().sessions.has('progress')).toBe(paused);
+    expect(JSON.stringify(chat.messages)).not.toContain('data-agent-progress');
+    expect(fetch).toHaveBeenCalledTimes(1);
+});

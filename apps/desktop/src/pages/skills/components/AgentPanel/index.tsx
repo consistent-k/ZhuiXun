@@ -1,31 +1,27 @@
 import type { AgentProfile } from '@zhuixun/shared';
 import { useRequest } from 'ahooks';
 import { Button, Tag } from 'antd';
-import { Bot, ClipboardCheck, FileText, Network, Pencil, Plus, Search, Workflow, Wrench } from 'lucide-react';
+import { Bot, Pencil, Plus } from 'lucide-react';
 import { useState } from 'react';
 
-import { LoadFailure, LoadingState } from '@/components/ContentState';
+import { EmptyState, LoadFailure, LoadingState } from '@/components/ContentState';
 import { SUCCESS_CODE } from '@/constant/code';
 import { fetchAgents } from '@/services/delegation';
 
 import { Editor } from './Editor';
-import { Runs } from './Runs';
 import useStyles from './styles';
 
-const icons = new Map([
-    ['explorer', Search],
-    ['writer', FileText],
-    ['reviewer', ClipboardCheck],
-    ['general', Network],
-    ['worker', Wrench],
-    ['planner', Workflow]
-]);
+const accessLabels = {
+    text: '仅文本对话',
+    read: '只读工具',
+    research: '联网调研',
+    execute: '受控执行'
+};
 const blank: AgentProfile = {
     id: '',
     name: '',
     instructions: '',
     enabled: true,
-    builtin: false,
     access: 'text',
     automation: false,
     maxSteps: 15,
@@ -34,7 +30,6 @@ const blank: AgentProfile = {
 export function AgentPanel() {
     const { styles, cx } = useStyles();
     const [editing, edit] = useState<AgentProfile>();
-    const [history, showHistory] = useState(false);
     const { data, loading, error, refresh } = useRequest(async () => {
         const r = await fetchAgents();
         if (r.code !== SUCCESS_CODE || !r.data) throw Error();
@@ -42,78 +37,55 @@ export function AgentPanel() {
     });
     return (
         <section className={cx('agents', styles.toString())}>
-            {history ? (
-                <Runs back={() => showHistory(false)} />
+            <header>
+                <h2>我的智能体</h2>
+                <Button type="primary" icon={<Plus />} onClick={() => edit(blank)}>
+                    新建智能体
+                </Button>
+            </header>
+            {error ? (
+                <LoadFailure title="智能体加载失败" retry={refresh} />
+            ) : !data && loading ? (
+                <LoadingState />
+            ) : !data?.length ? (
+                <EmptyState
+                    icon={<Bot />}
+                    title="还没有自定义智能体"
+                    hint="把常用的职责、模型和工具权限保存下来，方便主助手按需调用。"
+                />
             ) : (
-                <>
-                    <header>
-                        <h2>智能体</h2>
-                        <div className="agent-head">
-                            <Button onClick={() => showHistory(true)}>执行记录</Button>
-                            <Button type="primary" icon={<Plus />} onClick={() => edit(blank)}>
-                                新建智能体
-                            </Button>
-                        </div>
-                    </header>
-                    <div className="agent-note">主助手会按需分派任务。每轮最多 6 项，同时执行 2 项。</div>
-                    {error ? (
-                        <LoadFailure title="智能体加载失败" retry={refresh} />
-                    ) : !data && loading ? (
-                        <LoadingState />
-                    ) : (
-                        [false, true].map((builtin) => {
-                            const group = data?.filter((a) => a.builtin === builtin);
-                            return (
-                                !!group?.length && (
-                                    <section key={String(builtin)}>
-                                        <h3>
-                                            {builtin ? '内置智能体' : '我的智能体'} · {group.length}
-                                        </h3>
-                                        <div className="agent-grid">
-                                            {group.map((agent) => {
-                                                const Icon = icons.get(agent.id) ?? Bot;
-                                                return (
-                                                    <article key={agent.id} className="agent-card">
-                                                        <div className="agent-head">
-                                                            <span className="agent-icon">
-                                                                <Icon />
-                                                            </span>
-                                                            <span className="agent-name" title={agent.name}>
-                                                                {agent.name}
-                                                            </span>
-                                                            {!agent.enabled && <Tag>已停用</Tag>}
-                                                            <Button
-                                                                type="text"
-                                                                size="small"
-                                                                aria-label={'编辑' + agent.name}
-                                                                icon={<Pencil />}
-                                                                onClick={() => edit(agent)}
-                                                            />
-                                                        </div>
-                                                        <div className="agent-desc">{agent.instructions}</div>
-                                                        <div className="agent-foot agent-note">
-                                                            <span className="agent-model" title={agent.model}>
-                                                                {agent.model || '跟随主模型'}
-                                                            </span>
-                                                            {agent.automation && <span>定时可用 · </span>}
-                                                            {agent.id === 'worker'
-                                                                ? '仅生成修改提案'
-                                                                : agent.access === 'text'
-                                                                  ? '仅文本对话'
-                                                                  : '只读工具'}
-                                                        </div>
-                                                    </article>
-                                                );
-                                            })}
-                                        </div>
-                                    </section>
-                                )
-                            );
-                        })
-                    )}
-                    {editing && <Editor agent={editing} close={() => edit(undefined)} refresh={refresh} />}
-                </>
+                <div className="agent-grid">
+                    {data.map((agent) => (
+                        <article key={agent.id} className="agent-card">
+                            <div className="agent-head">
+                                <span className="agent-icon">
+                                    <Bot />
+                                </span>
+                                <span className="agent-name" title={agent.name}>
+                                    {agent.name}
+                                </span>
+                                {!agent.enabled && <Tag>已停用</Tag>}
+                                <Button
+                                    type="text"
+                                    size="small"
+                                    aria-label={'编辑' + agent.name}
+                                    icon={<Pencil />}
+                                    onClick={() => edit(agent)}
+                                />
+                            </div>
+                            <div className="agent-desc">{agent.instructions}</div>
+                            <div className="agent-foot agent-note">
+                                <span className="agent-model" title={agent.model}>
+                                    {agent.model || '跟随主模型'}
+                                </span>
+                                {agent.automation && <span>定时可用 · </span>}
+                                {accessLabels[agent.access]}
+                            </div>
+                        </article>
+                    ))}
+                </div>
             )}
+            {editing && <Editor agent={editing} close={() => edit(undefined)} refresh={refresh} />}
         </section>
     );
 }

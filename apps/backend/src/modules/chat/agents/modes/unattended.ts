@@ -1,7 +1,7 @@
 import type { RunAgentFn } from '@zhuixun/channels-core';
 import type { ExecutionUsage } from '@zhuixun/shared';
-import { ToolLoopAgent, toUIMessageStream, type ToolSet } from 'ai';
-import type { ModelMessage } from 'ai';
+import { ToolChoiceViolationError, ToolLoopAgent, toUIMessageStream, type ToolSet } from 'ai';
+import type { LanguageModelUsage, ModelMessage, StepResult } from 'ai';
 
 import { capabilitiesOf } from '@/agent/context/capabilities';
 import { buildUnattendedInstructions, buildRuntimeContext } from '@/agent/context/prompts';
@@ -74,7 +74,9 @@ function unattendedAgent(
     assembly: ToolAssembly,
     instructions: string,
     sessionId?: string,
-    sandbox?: SandboxPolicy
+    sandbox?: SandboxPolicy,
+    hasPending?: () => boolean,
+    account?: (usage: LanguageModelUsage) => void
 ) {
     const tools = assembly.tools;
     const prefs = getAppSettings();
@@ -84,6 +86,8 @@ function unattendedAgent(
         instructions,
         tools,
         repairToolCall: createSkillCallRepair(registry),
+        onLanguageModelCallEnd: account ? ({ usage }) => account(usage) : undefined,
+        prepareStep: hasPending ? () => (hasPending() ? { toolChoice: 'required' as const } : undefined) : undefined,
         stopWhen: guard.stopWhen,
         maxRetries: prefs.modelMaxRetries,
         toolApproval: asToolApproval(
@@ -177,12 +181,16 @@ export function createAutomationRunAgent(
 
         const sandbox = policy;
         const { assembly, tools, isolated } = await unattendedTools(registry, allowedSkills, sandbox, kind);
+        let pool: Awaited<ReturnType<typeof delegationOptions>>['pool'] | undefined;
+        let hasPending: (() => boolean) | undefined;
         if (kind === 'automation') {
             // 定时检查可用受控抓取替代 curl，并用全局记忆保存进度，只挂载读写能力。
             if (sandbox?.network !== 'ask' || getWebSettings().allowedHosts?.length)
                 assembly.mount('web', createWebToolsSafely(sandbox));
             // 无人值守场景需显式启用，子任务只接收文本，不能继承主任务连接器、文件或技能工具。
             const delegation = await delegationOptions(true);
+            pool = delegation.pool;
+            hasPending = () => delegation.pool.pending().length > 0;
             if (delegation.agents.length)
                 assembly.mount(
                     'delegation',
@@ -210,16 +218,61 @@ export function createAutomationRunAgent(
             .filter((section): section is string => !!section)
             .join('\n\n');
 
-        const { agent, guard } = unattendedAgent(model, registry, assembly, instructions, opts.sessionId, sandbox);
-        const result = await agent.generate({
-            prompt,
-            abortSignal: opts.abortSignal,
-            onToolExecutionStart: opts.onToolStart
-        });
+        const completed: StepResult<ToolSet>[] = [];
+        const calls: LanguageModelUsage[] = [];
+        const { agent, guard } = unattendedAgent(
+            model,
+            registry,
+            assembly,
+            instructions,
+            opts.sessionId,
+            sandbox,
+            hasPending,
+            (usage) => {
+                calls.push(usage);
+            }
+        );
+        const outstanding: unknown[] = [];
+        // 未领取属于交付失败。仍需结算已经发生的消耗，并等待取消和终态写入后再释放线程。
+        const result = await agent
+            .generate({
+                prompt,
+                abortSignal: opts.abortSignal,
+                onToolExecutionStart: opts.onToolStart,
+                onStepEnd: (step) => {
+                    completed.push(step);
+                }
+            })
+            .catch((err: unknown) => {
+                // SDK 在模型返回后、步骤结束前校验必选工具。此处仍须结算被拒绝的文本和该次调用。
+                if (!ToolChoiceViolationError.isInstance(err) || !hasPending?.()) throw err;
+                const total = (key: 'inputTokens' | 'outputTokens' | 'totalTokens') =>
+                    calls.every((call) => call[key] != null) ? calls.reduce((n, call) => n + call[key]!, 0) : undefined;
+                return {
+                    steps: completed,
+                    finishReason: 'error',
+                    text: err.content.map((p) => (p.type === 'text' ? p.text : '')).join(''),
+                    totalUsage: calls.length
+                        ? {
+                              ...calls[0],
+                              inputTokens: total('inputTokens'),
+                              outputTokens: total('outputTokens'),
+                              totalTokens: total('totalTokens')
+                          }
+                        : undefined
+                };
+            })
+            .finally(async () => {
+                if (!pool) return;
+                await pool.interrupt();
+                for (const t of pool.pending()) outstanding.push(await t.done);
+                pool.dispose();
+            });
         const steps = result.steps ?? [];
         const children = steps.flatMap((s) =>
-            (s.toolResults ?? []).filter((t) => t.toolName === 'Task').map((t) => t.output)
+            (s.toolResults ?? []).filter((t) => t.toolName === 'wait_agent').map((t) => t.output)
         );
+        children.push(...outstanding);
         const usage = result.totalUsage
             ? executionUsage(
                   result.totalUsage.totalTokens,
@@ -231,7 +284,7 @@ export function createAutomationRunAgent(
         return {
             text: result.text,
             steps: steps.length,
-            stopReason: guard.state.stopReason ?? result.finishReason,
+            stopReason: outstanding.length ? 'uncollected_agents' : (guard.state.stopReason ?? result.finishReason),
             ...(usage ? { usage } : {})
         };
     };

@@ -58,7 +58,7 @@ it.each(['completed', 'conflict', 'denied', 'failed'])(
         const [task] = await getTaskStore().create(session, [{ subject: '修改' }]);
         const r = {
             id: randomUUID(),
-            role: 'worker',
+            mode: 'propose' as const,
             name: '执行',
             sessionId: session,
             taskId: task.id,
@@ -75,6 +75,7 @@ it.each(['completed', 'conflict', 'denied', 'failed'])(
         const input = { ...workerProposal(text, new Map([['a.txt', 'before']]))!, proposal_id: r.id };
         expect(await service.startRun(r, new AbortController())).toBeUndefined();
         await service.recordRun({ ...r, state: 'proposed' }, proposalFingerprint(input));
+        await service.collectRuns([r.id]);
         const finish = async () =>
             (await updatePlan(session, [{ taskId: task.id, status: 'completed', acceptance: '已核对' }])).ok;
         expect(await finish()).toBe(false);
@@ -103,7 +104,7 @@ it('被拒后成功重试覆盖旧提案，裁剪展示记录不丢失验收事�
     const service = await delegationOptions();
     const first = {
         id: randomUUID(),
-        role: 'worker',
+        mode: 'propose' as const,
         name: '执行',
         sessionId,
         state: 'queued' as const,

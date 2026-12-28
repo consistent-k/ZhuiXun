@@ -41,10 +41,12 @@ export function executionUsage(
         result.costs[value.currency] = (result.costs[value.currency] ?? 0) + value.amount;
     }
     add(cost);
-    for (const child of children) {
+    for (const child of children.flatMap((item) =>
+        Array.isArray((item as { results?: unknown })?.results) ? (item as { results: unknown[] }).results : [item]
+    )) {
         const out = child as { runId?: string; cost?: AgentRun['cost']; tokens?: number } | undefined;
         // 启动前拒绝没有运行记录，不应污染已执行任务的预算。
-        if (typeof out?.runId !== 'string' || !out.runId) continue;
+        if (typeof out?.runId !== 'string' || !out.runId || result.runIds.includes(out.runId)) continue;
         result.agents++;
         result.runIds.push(out.runId);
         result.tokens =

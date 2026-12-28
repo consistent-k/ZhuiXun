@@ -52,14 +52,20 @@ export function delegatedUsage(messages: readonly Pick<UIMessage, 'role' | 'part
         if (m.role !== 'assistant') continue;
         for (const part of m.parts) {
             if (
-                !(part.type === 'tool-Task' || (part.type === 'dynamic-tool' && part.toolName === 'Task')) ||
+                !(
+                    part.type === 'tool-wait_agent' ||
+                    (part.type === 'dynamic-tool' && part.toolName === 'wait_agent')
+                ) ||
                 part.state !== 'output-available'
             )
                 continue;
-            const out = part.output as { runId?: unknown; cost?: unknown; tokens?: unknown } | undefined;
-            if (typeof out?.runId !== 'string' || seen.has(out.runId)) continue;
-            seen.add(out.runId);
-            records.push({ role: 'assistant', metadata: { turnTokens: out.tokens, estimatedCost: out.cost } });
+            const batch = (part.output as { results?: unknown[] } | undefined)?.results;
+            for (const row of Array.isArray(batch) ? batch : [part.output]) {
+                const out = row as { runId?: unknown; cost?: unknown; tokens?: unknown } | undefined;
+                if (typeof out?.runId !== 'string' || seen.has(out.runId)) continue;
+                seen.add(out.runId);
+                records.push({ role: 'assistant', metadata: { turnTokens: out.tokens, estimatedCost: out.cost } });
+            }
         }
     }
     return { ...summarizeUsage(records), costs: summarizeCosts(records) };

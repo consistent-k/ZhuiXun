@@ -133,7 +133,7 @@ export type {
     QrStartResult,
     QrStatusResult
 } from './channel';
-export type { AgentProfile, AgentRun } from './delegation';
+export type { AgentProfile, AgentRun, AgentProgressEvent } from './delegation';
 
 export type { ExecutionUsage } from './execution';
 export type { SandboxStatus } from './sandbox';

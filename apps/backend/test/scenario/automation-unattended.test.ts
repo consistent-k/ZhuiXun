@@ -1,6 +1,8 @@
+import { MockLanguageModelV4 } from 'ai/test';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type * as ProviderModule from '@/agent/model/provider';
+import { ThreadPool } from '@/agent/tools/delegation/threads';
 import {
     addProvider,
     deleteProvider,
@@ -97,7 +99,7 @@ describe('scenario: unattended automation run', () => {
             'LS',
             'delete_memory',
             'askUserQuestion',
-            'Task',
+            'spawn_agent',
             'CronCreate',
             'CronUpdate',
             'CronDelete',
@@ -196,7 +198,7 @@ describe('scenario: job / goal tools are mounted in interactive agents', () => {
         });
         const tools = model.doStreamCalls?.[0]?.tools?.map((t) => t.name);
         expect(tools).toBeDefined();
-        expect(tools).toContain('Task');
+        expect(tools).toContain('spawn_agent');
         expect(tools).not.toContain('GoalArm');
     });
 
@@ -239,11 +241,22 @@ describe('scenario: 交互会话委派', () => {
             {
                 toolCalls: [
                     {
-                        name: 'Task',
-                        input: { description: '检查证据', prompt: '独立复核样例', subagent_type: 'reviewer' }
+                        name: 'spawn_agent',
+                        input: {
+                            agents: [
+                                {
+                                    name: '证据复核员',
+                                    instructions: '检查证据',
+                                    task: '独立复核样例',
+                                    mode: 'review',
+                                    capabilities: ['read', 'skills']
+                                }
+                            ]
+                        }
                     }
                 ]
             },
+            { toolCalls: [{ name: 'wait_agent', input: {} }] },
             { text: '复核结束' }
         ]);
         const result = await runScenarioTurn({
@@ -251,35 +264,50 @@ describe('scenario: 交互会话委派', () => {
             agentMode,
             sessionId: crypto.randomUUID()
         });
-        expect(toolSequence(result.chunks)).toEqual(['Task']);
+        expect(toolSequence(result.chunks)).toEqual(['spawn_agent', 'wait_agent']);
+        const events = result.chunks.filter((c) => c.type === 'data-agent-progress');
+        expect(events[0]).toMatchObject({ transient: true, data: { name: '证据复核员', state: 'queued', steps: 0 } });
+        expect(events).toContainEqual(
+            expect.objectContaining({ transient: true, data: expect.objectContaining({ state: 'running' }) })
+        );
+        expect(events.at(-1)).toMatchObject({
+            transient: true,
+            data: { state: 'completed', result: '场景测试', steps: 1 }
+        });
+        expect(JSON.stringify(model.doStreamCalls[2].prompt)).not.toContain('data-agent-progress');
         expect(result.chunks).toContainEqual(
             expect.objectContaining({
                 type: 'tool-output-available',
-                output: expect.objectContaining({ ok: true, role: 'reviewer', result: '场景测试' })
+                output: expect.objectContaining({ ok: true, mode: 'review', result: '场景测试' })
             })
         );
         const child = model.doGenerateCalls.find(
             (call) => JSON.stringify(call.prompt).includes('独立复核样例') && call.tools?.length
         );
         expect(child?.tools?.map((t) => t.name)).toContain('list_skills');
-        expect(child?.tools?.map((t) => t.name)).not.toContain('Task');
-        expect(JSON.stringify(model.doStreamCalls[1].prompt)).toContain('场景测试');
+        expect(child?.tools?.map((t) => t.name)).not.toContain('spawn_agent');
+        expect(JSON.stringify(model.doStreamCalls[2].prompt)).toContain('场景测试');
     });
 });
 
-it('清单依赖、并行调研、验收与复核贯穿同一轮，未验收时不能越过依赖', async () => {
+it.each([false, true])('清单依赖与并行调研完成后，复核未实际取证不能验收，申请只读能力=%s', async (read) => {
     const { listRuns } = await import('@/modules/delegation');
     const { getTaskStore } = await import('@/modules/tasks');
     const sessionId = crypto.randomUUID();
-    const task = (taskId: string, subagent_type = 'explorer') => ({
-        name: 'Task',
+    const task = (taskId: string, mode = 'task') => ({
+        name: 'spawn_agent',
         input: {
-            taskId,
-            requiredTools: [],
-            description: '检查材料 ' + taskId,
-            prompt: '找出来源',
-            criteria: '注明来源',
-            subagent_type
+            agents: [
+                {
+                    taskId,
+                    mode,
+                    name: '材料核查员',
+                    instructions: '注明来源',
+                    task: '核对材料 ' + taskId,
+                    criteria: '注明来源',
+                    capabilities: mode === 'review' && read ? ['read'] : []
+                }
+            ]
         }
     });
     const finish = (...ids: string[]) => ({
@@ -297,8 +325,11 @@ it('清单依赖、并行调研、验收与复核贯穿同一轮，未验收时�
         },
         { toolCalls: [{ name: 'TaskUpdate', input: { updates: [{ taskId: '3', addBlockedBy: ['1', '2'] }] } }] },
         { toolCalls: [task('1'), task('2')] },
+        { toolCalls: [{ name: 'wait_agent', input: {} }] },
+        { toolCalls: [{ name: 'wait_agent', input: {} }] },
         { toolCalls: [finish('1', '2')] },
-        { toolCalls: [task('3', 'reviewer')] },
+        { toolCalls: [task('3', 'review')] },
+        { toolCalls: [{ name: 'wait_agent', input: {} }] },
         { toolCalls: [finish('3')] },
         { text: '复核结束' }
     ]);
@@ -306,33 +337,151 @@ it('清单依赖、并行调研、验收与复核贯穿同一轮，未验收时�
     expect(toolSequence(result.chunks)).toEqual([
         'TaskCreate',
         'TaskUpdate',
-        'Task',
-        'Task',
+        'spawn_agent',
+        'spawn_agent',
+        'wait_agent',
+        'wait_agent',
         'TaskUpdate',
-        'Task',
+        'spawn_agent',
+        'wait_agent',
         'TaskUpdate'
     ]);
-    expect((await getTaskStore().list(sessionId)).map((t) => t.status)).toEqual([
-        'completed',
-        'completed',
-        'completed'
-    ]);
+    expect((await getTaskStore().list(sessionId)).map((t) => t.status)).toEqual(['completed', 'completed', 'pending']);
     const records = (await listRuns()).filter((r) => r.sessionId === sessionId);
-    expect(records).toHaveLength(3);
-    expect(records.every((r) => r.acceptance === '已核对来源')).toBe(true);
+    expect(records).toHaveLength(read ? 3 : 2);
+    expect(records.filter((r) => r.acceptance === '已核对来源')).toHaveLength(2);
 });
 it('仅在显式启用后向定时任务提供委派入口，Job 不继承', async () => {
-    const { profiles, changeProfile } = await import('@/modules/delegation');
+    const { changeProfile } = await import('@/modules/delegation');
     const { createAutomationRunAgent } = await import('@/modules/chat/agents/runner');
-    const [agent] = await profiles();
+    const [agent] = await changeProfile(undefined, {
+        name: '日报',
+        access: 'text',
+        instructions: '生成日报',
+        enabled: true,
+        automation: true,
+        maxSteps: 4,
+        maxTokens: 4000
+    });
     try {
-        await changeProfile(agent.id, { ...agent, automation: true });
         useScript([{ text: '完成' }]);
         await createAutomationRunAgent(fakeRegistry())('生成日报', {});
-        expect(toolNamesOf(0)).toContain('Task');
+        expect(toolNamesOf(0)).toContain('spawn_agent');
         await createAutomationRunAgent(fakeRegistry(), { kind: 'job' })('后台操作', {});
-        expect(toolNamesOf(1)).not.toContain('Task');
+        expect(toolNamesOf(1)).not.toContain('spawn_agent');
     } finally {
-        await changeProfile(agent.id, agent);
+        await changeProfile(agent.id);
+    }
+});
+
+// 模拟执行边界不响应取消，真实收尾流程必须能保存审批并返回已知用量。
+function stuckChild() {
+    const interrupt = ThreadPool.prototype.interrupt;
+    return vi.spyOn(ThreadPool.prototype, 'interrupt').mockImplementation(async function (this: ThreadPool) {
+        const child = this.pending()[0];
+        if (child) {
+            child.terminal = false;
+            child.done = new Promise(() => {});
+        }
+        return interrupt.call(this, 10);
+    });
+}
+it('子任务收尾卡住时仍结束流并保存审批暂停', async () => {
+    const { getConversationStore } = await import('@/modules/conversations');
+    const sessionId = crypto.randomUUID();
+    const mock = stuckChild();
+    try {
+        useScript([
+            {
+                toolCalls: [
+                    {
+                        name: 'spawn_agent',
+                        input: { agents: [{ name: '校对', instructions: '核实', task: '检查文字', capabilities: [] }] }
+                    },
+                    {
+                        name: 'CronCreate',
+                        input: { title: '提醒', prompt: '提醒整理', schedule: { kind: 'after', afterSeconds: 60 } }
+                    }
+                ]
+            }
+        ]);
+        const result = await runScenarioTurn({ sessionId, messages: [userMessage('检查并提醒我')] });
+        expect(approvalOf(result, 'CronCreate')).toBe('requested');
+        expect(mock).toHaveBeenCalled();
+        await vi.waitFor(async () =>
+            expect(JSON.stringify((await getConversationStore().get(sessionId))?.messages)).toContain(
+                'approval-requested'
+            )
+        );
+    } finally {
+        mock.mockRestore();
+    }
+});
+it.each([false, true])('无人值守未领取仍结算主子用量，收尾阻塞=%s', async (stuck) => {
+    const { createAutomationRunAgent } = await import('@/modules/chat/agents/runner');
+    const { changeProfile, listRuns } = await import('@/modules/delegation');
+    const profile = (
+        await changeProfile(undefined, {
+            enabled: true,
+            automation: true,
+            name: '文本助手',
+            instructions: '仅分析材料',
+            access: 'text',
+            maxSteps: 4,
+            maxTokens: 5000
+        })
+    ).at(-1)!;
+    try {
+        const base = scriptedModel([]);
+        let spawned = false;
+        scenario.model = new MockLanguageModelV4({
+            doGenerate: async (opts) => {
+                const result = await base.doGenerate(opts);
+                if (!opts.tools?.some((t) => t.name === 'spawn_agent')) return result;
+                if (spawned) {
+                    await vi.waitFor(async () =>
+                        expect(
+                            (await listRuns()).some((r) => r.templateId === profile.id && r.state === 'completed')
+                        ).toBe(true)
+                    );
+                    return result;
+                }
+                spawned = true;
+                return {
+                    ...result,
+                    finishReason: { unified: 'tool-calls', raw: undefined },
+                    content: [
+                        {
+                            type: 'tool-call',
+                            toolCallId: 'spawn',
+                            toolName: 'spawn_agent',
+                            input: JSON.stringify({
+                                agents: [
+                                    {
+                                        name: '文本助手',
+                                        task: '分析材料',
+                                        instructions: '仅分析材料',
+                                        templateId: profile.id,
+                                        capabilities: []
+                                    }
+                                ]
+                            })
+                        }
+                    ]
+                };
+            }
+        });
+        const mock = stuck ? stuckChild() : undefined;
+        const result = await createAutomationRunAgent(fakeRegistry())('检查材料', {}).finally(() =>
+            mock?.mockRestore()
+        );
+        expect(result).toMatchObject({
+            stopReason: 'uncollected_agents',
+            text: expect.any(String),
+            usage: { tokens: 45, agents: 1 }
+        });
+        expect((await listRuns()).find((r) => r.templateId === profile.id)?.state).toBe('completed');
+    } finally {
+        await changeProfile(profile.id);
     }
 });

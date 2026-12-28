@@ -378,6 +378,9 @@ describe('runChatTurn real UI stream orchestration', () => {
             'blank',
             undefined,
             {
+                continuing: false,
+                onAgentProgress: expect.any(Function),
+                turnFlags: { automationCreated: false },
                 background: false,
                 loopGuard: f.guard,
                 hooks: f.hooks,
@@ -429,6 +432,9 @@ describe('runChatTurn real UI stream orchestration', () => {
             'user',
             undefined,
             {
+                continuing: false,
+                onAgentProgress: expect.any(Function),
+                turnFlags: { automationCreated: false },
                 background: false,
                 loopGuard: f.guard,
                 hooks: f.hooks,
@@ -453,6 +459,9 @@ describe('runChatTurn real UI stream orchestration', () => {
             'user',
             'teaching',
             {
+                continuing: false,
+                onAgentProgress: expect.any(Function),
+                turnFlags: { automationCreated: false },
                 background: false,
                 loopGuard: f.guard,
                 hooks: f.hooks,
@@ -482,6 +491,9 @@ describe('runChatTurn real UI stream orchestration', () => {
             'user',
             'concise',
             {
+                continuing: false,
+                onAgentProgress: expect.any(Function),
+                turnFlags: { automationCreated: false },
                 background: false,
                 loopGuard: f.guard,
                 hooks: f.hooks,

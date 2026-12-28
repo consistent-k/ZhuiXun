@@ -2,7 +2,7 @@ import type { TaskCenterView, GoalDetail } from '@zhuixun/shared';
 
 import { getAutomationService } from '@/modules/automation';
 import { getConversationStore } from '@/modules/conversations';
-import { listRuns, profiles } from '@/modules/delegation';
+import { listRuns } from '@/modules/delegation';
 import type { getGoalService } from '@/modules/goal';
 import { checkDelivery } from '@/modules/goal';
 import type { getJobService } from '@/modules/jobs';
@@ -59,8 +59,6 @@ export async function decideGoal(
     const conversation = await getConversationStore().get(goal.sessionId);
     if (!conversation) return reject(404, '会话不存在');
     if (conversation.approvalTurn?.pending) return reject(409, '请先处理会话中的待确认操作');
-    if (action === 'revise' && goal.requireReview && !(await profiles()).some((p) => p.id === 'reviewer' && p.enabled))
-        return reject(409, '请先在能力中心启用审查助手');
     const turns = new Set(goal.rounds.map((r) => r.turnId));
     const work = await workspaceSummaries(goal.sessionId, turns);
     const check = await checkDelivery(goal, work);

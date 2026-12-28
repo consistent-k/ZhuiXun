@@ -1,25 +1,31 @@
-/** 一个主智能体实例独享队列。排队不占执行槽，已接纳的失败任务也计入总数，防止反复重派。 */
+/** 会话共享并发槽，每个逻辑轮次独立限额，审批续跑不重置。 */
+export const RUN_LIMIT = 16;
+export const CONCURRENCY = 4;
 export class DelegationQueue {
     private active = 0;
-    private accepted = 0;
+    private turn = { accepted: 0 };
+    newTurn() {
+        this.turn = { accepted: 0 };
+    }
     private waiting = new Set<() => void>();
 
     async acquire(signal?: AbortSignal, admit?: () => Promise<boolean>): Promise<boolean> {
         signal?.throwIfAborted();
-        if (this.accepted >= 6) return false;
+        const turn = this.turn;
+        if (turn.accepted >= RUN_LIMIT) return false;
         // 先预留名额再登记委派，避免超额请求替换旧提案。登记被拒时归还名额。
-        this.accepted++;
+        turn.accepted++;
         if (admit) {
             let admitted = false;
             try {
                 admitted = await admit();
             } finally {
-                if (!admitted) this.accepted--;
+                if (!admitted) turn.accepted--;
             }
             if (!admitted) return false;
             signal?.throwIfAborted();
         }
-        if (this.active < 2) {
+        if (this.active < CONCURRENCY) {
             this.active++;
             return true;
         }

@@ -198,7 +198,7 @@ export function createEditSearchTools(
             ].join(''),
             inputSchema: z.object({
                 file_path: z.string().describe('要编辑的文件路径（相对则相对于工作目录）'),
-                proposal_id: z.string().uuid().optional().describe('执行助手提案 ID，须与版本和修改内容一起原样提供'),
+                proposal_id: z.string().uuid().optional().describe('修改提案 ID，须与版本和修改内容一起原样提供'),
                 expected_version: z
                     .string()
                     .regex(/^[0-9a-f]{64}$/)

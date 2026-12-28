@@ -24,6 +24,7 @@ import { fetchActiveStreamsApi } from '@/services';
 import type { Message } from '@/types/chat';
 import { API_BASE_URL, authHeaders, desktopApprovalBridge } from '@/utils/request';
 
+import { useAgentProgressStore } from './agentProgressStore';
 import { useAppConfigStore } from './appConfigStore';
 import { confirmedMessageIds, useChatStore, waitForModelSelection } from './chatStore';
 import { useModelStore } from './modelStore';
@@ -268,6 +269,8 @@ function createChat(convId: string): Chat<UIMessage> {
                 retryReplay.delete(convId);
                 turnRequests.set(instance, { id, stopping: false });
                 submittedInteraction = interactionKey(messages);
+                if (!submittedInteraction && instances.get(convId)?.chat === instance)
+                    useAgentProgressStore.getState().clear(convId);
             },
             (failed) => {
                 if (!replaying.has(instance) || instances.get(convId)?.chat !== instance) return;
@@ -297,6 +300,8 @@ function createChat(convId: string): Chat<UIMessage> {
                 if (replaying.has(instance) && typeof part.data === 'string' && !turnRequests.has(instance)) {
                     turnRequests.set(instance, { id: part.data, stopping: false });
                 }
+            } else if (part.type === 'data-agent-progress') {
+                useAgentProgressStore.getState().receive(convId, part.data);
             } else if (part.type === 'data-workspace-summary') {
                 useWorkspacePanelStore.getState().receive(part.data as WorkspaceSummary);
             } else if (part.type === 'data-compaction') {
@@ -320,6 +325,8 @@ function createChat(convId: string): Chat<UIMessage> {
             const store = useChatStore.getState();
             store.setCompacting(convId, false); // 一轮结束，清除「压缩中」兜底
             store.setRetrying(convId, undefined);
+            // 审批和提问只暂停当前段，续跑仍属于同一轮。
+            if (!collectPendingInteractions(messages).length) useAgentProgressStore.getState().clear(convId);
             if (!store.conversations.some((c) => c.id === convId)) return; // 会话已删除，无处落库
             // 重连时会话快照可能还是编辑前的问答，回放流只负责展示，不能持久化两版拼接的结果。
             if (instance.error instanceof TurnConflict || replaying.get(instance) === 'revision') return;
@@ -459,6 +466,7 @@ function dispose(convId: string): void {
         /* 已结束/未在流式：忽略 */
     });
     instances.delete(convId);
+    useAgentProgressStore.getState().clear(convId);
     // 旧实例的 onFinish 可能晚于下一次 acquire，释放时主动移除其瞬态提示。
     const store = useChatStore.getState();
     if (store.compactingById[convId]) store.setCompacting(convId, false);

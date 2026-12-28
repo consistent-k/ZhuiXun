@@ -141,7 +141,7 @@ export default function GoalEditor({
                         <Checkbox>必须登记交付文件</Checkbox>
                     </Form.Item>
                     <Form.Item name="requireReview" valuePropName="checked">
-                        <Checkbox>交付前由审查助手复核</Checkbox>
+                        <Checkbox>交付前独立复核</Checkbox>
                     </Form.Item>
                 </Space>
                 <Form.Item name="maxRounds" label="最多执行轮数">

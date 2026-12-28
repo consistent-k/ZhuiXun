@@ -1,3 +1,4 @@
+import type { AgentProgressEvent } from '@zhuixun/shared';
 import { expect, it } from 'vitest';
 
 import { delegationSummary } from '@/pages/home/components/activity/delegation';
@@ -8,11 +9,12 @@ import {
     summarizeWork,
     activityLabel
 } from '@/pages/home/components/activity/model';
+import { panelPhase, useAgentProgressStore } from '@/stores/agentProgressStore';
 
-it('按角色展示子任务，不为旧记录补造 Token 用量', () => {
-    expect(delegationSummary({}, {})).toEqual({ kindLabel: '子任务 · 调研', secondary: undefined });
-    expect(delegationSummary({ subagent_type: 'writer' }, {}).kindLabel).toContain('撰稿');
-    expect(delegationSummary({}, { role: 'reviewer', steps: 2, tokens: 1234 })).toEqual({
+it('按动态名称展示子任务，不为旧记录补造 Token 用量', () => {
+    expect(delegationSummary({}, {})).toEqual({ kindLabel: '子任务 · 助手', secondary: undefined });
+    expect(delegationSummary({ name: '撰稿' }, {}).kindLabel).toContain('撰稿');
+    expect(delegationSummary({}, { agentName: '复核', steps: 2, tokens: 1234 })).toEqual({
         kindLabel: '子任务 · 复核',
         secondary: '2 步 · 1,234 Token'
     });
@@ -26,7 +28,7 @@ it('旧错误、空结论和预算终止不显示为成功', () => {
         { result: 'ok' }
     ]) {
         const [node] = buildTimeline([
-            { type: 'tool-Task', toolCallId: 'test', state: 'output-available', input: {}, output }
+            { type: 'tool-wait_agent', toolCallId: 'test', state: 'output-available', input: {}, output }
         ]);
         expect(node).toMatchObject({
             kind: 'work',
@@ -213,4 +215,133 @@ it('提问及其说明不随前后工具折叠', () => {
         read('b', 'b')
     ]);
     expect(transcriptSegments(nodes).map((node) => node.kind)).toEqual(['activity', 'text', 'question', 'activity']);
+});
+
+it('进度按会话隔离，回放不重复，续聊后旧运行的终态不能覆盖新运行', () => {
+    const { receive, clear } = useAgentProgressStore.getState();
+    const rows = (id: string) => useAgentProgressStore.getState().sessions.get(id);
+    const row: AgentProgressEvent = {
+        agentId: 'a',
+        id: '1',
+        name: '核对',
+        description: '核对文档',
+        createdAt: 1,
+        state: 'queued',
+        steps: 0
+    };
+    receive('s', row);
+    receive('other', row);
+    receive('s', row);
+    receive('s', { ...row, state: 'running', lastTool: 'Read' });
+    expect(rows('s')).toMatchObject([{ state: 'running', lastTool: 'Read' }]);
+    receive('s', { ...row, id: '2' });
+    receive('s', { ...row, state: 'completed' });
+    expect(rows('s')).toEqual([{ ...row, id: '2' }]);
+    clear('s');
+    expect(rows('s')).toBeUndefined();
+    expect(rows('other')).toEqual([row]);
+    clear('other');
+});
+
+it.each([
+    ['wait_agent', { ok: true, pending: true }, 'success'],
+    [
+        'wait_agent',
+        {
+            results: [
+                { ok: true, result: 'ok' },
+                { ok: true, result: 'ok' }
+            ]
+        },
+        'success'
+    ],
+    ['wait_agent', { results: [{ ok: true, result: '  ' }] }, 'warning'],
+    ['wait_agent', { results: [{ ok: true }] }, 'warning'],
+    ['wait_agent', { ok: true, result: '已领取', results: [{ ok: true }, { ok: false, error: '失败' }] }, 'warning'],
+    ['spawn_agent', { accepted: 1, results: [{ ok: true }, { ok: false }] }, 'warning'],
+    ['spawn_agent', { accepted: {}, results: [null] }, 'warning']
+] as const)('委派批次按实际结果判定 %s %j', (toolName, output, status) => {
+    expect(
+        buildTimeline([
+            { type: 'dynamic-tool', toolName, toolCallId: 't', state: 'output-available', input: {}, output }
+        ])[0]
+    ).toMatchObject({ items: [{ status }] });
+});
+
+it('新运行可从任意首帧恢复，旧事件和终态回退无效', () => {
+    const { receive, clear } = useAgentProgressStore.getState();
+    const current = () => useAgentProgressStore.getState().sessions.get('replay')?.[0];
+    const row: AgentProgressEvent = {
+        id: 'old',
+        agentId: 'a',
+        name: '分析',
+        description: '材料',
+        createdAt: 1,
+        state: 'completed',
+        steps: 1,
+        endedAt: 2
+    };
+    receive('replay', row);
+    receive('replay', { ...row, id: 'next', state: 'running', createdAt: 3, endedAt: undefined });
+    expect(current()?.id).toBe('next');
+    receive('replay', { ...row, id: 'last', createdAt: 4, endedAt: 5 });
+    receive('replay', { ...row, id: 'last', state: 'running', createdAt: 4, endedAt: undefined });
+    receive('replay', { ...row, state: 'queued' });
+    expect(current()).toMatchObject({ id: 'last', state: 'completed' });
+    clear('replay');
+});
+
+it('面板运行中展开，终态收起，允许重开，新运行及应用阶段恢复展开', () => {
+    const row = {
+        id: 'r',
+        agentId: 'a',
+        name: 'a',
+        description: 'd',
+        steps: 0,
+        createdAt: 1,
+        state: 'running' as const
+    };
+    expect(panelPhase([row]).expanded).toBe(true);
+    const complete = { ...row, state: 'completed' as const };
+    const phase = panelPhase([complete]);
+    expect(phase.expanded).toBe(false);
+    expect(panelPhase([complete], { key: phase.key, open: true }).expanded).toBe(true);
+    expect(panelPhase([complete, { ...row, id: 's', state: 'queued' }], { key: phase.key, open: false }).expanded).toBe(
+        true
+    );
+    expect(panelPhase([{ ...row, state: 'applying' }]).active).toBe(true);
+});
+
+it('畸形进度帧不能污染正常序号，单会话限 32 行', () => {
+    const { receive, clear } = useAgentProgressStore.getState();
+    const row = {
+        id: 'id',
+        agentId: 'a',
+        state: 'running',
+        steps: 1,
+        seq: 1,
+        createdAt: 10,
+        name: '校对',
+        description: '核对'
+    };
+    const rows = () => useAgentProgressStore.getState().sessions.get('bounds');
+    for (const bad of [
+        { steps: -1 },
+        { steps: 99999 },
+        { seq: Number.MAX_SAFE_INTEGER },
+        { seq: 0 },
+        { createdAt: Number.MAX_SAFE_INTEGER },
+        { endedAt: 2 },
+        { name: '  ' },
+        { description: '' },
+        { result: 'a'.repeat(100000) }
+    ]) {
+        receive('bounds', { ...row, state: 'completed', ...bad });
+        expect(rows()).toBeUndefined();
+    }
+    receive('bounds', row);
+    expect(rows()).toEqual([row]);
+    for (let i = 0; i < 40; i++) receive('bounds', { ...row, id: String(i), agentId: String(i) });
+    expect(rows()).toHaveLength(32);
+    clear('bounds');
 });

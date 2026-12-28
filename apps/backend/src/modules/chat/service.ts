@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
-import type { SessionEventSource, SessionTurnOutcome } from '@zhuixun/shared';
+import type { AgentProgressEvent, SessionEventSource, SessionTurnOutcome } from '@zhuixun/shared';
 import { createAgentUIStream, createUIMessageStream, type LanguageModelUsage, type UIMessage } from 'ai';
 import type { UIMessageChunk } from 'ai';
 
@@ -24,7 +24,13 @@ import {
 } from '@/modules/workspace';
 import { createLogger } from '@/platform/logging/index';
 
-import { createProgressiveAgent, createRoutedAgent, createTurnLoopGuard, type HistoryMessage } from './agents/runner';
+import {
+    createProgressiveAgent,
+    createRoutedAgent,
+    createTurnLoopGuard,
+    type HistoryMessage,
+    type TurnFlags
+} from './agents/runner';
 import { sessionRuntime } from './session-runtime';
 import { resolveStopReason, finalizeTurn } from './turn/finalize';
 import { extractLatestUserText, toUsageMetadata } from './turn/messages';
@@ -186,6 +192,7 @@ export async function runChatTurn(
             machine.fail(error);
         };
         const loopGuard = createTurnLoopGuard();
+        const turnFlags: TurnFlags = { automationCreated: false };
         // 每轮一个 hook 运行器：每次执行都重读配置与信任状态，hooks.json 被改后立即停止执行
         const hooks = createHookRunner({
             sandbox,
@@ -198,6 +205,12 @@ export async function runChatTurn(
 
         const stream = createUIMessageStream<UIMessage>({
             execute: async ({ writer }) => {
+                let childrenSettled = false;
+                const settleChildren = async () => {
+                    if (childrenSettled) return;
+                    await turnFlags.interruptChildren?.();
+                    childrenSettled = true;
+                };
                 const unsubscribeWorkspace = canResume
                     ? subscribeWorkspace(chatId, (summary) => {
                           writer.write({ type: 'data-workspace-summary', data: summary, transient: true });
@@ -250,6 +263,11 @@ export async function runChatTurn(
                     // ---------- streaming ----------
                     machine.to('streaming');
                     const runtime = {
+                        continuing,
+                        goalExecutionId: origin === 'goal' ? input.goalExecutionId : undefined,
+                        onAgentProgress: (data: AgentProgressEvent) =>
+                            writer.write({ type: 'data-agent-progress', data, transient: true }),
+                        turnFlags,
                         trace,
                         background: origin !== 'user',
                         loopGuard,
@@ -374,6 +392,7 @@ export async function runChatTurn(
                         onEnd: canResume
                             ? async ({ messages: finalMessages, isAborted }) => {
                                   try {
+                                      await settleChildren();
                                       const settled = await finalizeTurn({
                                           chatId,
                                           turnId,
@@ -445,6 +464,8 @@ export async function runChatTurn(
                         });
                     throw error;
                 } finally {
+                    // 流异常退出或模型提前收尾时，不能让写工具带着上一轮的检查点和审批上下文继续执行。
+                    await settleChildren();
                     leaveProject?.();
                     unsubscribeWorkspace();
                 }

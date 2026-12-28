@@ -5,13 +5,11 @@ import { buildDesktopInstructions } from '@/agent/context/prompts';
 import { createModel } from '@/agent/model/provider';
 import { ToolAssembly } from '@/agent/tools/core/assembly';
 import { SEARCH_TOOLS } from '@/agent/tools/core/tool-names';
-import { createSubagentTools } from '@/agent/tools/delegation/subagent-tools';
 import { createSkillCallRepair } from '@/agent/tools/skills/skill-call-repair';
 import { createSkillTools } from '@/agent/tools/skills/skill-tools';
 import type { ResolvedModel } from '@/config/types';
 import { createCliConnectorTools } from '@/modules/connectors';
 import { getCheckpointStore } from '@/modules/conversations';
-import { delegationOptions } from '@/modules/delegation';
 import type { MCPToolDiscovery } from '@/modules/mcp';
 import type { MCPToolAdapter } from '@/modules/mcp';
 import type { SkillRegistry } from '@/modules/skills';
@@ -19,14 +17,9 @@ import { createLogger } from '@/platform/logging/index';
 import { buildPrefixedToolName } from '@/platform/tool-naming';
 
 import { asToolApproval, buildToolApproval, bindProjectEditReview, bindActionReview } from '../assembly/approval';
+import { desktopDelegation } from '../assembly/delegation';
 import { buildChatInstructions, createTurnFlags, loopSettings } from '../assembly/loop-settings';
-import {
-    createShellToolsSafely,
-    createWebToolsSafely,
-    delegatedShell,
-    desktopTools,
-    skillWorkspaceDir
-} from '../assembly/tools';
+import { createShellToolsSafely, createWebToolsSafely, desktopTools, skillWorkspaceDir } from '../assembly/tools';
 import { seedProgressiveToolsFromHistory } from '../skill-history';
 import type { AgentWorkspace, AgentRuntimeOptions, HistoryMessage } from '../types';
 
@@ -87,23 +80,6 @@ export async function createProgressiveAgent(
         if (shellTools[name]) readOnlyShellTools[name] = shellTools[name];
     }
 
-    // 子 Agent（Task）同样纳入种子集：只读角色，复用只读 shell 工具；深度=1（子 agent 无 Task）。
-    const childTools = await delegatedShell(registry, workspace);
-    const subagentTools = createSubagentTools({
-        canPropose: () =>
-            workspace?.sandbox?.mode !== 'readonly' &&
-            !!sessionId &&
-            !!childTools.Read &&
-            !!shellTools.Edit &&
-            !!liveTools.Edit,
-        ...(await delegationOptions()),
-        registry,
-        modelConfig,
-        shellTools: childTools,
-        sessionId,
-        toolApproval: buildToolApproval(sessionId, workspace, { hasUi: false, hooks: runtime?.hooks })
-    });
-
     const metaTools = createSkillTools(registry, {
         // 桌面端允许自建/修改技能（与 routed 一致）；写工具本身仍走 toolApproval 审批
         documentsOnly: isolated,
@@ -158,7 +134,7 @@ export async function createProgressiveAgent(
 
     const commonTools = await desktopTools(turnFlags, runtime, sessionId, projectId, turnId);
 
-    // 种子：元工具 + search + 全部 deferred MCP 工具 + 记忆/交互/任务清单/定时任务 + 只读检索类 shell 工具 + 子 Agent(Task)。
+    // 种子：元工具 + search + 全部 deferred MCP 工具 + 记忆/交互/任务清单/定时任务 + 只读检索类 shell 工具 + 子智能体工具。
     // 技能工具与 Bash/Write/Edit 不在此 eager 挂载——由 load_skill 按需注入（非 deferred，立即 active）。
     assembly.mount('meta', metaTools);
     assembly.mount('meta', searchTool);
@@ -167,7 +143,6 @@ export async function createProgressiveAgent(
     assembly.mount('connector', isolated ? {} : await createCliConnectorTools());
     assembly.mount('shell', readOnlyShellTools);
     assembly.mount('web', webTools);
-    assembly.mount('delegation', subagentTools);
     // 工具审批后续跑时，把历史里经 load_skill 加载过的技能工具先补进 liveTools，
     // 否则 AI SDK 校验历史 tool part 会报 "No tool schema found for tool part ..."。
     // （MCP 工具始终以 deferLoading 留在 tools 里，schema 恒在，无需在此预挂载。）
@@ -180,6 +155,21 @@ export async function createProgressiveAgent(
         assembly
     });
 
+    assembly.mount(
+        'delegation',
+        await desktopDelegation({
+            assembly,
+            registry,
+            sessionId,
+            turnId,
+            workspace,
+            turnFlags,
+            runtime,
+            shellTools,
+            webTools,
+            modelConfig
+        })
+    );
     const toolNames = Object.keys(liveTools);
     log.info('创建 ProgressiveAgent', { toolCount: toolNames.length, tools: toolNames });
 
@@ -191,7 +181,7 @@ export async function createProgressiveAgent(
         isolated
     });
     const parts = await buildChatInstructions(instructions, { projectId, sessionId, latestUserText, personaId });
-    const settings = loopSettings(modelConfig, parts, effectiveRuntime, liveTools);
+    const settings = loopSettings(modelConfig, parts, effectiveRuntime, liveTools, assembly);
 
     return new ToolLoopAgent({
         model,

@@ -27,8 +27,8 @@ export function buildUnattendedInstructions(
             caps.active.has('write_memory') &&
             '仅在任务明确要求跨轮保存状态时，用 read_memory / write_memory 读写指定条目。',
         automation &&
-            caps.active.has('Task') &&
-            '可使用 Task 委派独立的纯文本分析，不传密钥或无关材料，最终交付由本轮完成。',
+            caps.active.has('spawn_agent') &&
+            '使用 spawn_agent 异步委派独立的纯文本分析，agents 每项必须指定已启用的定时模板 templateId 和 capabilities: []，必须用 wait_agent 领取全部结果后再交付，不传密钥或无关材料，最终交付由本轮完成。',
         webGuidance(caps),
         skillGuidance(caps, catalog, isolated)
     ]

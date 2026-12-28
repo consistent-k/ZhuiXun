@@ -4,26 +4,19 @@ import { capabilitiesOf } from '@/agent/context/capabilities';
 import { buildDesktopInstructions } from '@/agent/context/prompts';
 import { createModel } from '@/agent/model/provider';
 import { ToolAssembly } from '@/agent/tools/core/assembly';
-import { createSubagentTools } from '@/agent/tools/delegation/subagent-tools';
 import { createSkillCallRepair } from '@/agent/tools/skills/skill-call-repair';
 import { createSkillTools } from '@/agent/tools/skills/skill-tools';
 import type { ResolvedModel } from '@/config/types';
 import { createCliConnectorTools } from '@/modules/connectors';
 import { getCheckpointStore } from '@/modules/conversations';
-import { delegationOptions } from '@/modules/delegation';
 import type { MCPToolAdapter } from '@/modules/mcp';
 import type { SkillRegistry } from '@/modules/skills';
 import { createLogger } from '@/platform/logging/index';
 
 import { asToolApproval, buildToolApproval, bindProjectEditReview, bindActionReview } from '../assembly/approval';
+import { desktopDelegation } from '../assembly/delegation';
 import { buildChatInstructions, createTurnFlags, loopSettings } from '../assembly/loop-settings';
-import {
-    createShellToolsSafely,
-    createWebToolsSafely,
-    delegatedShell,
-    desktopTools,
-    skillWorkspaceDir
-} from '../assembly/tools';
+import { createShellToolsSafely, createWebToolsSafely, desktopTools, skillWorkspaceDir } from '../assembly/tools';
 import type { AgentWorkspace, AgentRuntimeOptions } from '../types';
 
 const log = createLogger('Agent');
@@ -94,29 +87,6 @@ export async function createRoutedAgent(
         log.info('已挂载内置 Web 工具', { tools: webToolNames });
     }
 
-    // worker 依据子任务 Read 生成提案，仅由父轮次的 Edit 应用。
-    const childTools = await delegatedShell(registry, workspace);
-    // 子 Agent（Task）：派发只读规划、调研、复核和撰稿任务
-    // （Read/Grep/Glob/LS）。子任务中间步骤不进主上下文，仅回传结论；深度=1（子 agent 不再获得 Task）。
-    assembly.mount(
-        'delegation',
-        createSubagentTools({
-            canPropose: () =>
-                workspace?.sandbox?.mode !== 'readonly' &&
-                !!sessionId &&
-                !!childTools.Read &&
-                !!shellTools.Edit &&
-                !!mergedTools.Edit,
-            ...(await delegationOptions()),
-            registry,
-            modelConfig,
-            shellTools: childTools,
-            sessionId,
-            // 子 agent 无确认 UI：同一套策略，ask 与需确认的调用一律拒绝
-            toolApproval: buildToolApproval(sessionId, workspace, { hasUi: false, hooks: runtime?.hooks })
-        })
-    );
-
     // 自动加载所有已连接 MCP 服务器的工具
     let allMCPTools: ToolSet = {};
     let mcpToolNames: string[] = [];
@@ -133,6 +103,21 @@ export async function createRoutedAgent(
     }
 
     assembly.mount('mcp', allMCPTools);
+    assembly.mount(
+        'delegation',
+        await desktopDelegation({
+            assembly,
+            registry,
+            sessionId,
+            turnId,
+            workspace,
+            turnFlags,
+            runtime,
+            shellTools,
+            webTools,
+            modelConfig
+        })
+    );
     const toolNames = Object.keys(mergedTools);
     log.info('创建 RoutedAgent', { toolCount: toolNames.length, tools: toolNames });
 
@@ -154,7 +139,7 @@ export async function createRoutedAgent(
         tools: mergedTools,
         repairToolCall: createSkillCallRepair(registry),
         // 指令（含缓存断点）/ 护栏 stopWhen / prepareStep（轮内压缩 + 缓存 + 纠偏）/ 重试次数
-        ...loopSettings(modelConfig, parts, effectiveRuntime, mergedTools),
+        ...loopSettings(modelConfig, parts, effectiveRuntime, mergedTools, assembly),
         // 声明式策略 → hooks → broker（Bash/Write/Edit 记忆与信任项目；危险模式下仅 deny 规则仍生效）
         toolApproval: asToolApproval(
             buildToolApproval(sessionId, workspace, {

@@ -1,19 +1,10 @@
-const roles = new Map([
-    ['general', '通用'],
-    ['worker', '执行'],
-    ['planner', '规划'],
-    ['explorer', '调研'],
-    ['reviewer', '复核'],
-    ['writer', '撰稿']
-]);
 export function delegationSummary(input: Record<string, unknown>, output: Record<string, unknown>) {
-    const role = output.role ?? input.subagent_type;
     const label =
         typeof output.agentName === 'string' && output.agentName
             ? output.agentName
-            : typeof role === 'string'
-              ? (roles.get(role) ?? '自定义')
-              : '调研';
+            : typeof input.name === 'string'
+              ? input.name
+              : '助手';
     const { steps, tokens } = output;
     const stats = [];
     if (Array.isArray(output.successfulTools)) {
@@ -30,4 +21,32 @@ export function delegationSummary(input: Record<string, unknown>, output: Record
     if (typeof tokens === 'number' && Number.isSafeInteger(tokens) && tokens >= 0)
         stats.push(`${tokens.toLocaleString('zh-CN')} Token`);
     return { kindLabel: `子任务 · ${label}`, secondary: stats.join(' · ') || undefined };
+}
+
+// 派发成功只有句柄，领取成功还必须有可展示的结论。
+export function successfulEntry(row: Record<string, unknown>, spawn: boolean) {
+    return (
+        row.ok === true &&
+        !row.error &&
+        !row.canceled &&
+        (spawn || (typeof row.result === 'string' && !!row.result.trim()))
+    );
+}
+
+export function batchStatus(output: Record<string, unknown>, spawn: boolean) {
+    const rows = output.results;
+    if (!Array.isArray(rows)) return;
+    const successful = rows.filter((r) => r && typeof r === 'object' && successfulEntry(r, spawn)).length;
+    const accepted =
+        typeof output.accepted === 'number' &&
+        Number.isSafeInteger(output.accepted) &&
+        output.accepted >= 0 &&
+        output.accepted <= rows.length
+            ? output.accepted
+            : undefined;
+    const count = spawn ? Math.min(successful, accepted ?? 0) : successful;
+    return {
+        ok: !!rows.length && count === rows.length && output.ok !== false && !output.error,
+        label: (spawn ? '已接纳 ' : '领取成功 ') + count + ' / ' + rows.length + ' 项'
+    };
 }

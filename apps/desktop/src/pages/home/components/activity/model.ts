@@ -2,6 +2,8 @@ import { getToolName, isToolUIPart, type FileUIPart, type ReasoningUIPart, type 
 
 import { ASK_USER_QUESTION_TOOL, type AnyToolPart } from '@/chat/interactions';
 
+import { batchStatus } from './delegation';
+
 /**
  * Agent 活动流视图模型：把 AI SDK 的 `UIMessage.parts` 转成可渲染的 `TimelineNode[]`。
  *
@@ -93,7 +95,13 @@ export function categorize(toolName: string): ToolCategory {
             return 'search';
         case 'WebFetch':
             return 'web';
-        case 'Task':
+        case 'spawn_agent':
+        case 'resume_agent':
+        case 'send_message':
+        case 'list_agents':
+        case 'stop_agent':
+        case 'close_agent':
+        case 'wait_agent':
             return 'subagent';
         case 'TaskCreate':
         case 'TaskUpdate':
@@ -132,11 +140,21 @@ export function normalizeToolStatus(part: AnyToolPart): ToolRunStatus {
         case 'output-error':
             return 'error';
         case 'output-available': {
-            if (getToolName(part) === 'Task' && (part.output as { canceled?: unknown } | undefined)?.canceled === true)
+            if (
+                getToolName(part) === 'wait_agent' &&
+                (part.output as { canceled?: unknown } | undefined)?.canceled === true
+            )
                 return 'canceled';
+            const name = getToolName(part);
+            const out = part.output as Record<string, unknown> | undefined;
+            if (name === 'wait_agent' && out?.pending === true) return 'success';
+            if ((name === 'wait_agent' || name === 'spawn_agent') && out) {
+                const batch = batchStatus(out, name === 'spawn_agent');
+                if (batch) return batch.ok ? 'success' : 'warning';
+            }
             if (isSoftFailure(part.output)) return 'warning';
-            // 历史子任务没有 ok 字段，失败或耗尽步数时可能只返回 error 或空文本。
-            if (getToolName(part) === 'Task') {
+            // 只有领取结果时才要求返回完整结论。
+            if (getToolName(part) === 'wait_agent') {
                 const output = part.output as { error?: unknown; result?: unknown } | undefined;
                 if (output?.error || typeof output?.result !== 'string' || !output.result.trim()) return 'warning';
             }

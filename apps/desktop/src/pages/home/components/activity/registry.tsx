@@ -1,7 +1,7 @@
 import type { ToolLabelInfo } from '../tool-label-context';
 
 import { stripMcpServerPrefix } from './format';
-import type { ToolItem } from './model';
+import { readInput, readOutputRecord, readString, type ToolItem } from './model';
 import type { ToolPresentation, ToolPresenter } from './presentation';
 import { bashPresentation } from './presenters/BashPresenter';
 import { editPresentation } from './presenters/EditPresenter';
@@ -24,7 +24,13 @@ const BUILTIN_LABELS: Record<string, string> = {
     Glob: '查找文件',
     LS: '列出目录',
     WebFetch: '读取网页',
-    Task: '子任务',
+    spawn_agent: '批量派发子任务',
+    wait_agent: '子任务结果',
+    resume_agent: '继续子任务',
+    stop_agent: '停止子任务',
+    close_agent: '关闭智能体',
+    list_agents: '查看智能体',
+    send_message: '补充指令',
     read_memory: '读取记忆',
     write_memory: '保存记忆',
     delete_memory: '删除记忆',
@@ -57,7 +63,8 @@ const BUILTIN_PRESENTERS: Record<string, ToolPresenter> = {
     Glob: globPresentation,
     LS: lsPresentation,
     WebFetch: webFetchPresentation,
-    Task: taskPresentation,
+    spawn_agent: taskPresentation,
+    wait_agent: taskPresentation,
     read_memory: memoryPresentation,
     write_memory: memoryPresentation,
     delete_memory: memoryPresentation,
@@ -121,5 +128,10 @@ export function resolvePresentation(item: ToolItem, labels: Record<string, ToolL
         };
     }
 
-    return genericPresentation(item);
+    const generic = genericPresentation(item);
+    if (['spawn_agent', 'resume_agent', 'send_message', 'stop_agent', 'close_agent'].includes(item.toolName)) {
+        const name = readString(readOutputRecord(item), ['agentName']) || readString(readInput(item), ['agentName']);
+        if (name) return { ...generic, primary: toolDisplayLabel(item.toolName) + ' · ' + name };
+    }
+    return generic;
 }

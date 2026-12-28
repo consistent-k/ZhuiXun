@@ -31,13 +31,16 @@ it('会话按币种汇总费用，未定价与负数忽略，零价计入已知�
 
 it('子任务用量独立于主模型，重放去重，币种分开且不补造缺失用量', () => {
     const output = { runId: 'a', tokens: 21, cost: { currency: 'CNY', amount: 0.05 } };
-    const values = [output, output, { ...output, runId: 'b', cost: { currency: 'USD', amount: 0.02 } }, { runId: 'c' }];
+    const values = [
+        output,
+        { results: [output, { ...output, runId: 'b', cost: { currency: 'USD', amount: 0.02 } }, { runId: 'c' }] }
+    ];
     expect(
         delegatedUsage([
             {
                 role: 'assistant',
                 parts: values.map((value, i) => ({
-                    type: 'tool-Task' as const,
+                    type: 'tool-wait_agent' as const,
                     state: 'output-available' as const,
                     input: {},
                     toolCallId: String(i),
