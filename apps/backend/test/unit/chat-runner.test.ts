@@ -295,6 +295,7 @@ describe('chat runner / routed composition', () => {
             pool: expect.any(Object),
             cwd: '/project',
             readProfile: expect.any(Function),
+            requireReview: expect.any(Function),
             canReplayProposal: expect.any(Function),
             continuing: false,
             turnId: 'turn',

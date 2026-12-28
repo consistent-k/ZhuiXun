@@ -245,7 +245,18 @@ it('进度按会话隔离，回放不重复，续聊后旧运行的终态不能�
 
 it.each([
     ['wait_agent', { ok: true, pending: true }, 'success'],
-    ['wait_agent', { results: [{ ok: true }, { ok: true }] }, 'success'],
+    [
+        'wait_agent',
+        {
+            results: [
+                { ok: true, result: 'ok' },
+                { ok: true, result: 'ok' }
+            ]
+        },
+        'success'
+    ],
+    ['wait_agent', { results: [{ ok: true, result: '  ' }] }, 'warning'],
+    ['wait_agent', { results: [{ ok: true }] }, 'warning'],
     ['wait_agent', { ok: true, result: '已领取', results: [{ ok: true }, { ok: false, error: '失败' }] }, 'warning'],
     ['spawn_agent', { accepted: 1, results: [{ ok: true }, { ok: false }] }, 'warning'],
     ['spawn_agent', { accepted: {}, results: [null] }, 'warning']
@@ -299,4 +310,38 @@ it('面板运行中展开，终态收起，允许重开，新运行及应用阶�
         true
     );
     expect(panelPhase([{ ...row, state: 'applying' }]).active).toBe(true);
+});
+
+it('畸形进度帧不能污染正常序号，单会话限 32 行', () => {
+    const { receive, clear } = useAgentProgressStore.getState();
+    const row = {
+        id: 'id',
+        agentId: 'a',
+        state: 'running',
+        steps: 1,
+        seq: 1,
+        createdAt: 10,
+        name: '校对',
+        description: '核对'
+    };
+    const rows = () => useAgentProgressStore.getState().sessions.get('bounds');
+    for (const bad of [
+        { steps: -1 },
+        { steps: 99999 },
+        { seq: Number.MAX_SAFE_INTEGER },
+        { seq: 0 },
+        { createdAt: Number.MAX_SAFE_INTEGER },
+        { endedAt: 2 },
+        { name: '  ' },
+        { description: '' },
+        { result: 'a'.repeat(100000) }
+    ]) {
+        receive('bounds', { ...row, state: 'completed', ...bad });
+        expect(rows()).toBeUndefined();
+    }
+    receive('bounds', row);
+    expect(rows()).toEqual([row]);
+    for (let i = 0; i < 40; i++) receive('bounds', { ...row, id: String(i), agentId: String(i) });
+    expect(rows()).toHaveLength(32);
+    clear('bounds');
 });

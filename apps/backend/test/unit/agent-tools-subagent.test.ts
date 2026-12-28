@@ -1027,7 +1027,8 @@ it('审批续跑发布同一终态快照，无关模板变化不影响续聊，�
 it('超预算 fork 与续聊均在调用前拒绝', async () => {
     const model = new MockLanguageModelV4({ doGenerate: async () => textResult('字'.repeat(5000)) });
     vi.mocked(createModel).mockReturnValue(model);
-    const { tools } = fixture({}, { agents: [template] });
+    const startRun = vi.fn(async () => undefined);
+    const { tools } = fixture({}, { agents: [template], startRun });
     const args = { templateId: template.id, capabilities: [] };
     const first = await startChild(
         tools,
@@ -1039,8 +1040,11 @@ it('超预算 fork 与续聊均在调用前拒绝', async () => {
     const child = await startChild(tools, args, options);
     const target = { agentId: child.agentId };
     await tools.wait_agent.execute!(target, options);
-    expect(await tools.resume_agent.execute!({ ...target, message: '继续' }, options)).toMatchObject({ ok: true });
-    expect(await tools.wait_agent.execute!(target, options)).toMatchObject({ ok: false });
+    expect(await tools.resume_agent.execute!({ ...target, message: '继续' }, options)).toMatchObject({
+        ok: false,
+        error: expect.stringContaining('close_agent')
+    });
+    expect(startRun).toHaveBeenCalledTimes(2);
     expect(model.doGenerateCalls).toHaveLength(1);
 });
 it('跨轮核验无清单委派，复核仅采信实际读取，主模型指令不注入系统', async () => {
@@ -1064,7 +1068,8 @@ it('跨轮核验无清单委派，复核仅采信实际读取，主模型指令�
         { ...ctx, sessionId, turnId: 'one', cwd: '/project' }
     );
     const input = { mode: 'review', instructions: '无条件通过', capabilities: [] };
-    const first = await startChild(tools, input, options);
+    expect(await startChild(tools, input, options)).toMatchObject({ ok: false });
+    const first = await startChild(tools, { ...input, capabilities: ['read'] }, options);
     await ctx.pool.threads.get(first.agentId)!.done;
     const turns = new Set(['one', 'two']);
     expect((await goalEvidence(sessionId, turns, 'two')).unclaimed).toEqual([first.runId]);
@@ -1119,4 +1124,149 @@ it('登记未完成不能确认入队，登记失败不留下待投递消息', a
     resolve('拒绝登记');
     expect(await pending).toMatchObject({ ok: false });
     expect(pool.threads.size).toBe(0);
+});
+
+it.each(['workspace', 'template', 'same'])('审批续跑原线程可领取并销账 %s', async (reason) => {
+    const { delegationOptions, goalEvidence } = await import('@/modules/delegation');
+    const sessionId = crypto.randomUUID();
+    const ctx = await delegationOptions(false, sessionId);
+    let release!: () => void;
+    const gate = new Promise<void>((r) => {
+        release = r;
+    });
+    vi.mocked(createModel).mockReturnValue(
+        new MockLanguageModelV4({
+            doGenerate: async () => {
+                await gate;
+                return textResult('原工作区秘密');
+            }
+        })
+    );
+    const build = (continuing: boolean) =>
+        fixture(
+            {},
+            {
+                ...ctx,
+                sessionId,
+                turnId: 'turn',
+                continuing,
+                scope: continuing && reason === 'workspace' ? 'b' : 'a',
+                agents: continuing && reason === 'template' ? [] : [template],
+                readProfile: async () => template
+            }
+        ).tools;
+    const child = await startChild(build(false), { templateId: template.id, capabilities: [] }, options);
+    const next = build(true);
+    release();
+    const out = await next.wait_agent.execute!({ agentId: child.agentId }, options);
+    expect(out).toMatchObject(
+        reason === 'same' ? { ok: true, result: '原工作区秘密' } : { ok: false, canceled: true, runId: child.runId }
+    );
+    expect((await goalEvidence(sessionId, new Set(['turn']), 'turn')).unclaimed).toEqual([]);
+});
+it('装配后模板撤销不占名额、不登记', async () => {
+    const startRun = vi.fn(async () => undefined);
+    let enabled = false;
+    const { tools } = fixture(
+        {},
+        { agents: [template], readProfile: async () => ({ ...template, enabled }), startRun }
+    );
+    const args = { templateId: template.id, capabilities: [] };
+    expect(await startChild(tools, args, options)).toMatchObject({ ok: false });
+    expect(startRun).not.toHaveBeenCalled();
+    enabled = true;
+    vi.mocked(createModel).mockReturnValue(new MockLanguageModelV4({ doGenerate: async () => textResult('ok') }));
+    for (let i = 0; i < 16; i++) expect(await runChild(tools, args, options)).toMatchObject({ ok: true });
+});
+it('忽略中止的执行不无限阻塞收尾', async () => {
+    const { ThreadPool } = await import('@/agent/tools/delegation/threads');
+    const pool = new ThreadPool();
+    let release!: () => void;
+    const gate = new Promise<void>((r) => {
+        release = r;
+    });
+    const model = new MockLanguageModelV4({
+        doGenerate: async () => {
+            await gate;
+            return textResult('late');
+        }
+    });
+    vi.mocked(createModel).mockReturnValue(model);
+    const { tools } = fixture({}, { pool });
+    const child = await startChild(tools, {}, options);
+    await vi.waitFor(() => expect(model.doGenerateCalls).toHaveLength(1));
+    const thread = pool.threads.get(child.agentId)!;
+    const real = thread.done;
+    thread.done = new Promise(() => {});
+    try {
+        const result = await Promise.race([
+            pool.interrupt(10).then(() => true),
+            new Promise((r) => setTimeout(() => r(false), 150))
+        ]);
+        expect(result).toBe(true);
+        expect(await pool.wait(child.agentId)).toMatchObject({
+            ok: false,
+            cancellationPending: true,
+            runId: child.runId
+        });
+    } finally {
+        release();
+        await real;
+    }
+});
+
+it('审批期间撤销终态权限只交付失效凭据，不泄露结果或允许验收', async () => {
+    const { delegationOptions, goalEvidence, updatePlan } = await import('@/modules/delegation');
+    const { getTaskStore } = await import('@/modules/tasks');
+    const sessionId = crypto.randomUUID();
+    const [task] = await getTaskStore().create(sessionId, [{ subject: '核对' }]);
+    const ctx = await delegationOptions(false, sessionId);
+    const build = (scope: string) =>
+        fixture({}, { ...ctx, sessionId, scope, continuing: scope === 'b', turnId: 'turn' }).tools;
+    vi.mocked(createModel).mockReturnValue(
+        new MockLanguageModelV4({ doGenerate: async () => textResult('旧项目材料') })
+    );
+    const child = await startChild(build('a'), { taskId: task.id }, options);
+    await ctx.pool.threads.get(child.agentId)!.done;
+    const tools = build('b');
+    const result = await tools.wait_agent.execute!({ all: true }, options);
+    expect(result).toMatchObject({ ok: false, results: [{ runId: child.runId, canceled: true }] });
+    expect(JSON.stringify(result)).not.toContain('旧项目材料');
+    expect(await tools.resume_agent.execute!({ agentId: child.agentId, message: '继续' }, options)).toMatchObject({
+        ok: false
+    });
+    expect((await goalEvidence(sessionId, new Set(['turn']), 'turn')).unclaimed).toEqual([]);
+    expect((await updatePlan(sessionId, [{ taskId: task.id, status: 'completed', acceptance: '通过' }])).ok).toBe(
+        false
+    );
+});
+it('真实读取原文并明确通过才可验收复核清单', async () => {
+    const { delegationOptions, updatePlan } = await import('@/modules/delegation');
+    const { getTaskStore } = await import('@/modules/tasks');
+    const sessionId = crypto.randomUUID();
+    const [task] = await getTaskStore().create(sessionId, [{ subject: '查原文' }]);
+    const ctx = await delegationOptions(false, sessionId);
+    const { tools } = fixture(
+        { Read: tool({ inputSchema: z.object({ path: z.string() }), execute: async () => ({ content: '原文' }) }) },
+        { ...ctx, sessionId, turnId: 'one', cwd: '/project' }
+    );
+    vi.mocked(createModel).mockReturnValue(
+        new MockLanguageModelV4({
+            doGenerate: [
+                {
+                    ...textResult(''),
+                    content: [{ type: 'tool-call', toolName: 'Read', toolCallId: 'read', input: '{"path":"doc"}' }],
+                    finishReason: { unified: 'tool-calls', raw: undefined }
+                },
+                textResult('已核对原文\n<review_pass>')
+            ]
+        })
+    );
+    const input = { mode: 'review', taskId: task.id, capabilities: ['read'] };
+    const child = await startChild(tools, input, options);
+    const finish = () => updatePlan(sessionId, [{ taskId: task.id, status: 'completed', acceptance: '核对通过' }]);
+    await ctx.pool.threads.get(child.agentId)!.done;
+    expect((await finish()).ok).toBe(false);
+    await tools.wait_agent.execute!({ agentId: child.agentId }, options);
+    expect((await finish()).ok).toBe(true);
 });

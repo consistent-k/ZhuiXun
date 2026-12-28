@@ -23,12 +23,20 @@ export function delegationSummary(input: Record<string, unknown>, output: Record
     return { kindLabel: `子任务 · ${label}`, secondary: stats.join(' · ') || undefined };
 }
 
+// 派发成功只有句柄，领取成功还必须有可展示的结论。
+export function successfulEntry(row: Record<string, unknown>, spawn: boolean) {
+    return (
+        row.ok === true &&
+        !row.error &&
+        !row.canceled &&
+        (spawn || (typeof row.result === 'string' && !!row.result.trim()))
+    );
+}
+
 export function batchStatus(output: Record<string, unknown>, spawn: boolean) {
     const rows = output.results;
     if (!Array.isArray(rows)) return;
-    const successful = rows.filter(
-        (r) => r && typeof r === 'object' && r.ok === true && !r.error && !r.canceled
-    ).length;
+    const successful = rows.filter((r) => r && typeof r === 'object' && successfulEntry(r, spawn)).length;
     const accepted =
         typeof output.accepted === 'number' &&
         Number.isSafeInteger(output.accepted) &&

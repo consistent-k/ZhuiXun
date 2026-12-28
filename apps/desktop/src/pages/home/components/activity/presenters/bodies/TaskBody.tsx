@@ -1,4 +1,5 @@
 import { StreamingMarkdown } from '../../../StreamingMarkdown';
+import { successfulEntry } from '../../delegation';
 import { readOutputRecord, readString, type ToolItem } from '../../model';
 import useStyles from '../styles';
 
@@ -15,7 +16,7 @@ export function TaskBody({ item }: { item: ToolItem }) {
                     return (
                         <details key={i}>
                             <summary>
-                                {row.ok === true && !row.error && !row.canceled
+                                {successfulEntry(row, item.toolName === 'spawn_agent')
                                     ? item.toolName === 'spawn_agent'
                                         ? '已接纳'
                                         : '完成'

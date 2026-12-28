@@ -1,7 +1,7 @@
 import { createLogger } from '@/platform/logging/index';
 
 import { profiles, resolveAgentModel } from './profiles';
-import { startRun, recordRun, collectRuns, listRuns } from './runs';
+import { requireReview, startRun, recordRun, collectRuns, listRuns } from './runs';
 import { sessionThreads } from './threads';
 
 export { messageRun } from './threads';
@@ -34,6 +34,7 @@ export async function delegationOptions(automation = false, sessionId?: string) 
         resolveModelRef: resolveAgentModel,
         readProfile: async (id: string) => (await profiles()).find((p) => p.id === id),
         canReplayProposal: async (id: string) => (await listRuns()).some((r) => r.id === id && r.state === 'proposed'),
+        requireReview,
         startRun,
         collectRuns,
         recordRun

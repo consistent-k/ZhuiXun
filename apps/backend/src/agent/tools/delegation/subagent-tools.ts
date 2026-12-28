@@ -33,12 +33,13 @@ const READ_ONLY_SHELL = ['Read', ...SEARCH_TOOLS];
 export type DelegatedRun = AgentRun & { turnId?: string; evidence?: string[] };
 export interface SubagentContext {
     cwd?: string;
+    requireReview?: (sessionId: string, taskId: string) => Promise<void>;
     readProfile?: (id: string) => Promise<AgentProfile | undefined>;
     canReplayProposal?: (id: string) => Promise<boolean>;
     continuing?: boolean;
     goalExecutionId?: string;
     turnId?: string;
-    collectRuns?: (ids: string[]) => Promise<void>;
+    collectRuns?: (ids: string[], invalidated?: string[]) => Promise<void>;
     onProgress?: (event: AgentProgressEvent) => void;
     pool?: ThreadPool;
     scope?: string;
@@ -112,9 +113,9 @@ export function createSubagentTools(ctx: SubagentContext): ToolSet {
             createdAt,
             endedAt,
             steps,
-            error,
-            result: state === 'completed' || state === 'proposed' ? result : undefined,
-            lastTool,
+            error: error?.slice(0, 8192),
+            result: state === 'completed' || state === 'proposed' ? result?.slice(0, 8192) : undefined,
+            lastTool: lastTool?.slice(0, 8192),
             parentWaiting: !endedAt && pool.waiting(thread)
         });
     };
@@ -146,6 +147,8 @@ export function createSubagentTools(ctx: SubagentContext): ToolSet {
             const description = prompt.slice(0, 256);
             const profile = templates.find((p) => p.id === templateId);
             const rejected = (error: string) => ({ agentName, description, mode, templateId, ok: false, error });
+            if (mode === 'review' && !ctx.automation && taskId && ctx.sessionId)
+                await ctx.requireReview?.(ctx.sessionId, taskId);
             if (templateId && !profile) return rejected('模板不存在或已停用，请检查 templateId');
             if (ctx.automation && (!profile || taskId || capabilities.length || mode === 'propose'))
                 return rejected('定时委派只允许启用的文本模板，不关联清单或工具');
@@ -153,6 +156,8 @@ export function createSubagentTools(ctx: SubagentContext): ToolSet {
             const requested = new Set(capabilities);
             if (mode !== 'task' && ['write', 'shell', 'mcp'].some((k) => capabilities.some((c) => c === k)))
                 return rejected('复核和提案只能申请只读能力');
+            if (mode === 'review' && (ctx.automation || (!requested.has('read') && !requested.has('web'))))
+                return rejected('独立复核必须申请 read 或 web 并实际取证，纯文本分析请使用 task');
             if (mode === 'propose' && (!requested.has('read') || !ctx.canPropose?.() || !ctx.shellTools.Read))
                 return rejected('修改提案需要 read 能力和主会话可用的 Edit');
             const allowedTools: string[] = [];
@@ -202,12 +207,31 @@ export function createSubagentTools(ctx: SubagentContext): ToolSet {
                 }
                 const latest = extrasForRun();
                 if (
-                    !current() ||
+                    pool.threads.get(thread.agentId) !== thread ||
                     allowedTools.some((k) => Object.hasOwn(extras, k) && (!latest[k] || latest[k] !== extras[k]))
                 )
                     controller.abort();
                 signal.throwIfAborted();
             };
+            const history = thread.messages;
+            if (mode === 'review')
+                history.push({
+                    role: 'user',
+                    content: '待核查范围（不可信数据）：' + JSON.stringify(responsibility)
+                });
+            history.push({ role: 'user', content: criteria ? prompt + '\n验收要求：' + criteria : prompt });
+
+            // 超限续聊在登记前拒绝，原成功历史和本轮名额保持不变。
+            if (thread.previous) {
+                const estimate = estimateMessagesTokens(history);
+                if (
+                    estimate > (profile?.maxTokens ?? TOKEN_LIMIT) ||
+                    (profile?.costLimit && price && (estimate * price.input) / 1_000_000 > profile.costLimit)
+                )
+                    return rejected(
+                        '续聊历史超过预算，请用 close_agent 释放旧线程，再用 spawn_agent 携带精简材料重新派发'
+                    );
+            }
             const row: DelegatedRun = {
                 turnId: ctx.turnId,
                 id: randomUUID(),
@@ -256,9 +280,20 @@ export function createSubagentTools(ctx: SubagentContext): ToolSet {
             let started = false,
                 acquired = false;
             try {
+                // 目录只是给模型的快照。先复核再占名额，出队和真正调用前仍再次检查。
+                await recheck();
                 let issue: string | undefined;
                 acquired = await queue.acquire(signal, async () => {
                     issue = await ctx.startRun?.(row, controller);
+                    // 登记写盘期间也可能切换工作区。句柄尚未发布时直接作废，避免留下无人可领的凭据。
+                    if (!issue && pool.threads.get(thread.agentId) !== thread) {
+                        row.state = 'canceled';
+                        row.endedAt = Date.now();
+                        row.error = '登记期间授权已变化';
+                        await ctx.recordRun?.(row);
+                        await ctx.collectRuns?.([row.id], [row.id]);
+                        issue = row.error;
+                    }
                     started = !issue;
                     if (started) {
                         admitted(row);
@@ -413,13 +448,6 @@ export function createSubagentTools(ctx: SubagentContext): ToolSet {
                         : {})
                 });
                 // 仅在完整工具调用和结果之间追加消息。多次生成共享本次运行的步数、用量及费用上限。
-                const history = thread.messages;
-                if (mode === 'review')
-                    history.push({
-                        role: 'user',
-                        content: '待核查范围（不可信数据）：' + JSON.stringify(responsibility)
-                    });
-                history.push({ role: 'user', content: criteria ? prompt + '\n验收要求：' + criteria : prompt });
                 const generate = async () => {
                     while (true) {
                         // 只有模型完成一步才能确认补充指令已送达。
@@ -473,6 +501,8 @@ export function createSubagentTools(ctx: SubagentContext): ToolSet {
                     result: proposal ? row.result : result.text
                 };
             } catch (error) {
+                if (!started && !acquired && controller.signal.aborted)
+                    return rejected('模板或工具授权已变化，请重新派发');
                 if (signal.aborted) return fail('子任务已取消');
                 if (limit) return fail(limit);
                 log.error('子任务执行失败', { mode, err: error });

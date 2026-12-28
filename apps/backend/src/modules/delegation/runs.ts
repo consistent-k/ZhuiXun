@@ -27,10 +27,15 @@ const applying = new Set<string>();
 const file = () => path.join(paths.sessionsDir(), '.delegation', 'runs.json');
 const pending = (r: Pick<AgentRun, 'state'>) => r.state === 'running' || r.state === 'queued';
 type RecordRow = DelegatedRun & { fingerprint?: string; collected?: boolean };
-type Latest = Pick<AgentRun, 'id' | 'sessionId' | 'taskId' | 'state' | 'acceptance'> & { collected?: boolean };
+type Latest = Pick<AgentRun, 'id' | 'sessionId' | 'taskId' | 'state' | 'acceptance'> & {
+    collected?: boolean;
+    mode?: AgentRun['mode'];
+    reviewPassed?: boolean;
+};
 interface Ledger {
     // 展示历史会裁剪，未领取凭据必须独立持久化，包含未关联清单的委派。
     outstanding?: { id: string; sessionId: string; turnId: string }[];
+    reviewRequired?: { sessionId: string; taskId: string }[];
     history: RecordRow[];
     latest: Latest[];
     // 仅保留 Worker 版本关系和验收结果，展示历史被裁剪不影响跨轮交付。
@@ -42,7 +47,19 @@ function sameTask(a: Latest, b: Latest) {
 function latestFor(db: Ledger, row: Latest) {
     return db.latest.find((r) => sameTask(r, row));
 }
-function track(db: Ledger, row: AgentRun) {
+// 清单与目标复用同一取证条件。发现问题也可以正常结束，但不能据此验收。
+function reviewPassed(row: DelegatedRun) {
+    const lines = row.result?.trim().split('\n') ?? [];
+    return (
+        !row.automation &&
+        row.mode === 'review' &&
+        row.state === 'completed' &&
+        !!row.evidence?.some((source) => source.trim()) &&
+        lines.pop()?.trim() === '<review_pass>' &&
+        lines.some((line) => line.trim() && line.trim() !== '<review_pass>')
+    );
+}
+function track(db: Ledger, row: DelegatedRun) {
     if (row.mode === 'propose' && row.sessionId && !row.automation) {
         const workers = (db.workers ??= []);
         const { id, sessionId, taskId, retryOf, state } = row;
@@ -60,6 +77,8 @@ function track(db: Ledger, row: AgentRun) {
         taskId,
         state,
         acceptance,
+        mode: row.mode,
+        reviewPassed: reviewPassed(row),
         collected: current?.id === id && current.collected === true
     };
     if (current) Object.assign(current, record);
@@ -86,6 +105,7 @@ const identity = z.object({
     acceptance: z.string().optional()
 });
 const ledgerSchema = z.object({
+    reviewRequired: z.array(z.object({ sessionId: z.string(), taskId: z.string() })).optional(),
     outstanding: z.array(z.object({ id: z.string(), sessionId: z.string(), turnId: z.string() })).optional(),
     history: z.array(
         identity.extend({
@@ -104,7 +124,13 @@ const ledgerSchema = z.object({
         })
     ),
     latest: z.array(
-        identity.extend({ collected: z.boolean().optional(), sessionId: z.string().min(1), taskId: z.string().min(1) })
+        identity.extend({
+            mode: z.enum(['task', 'review', 'propose']).optional(),
+            reviewPassed: z.boolean().optional(),
+            collected: z.boolean().optional(),
+            sessionId: z.string().min(1),
+            taskId: z.string().min(1)
+        })
     ),
     workers: z.array(identity).optional()
 });
@@ -150,7 +176,7 @@ async function save(db: Ledger) {
     );
     await writeJsonAtomic(
         file(),
-        { history, latest: db.latest, workers, outstanding: db.outstanding },
+        { history, latest: db.latest, workers, outstanding: db.outstanding, reviewRequired: db.reviewRequired },
         { mode: 0o600 }
     );
 }
@@ -192,6 +218,8 @@ export const listRuns = () =>
                 parentWaiting: status.parentWaiting,
                 canResume: !!status.canResume && !r.acceptance && (r.state === 'completed' || canRetry)
             };
+            // 外部执行器确认退出前仍占用运行槽，不能向调用方谎报已经停止。
+            if (pending(r) && active.get(r.id)?.signal.aborted) view.error = '已请求取消，等待底层执行退出';
             delete view.fingerprint;
             delete view.evidence;
             delete view.collected;
@@ -215,11 +243,14 @@ export function clearRuns(sessionId?: string, rewind = false) {
         if (
             unclaimed?.length === db.outstanding?.length &&
             kept.length === db.history.length &&
+            !db.reviewRequired?.some((r) => sessionId === undefined || r.sessionId === sessionId) &&
             !db.latest.some(remove) &&
             !db.workers?.some(remove)
         )
             return;
         db.outstanding = unclaimed;
+        if (!rewind)
+            db.reviewRequired = db.reviewRequired?.filter((r) => sessionId !== undefined && r.sessionId !== sessionId);
         db.workers = db.workers?.filter((w) => !remove(w));
         for (const row of db.history) if (remove(row)) cancelRun(row.id);
         db.history = kept;
@@ -241,6 +272,16 @@ export async function cleanupRuns(sessionId?: string, rewind = false) {
     } catch {
         log.warn('会话已更新，子任务记录清理失败，请检查记录文件');
     }
+}
+// 复核派发被前置校验拒绝时也要保留清单的复核要求，否则 TaskUpdate 会将它视为普通未委派事项。
+export function requireReview(sessionId: string, taskId: string) {
+    return queue.run(async () => {
+        const db = await load();
+        if (db.reviewRequired?.some((r) => r.sessionId === sessionId && r.taskId === taskId)) return;
+        if (!(await getTaskStore().list(sessionId)).some((t) => t.id === taskId && t.status !== 'completed')) return;
+        (db.reviewRequired ??= []).push({ sessionId, taskId });
+        await save(db);
+    });
 }
 export function startRun(row: DelegatedRun, controller: AbortController) {
     return queue.run(async () => {
@@ -286,7 +327,7 @@ export function startRun(row: DelegatedRun, controller: AbortController) {
         return undefined;
     });
 }
-export async function recordRun(row: AgentRun, fingerprint?: string) {
+export async function recordRun(row: DelegatedRun, fingerprint?: string) {
     const snapshot: RecordRow = { ...structuredClone(row), fingerprint };
     await queue.run(async () => {
         try {
@@ -362,14 +403,17 @@ export function proposalHandler(sessionId: string): ApplyProposal {
 }
 
 // 领取与验收、新委派共用写队列。只标记实际领取的版本，迟到的旧结果不为新任务背书。
-export function collectRuns(ids: string[]) {
+export function collectRuns(ids: string[], invalidated: string[] = []) {
     return queue.run(async () => {
         const db = await load();
+        // 作废仅解除未领取阻断，不能给旧成果补上验收资格。
+        const revoked = new Set(invalidated);
         const claimed = new Set(ids);
         db.outstanding = db.outstanding?.filter((r) => !claimed.has(r.id));
-        for (const row of db.history) if (claimed.has(row.id) && !pending(row)) row.collected = true;
+        for (const row of db.history) if (claimed.has(row.id) && !pending(row)) row.collected = !revoked.has(row.id);
         for (const row of db.latest) {
-            if (ids.includes(row.id) && !pending(row)) row.collected = true;
+            if (revoked.has(row.id) && !pending(row)) row.state = 'interrupted';
+            else if (claimed.has(row.id) && !pending(row)) row.collected = true;
         }
         await save(db);
     });
@@ -386,8 +430,7 @@ export function goalEvidence(sessionId: string, turns: Set<string>, turnId: stri
             if (
                 r.sessionId === sessionId &&
                 r.turnId === turnId &&
-                r.mode === 'review' &&
-                r.state === 'completed' &&
+                reviewPassed(r) &&
                 r.collected &&
                 r.result &&
                 r.evidence?.length
@@ -423,9 +466,20 @@ export function updatePlan(
                 return false;
             }
             if (p.status !== 'completed') return true;
+            if (
+                latest?.mode !== 'review' &&
+                db?.reviewRequired?.some((r) => r.sessionId === sessionId && r.taskId === p.taskId)
+            ) {
+                rejected.push({ taskId: p.taskId, message: '请先派发独立复核并领取结果' });
+                return false;
+            }
             if (!latest) return true;
             if (latest.state === 'completed' && !latest.collected) {
                 rejected.push({ taskId: p.taskId, message: '请先用 wait_agent 领取本次子任务结果再验收' });
+                return false;
+            }
+            if (latest.mode === 'review' && latest.state === 'completed' && !latest.reviewPassed) {
+                rejected.push({ taskId: p.taskId, message: '独立复核缺少原始证据或明确通过结论，请修正后重新复核' });
                 return false;
             }
             if (latest.state !== 'completed' || !p.acceptance?.trim()) {

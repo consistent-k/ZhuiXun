@@ -17,16 +17,25 @@ export const isActive = (row: AgentProgressEvent) => ['queued', 'running', 'appl
 function valid(data: unknown): data is AgentProgressEvent {
     if (!data || typeof data !== 'object') return false;
     const e = data as Record<string, unknown>;
+    // 拒绝异常快照，避免极端序号和时间戳永久遮蔽后续真实帧。
+    const text = (v: unknown, max: number) => typeof v === 'string' && v.length <= max && !!v.trim();
+    const integer = (v: unknown, min: number, max: number): v is number =>
+        typeof v === 'number' && Number.isSafeInteger(v) && v >= min && v <= max;
+    const latest = Date.now() + 60_000;
     return (
-        ['id', 'agentId', 'name', 'description', 'state'].every((k) => typeof e[k] === 'string') &&
-        !!e.id &&
-        !!e.agentId &&
-        states.has(String(e.state)) &&
-        Number.isFinite(e.createdAt) &&
-        Number.isSafeInteger(e.steps) &&
-        ['error', 'result', 'lastTool'].every((k) => e[k] === undefined || typeof e[k] === 'string') &&
-        (e.endedAt === undefined || Number.isFinite(e.endedAt)) &&
-        (e.seq === undefined || Number.isSafeInteger(e.seq)) &&
+        text(e.id, 128) &&
+        text(e.agentId, 128) &&
+        text(e.name, 40) &&
+        text(e.description, 256) &&
+        typeof e.state === 'string' &&
+        states.has(e.state) &&
+        integer(e.createdAt, 0, latest) &&
+        integer(e.steps, 0, 25) &&
+        ['error', 'result', 'lastTool'].every(
+            (k) => e[k] === undefined || (typeof e[k] === 'string' && e[k].length <= 8192)
+        ) &&
+        (e.endedAt === undefined || integer(e.endedAt, e.createdAt, latest)) &&
+        (e.seq === undefined || integer(e.seq, 1, 2147483647)) &&
         (e.parentWaiting === undefined || typeof e.parentWaiting === 'boolean')
     );
 }
@@ -52,6 +61,7 @@ export const useAgentProgressStore = create<ProgressState>((set) => ({
             if (!valid(event)) return state;
             const rows = state.sessions.get(sessionId) ?? [];
             const index = rows.findIndex((row) => row.agentId === event.agentId);
+            if (index === -1 && rows.length >= 32) return state;
             const old = rows[index];
             // 重放不要求从 queued 开始。按服务端序号排序，终态不能被迟到的运行中帧覆盖。
             if (old) {
