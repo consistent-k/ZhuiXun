@@ -9,7 +9,7 @@ import {
     summarizeWork,
     activityLabel
 } from '@/pages/home/components/activity/model';
-import { useAgentProgressStore } from '@/stores/agentProgressStore';
+import { panelPhase, useAgentProgressStore } from '@/stores/agentProgressStore';
 
 it('按动态名称展示子任务，不为旧记录补造 Token 用量', () => {
     expect(delegationSummary({}, {})).toEqual({ kindLabel: '子任务 · 助手', secondary: undefined });
@@ -241,4 +241,62 @@ it('进度按会话隔离，回放不重复，续聊后旧运行的终态不能�
     expect(rows('s')).toBeUndefined();
     expect(rows('other')).toEqual([row]);
     clear('other');
+});
+
+it.each([
+    ['wait_agent', { ok: true, pending: true }, 'success'],
+    ['wait_agent', { results: [{ ok: true }, { ok: true }] }, 'success'],
+    ['wait_agent', { ok: true, result: '已领取', results: [{ ok: true }, { ok: false, error: '失败' }] }, 'warning'],
+    ['spawn_agent', { accepted: 1, results: [{ ok: true }, { ok: false }] }, 'warning'],
+    ['spawn_agent', { accepted: {}, results: [null] }, 'warning']
+] as const)('委派批次按实际结果判定 %s %j', (toolName, output, status) => {
+    expect(
+        buildTimeline([
+            { type: 'dynamic-tool', toolName, toolCallId: 't', state: 'output-available', input: {}, output }
+        ])[0]
+    ).toMatchObject({ items: [{ status }] });
+});
+
+it('新运行可从任意首帧恢复，旧事件和终态回退无效', () => {
+    const { receive, clear } = useAgentProgressStore.getState();
+    const current = () => useAgentProgressStore.getState().sessions.get('replay')?.[0];
+    const row: AgentProgressEvent = {
+        id: 'old',
+        agentId: 'a',
+        name: '分析',
+        description: '材料',
+        createdAt: 1,
+        state: 'completed',
+        steps: 1,
+        endedAt: 2
+    };
+    receive('replay', row);
+    receive('replay', { ...row, id: 'next', state: 'running', createdAt: 3, endedAt: undefined });
+    expect(current()?.id).toBe('next');
+    receive('replay', { ...row, id: 'last', createdAt: 4, endedAt: 5 });
+    receive('replay', { ...row, id: 'last', state: 'running', createdAt: 4, endedAt: undefined });
+    receive('replay', { ...row, state: 'queued' });
+    expect(current()).toMatchObject({ id: 'last', state: 'completed' });
+    clear('replay');
+});
+
+it('面板运行中展开，终态收起，允许重开，新运行及应用阶段恢复展开', () => {
+    const row = {
+        id: 'r',
+        agentId: 'a',
+        name: 'a',
+        description: 'd',
+        steps: 0,
+        createdAt: 1,
+        state: 'running' as const
+    };
+    expect(panelPhase([row]).expanded).toBe(true);
+    const complete = { ...row, state: 'completed' as const };
+    const phase = panelPhase([complete]);
+    expect(phase.expanded).toBe(false);
+    expect(panelPhase([complete], { key: phase.key, open: true }).expanded).toBe(true);
+    expect(panelPhase([complete, { ...row, id: 's', state: 'queued' }], { key: phase.key, open: false }).expanded).toBe(
+        true
+    );
+    expect(panelPhase([{ ...row, state: 'applying' }]).active).toBe(true);
 });

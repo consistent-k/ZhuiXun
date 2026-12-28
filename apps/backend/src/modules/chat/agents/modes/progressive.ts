@@ -181,7 +181,7 @@ export async function createProgressiveAgent(
         isolated
     });
     const parts = await buildChatInstructions(instructions, { projectId, sessionId, latestUserText, personaId });
-    const settings = loopSettings(modelConfig, parts, effectiveRuntime, liveTools);
+    const settings = loopSettings(modelConfig, parts, effectiveRuntime, liveTools, assembly);
 
     return new ToolLoopAgent({
         model,

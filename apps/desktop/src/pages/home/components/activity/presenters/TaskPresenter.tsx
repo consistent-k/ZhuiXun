@@ -1,6 +1,6 @@
 import { Bot } from 'lucide-react';
 
-import { delegationSummary } from '../delegation';
+import { batchStatus, delegationSummary } from '../delegation';
 import { truncateSingleLine } from '../format';
 import { readInput, readOutputRecord, readString, type ToolItem } from '../model';
 import type { ToolPresentation } from '../presentation';
@@ -20,12 +20,13 @@ export function taskPresentation(item: ToolItem): ToolPresentation {
             Body: TaskBody
         };
     }
-    if (Array.isArray(output.results)) {
+    const batch = batchStatus(output, item.toolName === 'spawn_agent');
+    if (batch && output.pending !== true) {
         const sent = item.toolName === 'spawn_agent';
         return {
             icon: <Bot />,
             kindLabel: sent ? '批量派发' : '批量领取',
-            primary: sent ? `已接纳 ${output.accepted} / ${output.results.length} 项` : readString(output, ['result']),
+            primary: batch.label,
             autoOpen: 'attention',
             Body: TaskBody
         };

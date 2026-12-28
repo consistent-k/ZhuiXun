@@ -6,9 +6,21 @@ import { z } from 'zod';
 
 import { stepSnapshot } from '@/agent/tools/core/step-snapshot';
 import { SEARCH_TOOLS } from '@/agent/tools/core/tool-names';
+import { createLogger } from '@/platform/logging/index';
 
-import { RUN_LIMIT } from './delegation-queue';
+import { DelegationQueue, RUN_LIMIT } from './delegation-queue';
 
+const log = createLogger('Delegation');
+// 观察者可能同步抛错，也可能返回被拒绝的 Promise。两者均不能影响领取。
+export function observe<T>(observer: ((data: T) => void) | undefined, data: T) {
+    if (!observer) return;
+    const warn = () => log.warn('进度通知失败，保留原运行结果');
+    try {
+        void Promise.resolve(observer(data)).catch(warn);
+    } catch {
+        warn();
+    }
+}
 export const MAX_RUN_ATTEMPTS = 3;
 const id = z.string().trim().uuid();
 const message = z.string().trim().min(1).max(60000);
@@ -71,13 +83,15 @@ export interface Thread {
     // 续聊中断且主轮未领取时，回到上一次已领取的上下文；领取后立即释放引用。
     previous?: Thread;
     inbox: string[];
-    row?: AgentRun;
+    row?: AgentRun & { turnId?: string };
+    inFlight?: number;
     controller: AbortController;
     done: Promise<Outcome>;
     collected: boolean;
     accepting: boolean;
     terminal: boolean;
     scope: string;
+    templateVersion?: string;
 }
 
 export function canContinue(t: Thread) {
@@ -99,6 +113,14 @@ interface Waiter {
 }
 
 export class ThreadPool {
+    readonly queue = new DelegationQueue();
+    sequence = 0;
+    private generation = 0;
+    private activeScope?: string;
+    lease(scope: string) {
+        const generation = this.generation;
+        return () => generation === this.generation && (this.activeScope === undefined || this.activeScope === scope);
+    }
     private readonly waiters = new Set<Waiter>();
     waiting(t: Thread) {
         return [...this.waiters].some((w) => w.candidates.has(t));
@@ -128,8 +150,16 @@ export class ThreadPool {
         // 重读只返回结论，不能再次作为验收证据或计费用量。
         const existing = agentId && this.threads.get(agentId);
         if (existing && existing.collected) {
-            const { ok, result, error } = await existing.done;
-            return { ok, agentId, agentName: existing.task.name, result, error, replayed: true };
+            const { ok, result, error, proposal } = await existing.done;
+            return {
+                ok,
+                agentId,
+                agentName: existing.task.name,
+                result,
+                error,
+                ...(proposal ? { proposal } : {}),
+                replayed: true
+            };
         }
         signal?.throwIfAborted();
         const candidates = new Set(this.pending().filter((t) => !agentId || agentId === t.agentId));
@@ -141,7 +171,7 @@ export class ThreadPool {
             for (const t of ready) this.collecting.add(t);
             try {
                 const results = await Promise.all(ready.map((t) => t.done));
-                const ids = ready.flatMap((t) => (t.row?.taskId ? [t.row.id] : []));
+                const ids = ready.flatMap((t) => (t.row ? [t.row.id] : []));
                 if (ids.length) await collectRuns?.(ids);
                 for (const t of ready) {
                     t.collected = true;
@@ -220,12 +250,23 @@ export class ThreadPool {
         t.inbox.push(content);
         return { ok: true, agentId, agentName: t.task.name, queued: true };
     }
-    beginTurn(scope: string, continuing: boolean) {
+    private goalExecutionId?: string;
+    beginTurn(scope: string, continuing: boolean, versions?: Map<string, string>, goalExecutionId?: string) {
+        // 同一自主目标下轮仍可领取前轮终态。不同目标和普通新问题不继承待领结果。
+        const sameGoal = !!goalExecutionId && goalExecutionId === this.goalExecutionId;
+        if (!continuing) this.goalExecutionId = goalExecutionId;
+        this.generation++;
+        this.activeScope = scope;
+        if (!continuing) this.queue.newTurn();
         // 新问题不能被上一轮未领取的终态强制等待。审批续跑仍属于原轮次。
         for (const [id, t] of this.threads) {
-            if (!t.terminal) continue;
-            if (t.scope !== scope) this.threads.delete(id);
-            else if (!continuing && !t.collected) {
+            const invalid =
+                t.scope !== scope ||
+                (t.task.templateId && versions && versions.get(t.task.templateId) !== t.templateVersion);
+            // 旧装配不再拥有执行权限，登记及排队阶段也必须取消，不能继续使用旧工作区。
+            if (!t.terminal) t.controller.abort();
+            if (invalid || !t.terminal) this.threads.delete(id);
+            else if (!continuing && !sameGoal && !t.collected) {
                 if (t.previous) this.threads.set(id, t.previous);
                 else this.threads.delete(id);
             }
@@ -237,6 +278,7 @@ export class ThreadPool {
         await Promise.all(active.map((t) => t.done));
     }
     dispose() {
+        this.generation++;
         for (const t of this.threads.values()) t.controller.abort();
         this.threads.clear();
     }
@@ -306,11 +348,18 @@ export function threadTools(
     scope: string,
     run: Run,
     onWaitingChange?: (row: AgentRun) => void,
-    collectRuns?: (ids: string[]) => Promise<void>
+    collectRuns?: (ids: string[]) => Promise<void>,
+    current: () => boolean = () => true,
+    canReplayProposal?: (id: string) => Promise<boolean>
 ): ToolSet {
     const threads = pool.threads;
-    const find = (key: string) => threads.get(key);
+    const find = (key: string) => {
+        const t = threads.get(key);
+        return current() && t?.scope === scope ? t : undefined;
+    };
+    const expired = () => error('当前工作区或授权已变更，请重新派发');
     async function launch(task: Assignment, messages: ModelMessage[], signal?: AbortSignal, previous?: Thread) {
+        if (!current()) return expired();
         if (!previous && threads.size >= 32) return error('会话已有 32 个智能体，请先关闭不再使用的智能体');
         // 在首次 await 前预留显示名，避免同批并发派发重名。名称只用于展示，寻址和授权始终使用 ID 与能力策略。
         if (!previous) {
@@ -339,7 +388,7 @@ export function threadTools(
             controller: new AbortController(),
             done: Promise.resolve(error('尚未启动')),
             collected: false,
-            accepting: true,
+            accepting: false,
             terminal: false,
             scope
         };
@@ -350,6 +399,7 @@ export function threadTools(
             t,
             (row) => {
                 t.row = row;
+                t.accepting = !t.controller.signal.aborted;
                 resolve({
                     ok: true,
                     agentId,
@@ -381,7 +431,16 @@ export function threadTools(
                     t.messages = t.committed ?? [];
                 }
                 pool.settle(t);
-                return { ...out, agentId };
+                return {
+                    ...out,
+                    agentId,
+                    ...(t.inbox.length || t.inFlight
+                        ? {
+                              undelivered: t.inbox.length + (t.inFlight ?? 0),
+                              deliveryError: '运行结束前未处理全部补充指令'
+                          }
+                        : {})
+                };
             });
         return ready;
     }
@@ -442,18 +501,20 @@ export function threadTools(
             inputSchema: z.object({}),
             execute: stepSnapshot(() => ({
                 ok: true,
-                agents: [...threads.values()].map((t) => ({
-                    agentId: t.agentId,
-                    runId: t.row?.id,
-                    agentName: t.task.name,
-                    description: t.row?.description ?? t.task.task.slice(0, 256),
-                    mode: t.row?.mode,
-                    templateId: t.row?.templateId,
-                    state: t.row?.state ?? 'queued',
-                    steps: t.row?.steps,
-                    canResume: canContinue(t),
-                    collected: t.collected
-                }))
+                agents: [...threads.values()]
+                    .filter((t) => find(t.agentId) === t)
+                    .map((t) => ({
+                        agentId: t.agentId,
+                        runId: t.row?.id,
+                        agentName: t.task.name,
+                        description: t.row?.description ?? t.task.task.slice(0, 256),
+                        mode: t.row?.mode,
+                        templateId: t.row?.templateId,
+                        state: t.row?.state ?? 'queued',
+                        steps: t.row?.steps,
+                        canResume: canContinue(t),
+                        collected: t.collected
+                    }))
             }))
         }),
         wait_agent: tool({
@@ -461,16 +522,22 @@ export function threadTools(
                 '等待并领取最终结果。用户要求停止时先 stop_agent，要求追加时先 send_message。传 all=true 一次领取全部未收结果。省略 agentId 和 all 领取任一结果。pending=true 表示用户唤醒，先处理 instruction，再等待。指定 agentId 可重读结论，不重复计费。',
             inputSchema: z.object({ agentId: id.optional(), all: z.boolean().optional() }),
             execute: async ({ agentId, all }, { abortSignal }) => {
+                if (!current() || (agentId && threads.has(agentId) && !find(agentId))) return expired();
                 const targets = pool.pending().filter((t) => !agentId || t.agentId === agentId);
                 const notify = () => {
                     for (const t of targets) {
-                        if (t.row?.state === 'queued' || t.row?.state === 'running') onWaitingChange?.(t.row);
+                        if (t.row?.state === 'queued' || t.row?.state === 'running') observe(onWaitingChange, t.row);
                     }
                 };
                 const pending = pool.wait(agentId, abortSignal, all, collectRuns);
                 notify();
                 try {
-                    return await pending;
+                    const result = await pending;
+                    if (result.replayed && result.proposal && canReplayProposal) {
+                        const runId = (result.proposal as { proposal_id: string }).proposal_id;
+                        if (!(await canReplayProposal(runId))) return error('提案已处理或失效');
+                    }
+                    return result;
                 } finally {
                     notify();
                 }

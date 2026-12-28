@@ -5,15 +5,22 @@ import useStyles from '../styles';
 export function TaskBody({ item }: { item: ToolItem }) {
     const { styles, cx } = useStyles();
     const output = readOutputRecord(item);
-    if (Array.isArray(output.results))
+    if (output.pending !== true && Array.isArray(output.results))
         return (
             <div>
                 {output.results.map((entry, i) => {
+                    if (!entry || typeof entry !== 'object' || Array.isArray(entry))
+                        return <div key={i}>无效的子任务结果</div>;
                     const row = entry as Record<string, unknown>;
                     return (
                         <details key={i}>
                             <summary>
-                                {row.ok ? (item.toolName === 'spawn_agent' ? '已接纳' : '完成') : '失败'} ·{' '}
+                                {row.ok === true && !row.error && !row.canceled
+                                    ? item.toolName === 'spawn_agent'
+                                        ? '已接纳'
+                                        : '完成'
+                                    : '失败'}{' '}
+                                ·{' '}
                                 {[readString(row, ['agentName']), readString(row, ['description', 'agentId'])]
                                     .filter(Boolean)
                                     .join(' · ')}

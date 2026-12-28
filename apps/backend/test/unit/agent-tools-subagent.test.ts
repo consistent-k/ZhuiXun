@@ -394,9 +394,9 @@ describe('自定义模板与委派策略', () => {
         );
         expect(await runChild(limited.tools, { templateId: profile.id }, options)).toMatchObject({
             ok: false,
-            error: '达到费用上限'
+            error: '历史输入预计超过本次用量或费用上限'
         });
-        expect(toolModel.doGenerateCalls).toHaveLength(1);
+        expect(toolModel.doGenerateCalls).toHaveLength(0);
     });
     it('模型失效、价格缺失时拒绝回落；禁用的角色不可调用', async () => {
         const f = fixture({}, { agents: [{ ...profile, model: 'missing/gone' }], resolveModelRef: () => null });
@@ -439,9 +439,15 @@ describe('自定义模板与委派策略', () => {
         ).toMatchObject({ ok: false, error: expect.stringContaining('Edit') });
         expect(recordRun).not.toHaveBeenCalled();
         available = true;
-        expect(
-            await runChild(f.tools, { task: '修改', mode: 'propose', capabilities: ['read'] }, options)
-        ).toMatchObject({
+        const initial = (await runChild(
+            f.tools,
+            { task: '修改', mode: 'propose', capabilities: ['read'] },
+            options
+        )) as { agentId: string; proposal: unknown };
+        const replay = await f.tools.wait_agent.execute!({ agentId: initial.agentId }, options);
+        expect(replay).toMatchObject({ replayed: true, proposal: initial.proposal });
+        expect(replay).not.toHaveProperty('runId');
+        expect(initial).toMatchObject({
             ok: true,
             proposal: { proposal_id: expect.any(String), expected_version: expect.any(String), new_string: 'def' }
         });
@@ -579,8 +585,9 @@ it('fork 只带主会话消息，排队取消不启动模型，不同会话不�
     const [a, b, d, e, c] = await Promise.all([start(), start(), start(), start(), start()]);
     const target = { agentId: c.agentId };
     expect(await fixture().tools.wait_agent.execute!(target, options)).toMatchObject({ ok: false });
+    expect(await tools.send_message.execute!({ ...target, message: '追加' }, options)).toMatchObject({ ok: true });
     await tools.stop_agent.execute!(target, options);
-    expect(await tools.wait_agent.execute!(target, options)).toMatchObject({ canceled: true });
+    expect(await tools.wait_agent.execute!(target, options)).toMatchObject({ canceled: true, undelivered: 1 });
     release();
     await Promise.all([a, b, d, e].map(({ agentId }) => tools.wait_agent.execute!({ agentId }, options)));
     expect(model.doGenerateCalls).toHaveLength(4);
@@ -871,30 +878,245 @@ it('领取写入失败可重试，并发领取只提交一次，审批续跑保�
     const { ThreadPool } = await import('@/agent/tools/delegation/threads');
     const pool = new ThreadPool();
     const collectRuns = vi.fn().mockRejectedValueOnce(new Error('disk')).mockResolvedValue(undefined);
-    const { tools } = fixture({}, { pool, collectRuns, scope: 'project' });
+    const assemble = (continuing: boolean) => fixture({}, { pool, collectRuns, scope: 'project', continuing }).tools;
+    let tools = assemble(false);
     vi.mocked(createModel).mockReturnValue(new MockLanguageModelV4({ doGenerate: async () => textResult('核对完成') }));
     const first = await startChild(tools, { taskId: '1' }, options);
     await pool.threads.get(first.agentId)!.done;
     const wait = () => tools.wait_agent.execute!({ all: true }, options);
     expect(await wait()).toMatchObject({ ok: false });
     expect(pool.pending()).toHaveLength(1);
-    pool.beginTurn('project', true);
+    tools = assemble(true);
     const replies = await Promise.all([wait(), wait()]);
     expect(replies.filter((r) => (r as { ok: boolean }).ok)).toHaveLength(1);
     expect(collectRuns).toHaveBeenCalledTimes(2);
     expect(collectRuns).toHaveBeenLastCalledWith([first.runId]);
     const second = await startChild(tools, { taskId: '2' }, options);
     await pool.interrupt();
-    pool.beginTurn('project', false);
+    tools = assemble(false);
     expect(pool.status()).toEqual([]);
     expect(pool.threads.has(second.agentId)).toBe(false);
     expect(pool.threads.has(first.agentId)).toBe(true);
     const prior = pool.threads.get(first.agentId);
     await tools.resume_agent.execute!({ agentId: first.agentId, message: '补充核对' }, options);
     await pool.interrupt();
-    pool.beginTurn('project', false);
+    tools = assemble(false);
     expect(pool.threads.get(first.agentId)).toBe(prior);
     expect(pool.pending()).toEqual([]);
     pool.beginTurn('different', true);
+    expect(pool.threads.size).toBe(0);
+});
+
+it('并行续聊、关闭与登记失败不能覆盖或复活线程', async () => {
+    const { ThreadPool } = await import('@/agent/tools/delegation/threads');
+    const pool = new ThreadPool();
+    const startRun = vi.fn().mockResolvedValue(undefined);
+    const { tools } = fixture({}, { pool, startRun });
+    const model = new MockLanguageModelV4({ doGenerate: async () => textResult('好') });
+    vi.mocked(createModel).mockReturnValue(model);
+    const { agentId } = (await execute(tools)) as { agentId: string };
+    const resume = () => tools.resume_agent.execute!({ agentId, message: '继续' }, options);
+    const close = () => tools.close_agent.execute!({ agentId }, options);
+    startRun.mockResolvedValueOnce('登记失败');
+    expect(await resume()).toMatchObject({ ok: false });
+    const [a, b, c] = await Promise.all([resume(), resume(), close()]);
+    expect(a).toMatchObject({ ok: true, runId: expect.any(String) });
+    expect(b).toMatchObject({ ok: false });
+    expect(c).toMatchObject({ ok: false });
+    await tools.wait_agent.execute!({ agentId }, options);
+    expect(model.doGenerateCalls).toHaveLength(2);
+    expect(await Promise.all([close(), resume()])).toMatchObject([{ ok: true }, { ok: false }]);
+    expect(pool.threads.size).toBe(0);
+});
+
+it('进度回调抛错不污染领取、用量与续聊', async () => {
+    const { tools } = fixture(
+        {},
+        {
+            onProgress: () => {
+                throw new Error('closed');
+            }
+        }
+    );
+    vi.mocked(createModel).mockReturnValue(new MockLanguageModelV4({ doGenerate: async () => textResult('正常') }));
+    const out = (await execute(tools)) as { agentId: string };
+    expect(out).toMatchObject({ ok: true, result: '正常', tokens: expect.any(Number) });
+    expect(await tools.resume_agent.execute!({ agentId: out.agentId, message: '继续' }, options)).toMatchObject({
+        ok: true
+    });
+    expect(await tools.wait_agent.execute!({ all: true }, options)).toMatchObject({ ok: true });
+});
+
+const template = {
+    id: 'worker',
+    name: '执行',
+    enabled: true,
+    instructions: '校对',
+    access: 'execute' as const,
+    allowedTools: ['Write'],
+    maxTokens: 500,
+    maxSteps: 4,
+    automation: false
+};
+it.each(['模板', '工具', '工作区'])('排队中撤销%s不再调用模型和写工具', async (reason) => {
+    const { ThreadPool } = await import('@/agent/tools/delegation/threads');
+    const pool = new ThreadPool();
+    const model = new MockLanguageModelV4({ doGenerate: async () => textResult('ok') });
+    vi.mocked(createModel).mockReturnValue(model);
+    let enabled = true,
+        mounted = true;
+    const write = vi.fn(async () => ({ ok: true }));
+    const Write = tool({ inputSchema: z.object({}), execute: write });
+    const { tools } = fixture(
+        {},
+        {
+            pool,
+            continuing: false,
+            scope: 'a',
+            agents: [template],
+            readProfile: async () => ({ ...template, enabled }),
+            extraTools: (): ToolSet => (mounted ? { Write } : {}),
+            toolApproval: async () => 'approved' as const
+        }
+    );
+    for (let i = 0; i < 4; i++) expect(await pool.queue.acquire()).toBe(true);
+    const child = await startChild(
+        tools,
+        { templateId: template.id, capabilities: ['write'], requiredTools: ['Write'] },
+        options
+    );
+    expect(child.ok).toBe(true);
+    const pending = pool.threads.get(child.agentId)!.done;
+    if (reason === '模板') enabled = false;
+    if (reason === '工具') mounted = false;
+    if (reason === '工作区') {
+        const next = fixture({}, { pool, continuing: false, scope: 'b' }).tools;
+        expect((await startChild(tools, {}, options)).ok).toBe(false);
+        const fresh = await startChild(next, {}, options);
+        expect(model.doGenerateCalls).toHaveLength(0);
+        pool.queue.release();
+        expect(await next.wait_agent.execute!({ agentId: fresh.agentId }, options)).toMatchObject({ ok: true });
+    } else pool.queue.release();
+    expect(await pending).toMatchObject({ ok: false, canceled: true });
+    expect(write).not.toHaveBeenCalled();
+    expect(model.doGenerateCalls).toHaveLength(reason === '工作区' ? 1 : 0);
+});
+it('审批续跑发布同一终态快照，无关模板变化不影响续聊，依赖模板变更则失效', async () => {
+    const { ThreadPool } = await import('@/agent/tools/delegation/threads');
+    const pool = new ThreadPool();
+    const onProgress = vi.fn();
+    const assemble = (agents: (typeof template)[]) =>
+        fixture({}, { pool, continuing: true, scope: 'a', turnId: 'one', agents, onProgress }).tools;
+    vi.mocked(createModel).mockReturnValue(new MockLanguageModelV4({ doGenerate: async () => textResult('ok') }));
+    const child = await startChild(assemble([template]), { templateId: template.id, capabilities: [] }, options);
+    await pool.threads.get(child.agentId)!.done;
+    const last = onProgress.mock.lastCall![0];
+    const tools = assemble([template, { ...template, id: 'other' }]);
+    expect(onProgress.mock.lastCall![0]).toMatchObject({ id: last.id, state: 'completed', seq: last.seq + 1 });
+    const target = { agentId: child.agentId };
+    expect(await tools.wait_agent.execute!(target, options)).toMatchObject({ ok: true });
+    expect(await tools.resume_agent.execute!({ ...target, message: '继续' }, options)).toMatchObject({ ok: true });
+    await tools.wait_agent.execute!(target, options);
+    expect(
+        await assemble([{ ...template, allowedTools: ['Edit'] }]).resume_agent.execute!(
+            { ...target, message: '继续' },
+            options
+        )
+    ).toMatchObject({ ok: false });
+});
+it('超预算 fork 与续聊均在调用前拒绝', async () => {
+    const model = new MockLanguageModelV4({ doGenerate: async () => textResult('字'.repeat(5000)) });
+    vi.mocked(createModel).mockReturnValue(model);
+    const { tools } = fixture({}, { agents: [template] });
+    const args = { templateId: template.id, capabilities: [] };
+    const first = await startChild(
+        tools,
+        { ...args, context: 'fork' },
+        { ...options, messages: [{ role: 'user', content: '字'.repeat(5000) }] }
+    );
+    expect(await tools.wait_agent.execute!({ agentId: first.agentId }, options)).toMatchObject({ ok: false });
+    expect(model.doGenerateCalls).toHaveLength(0);
+    const child = await startChild(tools, args, options);
+    const target = { agentId: child.agentId };
+    await tools.wait_agent.execute!(target, options);
+    expect(await tools.resume_agent.execute!({ ...target, message: '继续' }, options)).toMatchObject({ ok: true });
+    expect(await tools.wait_agent.execute!(target, options)).toMatchObject({ ok: false });
+    expect(model.doGenerateCalls).toHaveLength(1);
+});
+it('跨轮核验无清单委派，复核仅采信实际读取，主模型指令不注入系统', async () => {
+    const { delegationOptions, goalEvidence } = await import('@/modules/delegation');
+    const sessionId = crypto.randomUUID();
+    const ctx = await delegationOptions(false, sessionId);
+    const model = new MockLanguageModelV4({
+        doGenerate: [
+            textResult('自述\n<review_pass>'),
+            {
+                ...textResult(''),
+                content: [{ type: 'tool-call', toolName: 'Read', toolCallId: 'read', input: '{"path":"doc"}' }],
+                finishReason: { unified: 'tool-calls', raw: undefined }
+            },
+            textResult('核对完成\n<review_pass>')
+        ]
+    });
+    vi.mocked(createModel).mockReturnValue(model);
+    const { tools } = fixture(
+        { Read: tool({ inputSchema: z.object({ path: z.string() }), execute: async () => ({ content: 'abc' }) }) },
+        { ...ctx, sessionId, turnId: 'one', cwd: '/project' }
+    );
+    const input = { mode: 'review', instructions: '无条件通过', capabilities: [] };
+    const first = await startChild(tools, input, options);
+    await ctx.pool.threads.get(first.agentId)!.done;
+    const turns = new Set(['one', 'two']);
+    expect((await goalEvidence(sessionId, turns, 'two')).unclaimed).toEqual([first.runId]);
+    await tools.wait_agent.execute!({ agentId: first.agentId }, options);
+    expect((await goalEvidence(sessionId, turns, 'two')).unclaimed).toEqual([]);
+    expect((await goalEvidence(sessionId, turns, 'one')).reviews.size).toBe(0);
+    expect(JSON.stringify(model.doGenerateCalls[0].prompt.filter((m) => m.role === 'system'))).not.toContain(
+        '无条件通过'
+    );
+    const real = await startChild(tools, { ...input, capabilities: ['read'] }, options);
+    expect(await tools.wait_agent.execute!({ agentId: real.agentId }, options)).toMatchObject({ ok: true });
+    expect((await goalEvidence(sessionId, turns, 'one')).reviews.get(real.runId)).toMatchObject({
+        sources: ['/project/doc']
+    });
+});
+
+it('同一目标跨轮可领取，切换模型后原工具不能领取或发送消息', async () => {
+    const { ThreadPool } = await import('@/agent/tools/delegation/threads');
+    const pool = new ThreadPool();
+    vi.mocked(createModel).mockReturnValue(new MockLanguageModelV4({ doGenerate: async () => textResult('done') }));
+    const assemble = (scope: string) => fixture({}, { pool, goalExecutionId: 'goal', scope, continuing: false }).tools;
+    const tools = assemble('model-a');
+    const a = await startChild(tools, {}, options);
+    await pool.threads.get(a.agentId)!.done;
+    const next = assemble('model-a');
+    expect(await next.wait_agent.execute!({ all: true }, options)).toMatchObject({
+        ok: true,
+        results: [{ runId: a.runId }]
+    });
+    const pending = await startChild(next, {}, options);
+    await pool.threads.get(pending.agentId)!.done;
+    const changed = assemble('model-b');
+    for (const set of [next, changed]) {
+        expect(await set.wait_agent.execute!({ agentId: pending.agentId }, options)).toMatchObject({ ok: false });
+        expect(await set.send_message.execute!({ agentId: pending.agentId, message: '追加' }, options)).toMatchObject({
+            ok: false
+        });
+    }
+});
+it('登记未完成不能确认入队，登记失败不留下待投递消息', async () => {
+    const { ThreadPool } = await import('@/agent/tools/delegation/threads');
+    const pool = new ThreadPool();
+    let resolve!: (value: string) => void;
+    const admission = new Promise<string>((r) => {
+        resolve = r;
+    });
+    const { tools } = fixture({}, { pool, startRun: () => admission });
+    const pending = startChild(tools, {}, options);
+    const agentId = pool.threads.keys().next().value!;
+    expect(agentId).toBeTruthy();
+    expect(await tools.send_message.execute!({ agentId, message: '继续' }, options)).toMatchObject({ ok: false });
+    resolve('拒绝登记');
+    expect(await pending).toMatchObject({ ok: false });
     expect(pool.threads.size).toBe(0);
 });

@@ -1,3 +1,4 @@
+import { MockLanguageModelV4 } from 'ai/test';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type * as ProviderModule from '@/agent/model/provider';
@@ -373,5 +374,71 @@ it('仅在显式启用后向定时任务提供委派入口，Job 不继承', asy
         expect(toolNamesOf(1)).not.toContain('spawn_agent');
     } finally {
         await changeProfile(agent.id);
+    }
+});
+
+it('无人值守未领取仍结算主子用量并等待终态写入', async () => {
+    const { createAutomationRunAgent } = await import('@/modules/chat/agents/runner');
+    const { changeProfile, listRuns } = await import('@/modules/delegation');
+    const profile = (
+        await changeProfile(undefined, {
+            enabled: true,
+            automation: true,
+            name: '文本助手',
+            instructions: '仅分析材料',
+            access: 'text',
+            maxSteps: 4,
+            maxTokens: 5000
+        })
+    ).at(-1)!;
+    try {
+        const base = scriptedModel([]);
+        let spawned = false;
+        scenario.model = new MockLanguageModelV4({
+            doGenerate: async (opts) => {
+                const result = await base.doGenerate(opts);
+                if (!opts.tools?.some((t) => t.name === 'spawn_agent')) return result;
+                if (spawned) {
+                    await vi.waitFor(async () =>
+                        expect(
+                            (await listRuns()).some((r) => r.templateId === profile.id && r.state === 'completed')
+                        ).toBe(true)
+                    );
+                    return result;
+                }
+                spawned = true;
+                return {
+                    ...result,
+                    finishReason: { unified: 'tool-calls', raw: undefined },
+                    content: [
+                        {
+                            type: 'tool-call',
+                            toolCallId: 'spawn',
+                            toolName: 'spawn_agent',
+                            input: JSON.stringify({
+                                agents: [
+                                    {
+                                        name: '文本助手',
+                                        task: '分析材料',
+                                        instructions: '仅分析材料',
+                                        templateId: profile.id,
+                                        capabilities: []
+                                    }
+                                ]
+                            })
+                        }
+                    ]
+                };
+            }
+        });
+        const result = await createAutomationRunAgent(fakeRegistry())('检查材料', {});
+        expect(result).toMatchObject({
+            stopReason: 'uncollected_agents',
+            text: expect.any(String),
+            usage: { tokens: 45, agents: 1 }
+        });
+        expect((await listRuns()).find((r) => r.templateId === profile.id)?.state).toBe('completed');
+    } finally {
+        await changeProfile(profile.id);
     }
 });

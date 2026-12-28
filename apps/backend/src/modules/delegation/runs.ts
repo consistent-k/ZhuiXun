@@ -4,6 +4,7 @@ import path from 'node:path';
 import type { AgentRun } from '@zhuixun/shared';
 import { z } from 'zod';
 
+import type { DelegatedRun } from '@/agent/tools/delegation/subagent-tools';
 import { MAX_RUN_ATTEMPTS } from '@/agent/tools/delegation/threads';
 import {
     type ApplyProposal,
@@ -25,9 +26,11 @@ const active = new Map<string, AbortController>();
 const applying = new Set<string>();
 const file = () => path.join(paths.sessionsDir(), '.delegation', 'runs.json');
 const pending = (r: Pick<AgentRun, 'state'>) => r.state === 'running' || r.state === 'queued';
-type RecordRow = AgentRun & { fingerprint?: string };
+type RecordRow = DelegatedRun & { fingerprint?: string; collected?: boolean };
 type Latest = Pick<AgentRun, 'id' | 'sessionId' | 'taskId' | 'state' | 'acceptance'> & { collected?: boolean };
 interface Ledger {
+    // 展示历史会裁剪，未领取凭据必须独立持久化，包含未关联清单的委派。
+    outstanding?: { id: string; sessionId: string; turnId: string }[];
     history: RecordRow[];
     latest: Latest[];
     // 仅保留 Worker 版本关系和验收结果，展示历史被裁剪不影响跨轮交付。
@@ -83,8 +86,12 @@ const identity = z.object({
     acceptance: z.string().optional()
 });
 const ledgerSchema = z.object({
+    outstanding: z.array(z.object({ id: z.string(), sessionId: z.string(), turnId: z.string() })).optional(),
     history: z.array(
         identity.extend({
+            turnId: z.string().optional(),
+            evidence: z.array(z.string()).optional(),
+            collected: z.boolean().optional(),
             mode: z.enum(['task', 'review', 'propose']).optional(),
             name: z.string(),
             description: z.string(),
@@ -141,7 +148,11 @@ async function save(db: Ledger) {
             retained.has(w.id) ||
             !['failed', 'interrupted', 'canceled', 'conflict', 'denied'].includes(w.state)
     );
-    await writeJsonAtomic(file(), { history, latest: db.latest, workers }, { mode: 0o600 });
+    await writeJsonAtomic(
+        file(),
+        { history, latest: db.latest, workers, outstanding: db.outstanding },
+        { mode: 0o600 }
+    );
 }
 function retryable(db: Ledger, row: AgentRun) {
     return (
@@ -182,6 +193,9 @@ export const listRuns = () =>
                 canResume: !!status.canResume && !r.acceptance && (r.state === 'completed' || canRetry)
             };
             delete view.fingerprint;
+            delete view.evidence;
+            delete view.collected;
+            delete view.turnId;
             return view;
         });
     });
@@ -197,7 +211,15 @@ export function clearRuns(sessionId?: string, rewind = false) {
         const db = await load();
         const remove = (r: Latest) => sessionId === undefined || r.sessionId === sessionId;
         const kept = db.history.filter((r) => !remove(r));
-        if (kept.length === db.history.length && !db.latest.some(remove) && !db.workers?.some(remove)) return;
+        const unclaimed = db.outstanding?.filter((r) => sessionId !== undefined && r.sessionId !== sessionId);
+        if (
+            unclaimed?.length === db.outstanding?.length &&
+            kept.length === db.history.length &&
+            !db.latest.some(remove) &&
+            !db.workers?.some(remove)
+        )
+            return;
+        db.outstanding = unclaimed;
         db.workers = db.workers?.filter((w) => !remove(w));
         for (const row of db.history) if (remove(row)) cancelRun(row.id);
         db.history = kept;
@@ -220,7 +242,7 @@ export async function cleanupRuns(sessionId?: string, rewind = false) {
         log.warn('会话已更新，子任务记录清理失败，请检查记录文件');
     }
 }
-export function startRun(row: AgentRun, controller: AbortController) {
+export function startRun(row: DelegatedRun, controller: AbortController) {
     return queue.run(async () => {
         if (row.automation && (row.taskId || row.retryOf)) return '定时任务不能关联交互清单或重试会话任务';
         const db = await load();
@@ -255,6 +277,8 @@ export function startRun(row: AgentRun, controller: AbortController) {
                 delete old.fingerprint;
             }
         }
+        if (row.turnId && row.sessionId && !row.automation)
+            (db.outstanding ??= []).push({ id: row.id, sessionId: row.sessionId, turnId: row.turnId });
         db.history.unshift(row);
         track(db, row);
         await save(db);
@@ -341,10 +365,36 @@ export function proposalHandler(sessionId: string): ApplyProposal {
 export function collectRuns(ids: string[]) {
     return queue.run(async () => {
         const db = await load();
+        const claimed = new Set(ids);
+        db.outstanding = db.outstanding?.filter((r) => !claimed.has(r.id));
+        for (const row of db.history) if (claimed.has(row.id) && !pending(row)) row.collected = true;
         for (const row of db.latest) {
             if (ids.includes(row.id) && !pending(row)) row.collected = true;
         }
         await save(db);
+    });
+}
+
+export function goalEvidence(sessionId: string, turns: Set<string>, turnId: string) {
+    return queue.run(async () => {
+        const db = await load();
+        const unclaimed = (db.outstanding ?? [])
+            .filter((r) => r.sessionId === sessionId && turns.has(r.turnId))
+            .map((r) => r.id);
+        const reviews = new Map<string, { result: string; sources: string[] }>();
+        for (const r of db.history) {
+            if (
+                r.sessionId === sessionId &&
+                r.turnId === turnId &&
+                r.mode === 'review' &&
+                r.state === 'completed' &&
+                r.collected &&
+                r.result &&
+                r.evidence?.length
+            )
+                reviews.set(r.id, { result: r.result, sources: r.evidence });
+        }
+        return { unclaimed, reviews };
     });
 }
 

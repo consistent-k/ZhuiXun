@@ -8,6 +8,7 @@ import { capabilitiesOf, runtimeToolNames } from '@/agent/context/capabilities';
 import { loadGuidance } from '@/agent/context/prompts/capabilities/skills';
 import { resolveAllowedTools } from '@/agent/tools/core/binding';
 import { stepSnapshot } from '@/agent/tools/core/step-snapshot';
+import { DELEGATION_NAMES } from '@/agent/tools/core/tool-names';
 import { BINDABLE_TOOLS } from '@/agent/tools/core/tool-names';
 import { findSkillMetadata } from '@/agent/tools/skills/skill-lookup';
 import { isSeedableSkillResource } from '@/agent/tools/skills/skill-resources';
@@ -210,6 +211,9 @@ export function createSkillTools(registry: SkillRegistry, options: SkillToolOpti
                     ? { directory: undefined, files: [], inWorkspace: false }
                     : await resolveSkillLocation(meta, await registry.listResourceFiles(skillId), workspaceDir);
                 // 渐进模式下先接入工具，再以实际工具集核对；只读 agent 不能把未注入的工具报为可用。
+                extraTools = Object.fromEntries(
+                    Object.entries(extraTools).filter(([name]) => !DELEGATION_NAMES.has(name))
+                );
                 onSkillLoaded?.(extraTools);
                 const currentTools = getAvailableTools?.();
                 // 流程型技能可直接复用本轮工具。只列已挂载的基础工具，避免把渐进模式的候选池或延迟 MCP 当作可调用工具。

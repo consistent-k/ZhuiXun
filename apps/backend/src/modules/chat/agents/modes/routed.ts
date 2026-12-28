@@ -139,7 +139,7 @@ export async function createRoutedAgent(
         tools: mergedTools,
         repairToolCall: createSkillCallRepair(registry),
         // 指令（含缓存断点）/ 护栏 stopWhen / prepareStep（轮内压缩 + 缓存 + 纠偏）/ 重试次数
-        ...loopSettings(modelConfig, parts, effectiveRuntime, mergedTools),
+        ...loopSettings(modelConfig, parts, effectiveRuntime, mergedTools, assembly),
         // 声明式策略 → hooks → broker（Bash/Write/Edit 记忆与信任项目；危险模式下仅 deny 规则仍生效）
         toolApproval: asToolApproval(
             buildToolApproval(sessionId, workspace, {

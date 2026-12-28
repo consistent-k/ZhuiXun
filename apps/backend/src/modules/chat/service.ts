@@ -264,6 +264,7 @@ export async function runChatTurn(
                     machine.to('streaming');
                     const runtime = {
                         continuing,
+                        goalExecutionId: origin === 'goal' ? input.goalExecutionId : undefined,
                         onAgentProgress: (data: AgentProgressEvent) =>
                             writer.write({ type: 'data-agent-progress', data, transient: true }),
                         turnFlags,

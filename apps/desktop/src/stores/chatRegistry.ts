@@ -1,5 +1,5 @@
 import { Chat } from '@ai-sdk/react';
-import type { AgentProgressEvent, AskUserQuestionOutput, RetryNotice, WorkspaceSummary } from '@zhuixun/shared';
+import type { AskUserQuestionOutput, RetryNotice, WorkspaceSummary } from '@zhuixun/shared';
 import {
     DefaultChatTransport,
     getToolName,
@@ -269,6 +269,8 @@ function createChat(convId: string): Chat<UIMessage> {
                 retryReplay.delete(convId);
                 turnRequests.set(instance, { id, stopping: false });
                 submittedInteraction = interactionKey(messages);
+                if (!submittedInteraction && instances.get(convId)?.chat === instance)
+                    useAgentProgressStore.getState().clear(convId);
             },
             (failed) => {
                 if (!replaying.has(instance) || instances.get(convId)?.chat !== instance) return;
@@ -299,7 +301,7 @@ function createChat(convId: string): Chat<UIMessage> {
                     turnRequests.set(instance, { id: part.data, stopping: false });
                 }
             } else if (part.type === 'data-agent-progress') {
-                useAgentProgressStore.getState().receive(convId, part.data as AgentProgressEvent);
+                useAgentProgressStore.getState().receive(convId, part.data);
             } else if (part.type === 'data-workspace-summary') {
                 useWorkspacePanelStore.getState().receive(part.data as WorkspaceSummary);
             } else if (part.type === 'data-compaction') {
@@ -323,7 +325,8 @@ function createChat(convId: string): Chat<UIMessage> {
             const store = useChatStore.getState();
             store.setCompacting(convId, false); // 一轮结束，清除「压缩中」兜底
             store.setRetrying(convId, undefined);
-            useAgentProgressStore.getState().clear(convId);
+            // 审批和提问只暂停当前段，续跑仍属于同一轮。
+            if (!collectPendingInteractions(messages).length) useAgentProgressStore.getState().clear(convId);
             if (!store.conversations.some((c) => c.id === convId)) return; // 会话已删除，无处落库
             // 重连时会话快照可能还是编辑前的问答，回放流只负责展示，不能持久化两版拼接的结果。
             if (instance.error instanceof TurnConflict || replaying.get(instance) === 'revision') return;

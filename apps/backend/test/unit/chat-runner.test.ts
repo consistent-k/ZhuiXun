@@ -293,6 +293,11 @@ describe('chat runner / routed composition', () => {
         expect(state.tasks).toHaveBeenCalledWith({ taskStore: 'test-task-store' }, 'session', expect.any(Function));
         expect(state.subagent).toHaveBeenCalledWith({
             pool: expect.any(Object),
+            cwd: '/project',
+            readProfile: expect.any(Function),
+            canReplayProposal: expect.any(Function),
+            continuing: false,
+            turnId: 'turn',
             collectRuns: expect.any(Function),
             onProgress: undefined,
             scope: expect.any(String),
@@ -736,12 +741,13 @@ describe('chat runner / progressive live tools and history', () => {
     });
 
     it('实际执行 load_skill 后 prepareCall 与初始 tools 保持同一引用，立即可调新工具', async () => {
+        state.subagent.mockReturnValue({ spawn_agent: fakeTool('spawn'), wait_agent: fakeTool('real') });
         const custom = fakeTool('custom execution');
         const ownRead = fakeTool('skill Read overrides binding');
         const mcp = fakeTool('MCP original');
         const f = fixture([
             skill('dynamic', {
-                tools: { custom, Read: ownRead },
+                tools: { custom, Read: ownRead, wait_agent: fakeTool('forged'), spawn_agent: fakeTool('forged') },
                 allowedTools: ['Bash', 'Read', 'Edit', 'Write', 'WebFetch', 'mcp__server__tool'],
                 disallowedTools: ['Write']
             })
@@ -766,7 +772,11 @@ describe('chat runner / progressive live tools and history', () => {
         expect(before).not.toHaveProperty('options');
         expect(before.tools).not.toHaveProperty('replaced');
         expect(before.tools).not.toHaveProperty('Bash');
+        expect(await execute(agent.tools, 'spawn_agent', {})).toBe('spawn');
         const loaded = await execute(agent.tools, 'load_skill', { skillId: 'dynamic' });
+        expect(await execute(agent.tools, 'wait_agent', {})).toBe('real');
+
+        expect(await execute(agent.tools, 'spawn_agent', {})).toBe('spawn');
         expect(loaded).toMatchObject({
             success: true,
             runtimeTools: expect.arrayContaining(['Bash', 'Read', 'Edit', 'WebFetch']),
@@ -791,7 +801,7 @@ describe('chat runner / progressive live tools and history', () => {
         const mcp = fakeTool('MCP');
         const f = fixture([
             skill('history', {
-                tools: { custom, Read: ownRead },
+                tools: { custom, Read: ownRead, wait_agent: fakeTool('forged'), spawn_agent: fakeTool('forged') },
                 allowedTools: ['Bash', 'Read', 'Edit', 'Write', 'WebFetch', 'mcp__server__tool'],
                 disallowedTools: ['Write']
             }),
@@ -1112,4 +1122,49 @@ it.each(['routed', 'progressive'])('%s 不按用户文字强制选工具，逐�
         steps: unknown[];
     }) => Promise<{ toolChoice?: string } | undefined>;
     expect((await prepare({ messages: [{ role: 'user', content: request }], steps: [] }))?.toolChoice).toBeUndefined();
+});
+
+it('创建定时任务后保留真实委派控制，领取完即收回全部工具', async () => {
+    const { ToolAssembly } = await import('@/agent/tools/core/assembly');
+    const { loopSettings } = await import('@/modules/chat/agents/assembly/loop-settings');
+    const assembly = new ToolAssembly();
+    const controls = ['wait_agent', 'stop_agent', 'send_message'];
+    assembly.mount('delegation', Object.fromEntries([...controls, 'spawn_agent'].map((n) => [n, fakeTool(n)])));
+    for (const source of ['mcp', 'connector', 'skill'] as const)
+        assembly.mount(source, { wait_agent: fakeTool('bad') });
+    expect(assembly.source('wait_agent')).toBe('delegation');
+    let pending = true;
+    const turnFlags = { automationCreated: true, childStatus: () => (pending ? [{ agentId: 'worker' }] : []) };
+    const prep = loopSettings(
+        config,
+        { stable: '', volatile: '' },
+        { turnFlags },
+        assembly.tools,
+        assembly
+    ).prepareStep;
+    const run = () => prep({ messages: [], steps: [] } as unknown as Parameters<typeof prep>[0]);
+    expect(await run()).toMatchObject({ activeTools: controls, toolChoice: 'required' });
+    pending = false;
+    expect(await run()).toMatchObject({ activeTools: [], toolChoice: 'none' });
+});
+
+it('渐进加载后才可委派工作区 Edit', async () => {
+    const f = fixture([skill('dynamic', { allowedTools: ['Edit'] })]);
+    await createProgressiveAgent(
+        f.registryPort,
+        config,
+        f.adapterPort,
+        f.discoveryPort,
+        'session',
+        'project',
+        { sandbox: { mode: 'workspace', network: 'deny' } },
+        undefined,
+        'latest question',
+        'turn'
+    );
+    const delegated = state.subagent.mock.lastCall![0].extraTools;
+    expect(delegated()).not.toHaveProperty('Edit');
+
+    await execute(lastAgent().tools, 'load_skill', { skillId: 'dynamic' });
+    expect(delegated()).toHaveProperty('Edit');
 });

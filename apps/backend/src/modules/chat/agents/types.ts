@@ -36,6 +36,7 @@ export interface TurnFlags {
 /** 单轮运行期选项：由 chat service 创建并持有，以便流结束后读取停止原因。 */
 export interface AgentRuntimeOptions {
     continuing?: boolean;
+    goalExecutionId?: string;
     onAgentProgress?: (event: AgentProgressEvent) => void;
     trace?: RunTrace;
     /** 后台任务不能重新武装目标，否则重置轮数上限后可无限自驱。 */

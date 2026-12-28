@@ -44,5 +44,6 @@ export function settleTurn(facts: TurnFacts) {
 
 // 后台独立任务和定时任务共享执行中断判定。Job 有独立结果台账，通知写回失败不重跑工具。
 export function executionError(reason?: string) {
+    if (reason === 'uncollected_agents') return '定时任务未领取全部子任务结果';
     return reason && reason !== 'stop' ? '执行提前结束（' + reason + '），请核对已完成的操作' : undefined;
 }

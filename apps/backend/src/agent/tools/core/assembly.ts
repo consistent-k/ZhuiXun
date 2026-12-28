@@ -1,6 +1,7 @@
 import type { ToolSet } from 'ai';
 
 import { wrapToolsWithHooks, type ToolHookRunner } from './hook-wrapper';
+import { DELEGATION_NAMES } from './tool-names';
 
 export type ToolSource = 'meta' | 'builtin' | 'skill' | 'connector' | 'shell' | 'web' | 'delegation' | 'mcp';
 
@@ -16,17 +17,18 @@ export class ToolAssembly {
     constructor(private readonly hooks?: ToolHookRunner) {}
     // MCP 在启动后异步连接，技能解析和历史恢复拿到的池可能比初始目录更新。
     trackMcp(pool: ToolSet) {
-        for (const name of Object.keys(pool)) this.mcpNames.add(name);
+        for (const name of Object.keys(pool)) if (!DELEGATION_NAMES.has(name)) this.mcpNames.add(name);
         return pool;
     }
     mount(source: ToolSource, group: ToolSet) {
         const wrapped = wrapToolsWithHooks(group, this.hooks);
         for (const [name, tool] of Object.entries(wrapped)) {
+            if (DELEGATION_NAMES.has(name) && source !== 'delegation') continue;
             Object.defineProperty(this.tools, name, {
                 value: tool,
-                writable: true,
+                writable: source !== 'delegation',
                 enumerable: true,
-                configurable: true
+                configurable: source !== 'delegation'
             });
             this.originals.set(name, group[name]);
             this.sources.set(name, source);

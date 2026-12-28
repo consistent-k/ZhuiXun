@@ -58,5 +58,6 @@ export type AgentProgressEvent = Pick<
     'id' | 'name' | 'description' | 'state' | 'createdAt' | 'endedAt' | 'steps' | 'result' | 'error' | 'parentWaiting'
 > & {
     agentId: string;
+    seq?: number;
     lastTool?: string;
 };

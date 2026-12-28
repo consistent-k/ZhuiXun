@@ -15,3 +15,14 @@ export function declaredBuiltins(allowed?: string[], denied?: string[]): string[
     const exclude = new Set(denied?.map(ruleBase));
     return BINDABLE_TOOLS.filter((name) => include.has(name) && !exclude.has(name));
 }
+
+// 编排协议的名称也是验收事件的身份边界。外部工具无论先后加载都不能占用。
+export const DELEGATION_NAMES: ReadonlySet<string> = new Set([
+    'spawn_agent',
+    'resume_agent',
+    'wait_agent',
+    'send_message',
+    'stop_agent',
+    'close_agent',
+    'list_agents'
+]);

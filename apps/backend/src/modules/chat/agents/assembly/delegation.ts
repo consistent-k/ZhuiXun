@@ -52,14 +52,13 @@ export async function desktopDelegation({
     const scope = JSON.stringify([
         workspace?.primaryDir,
         workspace?.temporaryDir,
-        workspace?.additionalDirs,
+        workspace?.additionalDirs?.slice().sort(),
         workspace?.sandbox,
         modelConfig.modelName,
         modelConfig.baseURL,
-        runtime?.background,
-        delegation.agents.map(({ id, model, access, allowedTools }) => [id, model, access, allowedTools])
+        runtime?.background
     ]);
-    delegation.pool.beginTurn(scope, !!runtime?.continuing);
+
     turnFlags.interruptChildren = () => delegation.pool.interrupt();
     turnFlags.childStatus = () => delegation.pool.status();
     // 子任务没有审批界面。沙盒要求逐页批准且无允许域名时，只有主会话能实际取证。
@@ -81,6 +80,10 @@ export async function desktopDelegation({
         onProgress: runtime?.onAgentProgress,
         hooks: runtime?.hooks,
         scope,
+        turnId,
+        cwd: workspace?.primaryDir ?? workspace?.temporaryDir,
+        continuing: !!runtime?.continuing,
+        goalExecutionId: runtime?.goalExecutionId,
         extraTools: () => {
             const selected: ToolSet = {};
             if (childWeb) selected.WebFetch = webTools.WebFetch;

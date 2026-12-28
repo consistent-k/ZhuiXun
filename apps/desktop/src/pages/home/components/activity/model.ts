@@ -2,6 +2,8 @@ import { getToolName, isToolUIPart, type FileUIPart, type ReasoningUIPart, type 
 
 import { ASK_USER_QUESTION_TOOL, type AnyToolPart } from '@/chat/interactions';
 
+import { batchStatus } from './delegation';
+
 /**
  * Agent 活动流视图模型：把 AI SDK 的 `UIMessage.parts` 转成可渲染的 `TimelineNode[]`。
  *
@@ -143,6 +145,13 @@ export function normalizeToolStatus(part: AnyToolPart): ToolRunStatus {
                 (part.output as { canceled?: unknown } | undefined)?.canceled === true
             )
                 return 'canceled';
+            const name = getToolName(part);
+            const out = part.output as Record<string, unknown> | undefined;
+            if (name === 'wait_agent' && out?.pending === true) return 'success';
+            if ((name === 'wait_agent' || name === 'spawn_agent') && out) {
+                const batch = batchStatus(out, name === 'spawn_agent');
+                if (batch) return batch.ok ? 'success' : 'warning';
+            }
             if (isSoftFailure(part.output)) return 'warning';
             // 只有领取结果时才要求返回完整结论。
             if (getToolName(part) === 'wait_agent') {

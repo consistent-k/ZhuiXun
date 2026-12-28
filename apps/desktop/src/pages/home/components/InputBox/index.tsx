@@ -376,9 +376,7 @@ export function InputBox({ expanding, onSend, onStop, disabled, loading, blocked
             onDragOver={handleDragOver}
             onDragLeave={handleDragLeave}
         >
-            {loading && currentConversationId && (
-                <AgentProgress key={currentConversationId} sessionId={currentConversationId} />
-            )}
+            {currentConversationId && <AgentProgress key={currentConversationId} sessionId={currentConversationId} />}
             <input
                 type="file"
                 hidden

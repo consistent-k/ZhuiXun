@@ -22,3 +22,23 @@ export function delegationSummary(input: Record<string, unknown>, output: Record
         stats.push(`${tokens.toLocaleString('zh-CN')} Token`);
     return { kindLabel: `子任务 · ${label}`, secondary: stats.join(' · ') || undefined };
 }
+
+export function batchStatus(output: Record<string, unknown>, spawn: boolean) {
+    const rows = output.results;
+    if (!Array.isArray(rows)) return;
+    const successful = rows.filter(
+        (r) => r && typeof r === 'object' && r.ok === true && !r.error && !r.canceled
+    ).length;
+    const accepted =
+        typeof output.accepted === 'number' &&
+        Number.isSafeInteger(output.accepted) &&
+        output.accepted >= 0 &&
+        output.accepted <= rows.length
+            ? output.accepted
+            : undefined;
+    const count = spawn ? Math.min(successful, accepted ?? 0) : successful;
+    return {
+        ok: !!rows.length && count === rows.length && output.ok !== false && !output.error,
+        label: (spawn ? '已接纳 ' : '领取成功 ') + count + ' / ' + rows.length + ' 项'
+    };
+}

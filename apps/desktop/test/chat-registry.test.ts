@@ -383,7 +383,7 @@ it('活动查询成功但回放连接断网，恢复后只重试失败项并核�
     expect(api.saveConversationApi).not.toHaveBeenCalled();
 });
 
-it('子智能体进度复用聊天流，瞬态帧不写入消息，结束清理且不另发请求', async () => {
+it.each([true, false])('子智能体复用聊天流，审批暂停=%s 时保留进度，正常结束清理', async (paused) => {
     let stream!: ReadableStreamDefaultController<Uint8Array>;
     const response = new Response(
         new ReadableStream<Uint8Array>({
@@ -412,12 +412,18 @@ it('子智能体进度复用聊天流，瞬态帧不写入消息，结束清理�
     };
     const send = (part: unknown) => stream.enqueue(new TextEncoder().encode('data: ' + JSON.stringify(part) + '\n\n'));
     send({ type: 'start' });
+    for (const data of [null, {}, { ...row, result: {} }, { ...row, state: 'unknown' }])
+        send({ type: 'data-agent-progress', transient: true, data });
     send({ type: 'data-agent-progress', transient: true, data: row });
     await vi.waitFor(() => expect(useAgentProgressStore.getState().sessions.get('progress')).toEqual([row]));
+    if (paused) {
+        send({ type: 'tool-input-available', toolCallId: 'call', toolName: 'Bash', input: { command: 'echo ok' } });
+        send({ type: 'tool-approval-request', approvalId: 'approval', toolCallId: 'call' });
+    }
     send({ type: 'finish' });
     stream.close();
     await sent;
-    expect(useAgentProgressStore.getState().sessions.has('progress')).toBe(false);
+    expect(useAgentProgressStore.getState().sessions.has('progress')).toBe(paused);
     expect(JSON.stringify(chat.messages)).not.toContain('data-agent-progress');
     expect(fetch).toHaveBeenCalledTimes(1);
 });

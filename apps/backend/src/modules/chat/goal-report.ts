@@ -12,7 +12,8 @@ export function goalReport(
     pending: boolean,
     before: Task[],
     after: Task[],
-    work: WorkspaceSummary[]
+    work: WorkspaceSummary[],
+    evidence?: { unclaimed: string[]; reviews: Map<string, { result: string; sources: string[] }> }
 ): GoalRound {
     const parts = message.parts.filter(isToolUIPart);
     const metadata = message.metadata as { turnTokens?: number; estimatedCost?: AgentRun['cost'] } | undefined;
@@ -133,8 +134,17 @@ export function goalReport(
                 if (current > reviewStep) rejectedReview = false;
                 reviewStep = current;
                 // 仅有通过标记不能证明已复核，必须能追溯到子任务并有独立的复核说明。
+                // 工具名和通过标签不是执行凭据。必须对应本轮已领取且实际取证的复核记录。
+                const proof = evidence?.reviews.get(out.runId ?? '');
+                const artifacts = goal.requireArtifact
+                    ? ([...work].reverse().find((w) => w.artifacts.length)?.artifacts ?? [])
+                    : [];
                 const lines = typeof out.result === 'string' ? out.result.trim().split('\n') : [];
                 if (
+                    !proof ||
+                    !proof.sources.length ||
+                    proof.result !== out.result ||
+                    artifacts.some((file) => file.kind !== 'workspace' || !proof.sources.includes(file.path)) ||
                     out.ok !== true ||
                     typeof out.runId !== 'string' ||
                     !out.runId.trim() ||
@@ -176,7 +186,7 @@ export function goalReport(
         report.issue = '等待用户确认，连续两轮没有新的进展';
     } else if (done) {
         if (!summary) report.issue = '缺少交付说明，请说明实际结果和验收依据';
-        else if (uncollected.size) report.issue = '仍有子任务结果未领取';
+        else if (uncollected.size || evidence?.unclaimed.length) report.issue = '仍有子任务结果未领取';
         else if (failure) report.issue = '本轮有未成功的工具调用，请复核实际结果';
         else if ([...ids].some((id) => !after.some((t) => t.id === id && t.status === 'completed')))
             report.issue = '关联清单尚未全部完成';

@@ -20,6 +20,10 @@ const message: UIMessage = {
     metadata: { turnTokens: 120, estimatedCost: { currency: 'CNY', amount: 0.1 } },
     parts: [{ type: 'text', text: '核对完成\n<goal_done>' }]
 };
+const proof = (id: string, summary: string) => ({
+    unclaimed: [],
+    reviews: new Map([[id, { result: summary + '\n<review_pass>', sources: ['/doc'] }]])
+});
 const spawn = (runId: string) => ({
     type: 'tool-spawn_agent' as const,
     state: 'output-available' as const,
@@ -58,7 +62,34 @@ it('只采纳实际 独立复核任务 工具结果，主模型自述不能替�
             ...message.parts
         ]
     };
-    const result = goalReport(goal, '1', review, true, false, [], [], []);
+    expect(goalReport(goal, '1', review, true, false, [], [], []).reviewed).toBe(false);
+    expect(goalReport(goal, '1', review, true, false, [], [], [], proof('forged', '已核对')).reviewed).toBe(false);
+    const checkFile = (path: string) =>
+        goalReport(
+            { ...goal, requireArtifact: true },
+            '1',
+            review,
+            true,
+            false,
+            [],
+            [],
+            [
+                {
+                    conversationId: 's',
+                    turnId: '1',
+                    revision: 1,
+                    status: 'completed',
+                    tasks: [],
+                    sources: [],
+                    changedPaths: [],
+                    artifacts: [{ kind: 'workspace', path, name: 'doc' }]
+                }
+            ],
+            proof('run', '已核对')
+        );
+    expect(checkFile('/different').reviewed).toBe(false);
+    expect(checkFile('/doc').reviewed).toBe(true);
+    const result = goalReport(goal, '1', review, true, false, [], [], [], proof('run', '已核对'));
     expect(result.issue).toBeUndefined();
     expect(result).toMatchObject({
         tokens: 130,
@@ -68,7 +99,9 @@ it('只采纳实际 独立复核任务 工具结果，主模型自述不能替�
         reviewed: true
     });
     review.parts.push({ type: 'tool-Edit', toolCallId: 'b', input: {}, state: 'output-available', output: {} });
-    expect(goalReport(goal, '1', review, true, false, [], [], []).issue).toContain('独立复核任务');
+    expect(goalReport(goal, '1', review, true, false, [], [], [], proof('run', '已核对')).issue).toContain(
+        '独立复核任务'
+    );
 });
 it.each([
     ['Bash', { exitCode: 2 }],
@@ -101,7 +134,8 @@ it('同一步写入与复核不能互证，后一步重新核对才放行；多�
             ...message.parts
         ]
     };
-    const verify = () => goalReport({ ...g, requireReview: true }, '1', m, true, false, [], [], []).issue;
+    const verify = () =>
+        goalReport({ ...g, requireReview: true }, '1', m, true, false, [], [], [], proof('review', '核对完成')).issue;
     expect(verify()).toContain('独立复核任务');
     m.parts.splice(1, 0, { type: 'step-start' });
     expect(verify()).toBeUndefined();
@@ -167,7 +201,8 @@ it.each(['connector_cli_send', 'write_memory', 'mcp__unknown'])('复审替代旧
             ...message.parts
         ]
     };
-    const verify = () => goalReport({ ...g, requireReview: true }, 't', m, true, false, [], [], []);
+    const verify = () =>
+        goalReport({ ...g, requireReview: true }, 't', m, true, false, [], [], [], proof('second', '已核对修正项'));
     expect(verify().reviewed).toBe(true);
     m.parts.push(
         { type: 'step-start' },
@@ -228,7 +263,7 @@ it('复核后批量登记完成与验收依据保留结论，变更任务范围�
         ]
     };
     const verify = (after: Task[] = completed) =>
-        goalReport({ ...g, requireReview: true }, 't', m, true, false, completed, after, []);
+        goalReport({ ...g, requireReview: true }, 't', m, true, false, completed, after, [], proof('r', '已核对算式'));
     expect(verify()).toMatchObject({ reviewed: true, taskIds: ['1', '2'] });
     expect(verify().issue).toBeUndefined();
     expect(verify([task])).toMatchObject({ issue: '关联清单尚未全部完成' });
@@ -262,7 +297,8 @@ it('异步审查按启动时刻校验，晚领取不能为后续写入背书，�
             ...message.parts
         ]
     };
-    const check = () => goalReport({ ...g, requireReview: true }, 't', m, true, false, [], [], []);
+    const check = () =>
+        goalReport({ ...g, requireReview: true }, 't', m, true, false, [], [], [], proof('second', '已核对修正项'));
     expect(check().issue).toContain('未领取');
     m.parts.splice(4, 0, {
         type: 'tool-wait_agent',
@@ -273,4 +309,9 @@ it('异步审查按启动时刻校验，晚领取不能为后续写入背书，�
     });
     expect(check().reviewed).toBe(false);
     expect(check().agents).toBe(1);
+});
+it('跨轮审批后直接声明完成仍受未领取记录阻断', () => {
+    expect(
+        goalReport(g, '2', message, true, false, [], [], [], { unclaimed: ['previous'], reviews: new Map() }).issue
+    ).toContain('未领取');
 });
