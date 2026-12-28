@@ -13,8 +13,10 @@ export default defineConfig({
     platform: 'node',
     target: 'node20',
     bundle: true,
-    noExternal: [/.*/],
-    external: ['@vscode/ripgrep'],
+    // tsup 优先匹配 noExternal，需从全量打包规则中排除可选模块。
+    noExternal: [/^(?!@aws-sdk\/client-s3$).*/],
+    // ExcelJS 仅读取本地附件。unzipper 仅在调用 Open.s3_v3 时才加载可选的 AWS SDK。
+    external: ['@vscode/ripgrep', '@aws-sdk/client-s3'],
     splitting: false,
     dts: false,
     sourcemap: false,
