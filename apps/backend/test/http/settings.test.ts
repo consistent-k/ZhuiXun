@@ -395,3 +395,60 @@ it('沙盒状态只读，不能通过设置接口解除隔离', async () => {
             .status
     ).toBe(404);
 });
+
+it('搜索密钥不进入设置响应或导出，留空保留，配置导入不改变搜索服务', async () => {
+    const service = { id: 'search', kind: 'brave', name: 'demo', endpoint: '', enabled: true };
+    const body = {
+        enabled: true,
+        strategy: 'single',
+        defaultId: 'search',
+        limit: 5,
+        providers: [{ ...service, apiKey: 'synthetic-search-key' }]
+    };
+    try {
+        const result = await request('search', 'PUT', body);
+        expect(result.data).toMatchObject({
+            providers: [{ configured: true, endpoint: 'https://api.search.brave.com/res/v1/web/search' }]
+        });
+        await request('search', 'PUT', { ...body, providers: [service] });
+        await request('import', 'POST', { search: { enabled: false } });
+        expect(settingsStore.searchConfig()?.providers[0].apiKey).toBe('synthetic-search-key');
+        expect(settingsStore.searchConfig()?.enabled).toBe(true);
+        expect(JSON.stringify([result, await request('search'), await request('export')])).not.toContain(
+            'synthetic-search-key'
+        );
+        await request('search', 'PUT', { ...body, providers: [{ ...service, kind: 'exa' }] }, 400);
+        await request('search/test', 'POST', { id: 'missing' }, 400);
+    } finally {
+        settingsStore.saveSearchSettings({ ...body, enabled: false, providers: [], defaultId: '' });
+    }
+});
+
+it('本机兼容服务可以免密发现和测试模型，远端服务仍要求密钥', async () => {
+    const fetcher = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(Response.json({ data: [{ id: 'qwen' }] }));
+    await request('providers', 'POST', {
+        ...provider,
+        kind: 'openai-compatible',
+        baseURL: 'http://127.0.0.1:11434/v1',
+        apiKey: ''
+    });
+    expect((await request('providers/demo/discover', 'POST')).data).toEqual({ models: ['qwen'] });
+    expect(fetcher).toHaveBeenCalledWith(
+        new URL('http://127.0.0.1:11434/v1/models'),
+        expect.objectContaining({ headers: {} })
+    );
+    expect((await request('providers/demo/test', 'POST', { model: 'm' })).data).toMatchObject({ ok: true });
+    await request('providers/demo', 'PUT', { baseURL: 'http://localhost.example.com/v1' });
+    expect((await request('providers/demo/discover', 'POST')).data).toMatchObject({ error: '未配置 API Key' });
+    expect(fetcher).toHaveBeenCalledOnce();
+});
+it('更换模型地址或协议不能转发已保存的密钥', async () => {
+    await request('providers', 'POST', provider);
+    expect((await request('providers/demo', 'PUT', { baseURL: 'https://other.example/v1' })).data).toMatchObject({
+        configured: false
+    });
+    await request('providers/demo', 'PUT', { apiKey: provider.apiKey });
+    expect((await request('providers/demo', 'PUT', { kind: 'openai-compatible' })).data).toMatchObject({
+        configured: false
+    });
+});

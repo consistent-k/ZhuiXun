@@ -8,7 +8,7 @@ import { createLogger } from '@/platform/logging/index';
 const log = createLogger('WebAudit');
 
 /** 查询串里的敏感参数：值替换为 `***`，避免把 token / 签名写进审计文件。 */
-const SENSITIVE_PARAM = /^(token|access_token|key|api_key|apikey|sig|signature|password|passwd|secret|code|auth)$/i;
+const SENSITIVE_PARAM = /^(q|token|access_token|key|api_key|apikey|sig|signature|password|passwd|secret|code|auth)$/i;
 
 /** 打码 URL 的敏感查询参数；非法 URL 原样返回。 */
 export function maskUrl(raw: string): string {
@@ -32,7 +32,7 @@ function hostOf(raw: string): string {
 }
 
 export interface WebAuditEntry {
-    tool: 'WebFetch';
+    tool: 'WebFetch' | 'WebSearch';
     url: string;
     host?: string;
     /** HTTP 状态码（成功或 HTTP_ERROR 时）。 */

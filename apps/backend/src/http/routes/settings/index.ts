@@ -6,6 +6,8 @@ import { z } from 'zod';
 
 import { discoverModels, modelFailure } from '@/agent/model/discovery';
 import { createModel } from '@/agent/model/provider';
+import { runProvider } from '@/agent/tools/builtin/search-providers';
+import { hasModelAuth } from '@/config/model-auth';
 import {
     addProvider,
     APP_PREFS_DEFAULTS,
@@ -18,6 +20,9 @@ import {
     importSettings,
     isValidUserEnvKey,
     isValidWebProxyUrl,
+    getSearchSettings,
+    saveSearchSettings,
+    searchConfig,
     listEnvKeys,
     listProviders,
     ProviderError,
@@ -173,7 +178,7 @@ settings.post('/api/settings/providers/:name/test', async (c) => {
 
     const apiKey = provider.apiKey;
     const modelName = parsed.data.model;
-    if (!apiKey) return ok(c, { ok: false, error: '未配置 API Key' });
+    if (!hasModelAuth(provider)) return ok(c, { ok: false, error: '未配置 API Key' });
     if (!provider.models.includes(modelName)) return ok(c, { ok: false, error: '未配置此模型' });
 
     try {
@@ -369,9 +374,32 @@ settings.delete('/api/settings/env/:key', (c) => {
     return ok(c, { removed: true });
 });
 
-// ---------- Web 访问（settings.json web 段；本期仅 WebFetch；schema 定义在导入导出段之前，供导入复用）----------
+// 服务配置与 Web 访问分开，永不把原始密钥、远端响应和请求头返回设置页。
+settings.get('/api/settings/search', (c) => ok(c, getSearchSettings()));
+settings.put('/api/settings/search', async (c) => {
+    const body = await c.req.json().catch(() => null);
+    try {
+        return ok(c, saveSearchSettings(body));
+    } catch (error) {
+        if (error instanceof Error && !('code' in error)) return fail(c, 400, error.message);
+        return fail(c, 500, '保存搜索配置失败');
+    }
+});
+settings.post('/api/settings/search/test', async (c) => {
+    const id = (await c.req.json().catch(() => null))?.id;
+    const p = searchConfig()?.providers.find((x) => x.id === id);
+    if (!p) return fail(c, 400, '请先保存搜索服务');
+    const web = getWebSettings();
+    if (!web.enabled || !web.fetchEnabled) return fail(c, 400, '请先开启 Web 访问与网页读取');
+    const start = Date.now();
+    const result = await runProvider(p, { query: 'example domain', limit: 3 }, c.req.raw.signal);
+    return ok(c, {
+        ok: !!result.hits,
+        ms: Date.now() - start,
+        detail: result.error ?? '返回 ' + result.hits?.length + ' 项结果'
+    });
+});
 
-// 读取 Web 配置（不含任何密钥；本期没有搜索 key）
 settings.get('/api/settings/web', (c) => {
     return ok(c, getWebSettings());
 });

@@ -6,13 +6,15 @@ import type { AgentProfile } from '@zhuixun/shared';
 import { z } from 'zod';
 
 import { SerialQueue, writeJsonAtomic } from '@/config/atomic-json';
+import { hasModelAuth } from '@/config/model-auth';
 import { paths } from '@/config/paths';
 import { resolveModelRef, listProviders } from '@/config/settings-store';
 import { quarantineCorrupt } from '@/platform/fs/quarantine';
 
 export function resolveAgentModel(ref: string) {
-    if (!listProviders().some((p) => p.configured && p.models.some((m) => p.name + '/' + m === ref))) return null;
-    return resolveModelRef(ref);
+    if (!listProviders().some((p) => p.models.some((m) => p.name + '/' + m === ref))) return null;
+    const config = resolveModelRef(ref);
+    return config && hasModelAuth(config) ? config : null;
 }
 export const profileInput = z.object({
     name: z.string().trim().min(1).max(48),
@@ -58,7 +60,7 @@ export async function changeProfile(id: string | undefined, input?: z.infer<type
             if (all.some((p) => p.name === input.name && p.id !== id)) throw new ProfileError('名称已存在');
             if (input.access === 'execute' && !input.allowedTools?.length)
                 throw new ProfileError('请选择允许的执行工具');
-            if (input.model && input.enabled && !resolveAgentModel(input.model)?.apiKey)
+            if (input.model && input.enabled && !resolveAgentModel(input.model))
                 throw new ProfileError('所选模型不可用');
             if (input.costLimit && !input.currency) throw new ProfileError('请指定预算币种');
             const next = { ...input, id: id ?? randomUUID() };

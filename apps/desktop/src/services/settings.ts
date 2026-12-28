@@ -1,4 +1,6 @@
 import type {
+    SearchSettingsView,
+    SearchSettingsInput,
     SandboxStatus,
     AgentMode,
     AppSettingsView,
@@ -155,4 +157,14 @@ export function fetchSandboxStatusApi(): Promise<BaseResponse<SandboxStatus>> {
 
 export function discoverModelsApi(name: string): Promise<BaseResponse<{ models: string[]; error?: string }>> {
     return request.post('/api/settings/providers/' + encodeURIComponent(name) + '/discover', { hideError: true });
+}
+
+export function fetchSearchSettingsApi(): Promise<BaseResponse<SearchSettingsView>> {
+    return request.get('/api/settings/search');
+}
+export function updateSearchSettingsApi(data: SearchSettingsInput): Promise<BaseResponse<SearchSettingsView>> {
+    return request.put('/api/settings/search', { data });
+}
+export function testSearchApi(id: string): Promise<BaseResponse<{ ok: boolean; ms: number; detail: string }>> {
+    return request.post('/api/settings/search/test', { data: { id } });
 }

@@ -7,6 +7,7 @@ import { getToolName, isToolUIPart, type UIMessage } from 'ai';
 import { QuestionValidationError, validateQuestionMessages } from '@/agent/tools/builtin/question-validation';
 import type { ProposalEdit } from '@/agent/tools/delegation/worker-proposal';
 import { activeModel, modelByRef } from '@/config/model';
+import { hasModelAuth } from '@/config/model-auth';
 import { WORKSPACE_DIR } from '@/config/shell';
 import type { ResolvedModel } from '@/config/types';
 import { normalizeAttachments } from '@/modules/chat/attachments/normalize';
@@ -34,7 +35,7 @@ function assertValidQuestionMessages(messages: UIMessage[]): void {
 /** 解析模型：请求指定引用优先，否则用激活模型；密钥始终留在后端。 */
 function resolveModel(ref?: string): ResolvedModel {
     const config = ref ? modelByRef(ref) : activeModel();
-    if (!config || !config.apiKey) {
+    if (!config || !hasModelAuth(config)) {
         throw new ChatTurnError(
             400,
             ref

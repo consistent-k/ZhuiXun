@@ -84,9 +84,14 @@ export async function desktopDelegation({
         cwd: workspace?.primaryDir ?? workspace?.temporaryDir,
         continuing: !!runtime?.continuing,
         goalExecutionId: runtime?.goalExecutionId,
+        childWeb,
         extraTools: () => {
             const selected: ToolSet = {};
-            if (childWeb) selected.WebFetch = webTools.WebFetch;
+            if (childWeb) {
+                selected.WebFetch = webTools.WebFetch;
+                if (webTools.WebSearch && assembly.source('WebSearch') === 'web')
+                    selected.WebSearch = webTools.WebSearch;
+            }
             if (!runtime?.background && sessionId && turnId) {
                 for (const name of ['Bash', 'Write', 'Edit', ...assembly.mcpNames]) {
                     if (

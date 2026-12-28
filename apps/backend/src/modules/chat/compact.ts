@@ -3,6 +3,7 @@ import type { UIMessage } from 'ai';
 
 import { forceCompactContext } from '@/agent/compaction';
 import { activeModel, modelByRef } from '@/config/model';
+import { hasModelAuth } from '@/config/model-auth';
 import { getConversationStore, isValidConversationId, type StoredMessage } from '@/modules/conversations';
 import { createLogger } from '@/platform/logging/index';
 
@@ -56,7 +57,7 @@ export async function compactConversation(id: string, instructions?: string): Pr
         const conv = await store.get(id);
         if (!conv) throw new CompactError(404, '会话不存在');
         const model = conv.modelRef ? modelByRef(conv.modelRef) : activeModel();
-        if (!model || !model.apiKey) {
+        if (!model || !hasModelAuth(model)) {
             throw new CompactError(400, '未配置激活模型，请先在「设置 → 模型配置」中添加 provider 并选择激活模型');
         }
 

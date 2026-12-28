@@ -103,7 +103,9 @@ export function goalReport(
                     (item) =>
                         item?.taskId &&
                         item.status === 'completed' &&
-                        Object.keys(item).every((key) => ['taskId', 'status', 'acceptance', 'activeForm'].includes(key))
+                        Object.keys(item).every((key) =>
+                            ['taskId', 'status', 'acceptance', 'activeForm', 'takeoverOf'].includes(key)
+                        )
                 )
             )
                 continue;

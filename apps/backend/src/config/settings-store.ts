@@ -23,6 +23,7 @@ import type {
 } from '@/config/types';
 
 import { paths } from './paths';
+import { normalizeSearch, searchView, type SearchConfig } from './search';
 
 /** HTTP 响应与落盘偏好共享字段定义；落盘允许省略，由读取层填充默认值。 */
 export type { AgentMode };
@@ -103,7 +104,7 @@ export interface PersonaSettings {
 
 /**
  * Web 访问配置段（settings.json 的 web）。
- * 本期只覆盖 WebFetch；搜索字段在 WebSearch 阶段再新增。
+ * 搜索端点只在本机配置，不随导入覆盖。
  */
 export interface WebSettings {
     enabled?: boolean;
@@ -158,7 +159,7 @@ export interface AppSettings {
     memory?: MemorySettings;
     /** 智能体风格配置段。 */
     persona?: PersonaSettings;
-    /** Web 访问配置段（本期仅 WebFetch）。 */
+    search?: SearchConfig;
     web?: WebSettings;
     /**
      * Hooks 信任与开关（hooks.json 本身只手工编辑）。**不参与导入导出**：
@@ -227,6 +228,7 @@ function loadSettings(): AppSettings {
             memory: raw.memory ?? {},
             persona: raw.persona ?? {},
             web: raw.web ?? {},
+            search: raw.search ? restoreSearch(raw.search) : undefined,
             hooks: raw.hooks ?? {}
         };
     } catch (error) {
@@ -248,7 +250,10 @@ function loadSettings(): AppSettings {
 
 // 日志只查询已经加载的缓存，不在写日志时触发配置加载或文件 I/O。
 export function configuredSecrets(): string[] {
-    return (cache?.model?.providers ?? [])
+    return [
+        ...(cache?.model?.providers ?? []),
+        ...(Array.isArray(cache?.search?.providers) ? cache.search.providers : [])
+    ]
         .map((p) => p?.apiKey)
         .filter((key): key is string => typeof key === 'string' && key.length > 0);
 }
@@ -405,7 +410,7 @@ export function addProvider(input: ProviderConfig): ProviderView {
 // MODEL_PROVIDER_CRUD_2
 
 /**
- * 更新 provider。空/缺省 apiKey 保留已存密钥；改名时同步改写 activeModel 前缀（避免引用断链）。
+ * 更新 provider。同协议同地址时空/缺省 apiKey 保留已存密钥；改名时同步改写 activeModel 前缀（避免引用断链）。
  * name 不存在抛 PROVIDER_NOT_FOUND；改名撞已有 name 抛 DUPLICATE_PROVIDER。
  */
 export function updateProvider(name: string, patch: Partial<ProviderConfig>, replacement?: string): ProviderView {
@@ -422,7 +427,10 @@ export function updateProvider(name: string, patch: Partial<ProviderConfig>, rep
         name: nextName,
         kind: patch.kind ?? cur.kind,
         baseURL: patch.baseURL ?? cur.baseURL,
-        apiKey: patch.apiKey ? patch.apiKey : cur.apiKey,
+        // 更换接收地址或协议时，不能把旧服务的密钥发给新服务。
+        apiKey:
+            patch.apiKey ||
+            ((patch.kind ?? cur.kind) === cur.kind && (patch.baseURL ?? cur.baseURL) === cur.baseURL ? cur.apiKey : ''),
         models: nextModels,
         modelMeta: pruneModelMeta(nextModels, patch.modelMeta ?? cur.modelMeta)
     };
@@ -711,6 +719,32 @@ export function isValidWebProxyUrl(value: string): boolean {
     return !!url?.hostname && url.pathname === '/';
 }
 
+// 单独隔离损坏的搜索配置，不能让错误的端点覆盖内置服务或影响模型配置加载。
+function restoreSearch(raw: unknown) {
+    try {
+        return normalizeSearch(raw);
+    } catch {
+        // 不能因其他设置写入永久覆盖损坏的服务列表和密钥。备份失败时不允许写回。
+        const file = settingsFile();
+        const backup = file + '.search-corrupt-' + Date.now();
+        fs.copyFileSync(file, backup, fs.constants.COPYFILE_EXCL);
+        fs.chmodSync(backup, 0o600);
+        console.warn('[Settings] 搜索配置已禁用，原配置已备份', { backup });
+        return undefined;
+    }
+}
+export function searchConfig() {
+    return readSettings().search;
+}
+export function getSearchSettings() {
+    return searchView(searchConfig());
+}
+export function saveSearchSettings(input: unknown) {
+    const settings = readSettings();
+    const search = normalizeSearch(input, settings.search);
+    commitSettings({ ...settings, search });
+    return searchView(search);
+}
 /** 读取 Web 访问配置（含默认值兜底与区间 clamp）。 */
 export function getWebSettings(): Required<WebSettings> {
     const w = readSettings().web ?? {};

@@ -2,10 +2,12 @@ import { useRequest } from 'ahooks';
 import { Alert, App, Button, Form, Input, Select, Spin } from 'antd';
 import { useRef, useState } from 'react';
 
+import { ModelConnection } from '@/components/ModelConnection';
+import { presetName } from '@/components/ModelConnection/presets';
 import { SUCCESS_CODE } from '@/constant/code';
 import { createProviderApi, fetchModelConfigApi, setActiveModelApi, testProviderApi } from '@/services';
 import type { ProviderKind } from '@/services';
-import { endpointRules, providerEndpoints } from '@/utils/provider-endpoint';
+import { providerEndpoints } from '@/utils/provider-endpoint';
 
 interface ModelStepProps {
     /** 向父级上报模型是否就绪（已存在激活模型或本次创建并激活成功），用于控制推进闸口 */
@@ -21,22 +23,13 @@ interface ModelFormValues {
     model: string;
 }
 
-const KIND_OPTIONS = [
-    { value: 'openai', label: 'OpenAI（原生）' },
-    { value: 'anthropic', label: 'Anthropic（原生）' },
-    { value: 'google', label: 'Google Gemini（原生）' },
-    { value: 'openai-compatible', label: 'OpenAI 兼容接口' }
-];
-
 /**
  * 引导第二步（必填闸口）：配置并激活一个模型 provider。
  * 挂载时探测后端已有激活模型，有则直接放行；否则需填写并保存后才放行。
  */
 export function ModelStep({ onState, onSaving }: ModelStepProps) {
     const { message } = App.useApp();
-    const [form] = Form.useForm<ModelFormValues>();
-    const addresses = useRef({ ...providerEndpoints });
-    const previousKind = useRef<ProviderKind>('openai');
+    const [expand, setExpand] = useState(false);
     const [active, setActive] = useState('');
     const [selected, setSelected] = useState('');
     const [saving, setSaving] = useState(false);
@@ -85,6 +78,7 @@ export function ModelStep({ onState, onSaving }: ModelStepProps) {
     const options = providers.flatMap((p) => p.models.map((model) => `${p.name}/${model}`));
 
     const selectModel = (ref: string) => {
+        setExpand(false);
         setSelected(ref);
         onState(!ref ? 'new' : ref === active ? 'active' : 'saved');
     };
@@ -102,7 +96,7 @@ export function ModelStep({ onState, onSaving }: ModelStepProps) {
                     name: values.name,
                     kind: values.kind,
                     baseURL: values.baseURL.trim(),
-                    apiKey: values.apiKey.trim(),
+                    apiKey: values.apiKey?.trim(),
                     models: [model]
                 });
                 if (res.code !== SUCCESS_CODE || !res.data) return;
@@ -111,9 +105,7 @@ export function ModelStep({ onState, onSaving }: ModelStepProps) {
                 mutate({ ...data, data: { ...data.data, providers: [...providers, res.data] } });
                 setSelected(ref);
                 onState('saved');
-                form.resetFields();
-                addresses.current = { ...providerEndpoints };
-                previousKind.current = 'openai';
+                setExpand(false);
             }
             const result = await setActiveModelApi(ref);
             if (result.code !== SUCCESS_CODE) return;
@@ -143,9 +135,7 @@ export function ModelStep({ onState, onSaving }: ModelStepProps) {
                     ]}
                 />
             ) : (
-                <p className="onboarding-step-desc">
-                    选择服务商使用的接口类型。使用 OpenRouter 等兼容服务时，请选择「OpenAI 兼容接口」。
-                </p>
+                <p className="onboarding-step-desc">选择服务商并填写模型 ID。使用自建网关时请选择自定义接口。</p>
             )}
 
             {selected ? (
@@ -167,64 +157,32 @@ export function ModelStep({ onState, onSaving }: ModelStepProps) {
                     />
                 </>
             ) : (
-                <Form
+                // 表单实例随新建页面一起卸载，防止重进后默认预设复用上一家的地址和密钥。
+                <Form<ModelFormValues>
                     id="onboarding-model-form"
-                    form={form}
                     layout="vertical"
                     autoComplete="off"
                     disabled={saving}
                     initialValues={{
                         kind: 'openai',
-                        name: providers.length ? '' : 'default',
+                        name: presetName(
+                            'OpenAI',
+                            providers.map((p) => p.name)
+                        ),
                         baseURL: providerEndpoints.openai
                     }}
                     scrollToFirstError={{ focus: true, block: 'center' }}
                     onFinish={save}
+                    onFinishFailed={({ errorFields }) =>
+                        setExpand(errorFields.some((e) => ['baseURL', 'name', 'kind'].includes(String(e.name[0]))))
+                    }
                 >
-                    <Form.Item
-                        name="name"
-                        label="服务商名称"
-                        extra="用于本地区分不同配置，例如 work 或 personal。"
-                        rules={[
-                            { required: true, message: '请输入服务商名称' },
-                            { pattern: /^[a-zA-Z0-9_-]+$/, message: '仅支持字母、数字、下划线和连字符' },
-                            {
-                                validator: (_, name) =>
-                                    providers.some((p) => p.name === name)
-                                        ? Promise.reject(new Error('该名称已使用，请选择已有模型或更换名称'))
-                                        : Promise.resolve()
-                            }
-                        ]}
-                    >
-                        <Input placeholder="例如 default" />
-                    </Form.Item>
-                    <Form.Item name="kind" label="接入类型" rules={[{ required: true }]}>
-                        <Select
-                            options={KIND_OPTIONS}
-                            onChange={(kind: ProviderKind) => {
-                                // 各协议地址独立保留，切换回来时不覆盖用户手填的网关。
-                                addresses.current[previousKind.current] = form.getFieldValue('baseURL') ?? '';
-                                previousKind.current = kind;
-                                form.setFieldValue('baseURL', addresses.current[kind]);
-                                form.setFieldValue('apiKey', '');
-                            }}
-                        />
-                    </Form.Item>
-                    <Form.Item
-                        name="baseURL"
-                        label="API 地址"
-                        rules={endpointRules}
-                        extra="填写服务商的基础地址，无需追加 /chat/completions。切换接入类型会清空密钥。"
-                    >
-                        <Input placeholder="https://api.openai.com/v1" autoComplete="url" />
-                    </Form.Item>
-                    <Form.Item
-                        name="apiKey"
-                        label="API Key"
-                        rules={[{ required: true, whitespace: true, message: '请输入 API Key' }]}
-                    >
-                        <Input.Password placeholder="输入服务商提供的密钥" autoComplete="new-password" />
-                    </Form.Item>
+                    <ModelConnection
+                        names={providers.map((p) => p.name)}
+                        expand={expand}
+                        setExpanded={setExpand}
+                        resetModelOnSwitch
+                    />
                     <Form.Item
                         name="model"
                         label="模型名称"

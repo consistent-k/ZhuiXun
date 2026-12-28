@@ -37,6 +37,7 @@ export interface AgentRun {
     endedAt?: number;
     steps: number;
     tokens?: number;
+    stepUsage?: { input?: number; output?: number; tools: number; finalizing: boolean }[];
     cost?: { currency: 'CNY' | 'USD'; amount: number };
     tools: string[];
     error?: string;

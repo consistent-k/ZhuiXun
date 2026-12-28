@@ -30,7 +30,7 @@ export function createTaskTools(
     sessionId?: string,
     updatePlan?: (
         session: string | undefined,
-        patches: Array<TaskUpdateInput & { acceptance?: string }>
+        patches: Array<TaskUpdateInput & { acceptance?: string; takeoverOf?: string }>
     ) => Promise<TaskBatchResult>
 ) {
     const statusEnum = z.enum(['pending', 'in_progress', 'completed']) satisfies z.ZodType<TaskStatus>;
@@ -81,6 +81,13 @@ export function createTaskTools(
                     .array(
                         z.object({
                             taskId: z.coerce.string().describe('要更新的任务 id'),
+                            takeoverOf: z
+                                .string()
+                                .uuid()
+                                .optional()
+                                .describe(
+                                    '主会话亲自补做并核验后填已领取的失败 task 的 runId，acceptance 写明补做内容与来源。复核和提案禁止接管。'
+                                ),
                             acceptance: z
                                 .string()
                                 .trim()

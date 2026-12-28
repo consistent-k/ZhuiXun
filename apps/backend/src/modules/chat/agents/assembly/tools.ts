@@ -6,6 +6,7 @@ import { createInteractionTools } from '@/agent/tools/builtin/interaction-tools'
 import { createJobTools } from '@/agent/tools/builtin/job-tools';
 import { createMemoryTools } from '@/agent/tools/builtin/memory-tools';
 import { createTaskTools } from '@/agent/tools/builtin/task-tools';
+import type { WebReader } from '@/agent/tools/builtin/web-reader';
 import { createWebTools } from '@/agent/tools/builtin/web-tools';
 import { createShellTools } from '@/agent/tools/shell/shell-tools';
 import { getMemorySettings, getWebSettings } from '@/config/settings-store';
@@ -95,12 +96,12 @@ export function skillWorkspaceDir(workspace?: AgentWorkspace): string | undefine
     return workspace?.primaryDir ? undefined : (workspace?.temporaryDir ?? WORKSPACE_DIR);
 }
 
-export function createWebToolsSafely(policy?: SandboxPolicy): ToolSet {
+export function createWebToolsSafely(policy?: SandboxPolicy, sessionId?: string, reader?: WebReader): ToolSet {
     if (policy?.network === 'deny') return {};
     try {
         const settings = getWebSettings();
         if (!settings.enabled || !settings.fetchEnabled) return {};
-        return policy?.network === 'ask' ? createWebTools(true) : createWebTools();
+        return createWebTools(policy?.network === 'ask', sessionId, reader);
     } catch (error) {
         log.error('创建 Web 工具失败，本轮不提供 WebFetch', { err: error });
         return {};

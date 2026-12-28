@@ -208,3 +208,14 @@ describe('middle truncation', () => {
         });
     });
 });
+
+it('订阅源保留链接与日期，拒绝 DTD 和任意 XML', () => {
+    for (const mime of ['text/xml', 'application/rss+xml', 'application/atom+xml']) {
+        expect(extract('<rss><item><link>https://example.org</link></item></rss>', { mime }).content).toContain(
+            'https://example.org'
+        );
+        expect(extract('<feed><entry><updated>2026</updated></entry></feed>', { mime }).content).toContain('2026');
+        expect(() => extract('<!DOCTYPE rss><rss/>', { mime })).toThrow();
+        expect(() => extract('<root/>', { mime })).toThrow();
+    }
+});

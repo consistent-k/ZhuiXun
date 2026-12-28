@@ -131,6 +131,29 @@ export async function observeWorkspacePart(id: string, turnId: string, part: Tex
     }
     if (part.type !== 'tool-result') return;
     const output = part.output as Record<string, unknown> | undefined;
+    // 批量 wait 的顶层失败不代表每项都失败；失败运行也可能已成功取回部分网页。
+    if (part.toolName === 'wait_agent') {
+        const links = new Map<string, string>();
+        for (const row of Array.isArray(output?.results) ? output.results : [output]) {
+            if (!Array.isArray(row?.sources)) continue;
+            for (const source of row.sources) {
+                if (typeof source?.url !== 'string' || !URL.canParse(source.url)) continue;
+                const link = new URL(source.url);
+                if (!['http:', 'https:'].includes(link.protocol) || link.username || link.password) continue;
+                links.set(
+                    link.href,
+                    typeof source.title === 'string' && source.title ? source.title.slice(0, 180) : link.href
+                );
+            }
+        }
+        if (links.size)
+            await updateWorkspace(id, turnId, (turn) => {
+                for (const [url, name] of links)
+                    if (!turn.summary.sources.some((s) => s.url === url))
+                        turn.summary.sources.push({ id: url, url, name });
+            });
+        return;
+    }
     if (output?.ok === false) return;
     const input = part.input as Record<string, unknown> | undefined;
     const task = ['TaskCreate', 'TaskUpdate', 'TaskList'].includes(part.toolName);
@@ -138,7 +161,12 @@ export async function observeWorkspacePart(id: string, turnId: string, part: Tex
         ['Read', 'Write', 'Edit'].includes(part.toolName) && typeof (input?.path ?? input?.file_path) === 'string'
             ? String(input?.path ?? input?.file_path)
             : undefined;
-    const url = part.toolName === 'WebFetch' && typeof input?.url === 'string' ? input.url : undefined;
+    const url =
+        part.toolName === 'WebFetch' && typeof input?.url === 'string'
+            ? typeof output?.finalUrl === 'string'
+                ? output.finalUrl
+                : input.url
+            : undefined;
     const sources = part.toolName === 'Bash' ? commandSources(output) : undefined;
     if (!task && !file && !url && !sources?.size) return;
     await updateWorkspace(id, turnId, (turn) => {

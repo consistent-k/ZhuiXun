@@ -93,6 +93,7 @@ export function categorize(toolName: string): ToolCategory {
         case 'Glob':
         case 'LS':
             return 'search';
+        case 'WebSearch':
         case 'WebFetch':
             return 'web';
         case 'spawn_agent':

@@ -583,6 +583,10 @@ describe('platform web fetcher: errors, deadline, abort and concurrency', () => 
         await settleMicrotasks();
         if (!already) controller.abort();
         await check;
+        if (already) {
+            expect(requests).toHaveLength(0);
+            return;
+        }
         expect(remove).toHaveBeenCalledWith('abort', expect.any(Function));
         expect(requests[0].destroy).toHaveBeenCalledOnce();
     });
@@ -815,4 +819,41 @@ describe('platform web facade: extraction and audit over fake transport', () => 
             );
         });
     });
+});
+
+it('搜索 POST 只发到审批的 HTTPS 端点，不带密钥重定向', async () => {
+    const api = {
+        current: () => true,
+        headers: { Authorization: 'Bearer fixture-only' },
+        body: JSON.stringify({ query: '测试' })
+    };
+    replies.push({ status: 307, headers: { location: 'https://other.example/' } });
+    await expect(requestUrl('https://public.example/search', { ...policy, api })).rejects.toMatchObject({
+        code: 'BLOCKED_HOST'
+    });
+    expect(requests).toHaveLength(1);
+    expect(requests[0].options).toMatchObject({
+        method: 'POST',
+        headers: { Authorization: 'Bearer fixture-only', 'Content-Length': Buffer.byteLength(api.body) }
+    });
+    expect(requests[0].end).toHaveBeenCalledWith(api.body);
+    await expect(requestUrl('http://public.example', { ...policy, api })).rejects.toMatchObject({
+        code: 'INVALID_URL'
+    });
+    expect(requests).toHaveLength(1);
+});
+
+it('搜索排队期间配置撤销，不建立第五个连接', async () => {
+    let enabled = true;
+    const api = { current: () => enabled, headers: { Authorization: 'Bearer fixture-only' } };
+    replies.push(...Array.from({ length: 4 }, () => ({ hold: true })));
+    const all = Promise.allSettled(
+        Array.from({ length: 5 }, () => requestUrl('https://public.example/search', { ...policy, api }))
+    );
+    await settleMicrotasks();
+    expect(requests).toHaveLength(4);
+    enabled = false;
+    for (const req of requests) req.deliver();
+    expect((await all)[4]).toMatchObject({ status: 'rejected', reason: { code: 'BLOCKED_HOST' } });
+    expect(requests).toHaveLength(4);
 });

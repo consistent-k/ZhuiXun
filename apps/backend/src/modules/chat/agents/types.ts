@@ -2,6 +2,7 @@ import type { AgentProgressEvent, ApprovalMode } from '@zhuixun/shared';
 
 import { type LoopGuard } from '@/agent/loop/guard';
 import type { RunTrace } from '@/agent/runtime/trace';
+import type { WebReader } from '@/agent/tools/builtin/web-reader';
 import { type ToolHookRunner } from '@/agent/tools/core/hook-wrapper';
 import type { SandboxPolicy } from '@/platform/sandbox';
 
@@ -27,6 +28,7 @@ export interface AgentWorkspace {
 
 /** 单轮内可变标记：工具 execute 置位、prepareStep 读取（同一轮共享）。 */
 export interface TurnFlags {
+    reader?: WebReader;
     childStatus?: () => { agentId: string; state?: string }[];
     interruptChildren?: () => Promise<void>;
     /** 本轮已创建定时任务：后续 step 收走全部工具，只允许一次纯文本确认（§11 决策）。 */

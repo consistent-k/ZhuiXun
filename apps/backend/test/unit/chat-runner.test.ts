@@ -302,6 +302,7 @@ describe('chat runner / routed composition', () => {
             collectRuns: expect.any(Function),
             onProgress: undefined,
             scope: expect.any(String),
+            childWeb: true,
             extraTools: expect.any(Function),
             hooks: undefined,
             canPropose: expect.any(Function),

@@ -1,7 +1,7 @@
 /**
  * Web 访问配置的前后端契约（HTTP DTO）。
  *
- * 本期只覆盖 WebFetch；搜索相关字段在 WebSearch 阶段再新增。
+ * 搜索配置独立保存，视图不携带密钥。
  */
 export type WebApprovalPolicy = 'never' | 'always';
 
@@ -29,3 +29,33 @@ export interface WebSettingsView {
 
 /** PUT /api/settings/web 的请求体：所有字段可选，按浅合并落盘。 */
 export type WebSettingsPatch = Partial<WebSettingsView>;
+
+export type SearchKind = 'tavily' | 'brave' | 'zhipu' | 'exa' | 'searxng' | 'custom';
+export interface SearchMapping {
+    method: 'GET' | 'POST';
+    auth: 'none' | 'bearer' | 'x-api-key';
+    queryField: string;
+    resultsPath: string;
+    url: string;
+    title: string;
+    snippet: string;
+}
+export interface SearchProviderView {
+    id: string;
+    name: string;
+    kind: SearchKind;
+    enabled: boolean;
+    endpoint: string;
+    configured: boolean;
+    mapping?: SearchMapping;
+}
+export interface SearchSettingsView {
+    enabled: boolean;
+    strategy: 'single' | 'fallback' | 'parallel';
+    defaultId: string;
+    limit: number;
+    providers: SearchProviderView[];
+}
+export type SearchSettingsInput = Omit<SearchSettingsView, 'providers'> & {
+    providers: (Omit<SearchProviderView, 'configured'> & { apiKey?: string })[];
+};

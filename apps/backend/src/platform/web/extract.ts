@@ -1,6 +1,8 @@
 import iconv from 'iconv-lite';
 import { NodeHtmlMarkdown } from 'node-html-markdown';
 
+import { WebAccessError } from './url-policy';
+
 /** 正文抽取结果：title 仅 HTML 页面有；content 已做过空白归一。 */
 export interface ExtractedPage {
     title?: string;
@@ -138,6 +140,14 @@ export function extractPage(body: Buffer, options: ExtractOptions): ExtractedPag
     const text = decodeBody(body, options.charset);
     const mime = options.mime.toLowerCase();
 
+    // 只接受订阅源，作为惰性文本保留标题、日期和链接。禁止 DTD，不解析实体、不跟随链接。
+    if (['application/rss+xml', 'application/atom+xml', 'application/xml', 'text/xml'].includes(mime)) {
+        if (/<!DOCTYPE|<!ENTITY/i.test(text) || !/^\s*(?:<\?xml[^>]*>\s*)?<(?:rss|feed)(?:\s|>)/i.test(text))
+            throw new WebAccessError('UNSUPPORTED_CONTENT_TYPE', '仅支持 RSS 或 Atom 订阅源');
+        return {
+            content: normalizeMarkdown(text.replace(/<\?xml[^>]*>/i, '').replace(/<(?:item|entry)\b/gi, '\nPYEND'))
+        };
+    }
     if (mime === 'application/json') {
         try {
             return { content: JSON.stringify(JSON.parse(text), null, 2) };

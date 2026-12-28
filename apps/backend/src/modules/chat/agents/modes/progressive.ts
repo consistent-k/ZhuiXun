@@ -3,6 +3,7 @@ import { ToolLoopAgent, toolSearch, type ToolSet } from 'ai';
 import { capabilitiesOf } from '@/agent/context/capabilities';
 import { buildDesktopInstructions } from '@/agent/context/prompts';
 import { createModel } from '@/agent/model/provider';
+import { WebReader } from '@/agent/tools/builtin/web-reader';
 import { ToolAssembly } from '@/agent/tools/core/assembly';
 import { SEARCH_TOOLS } from '@/agent/tools/core/tool-names';
 import { createSkillCallRepair } from '@/agent/tools/skills/skill-call-repair';
@@ -72,7 +73,11 @@ export async function createProgressiveAgent(
 
     // 内置 Web 工具：只读、仅 1 个工具，纳入种子集免 load_skill 直达；
     // 同时作为技能 allowed-tools: WebFetch 的解析候选池。
-    const webTools = createWebToolsSafely(workspace?.sandbox);
+    const webTools = createWebToolsSafely(
+        workspace?.sandbox,
+        sessionId,
+        (turnFlags.reader ??= new WebReader(modelConfig))
+    );
 
     // 例外：只读检索类 Grep/Glob/LS 是高频基础能力，纳入种子集免 load_skill 直达（见下 Object.assign）。
     const readOnlyShellTools: ToolSet = {};

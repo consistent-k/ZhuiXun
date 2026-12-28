@@ -76,7 +76,7 @@ export function assessApproval(toolName: string, input: unknown, requestReason?:
         return { level: 'high', source, scope: readString(record, ['name']) };
     }
 
-    if (toolName === 'WebFetch') {
+    if (toolName === 'WebFetch' || toolName === 'WebSearch') {
         const url = readString(record, ['url']);
         return { level: 'low', source, scope: url ? hostOf(url) : undefined };
     }

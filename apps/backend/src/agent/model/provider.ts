@@ -29,7 +29,8 @@ export function createTimeoutFetch(timeoutMs: number): typeof fetch {
         );
         const signal = init?.signal ? AbortSignal.any([controller.signal, init.signal]) : controller.signal;
         try {
-            const response = await fetch(input, { ...init, signal });
+            // 禁止 307/308 将含会话内容的请求体转发到其他服务，包括免密本机端点。
+            const response = await fetch(input, { ...init, signal, redirect: 'error' });
             if (!response.body) return response;
             const reader = response.body.getReader();
             const body = new ReadableStream<Uint8Array>({

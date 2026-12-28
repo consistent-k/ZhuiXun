@@ -1270,3 +1270,40 @@ it('真实读取原文并明确通过才可验收复核清单', async () => {
     await tools.wait_agent.execute!({ agentId: child.agentId }, options);
     expect((await finish()).ok).toBe(true);
 });
+
+it.each([72000, 100001])('多页并发取证后预留总结，硬超限仍带回来源 %i', async (tokens) => {
+    const url = 'https://example.org/news';
+    const WebFetch = tool({
+        inputSchema: z.object({ url: z.string() }),
+        execute: async () => ({ ok: true, url, title: '新闻', content: '原始事实'.repeat(6000) })
+    });
+    const { tools } = fixture({}, { extraTools: () => ({ WebFetch }), toolApproval: async () => 'approved' as const });
+    const model = new MockLanguageModelV4({
+        doGenerate: [
+            {
+                ...textResult(''),
+                content: Array.from({ length: 5 }, (_, i) => ({
+                    type: 'tool-call' as const,
+                    toolCallId: 'call' + i,
+                    toolName: 'WebFetch',
+                    input: JSON.stringify({ url })
+                })),
+                finishReason: { unified: 'tool-calls', raw: undefined },
+                usage: { ...usage, inputTokens: { ...usage.inputTokens, total: tokens } }
+            },
+            textResult('摘要')
+        ]
+    });
+    vi.mocked(createModel).mockReturnValue(model);
+    const out = await runChild(tools, { capabilities: ['web'], requiredTools: ['WebFetch'] }, options);
+    expect(out).toMatchObject({
+        ok: tokens < 100000,
+        sources: [{ url, title: '新闻', excerpt: expect.stringContaining('原始事实') }]
+    });
+    if (tokens < 100000) {
+        const last = model.doGenerateCalls[1];
+        expect(JSON.stringify(last.prompt).length).toBeLessThan(24000);
+        expect(JSON.stringify(last.prompt)).toContain('立即总结');
+        expect(last.tools ?? []).toHaveLength(0);
+    } else expect(model.doGenerateCalls).toHaveLength(1);
+});

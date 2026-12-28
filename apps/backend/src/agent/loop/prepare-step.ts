@@ -47,12 +47,18 @@ export function composePrepareStep(...parts: Array<PrepareStepPart | undefined>)
 
 // 快照只在最近一步保留全文。裁剪模型副本，不修改 UI、审计记录或工具协议字段。
 export const boundCommandHistory: PrepareStepPart = ({ messages }) => {
+    const bounded = boundHistory(messages);
+    return bounded === messages ? undefined : { messages: bounded };
+};
+export function boundHistory(messages: ModelMessage[]) {
     const lastUser = messages.map((m) => m.role).lastIndexOf('user');
     let changed = false;
     const copy = messages.map((message, index): ModelMessage => {
-        if (message.role !== 'tool' || index === messages.length - 1) return message;
-        const limit = index < lastUser ? 1200 : 4500;
-        function clip(text: string) {
+        if (message.role !== 'tool') return message;
+        const latest = index === messages.length - 1;
+        const pages = message.content.filter((p) => p.type === 'tool-result' && p.toolName === 'WebFetch').length;
+        if (latest && !pages) return message;
+        function clip(text: string, limit: number) {
             if (text.length <= limit) return text;
             changed = true;
             const tail = Math.floor(limit / 3);
@@ -67,17 +73,101 @@ export const boundCommandHistory: PrepareStepPart = ({ messages }) => {
         return {
             ...message,
             content: message.content.map((part) => {
-                if (part.type !== 'tool-result' || part.toolName !== 'Bash') return part;
+                if (part.type !== 'tool-result') return part;
+                const web = part.toolName === 'WebFetch';
+                const skill = part.toolName === 'load_skill';
+                if (!web && (latest || (!skill && part.toolName !== 'Bash'))) return part;
+                // 同一步多页并行按批分摊，旧步骤只保留可回查摘要。技能首读保留当前页全文。
+                const limit = web
+                    ? Math.max(160, Math.floor((latest ? 12000 : 2400) / pages))
+                    : index < lastUser
+                      ? 1200
+                      : skill
+                        ? 2400
+                        : 4500;
                 const out = part.output;
-                if (out.type === 'text') return { ...part, output: { ...out, value: clip(out.value) } };
+                if (out.type === 'text') return { ...part, output: { ...out, value: clip(out.value, limit) } };
                 if (out.type !== 'json' || !out.value || typeof out.value !== 'object' || Array.isArray(out.value))
                     return part;
                 const value: JSONObject = { ...(out.value as JSONObject) };
-                for (const key of ['stdout', 'stderr'])
-                    if (typeof value[key] === 'string') value[key] = clip(value[key]);
+                if (
+                    web &&
+                    typeof value.content === 'string' &&
+                    typeof value.offset === 'number' &&
+                    !value.evidence &&
+                    value.content.length > limit
+                ) {
+                    // 分页内容只能从尾部裁剪并同步游标，否则下一页会跳过模型未看到的中间段。
+                    value.content = value.content.slice(0, limit);
+                    value.nextOffset = value.offset + limit;
+                    value.truncated = true;
+                    changed = true;
+                }
+                for (const key of web ? ['content'] : skill ? ['instructions'] : ['stdout', 'stderr'])
+                    if (typeof value[key] === 'string') value[key] = clip(value[key], limit);
                 return { ...part, output: { ...out, value } };
             })
         };
     });
-    return changed ? { messages: copy } : undefined;
-};
+    return changed ? copy : messages;
+}
+
+// 对刚写入的 Markdown 做链接覆盖核对。只给出位置，不复述 URL 或将外部正文提升为指令。
+export function citationGaps(messages: ModelMessage[]) {
+    const last = messages.at(-1);
+    if (last?.role !== 'tool' || !last.content.some((p) => p.type === 'tool-result' && p.toolName === 'Write'))
+        return [];
+    const seen = new Set<string>();
+    const links = new Set<string>();
+    function normalize(raw: unknown) {
+        if (typeof raw !== 'string' || !URL.canParse(raw)) return;
+        const url = new URL(raw);
+        if (!['https:', 'http:'].includes(url.protocol)) return;
+        url.hash = '';
+        return url.href;
+    }
+    function record(raw: unknown) {
+        const url = normalize(raw);
+        if (url) seen.add(url);
+    }
+    const writes = new Set(
+        last.content.flatMap((p) =>
+            p.type === 'tool-result' && p.toolName === 'Write' && !p.output.type.startsWith('error')
+                ? [p.toolCallId]
+                : []
+        )
+    );
+    for (const message of messages.slice(messages.map((m) => m.role).lastIndexOf('user') + 1)) {
+        if (message.role === 'assistant' && Array.isArray(message.content))
+            for (const call of message.content) {
+                if (call.type !== 'tool-call' || call.toolName !== 'Write' || !writes.has(call.toolCallId)) continue;
+                const input = call.input as { path?: string; content?: string } | null;
+                if (
+                    typeof input?.path !== 'string' ||
+                    !input.path.toLowerCase().endsWith('.md') ||
+                    typeof input.content !== 'string'
+                )
+                    continue;
+                for (const match of input.content.matchAll(/https?:\/\/[^\s<>()\]"'，。；]+/gi)) {
+                    const url = normalize(match[0]);
+                    if (url) links.add(url);
+                }
+            }
+        if (message.role !== 'tool') continue;
+        for (const part of message.content) {
+            if (part.type !== 'tool-result' || part.output.type !== 'json') continue;
+            const out = part.output.value as JSONObject | null;
+            if (part.toolName === 'WebFetch' && out?.ok === true) {
+                record(out.url);
+                record(out.finalUrl);
+            }
+            if (part.toolName === 'wait_agent' && out)
+                for (const item of Array.isArray(out.results) ? out.results : [out]) {
+                    const sources = (item as JSONObject | null)?.sources;
+                    if (Array.isArray(sources))
+                        for (const source of sources) record((source as JSONObject | null)?.url);
+                }
+        }
+    }
+    return [...links].flatMap((link, i) => (seen.has(link) ? [] : [i + 1]));
+}

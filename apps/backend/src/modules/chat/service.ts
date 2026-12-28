@@ -328,8 +328,11 @@ export async function runChatTurn(
                     // 观察放在恢复层外：已被重试恢复的首输出前错误不会到这里，只看到最终下发的 part。
                     const reactiveAgent = withStreamObserver(withPreOutputRecovery(agent, handlers), (part) => {
                         trace.observe(part);
-                        if (part.type === 'finish')
-                            trace.usage(part.totalUsage?.inputTokens, part.totalUsage?.outputTokens);
+                        if (part.type === 'finish') {
+                            const combined =
+                                (part.totalUsage && turnFlags.reader?.merge(part.totalUsage)) || part.totalUsage;
+                            trace.usage(combined?.inputTokens, combined?.outputTokens);
+                        }
                         if (canResume && turnId && (part.type === 'tool-result' || part.type === 'source')) {
                             workspaceUpdates = workspaceUpdates
                                 .then(() => observeWorkspacePart(chatId, turnId, part))
@@ -370,6 +373,7 @@ export async function runChatTurn(
                                 return undefined;
                             }
                             if (part.type === 'finish') {
+                                const combined = turnFlags.reader?.merge(part.totalUsage) ?? part.totalUsage;
                                 const stopReason = resolveStopReason(loopGuard.state.stopReason, streamFailed);
                                 if (loopGuard.state.stopReason) {
                                     log.info('工具循环护栏截停', { chatId, ...loopGuard.state });
@@ -377,8 +381,8 @@ export async function runChatTurn(
                                 return {
                                     usage: toUsageMetadata(lastStepUsage ?? part.totalUsage),
                                     // 全部步骤合计用于查看本轮消耗，不能替代最后一步的压缩判阈。
-                                    turnTokens: toUsageMetadata(part.totalUsage).totalTokens,
-                                    ...estimateTurn(config, part.totalUsage),
+                                    turnTokens: toUsageMetadata(combined).totalTokens,
+                                    ...estimateTurn(config, combined),
                                     ...(compactionUsageScope ? { compactionUsageScope } : {}),
                                     ...(aiTitle ? { title: aiTitle } : {}),
                                     ...(compactionMarker ? { compaction: compactionMarker } : {}),

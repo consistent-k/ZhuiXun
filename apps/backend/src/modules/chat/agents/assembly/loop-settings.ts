@@ -4,7 +4,7 @@ import { createStepCompactor } from '@/agent/compaction';
 import { instructionBudget } from '@/agent/compaction/budget';
 import { buildInstructionParts, type InstructionParts } from '@/agent/context/builder';
 import { createLoopGuard, type LoopGuard } from '@/agent/loop/guard';
-import { boundCommandHistory, composePrepareStep, type PrepareStepPart } from '@/agent/loop/prepare-step';
+import { boundCommandHistory, citationGaps, composePrepareStep, type PrepareStepPart } from '@/agent/loop/prepare-step';
 import { markLastMessageForCache, toInstructions, usesExplicitPromptCache } from '@/agent/model/provider';
 import type { ToolAssembly } from '@/agent/tools/core/assembly';
 import { delegationNotice } from '@/agent/tools/delegation/threads';
@@ -78,6 +78,20 @@ export function loopSettings(
     };
     const prepareStep = composePrepareStep(
         boundCommandHistory,
+        ({ messages }) => {
+            const gaps = citationGaps(messages);
+            if (gaps.length)
+                return {
+                    messages: [
+                        ...messages,
+                        delegationNotice(
+                            '刚写入的 Markdown 中，按首次出现去重后的第 ' +
+                                gaps.slice(0, 12).join('、') +
+                                ' 个链接没有匹配到本轮 WebFetch 或助手已读来源。交付前核对关键主张与原文，其他渠道已核实的无需重抓，无法验证请标注。'
+                        )
+                    ]
+                };
+        },
         compact,
         caching ? (markLastMessageForCache as unknown as PrepareStepPart) : undefined,
         guard.prepareStep as unknown as PrepareStepPart,

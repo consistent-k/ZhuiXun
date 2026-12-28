@@ -10,7 +10,7 @@ import {
     stableStringify,
     type StepLike
 } from '@/agent/loop/guard';
-import { boundCommandHistory, composePrepareStep } from '@/agent/loop/prepare-step';
+import { boundCommandHistory, citationGaps, composePrepareStep } from '@/agent/loop/prepare-step';
 import { markLastMessageForCache, toInstructions, usesExplicitPromptCache } from '@/agent/model/provider';
 
 const err = (toolName: string, error: unknown, input: unknown = {}): StepLike => ({
@@ -285,4 +285,58 @@ it('只节选模型历史中的旧命令输出，保留最新结果、退出码�
     });
     expect(result?.messages?.[2]).toBe(command);
     expect(command.content[0]).toMatchObject({ output: { value: { stdout: raw } } });
+});
+
+it('报告链接按本轮主子成功来源核对，失败抓取和上轮材料不冒充已读', () => {
+    const result = (
+        toolName: string,
+        value: Record<string, string | boolean> | { results: { sources: { url: string }[] }[] }
+    ): ModelMessage => ({
+        role: 'tool',
+        content: [{ type: 'tool-result', toolName, toolCallId: toolName, output: { type: 'json', value } }]
+    });
+    const url = 'https://example.org/';
+    expect(
+        citationGaps([
+            result('WebFetch', { url: url + 'old', ok: true }),
+            { role: 'user', content: '开始' },
+            result('WebFetch', { url, ok: true }),
+            result('WebFetch', { url: url + 'fail', ok: false }),
+            result('wait_agent', { results: [{ sources: [{ url: url + 'sub' }] }] }),
+            {
+                role: 'assistant',
+                content: [
+                    {
+                        type: 'tool-call',
+                        toolName: 'Write',
+                        toolCallId: 'Write',
+                        input: {
+                            path: 'report.md',
+                            content: [url + '#a', url + 'sub', url + 'fail', url + 'old'].join(' ')
+                        }
+                    }
+                ]
+            },
+            result('Write', { success: true })
+        ])
+    ).toEqual([3, 4]);
+});
+
+it('网页正文裁剪后续页游标不跳过未读部分', async () => {
+    const value = { content: 'x'.repeat(20000), offset: 300, nextOffset: 20300 };
+    const result = await boundCommandHistory({
+        steps: [],
+        messages: [
+            {
+                role: 'tool',
+                content: [
+                    { type: 'tool-result', toolName: 'WebFetch', toolCallId: 'page', output: { type: 'json', value } }
+                ]
+            }
+        ]
+    });
+    expect(result?.messages?.[0]).toMatchObject({
+        content: [{ output: { value: { content: 'x'.repeat(12000), nextOffset: 12300, truncated: true } } }]
+    });
+    expect(value.nextOffset).toBe(20300);
 });

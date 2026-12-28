@@ -1,6 +1,8 @@
 import type { ProviderKind } from '@zhuixun/shared';
 import { z } from 'zod';
 
+import { hasModelAuth } from '@/config/model-auth';
+
 // 供应商错误可能包含请求头或密钥，只向界面返回固定文案。
 export function modelFailure(error: unknown): string {
     const status = (error as { statusCode?: number } | null)?.statusCode;
@@ -39,14 +41,16 @@ export async function discoverModels({
     baseURL: string;
     apiKey: string;
 }) {
-    if (!apiKey) return { models: [], error: '未配置 API Key' };
+    if (!hasModelAuth({ kind, baseURL, apiKey })) return { models: [], error: '未配置 API Key' };
     const google = kind === 'google';
     const anthropic = kind === 'anthropic';
     const headers: Record<string, string> = google
         ? { 'x-goog-api-key': apiKey }
         : anthropic
           ? { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' }
-          : { Authorization: 'Bearer ' + apiKey };
+          : apiKey
+            ? { Authorization: 'Bearer ' + apiKey }
+            : {};
     const signal = AbortSignal.timeout(15000);
     const models = new Set<string>();
     try {
@@ -79,7 +83,7 @@ export async function discoverModels({
                 if (anthropic && result.has_more) cursor = result.last_id ?? undefined;
             }
             for (const id of ids) {
-                if (id && id.length <= 512 && !id.includes(apiKey) && /^\S+$/u.test(id)) models.add(id);
+                if (id && id.length <= 512 && (!apiKey || !id.includes(apiKey)) && /^\S+$/u.test(id)) models.add(id);
             }
             if (!cursor) return { models: [...models] };
             if (seen.has(cursor)) break;

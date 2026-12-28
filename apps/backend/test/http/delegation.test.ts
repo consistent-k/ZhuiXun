@@ -123,7 +123,7 @@ it('历史裁剪不释放失败任务，定时委派和过期重试不能覆盖�
     const db = JSON.parse(await fs.readFile(file, 'utf8'));
     db.history.unshift(...Array.from({ length: 100 }, () => ({ ...row(id), state: 'completed' })));
     await fs.writeFile(file, JSON.stringify(db));
-    const other = row(id);
+    const other = { ...row(id), independent: true };
     await service.startRun(other, new AbortController());
     await service.recordRun({ ...other, state: 'completed' });
     expect((await listRuns()).some((r) => r.id === failed.id)).toBe(false);
@@ -186,7 +186,7 @@ it('保存裁剪无关联的历史失败终态，保留未处理提案和旧重�
     db.workers = [...(db.workers ?? []), old, retry, ...failed, proposal];
     await fs.writeFile(file, JSON.stringify(db));
     try {
-        const other = row(id);
+        const other = { ...row(id), independent: true };
         await service.startRun(other, new AbortController());
         await service.recordRun({ ...other, state: 'completed' });
         const saved = JSON.parse(await fs.readFile(file, 'utf8'));
@@ -261,4 +261,26 @@ it.each([
     await service.recordRun(completed);
     await service.collectRuns([review.id]);
     expect((await updatePlan(id, [{ taskId: task.id, status: 'completed', acceptance: '核对' }])).ok).toBe(ok);
+});
+
+it('在途清单明确关联，领取失败后只允许按最新普通任务编号接管', async () => {
+    const id = randomUUID(),
+        service = await delegationOptions();
+    const [task] = await getTaskStore().create(id, [{ subject: '调研' }]);
+    const taskId = task.id;
+    await updatePlan(id, [{ taskId, status: 'in_progress' }]);
+    expect(await service.startRun(row(id), new AbortController())).toContain('taskId');
+    const r = { ...row(id), taskId };
+    expect(await service.startRun(r, new AbortController())).toBeUndefined();
+    await service.recordRun({ ...r, state: 'failed', endedAt: Date.now() });
+    const finish = (takeoverOf: string) =>
+        updatePlan(id, [{ taskId, status: 'completed', takeoverOf, acceptance: '补读官网核实发布日期' }]);
+    expect((await finish(r.id)).ok).toBe(false);
+    await service.collectRuns([r.id]);
+    expect((await finish(randomUUID())).ok).toBe(false);
+    expect((await finish(r.id)).ok).toBe(true);
+    expect((await listRuns()).find((x) => x.id === r.id)).toMatchObject({
+        state: 'failed',
+        acceptance: expect.stringContaining('接管')
+    });
 });

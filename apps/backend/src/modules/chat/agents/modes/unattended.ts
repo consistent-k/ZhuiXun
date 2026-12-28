@@ -8,11 +8,13 @@ import { buildUnattendedInstructions, buildRuntimeContext } from '@/agent/contex
 import { createLoopGuard } from '@/agent/loop/guard';
 import { createModel } from '@/agent/model/provider';
 import { estimateTurn, executionUsage } from '@/agent/runtime/usage';
+import { WebReader } from '@/agent/tools/builtin/web-reader';
 import { ToolAssembly } from '@/agent/tools/core/assembly';
 import { createSubagentTools } from '@/agent/tools/delegation/subagent-tools';
 import { createSkillCallRepair } from '@/agent/tools/skills/skill-call-repair';
 import { createSkillTools } from '@/agent/tools/skills/skill-tools';
 import { activeModel } from '@/config/model';
+import { hasModelAuth } from '@/config/model-auth';
 import { getAppSettings, getWebSettings } from '@/config/settings-store';
 import { delegationOptions } from '@/modules/delegation';
 import { buildPersonaSection } from '@/modules/persona';
@@ -117,7 +119,7 @@ export function createChannelRunAgent(
 ): RunAgentFn {
     return async (messages: ModelMessage[], opts) => {
         const config = activeModel();
-        if (!config || !config.apiKey) {
+        if (!config || !hasModelAuth(config)) {
             throw new Error('未配置激活模型，无法在渠道中调用 AI');
         }
         const model = createModel(config);
@@ -176,9 +178,10 @@ export function createAutomationRunAgent(
 ): AutomationRunFn {
     return async (prompt, opts) => {
         const config = activeModel();
-        if (!config || !config.apiKey) throw new Error('未配置激活模型，无法执行自动化任务');
+        if (!config || !hasModelAuth(config)) throw new Error('未配置激活模型，无法执行自动化任务');
         const model = createModel(config);
 
+        const reader = new WebReader(config);
         const sandbox = policy;
         const { assembly, tools, isolated } = await unattendedTools(registry, allowedSkills, sandbox, kind);
         let pool: Awaited<ReturnType<typeof delegationOptions>>['pool'] | undefined;
@@ -186,7 +189,7 @@ export function createAutomationRunAgent(
         if (kind === 'automation') {
             // 定时检查可用受控抓取替代 curl，并用全局记忆保存进度，只挂载读写能力。
             if (sandbox?.network !== 'ask' || getWebSettings().allowedHosts?.length)
-                assembly.mount('web', createWebToolsSafely(sandbox));
+                assembly.mount('web', createWebToolsSafely(sandbox, opts.sessionId, reader));
             // 无人值守场景需显式启用，子任务只接收文本，不能继承主任务连接器、文件或技能工具。
             const delegation = await delegationOptions(true);
             pool = delegation.pool;
@@ -273,10 +276,11 @@ export function createAutomationRunAgent(
             (s.toolResults ?? []).filter((t) => t.toolName === 'wait_agent').map((t) => t.output)
         );
         children.push(...outstanding);
-        const usage = result.totalUsage
+        const combined = result.totalUsage && reader.merge(result.totalUsage);
+        const usage = combined
             ? executionUsage(
-                  result.totalUsage.totalTokens,
-                  estimateTurn(config, result.totalUsage).estimatedCost,
+                  combined.totalTokens,
+                  estimateTurn(config, combined).estimatedCost,
                   steps.reduce((n, s) => n + (s.toolCalls?.length ?? 0), 0),
                   children
               )

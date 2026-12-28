@@ -243,3 +243,18 @@ it.each([
     });
     expect(JSON.parse(fake.mock.calls[0][1]?.body as string).reasoning?.effort).toBe(expected);
 });
+
+it('本机免密模型不携带 Authorization 且禁止转发对话正文', async () => {
+    const fake = vi.fn<typeof fetch>(async () => Response.json(compatibleBody()));
+    vi.stubGlobal('fetch', fake);
+    const model = createModel({
+        ...configured('openai-compatible'),
+        baseURL: 'http://127.0.0.1:11434/v1',
+        apiKey: ''
+    }) as LanguageModelV4;
+    await model.doGenerate({ prompt });
+    const [url, options] = fake.mock.calls[0];
+    expect(String(url)).toBe('http://127.0.0.1:11434/v1/chat/completions');
+    expect(options?.redirect).toBe('error');
+    expect(new Headers(options?.headers).has('authorization')).toBe(false);
+});

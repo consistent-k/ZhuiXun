@@ -19,6 +19,8 @@ const log = createLogger('WebFetch');
 /** 单次抓取的策略（由 settings 映射而来）。 */
 export interface FetchPolicy extends HostPolicy {
     sameOriginOnly?: boolean;
+    /** 搜索接口只允许单跳 HTTPS，禁止携带凭据跟随跳转。 */
+    api?: { body?: string; headers: Record<string, string>; current: () => boolean };
     httpsOnly?: boolean;
     binary?: boolean;
     userAgent?: string;
@@ -48,7 +50,17 @@ const RAW_BYTES_FACTOR = 4;
 const MAX_CONCURRENT = 4;
 
 const REDIRECT_STATUS = new Set([301, 302, 303, 307, 308]);
-const ALLOWED_MIME = new Set(['text/html', 'application/xhtml+xml', 'text/plain', 'text/markdown', 'application/json']);
+const ALLOWED_MIME = new Set([
+    'text/html',
+    'application/xhtml+xml',
+    'text/plain',
+    'text/markdown',
+    'application/json',
+    'application/rss+xml',
+    'application/atom+xml',
+    'application/xml',
+    'text/xml'
+]);
 
 const USER_AGENT = 'zhuixun-WebFetch/1.0 (+https://zhuixun.local)';
 
@@ -137,6 +149,11 @@ function performRequest(
     timeoutMs: number,
     signal?: AbortSignal
 ): Promise<RawResponse> {
+    // 并发槽和 DNS 都可能等待。建立连接前最后一次检查，撤权后不得把旧密钥或查询发出。
+    if (signal?.aborted) throw new WebAccessError('NETWORK_ERROR', '请求已取消');
+    if (policy.api) {
+        if (!policy.api.current()) throw new WebAccessError('BLOCKED_HOST', '搜索授权已变化');
+    }
     const transport = url.protocol === 'https:' ? https : http;
 
     return new Promise<RawResponse>((resolve, reject) => {
@@ -178,14 +195,21 @@ function performRequest(
             request = transport.request(
                 url,
                 {
-                    method: 'GET',
+                    method: policy.api?.body !== undefined ? 'POST' : 'GET',
                     headers: {
                         'User-Agent': policy.userAgent ?? USER_AGENT,
                         Accept:
                             policy.accept ??
                             'text/html,application/xhtml+xml,text/plain,application/json;q=0.9,*/*;q=0.1',
                         'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
-                        'Accept-Encoding': 'gzip, deflate, br'
+                        'Accept-Encoding': 'gzip, deflate, br',
+                        ...(policy.api?.body !== undefined
+                            ? {
+                                  'Content-Type': 'application/json',
+                                  'Content-Length': Buffer.byteLength(policy.api.body)
+                              }
+                            : {}),
+                        ...policy.api?.headers
                     },
                     ...('proxyAgent' in connection
                         ? { agent: connection.proxyAgent }
@@ -318,7 +342,7 @@ function performRequest(
             }
         }
 
-        request.end();
+        request.end(policy.api?.body);
     });
 }
 
@@ -337,13 +361,15 @@ export async function requestUrl(rawUrl: string, policy: FetchPolicy, signal?: A
 
     for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
         // 技能下载允许跳转到对象存储，每跳都必须使用 HTTPS 和已核验的公网 IP。
-        if (policy.httpsOnly && current.protocol !== 'https:') throw new WebAccessError('INVALID_URL', '仅允许 HTTPS');
+        if ((policy.api || policy.httpsOnly) && current.protocol !== 'https:')
+            throw new WebAccessError('INVALID_URL', '仅允许 HTTPS');
         const response = await withSlot(async () => {
             const remaining = () => {
                 const ms = deadline - Date.now();
                 if (ms <= 0) throw new WebAccessError('TIMEOUT', `抓取超时（${policy.timeoutMs}ms）`);
                 return ms;
             };
+            if (signal?.aborted) throw new WebAccessError('NETWORK_ERROR', '请求已取消');
             remaining();
             // 每跳独立判断，避免把上一个域名的自动代理权限带给重定向目标。
             let proxyUrl = policy.proxyUrl;
@@ -381,6 +407,7 @@ export async function requestUrl(rawUrl: string, policy: FetchPolicy, signal?: A
         });
 
         if (REDIRECT_STATUS.has(response.status)) {
+            if (policy.api) throw new WebAccessError('BLOCKED_HOST', '搜索接口不允许重定向');
             if (!response.location) {
                 throw new WebAccessError('HTTP_ERROR', `目标返回 ${response.status} 但缺少 Location`, response.status);
             }
@@ -405,7 +432,7 @@ export async function requestUrl(rawUrl: string, policy: FetchPolicy, signal?: A
         if (!policy.binary && response.mime && !ALLOWED_MIME.has(response.mime)) {
             throw new WebAccessError(
                 'UNSUPPORTED_CONTENT_TYPE',
-                `不支持的内容类型：${response.mime}（支持 html / 纯文本 / markdown / json）`
+                `不支持的内容类型：${response.mime}（支持 html / 纯文本 / markdown / json / RSS / Atom）`
             );
         }
 

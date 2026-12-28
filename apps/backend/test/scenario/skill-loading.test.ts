@@ -11,6 +11,7 @@ import {
     addProvider,
     deleteProvider,
     listProviders,
+    saveSearchSettings,
     setActiveModel,
     updateAppSettings,
     updateWebSettings
@@ -22,6 +23,7 @@ import { getPermissionStore } from '@/modules/permission';
 import type { LoadedSkill, SkillMetadata } from '@/modules/skills';
 import { WebAccessError } from '@/platform/web';
 import type * as WebModule from '@/platform/web';
+import type * as FetchModule from '@/platform/web/fetcher';
 
 import {
     approvalOf,
@@ -33,12 +35,16 @@ import {
     userMessage
 } from '../helpers/scenario';
 
-const state = vi.hoisted(() => ({ model: undefined as unknown, fetch: vi.fn() }));
+const state = vi.hoisted(() => ({ model: undefined as unknown, fetch: vi.fn(), search: vi.fn() }));
 vi.mock('@/agent/model/provider', async (original) => ({
     ...(await original<typeof ProviderModule>()),
     createModel: () => state.model
 }));
 // 只替换网页抓取边界；WebFetch schema、执行映射、SDK 循环和审批均走生产实现。
+vi.mock('@/platform/web/fetcher', async (original) => ({
+    ...(await original<typeof FetchModule>()),
+    requestUrl: state.search
+}));
 vi.mock('@/platform/web', async (original) => ({
     ...(await original<typeof WebModule>()),
     fetchReadablePage: state.fetch
@@ -468,3 +474,44 @@ it.each([false, true])('applies MCP deny to a late connection (history=%s)', asy
     expect(approvalOf(result, 'server_lookup')).toBe('denied');
     expect(execute).not.toHaveBeenCalled();
 });
+
+it.each(['routed', 'progressive'] as const)(
+    '%s executes query-only WebSearch through the approval pipeline',
+    async (agentMode) => {
+        const settings = {
+            enabled: true,
+            defaultId: 's',
+            strategy: 'single',
+            limit: 5,
+            providers: [
+                { id: 's', enabled: true, name: 'Local', kind: 'searxng', endpoint: 'https://search.invalid/search' }
+            ]
+        };
+        saveSearchSettings(settings);
+        try {
+            state.search.mockReset().mockResolvedValue({
+                status: 200,
+                body: Buffer.from(
+                    JSON.stringify({
+                        results: [{ url: 'https://search.invalid/item', title: '示例标题', content: 'snippet' }]
+                    })
+                )
+            });
+            const model = scriptedModel([
+                { toolCalls: [{ name: 'WebSearch', input: { query: 'synthetic' } }] },
+                { text: '完成' }
+            ]);
+            state.model = model;
+            const result = await runScenarioTurn(
+                { messages: [userMessage('搜索资料')], sessionId: randomUUID(), agentMode },
+                registryFixture()
+            );
+            expectToolSequence(result, ['WebSearch']);
+            expect(approvalOf(result, 'WebSearch')).toBe('executed');
+            expect(state.search).toHaveBeenCalledOnce();
+            expect(JSON.stringify(model.doStreamCalls[1].prompt)).toContain('示例标题');
+        } finally {
+            saveSearchSettings({ ...settings, enabled: false, providers: [], defaultId: '' });
+        }
+    }
+);

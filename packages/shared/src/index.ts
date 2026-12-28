@@ -83,7 +83,16 @@ export type {
 export type { ModelMeta, ModelConfigView, ProviderKind, ProviderView } from './model';
 export type { AgentMode, AppSettingsView, AppSettingsPatch } from './app';
 export type { PersonaConfigView, PersonaCreateInput, PersonaKind, PersonaUpdateInput, PersonaView } from './persona';
-export type { WebApprovalPolicy, WebSettingsPatch, WebSettingsView } from './web';
+export type {
+    WebApprovalPolicy,
+    WebSettingsPatch,
+    WebSettingsView,
+    SearchKind,
+    SearchMapping,
+    SearchProviderView,
+    SearchSettingsView,
+    SearchSettingsInput
+} from './web';
 export type {
     ArtifactVersion,
     ArtifactHistory,
