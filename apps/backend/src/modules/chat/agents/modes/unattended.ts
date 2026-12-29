@@ -73,15 +73,33 @@ async function unattendedTools(
 
 // 纯文本可以直接提交。发现工具和派发成功不代表实际执行成功，子任务只认领取到的结果。
 function allBusinessCallsFailed(steps: StepResult<ToolSet>[], assembly: ToolAssembly) {
-    const business = (name: string) =>
-        name === 'wait_agent' || !['meta', 'submission', 'delegation'].includes(assembly.source(name) ?? '');
-    let attempted = false;
+    // 只读调研本身可以是目标，但不能抵消发送、写入等操作的失败。未知 MCP 沿用业务调用口径。
+    const kind = (name: string) => {
+        const source = assembly.source(name);
+        if (source === 'meta' || source === 'submission') return;
+        if (source === 'delegation') {
+            if (name === 'spawn_agent' || name === 'resume_agent') return 'dispatch';
+            return name === 'wait_agent' ? 'action' : undefined;
+        }
+        if (
+            (source === 'web' && (name === 'WebSearch' || name === 'WebFetch')) ||
+            (source === 'builtin' && name === 'read_memory')
+        )
+            return 'read';
+        return 'action';
+    };
+    let attemptedAction = false;
+    let attemptedRead = false;
+    let readSucceeded = false;
     for (const step of steps) {
-        attempted ||= step.toolCalls.some(
-            (t) => business(t.toolName) || t.toolName === 'spawn_agent' || t.toolName === 'resume_agent'
-        );
+        for (const call of step.toolCalls) {
+            const category = kind(call.toolName);
+            if (category === 'read') attemptedRead = true;
+            else if (category) attemptedAction = true;
+        }
         for (const result of step.toolResults) {
-            if (!business(result.toolName)) continue;
+            const category = kind(result.toolName);
+            if (!category || category === 'dispatch') continue;
             const out = result.output as {
                 ok?: boolean;
                 success?: boolean;
@@ -100,11 +118,13 @@ function allBusinessCallsFailed(steps: StepResult<ToolSet>[], assembly: ToolAsse
                 !out.exitCode &&
                 !out.pending &&
                 !out.replayed
-            )
-                return false;
+            ) {
+                if (category === 'action') return false;
+                readSucceeded = true;
+            }
         }
     }
-    return attempted;
+    return attemptedAction || (attemptedRead && !readSucceeded);
 }
 
 function unattendedAgent(

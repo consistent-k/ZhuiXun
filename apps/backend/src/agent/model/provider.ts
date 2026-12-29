@@ -106,48 +106,73 @@ async function gatewayError(response: Response) {
     }
 }
 
-// 只缓存明确拒绝的选项。新实例直接让 SDK 省略用量字段，已存在的实例仍需改写请求。
-const unsupportedUsage = new Set<string>();
+// 按网关和模型记住明确拒绝的参数。每次重试至少移除一个选项，最多两次。
+type UnsupportedOptions = { usage?: boolean; format?: boolean };
+const unsupported = new Map<string, UnsupportedOptions>();
+function rememberUnsupported(key: string, removed: UnsupportedOptions) {
+    if (!unsupported.has(key) && unsupported.size >= 128) unsupported.delete(unsupported.keys().next().value!);
+    unsupported.set(key, { ...unsupported.get(key), ...removed });
+}
+
 export function compatibleFetch(key: string): typeof fetch {
     return async (input, init) => {
         const body = init?.body;
         if (typeof body !== 'string') return timeoutFetch(input, init);
-        const usage = body.includes('"stream_options"');
-        const format = body.includes('"response_format"');
+        let usage = body.includes('"stream_options"');
+        let format = body.includes('"response_format"');
         if (!usage && !format) return timeoutFetch(input, init);
-        const cached = usage && unsupportedUsage.has(key);
-        const response = cached ? undefined : await timeoutFetch(input, init);
-        if (response && response.status !== 400 && response.status !== 422) return response;
-        const error = response ? await gatewayError(response) : '';
-        const original = () => response ?? timeoutFetch(input, init);
-        if (
-            response &&
-            !/unsupported|not support|not allowed|unknown (?:field|parameter)|unrecognized|extra inputs are not permitted|不支持/i.test(
-                error
+
+        // 首次成功请求不解析整段对话。仅命中缓存或收到明确的参数错误时才改写顶层字段。
+        let request: { stream_options?: { include_usage?: boolean }; response_format?: { type?: string } } | undefined;
+        let options = init;
+        const omit = (rejected: UnsupportedOptions) => {
+            if (!(usage && rejected.usage) && !(format && rejected.format)) return false;
+            if (!request) {
+                try {
+                    request = JSON.parse(body);
+                } catch {
+                    return false;
+                }
+            }
+            const removed: UnsupportedOptions = {};
+            if (rejected.usage && request?.stream_options?.include_usage) {
+                delete request.stream_options.include_usage;
+                if (!Object.keys(request.stream_options).length) delete request.stream_options;
+                removed.usage = true;
+                usage = false;
+            }
+            // 仅移除兼容传输参数，仍由 SDK Output.object 校验完整响应。
+            if (rejected.format && request?.response_format?.type === 'json_object') {
+                delete request.response_format;
+                removed.format = true;
+                format = false;
+            }
+            if (!removed.usage && !removed.format) return false;
+            options = { ...init, body: JSON.stringify(request) };
+            return removed;
+        };
+        const cached = unsupported.get(key);
+        if (cached) omit(cached);
+        while (true) {
+            const response = await timeoutFetch(input, options);
+            if ((!usage && !format) || (response.status !== 400 && response.status !== 422)) return response;
+            const error = await gatewayError(response);
+            if (
+                !/unsupported|not support|not allowed|unknown (?:field|parameter)|unrecognized|extra inputs are not permitted|不支持/i.test(
+                    error
+                )
             )
-        )
-            return response;
-        let request;
-        try {
-            request = JSON.parse(body);
-        } catch {
-            return original();
+                return response;
+            const removed = omit({
+                usage: /stream_options|include_usage/i.test(error),
+                format: /response_format|json_schema|json_object/i.test(error)
+            });
+            if (!removed) return response;
+            if (removed.format)
+                createLogger('Model').warn('兼容网关拒绝 response_format，移除传输参数重试，保留 SDK 结构校验');
+            rememberUnsupported(key, removed);
+            void response.body?.cancel().catch(() => {});
         }
-        if ((cached || /stream_options|include_usage/i.test(error)) && request?.stream_options?.include_usage) {
-            delete request.stream_options.include_usage;
-            if (!Object.keys(request.stream_options).length) delete request.stream_options;
-            if (unsupportedUsage.size >= 128) unsupportedUsage.delete(unsupportedUsage.values().next().value!);
-            unsupportedUsage.add(key);
-        } else if (
-            /response_format|json_schema|json_object/i.test(error) &&
-            request?.response_format?.type === 'json_object'
-        ) {
-            // 仅移除兼容网关拒绝的传输参数。SDK Output.object 仍校验完整响应，禁止截取文本执行。
-            createLogger('Model').warn('兼容网关拒绝 response_format，移除传输参数重试，保留 SDK 结构校验');
-            delete request.response_format;
-        } else return original();
-        void response?.body?.cancel().catch(() => {});
-        return timeoutFetch(input, { ...init, body: JSON.stringify(request) });
     };
 }
 
@@ -190,7 +215,7 @@ export function createModel(model: ResolvedModel): LanguageModel {
             const key = JSON.stringify([model.baseURL, model.modelName]);
             const compatible = createOpenAICompatible({
                 name: 'openai-compatible',
-                includeUsage: !unsupportedUsage.has(key),
+                includeUsage: !unsupported.get(key)?.usage,
                 baseURL: model.baseURL,
                 apiKey: model.apiKey,
                 fetch: compatibleFetch(key)

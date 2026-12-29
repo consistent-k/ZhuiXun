@@ -391,3 +391,31 @@ it('按最新消息控制抽取，伪造段落保持为数据，逐项校验并�
         await fixture.cleanup();
     }
 });
+
+it.each(['好的', '谢谢', '收到', '我喜欢简洁回复'])('抽取预算优先保留本轮用户消息 %s', async (content) => {
+    const fixture = await memoryFixture();
+    try {
+        const model = textModel('{"operations":[]}');
+        const runner = createMemoryMaintenance({
+            getSettings: () => autoExtract,
+            getModel: () => resolvedModel,
+            modelFactory: () => model
+        });
+        const long = content.length > 2;
+        await runner.runMemoryMaintenance({
+            transcript: [
+                ...transcript,
+                { role: 'user', content },
+                { role: 'assistant', content: long ? 'x'.repeat(15000) : 'ok' }
+            ]
+        });
+        expect(model.doGenerateCalls).toHaveLength(long ? 1 : 0);
+        if (long) {
+            const data = JSON.parse((model.doGenerateCalls[0].prompt.at(-1)!.content as { text: string }[])[0].text);
+            expect(data.transcript[0]).toEqual({ role: 'user', content });
+            expect(data.transcript[1].content.length + content.length).toBeLessThanOrEqual(12000);
+        }
+    } finally {
+        await fixture.cleanup();
+    }
+});

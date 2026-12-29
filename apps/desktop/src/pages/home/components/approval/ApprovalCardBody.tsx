@@ -109,7 +109,7 @@ export function ApprovalCardBody({
     // 提案必须逐次人工确认，不能借提案审批保存普通写入权限。
     const canRemember =
         toolName !== 'apply_proposal' && ((toolName === 'Bash' && !!headPreview?.safe) || (!!filePath && !!writeDir));
-    const assessment = useMemo(() => assessApproval(toolName, input, requestReason), [toolName, input, requestReason]);
+    const assessment = useMemo(() => assessApproval(toolName, input), [toolName, input]);
 
     const handleApprove = () => {
         let remember: ApproveRemember | undefined;
@@ -225,7 +225,6 @@ export function ApprovalCardBody({
                                 <Tag color={RISK_COLOR[assessment.level]} className="approval-card-tag">
                                     {RISK_LABEL[assessment.level]}
                                 </Tag>
-                                <span>{assessment.source}</span>
                                 {requestLink}
                             </div>
                             {requestReason && (
@@ -294,11 +293,6 @@ export function ApprovalCardBody({
                 {status === 'pending' && (
                     <Tag color={RISK_COLOR[assessment.level]} className="approval-card-tag">
                         {RISK_LABEL[assessment.level]}
-                    </Tag>
-                )}
-                {status === 'pending' && (
-                    <Tag variant="filled" className="approval-card-tag">
-                        {assessment.source}
                     </Tag>
                 )}
             </div>

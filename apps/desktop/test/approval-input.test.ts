@@ -29,26 +29,27 @@ it('审批可展开长正文、权限与末尾参数，折叠提示按字节计�
         expect(html).toContain(field);
 });
 
+const card = (toolName: string, path = '~/notes/a.md', requestReason?: string) => {
+    const host = document.createElement('div');
+    const root = createRoot(host);
+    flushSync(() =>
+        root.render(
+            createElement(ApprovalCardBody, {
+                toolName,
+                approvalId: 'id',
+                status: 'pending',
+                actions: 'full',
+                requestReason,
+                input: toolName === 'Write' ? { path } : { file_path: path }
+            })
+        )
+    );
+    flushSync(() => host.querySelector<HTMLButtonElement>('button[aria-expanded]')!.click());
+    const text = host.textContent;
+    root.unmount();
+    return text;
+};
 it('主目录路径可记住，提案展示路径且必须逐次审批', () => {
-    const card = (toolName: string) => {
-        const host = document.createElement('div');
-        const root = createRoot(host);
-        flushSync(() =>
-            root.render(
-                createElement(ApprovalCardBody, {
-                    toolName,
-                    approvalId: 'id',
-                    status: 'pending',
-                    actions: 'full',
-                    input: toolName === 'Write' ? { path: '~/notes/a.md' } : { file_path: '~/notes/a.md' }
-                })
-            )
-        );
-        flushSync(() => host.querySelector<HTMLButtonElement>('button[aria-expanded]')!.click());
-        const text = host.textContent;
-        root.unmount();
-        return text;
-    };
     expect(card('Write')).toContain('记住此目录');
     const proposal = card('apply_proposal');
     expect(proposal).toContain('应用修改提案');
@@ -66,4 +67,12 @@ it.each([
     const category = categorize(toolName);
     expect(category).toBe(toolName === 'apply_proposal' ? 'edit' : 'submission');
     expect(resolvePresentation({ toolName, category, part: { input: {} } } as ToolItem).kindLabel).toBe(label);
+});
+
+it('审批原因按原文展示，不从文案猜测来源', () => {
+    const reason = '该操作影响团队基线文件';
+    const html = card('Edit', '/etc/config', reason);
+    expect(html).toContain(reason);
+    expect(html).not.toContain('权限策略');
+    expect(html).toContain('高风险');
 });

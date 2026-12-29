@@ -111,7 +111,7 @@ export async function dispatchAutomation(
     const prompt = record.prompt.replaceAll('{{time}}', time);
     try {
         signal?.throwIfAborted();
-        // 同时保护升级前已保存、依赖交互 Bash 的旧任务。不擅自转换或执行其中的脚本。
+        // 旧任务也要重验字段。仅由 reminder 决定投递方式，正文不作为本地脚本执行。
         validateAutomationContent(record);
     } catch (error) {
         return { outcome: 'failed', retryable: false, error: String(error) };

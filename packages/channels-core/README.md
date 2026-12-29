@@ -125,7 +125,7 @@ const transport: MessageTransport = {
 后端「设置 → 渠道」的绑定按钮，会按你实现的可选方法路由：
 
 - **表单绑定**：实现 `bind(payload: Record<string, string>): Promise<string[]>`（如 Telegram 收 `{ token }`）。前端弹表单，提交调 `bind`，返回值作状态提示。
-- **扫码绑定**：实现 `startQrLogin()` + `pollQrLogin(sessionKey)`（如微信）。前端渲染二维码并轮询直到 `connected`。
+- **扫码绑定**：实现 `startQrLogin()` + `pollQrLogin(sessionKey)`（如微信）。客户端按 `connected` 判断成功，二维码失效等不可继续的情况须返回 `terminal: true` 停止轮询。`message` 仅用于展示。
 - **解绑**：可选 `logout(): Promise<string[]>`，清凭据。
 
 ### 凭据落盘约定

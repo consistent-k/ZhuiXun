@@ -1,6 +1,10 @@
 {
     "extends": "../tsconfig.json",
     "compilerOptions": {
+        "paths": {
+            "@/*": ["../src/*"],
+            "@zhuixun/shared": ["../../../packages/shared/src/index.ts"]
+        },
         "types": ["node", "vitest"],
         "noEmit": true
     },

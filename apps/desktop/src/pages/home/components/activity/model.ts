@@ -45,7 +45,7 @@ export interface ToolItem {
 
 export type TimelineNode =
     | { kind: 'reasoning'; key: string; part: ReasoningUIPart; count: number }
-    | { kind: 'text'; key: string; part: TextUIPart; beforeTool?: boolean }
+    | { kind: 'text'; key: string; part: TextUIPart }
     | { kind: 'file'; key: string; part: FileUIPart }
     | { kind: 'work'; key: string; items: ToolItem[] }
     | { kind: 'task'; key: string; part: AnyToolPart }
@@ -241,20 +241,13 @@ export function buildTimeline(parts: UIMessage['parts'] = []): TimelineNode[] {
         bucket = [];
     };
 
-    // 必须有明确的 SDK 步骤边界。只标记本步内先于工具的文本，不能跨步回溯历史结论。
-    let pendingNotes: Note[] | undefined;
     parts.forEach((part, index) => {
         // SDK 每步可能只调用一个工具，步骤标记没有可见内容，不应把连续工具拆成单卡。
-        if (part.type === 'step-start') {
-            pendingNotes = [];
-            return;
-        }
+        if (part.type === 'step-start') return;
         if (part.type === 'text') {
             if (!part.text) return;
             flush();
-            const note: Note = { kind: 'text', key: `text:${index}`, part };
-            nodes.push(note);
-            pendingNotes?.push(note);
+            nodes.push({ kind: 'text', key: `text:${index}`, part });
             return;
         }
         if (part.type === 'reasoning') {
@@ -271,7 +264,6 @@ export function buildTimeline(parts: UIMessage['parts'] = []): TimelineNode[] {
             return;
         }
         if (part.type === 'file') {
-            if (pendingNotes) pendingNotes.length = 0;
             flush();
             nodes.push({ kind: 'file', key: `file:${index}`, part });
             return;
@@ -279,13 +271,6 @@ export function buildTimeline(parts: UIMessage['parts'] = []): TimelineNode[] {
         if (!isToolUIPart(part)) return;
 
         const toolName = getToolName(part);
-        if (pendingNotes) {
-            // 提问是独立交互，前面的说明需与问题一起保留。
-            if (toolName !== ASK_USER_QUESTION_TOOL) {
-                for (const note of pendingNotes) note.beforeTool = true;
-            }
-            pendingNotes.length = 0;
-        }
         if (toolName === ASK_USER_QUESTION_TOOL) {
             flush();
             nodes.push({ kind: 'question', key: part.toolCallId, part });
@@ -435,7 +420,6 @@ export function describeToolInput(item: ToolItem): string {
     return value ? value.replace(/\s+/g, ' ').trim() : item.toolName;
 }
 
-type Note = Extract<TimelineNode, { kind: 'text' }>;
 export type ActivityStep = Extract<TimelineNode, { kind: 'work' | 'text' | 'reasoning' | 'task' }>;
 type DisplayNode =
     | Exclude<TimelineNode, { kind: 'work' | 'task' }>
@@ -445,16 +429,6 @@ type DisplayNode =
           steps: ActivityStep[];
           items: ToolItem[];
       };
-
-function commentary(node: Note) {
-    const phase = node.part.providerMetadata?.openai?.phase;
-    if (phase != null) return phase === 'commentary';
-    if (!node.beforeTool || node.part.state === 'streaming') return false;
-
-    // 同一步也可能先输出报告再调用工具，保留长文和结构化正文，不按具体措辞推断。
-    const text = node.part.text.trim();
-    return text.length <= 120 && !/[\r\n`|]|^[-*#>+]|^\d+[.)、]|https?:|\]\(/i.test(text);
-}
 
 export function transcriptSegments(nodes: TimelineNode[]): DisplayNode[] {
     const result: DisplayNode[] = [];
@@ -476,7 +450,8 @@ export function transcriptSegments(nodes: TimelineNode[]): DisplayNode[] {
             node.kind === 'work' ||
             node.kind === 'task' ||
             (node.kind === 'reasoning' && node.part.state !== 'streaming') ||
-            (node.kind === 'text' && commentary(node))
+            // 无阶段标记的短结论也属于正文，不能因后面跟了工具就折叠并从复制结果中丢弃。
+            (node.kind === 'text' && node.part.providerMetadata?.openai?.phase === 'commentary')
         )
             steps.push(node);
         else {

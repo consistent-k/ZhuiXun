@@ -1,5 +1,6 @@
 import { setTimeout } from 'node:timers/promises';
 
+import type { QrStartResult, QrStatusResult } from '@zhuixun/shared';
 import qr from 'qrcode-terminal';
 
 import type { Api } from './client';
@@ -52,11 +53,7 @@ export async function channelCommand(api: Api, action = 'status', id?: string, s
         return result.info.join('\n');
     }
     if (action === 'login' && channel.supportsQr) {
-        const started = await api.post<{ qrcodeUrl?: string; sessionKey: string; message: string }>(
-            `${base}/bind/qr`,
-            undefined,
-            signal
-        );
+        const started = await api.post<QrStartResult>(`${base}/bind/qr`, undefined, signal);
         if (!started.qrcodeUrl || !started.sessionKey) return started.message;
         const code = await new Promise<string>((resolve) => qr.generate(started.qrcodeUrl!, { small: true }, resolve));
         process.stdout.write(`${code}\n${started.message}\n`);
@@ -64,11 +61,12 @@ export async function channelCommand(api: Api, action = 'status', id?: string, s
             ? AbortSignal.any([signal, AbortSignal.timeout(180_000)])
             : AbortSignal.timeout(180_000);
         for (;;) {
-            const result = await api.request<{ connected: boolean; message: string }>(
+            const result = await api.request<QrStatusResult>(
                 `${base}/bind/status?sessionKey=${encodeURIComponent(started.sessionKey)}`,
                 { signal: pollSignal }
             );
-            if (result.connected || /过期|失败|已绑定|验证码|无效/.test(result.message)) return result.message;
+            // 按渠道契约结束轮询，提示语言和措辞不参与状态判断。
+            if (result.connected || result.terminal === true) return result.message;
             await setTimeout(1000, undefined, { signal: pollSignal });
         }
     }

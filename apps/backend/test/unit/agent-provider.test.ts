@@ -353,3 +353,31 @@ it('超时结束慢错误体探测，保留原流且非 JSON 请求透传', asyn
     expect((await send('https://example.invalid', { body })).status).toBe(422);
     expect(upstream.mock.calls[1][1]?.body).toBe(body);
 });
+
+it.each(['format', 'usage-first', 'format-first', 'both'])('网关选项按模型独立记忆和降级 %s', async (mode) => {
+    const key = 'options-' + mode;
+    const body = JSON.stringify({
+        model: key,
+        stream: true,
+        ...(mode === 'format' ? {} : { stream_options: { include_usage: true } }),
+        response_format: { type: 'json_object' }
+    });
+    const upstream = vi.fn<typeof fetch>(async (_, init) => {
+        const req = JSON.parse(String(init?.body));
+        const reject = (field: string) => Response.json({ error: 'Unsupported parameter: ' + field }, { status: 400 });
+        if (req.stream_options && req.response_format && mode === 'both')
+            return reject('stream_options and response_format');
+        if (req.stream_options && mode === 'usage-first') return reject('stream_options');
+        if (req.response_format) return reject('response_format');
+        if (req.stream_options) return reject('include_usage');
+        return Response.json({ ok: true });
+    });
+    vi.stubGlobal('fetch', upstream);
+    const run = () => compatibleFetch(key)('https://example.invalid', { body });
+    expect((await run()).status).toBe(200);
+    const count = mode === 'format' || mode === 'both' ? 2 : 3;
+    expect(upstream).toHaveBeenCalledTimes(count);
+    expect((await run()).status).toBe(200);
+    expect(upstream).toHaveBeenCalledTimes(count + 1);
+    expect(JSON.parse(String(upstream.mock.calls[count][1]?.body))).toEqual({ model: key, stream: true });
+});

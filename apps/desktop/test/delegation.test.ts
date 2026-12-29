@@ -156,7 +156,7 @@ const step = { type: 'step-start' as const };
 const thoughtPart = { type: 'reasoning' as const, state: 'done' as const, text: '分析' };
 const plain = (text: string) => ({ type: 'text' as const, text });
 
-it('无标记时仅收起同一步工具前的短文本，保留长报告和总结', () => {
+it('无阶段标记时，工具前后的长短正文均可见且可复制', () => {
     const report = '我来整理结果。' + '内容'.repeat(100);
     const nodes = buildTimeline([
         step,
@@ -176,9 +176,18 @@ it('无标记时仅收起同一步工具前的短文本，保留长报告和总�
         plain('完成')
     ]);
     const segments = transcriptSegments(nodes);
-    const expected = [report, '完成'];
+    const expected = ['我先看看文件', '改用备用数据源。', report, '完成'];
     expect(segments.filter((node) => node.kind === 'text').map((node) => node.part.text)).toEqual(expected);
-    expect(segments.map((node) => node.kind)).toEqual(['activity', 'text', 'activity', 'text']);
+    expect(segments.map((node) => node.kind)).toEqual([
+        'reasoning',
+        'text',
+        'activity',
+        'text',
+        'activity',
+        'text',
+        'activity',
+        'text'
+    ]);
     expect(replyText(nodes)).toBe(expected.join('\n\n'));
 });
 
@@ -194,15 +203,15 @@ it('保留跨步骤短句、无步骤记录、明确答案、结构化正文和�
     ])
         expect(transcriptSegments(buildTimeline(parts))[0].kind).toBe('text');
     const nodes = buildTimeline([step, note, read('a', 'a'), step, { ...thoughtPart, state: 'streaming' }]);
-    expect(transcriptSegments(nodes).map((s) => s.kind)).toEqual(['activity', 'reasoning']);
+    expect(transcriptSegments(nodes).map((s) => s.kind)).toEqual(['text', 'activity', 'reasoning']);
     expect(replyText(nodes)).toBe(note.text);
 });
 
-it('同一步有后续工具时不依赖行动词，120 字仍可折叠，工具后的文字保留', () => {
+it('无标记的短结论不能因同一步有后续工具被隐藏', () => {
     for (const text of ['备用方案', '不建议发布', '字'.repeat(120)]) {
         const nodes = buildTimeline([step, plain(text), thoughtPart, read('a', 'a'), plain('我先核实')]);
-        expect(transcriptSegments(nodes).map((node) => node.kind)).toEqual(['activity', 'text']);
-        expect(replyText(nodes)).toBe('我先核实');
+        expect(transcriptSegments(nodes).map((node) => node.kind)).toEqual(['text', 'activity', 'text']);
+        expect(replyText(nodes)).toBe(text + '\n\n我先核实');
     }
 });
 

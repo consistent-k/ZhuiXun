@@ -10,6 +10,7 @@ import {
     addProvider,
     deleteProvider,
     listProviders,
+    saveSearchSettings,
     setActiveModel,
     updateAppSettings,
     updateMemorySettings,
@@ -18,6 +19,7 @@ import {
 import { setGoalService, type GoalService } from '@/modules/goal';
 import { setJobService, type JobService } from '@/modules/jobs';
 import { getPermissionStore } from '@/modules/permission';
+import type * as FetchModule from '@/platform/web/fetcher';
 
 import {
     approvalOf,
@@ -33,8 +35,13 @@ import type { ScriptStep } from '../helpers/scenario';
  * 无人值守执行轮的安全底线（设计 §8 / §11 风险项）：
  * 定时任务的 headless runner 不挂任何危险/交互/递归工具，删掉的是能力而不是靠审批兜底。
  *
- * 这里只替换模型；工具装配、审批管线与 request 组装都是真实实现。
+ * 替换模型和搜索网络请求，工具装配、审批管线与请求组装均走真实实现。
  */
+const searchRequest = vi.hoisted(() => vi.fn());
+vi.mock('@/platform/web/fetcher', async (original) => ({
+    ...(await original<typeof FetchModule>()),
+    requestUrl: searchRequest
+}));
 const scenario = vi.hoisted(() => ({ model: undefined as unknown }));
 vi.mock('@/agent/model/provider', async (original) => ({
     ...(await original<typeof ProviderModule>()),
@@ -717,5 +724,61 @@ it.each([19, 1, 18])('业务调用 %i 步后提交，按结果和最后一步结
         }
     } finally {
         if (profile) await changeProfile(profile.id);
+    }
+});
+
+it.each(['只读成功', '只读失败', '发送失败', '发送成功'])('调研证据和外部操作分开结算 %s', async (mode) => {
+    const { createAutomationRunAgent } = await import('@/modules/chat/agents/runner');
+    const settings = {
+        enabled: true,
+        defaultId: 's',
+        strategy: 'single',
+        limit: 5,
+        providers: [
+            { id: 's', enabled: true, name: 'test', kind: 'searxng', endpoint: 'https://search.invalid/search' }
+        ]
+    };
+    saveSearchSettings(settings);
+    try {
+        searchRequest.mockReset();
+        if (mode === '只读失败') searchRequest.mockRejectedValue(new Error('search failed'));
+        else
+            searchRequest.mockResolvedValue({
+                status: 200,
+                body: Buffer.from(
+                    JSON.stringify({
+                        results: [{ url: 'https://search.invalid/item', title: '示例标题', content: 'snippet' }]
+                    })
+                )
+            });
+        const registry = fakeRegistry();
+        const send = vi.fn(async () => ({ isError: mode === '发送失败' }));
+        registry.getMCPAdapter().getAllTools = async () => ({
+            send: tool({ inputSchema: z.object({}), execute: send })
+        });
+        const sending = mode === '发送成功' || mode === '发送失败';
+        const calls = [
+            { toolName: 'WebSearch', input: { query: 'synthetic' } },
+            ...(sending ? [{ toolName: 'send', input: {} }] : []),
+            { toolName: 'submit_automation', input: { status: 'completed', summary: '完成' } }
+        ];
+        const model = useScript([]);
+        const generate = model.doGenerate.bind(model);
+        let index = 0;
+        vi.spyOn(model, 'doGenerate').mockImplementation(async (opts) => {
+            const { toolName, input } = calls[index++];
+            return {
+                ...(await generate(opts)),
+                content: [{ type: 'tool-call', toolCallId: String(index), toolName, input: JSON.stringify(input) }],
+                finishReason: { unified: 'tool-calls', raw: undefined }
+            };
+        });
+        const result = await createAutomationRunAgent(registry)('调研', { sessionId: crypto.randomUUID() });
+        expect(searchRequest).toHaveBeenCalledOnce();
+        if (mode !== '只读失败') expect(JSON.stringify(model.doGenerateCalls[1].prompt)).toContain('示例标题');
+        expect(send).toHaveBeenCalledTimes(sending ? 1 : 0);
+        expect(result.stopReason).toBe(mode === '只读失败' || mode === '发送失败' ? 'automation_failed' : 'stop');
+    } finally {
+        saveSearchSettings({ ...settings, enabled: false, providers: [], defaultId: '' });
     }
 });

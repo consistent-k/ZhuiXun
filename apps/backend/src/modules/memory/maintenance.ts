@@ -28,6 +28,7 @@ export interface TranscriptMessage {
 }
 
 const TRANSCRIPT_CHAR_CAP = 12_000;
+const MIN_USER_CHARS = 3;
 
 const DREAM_LOCK_FILE = '.consolidate-lock';
 const DREAM_MIN_INTERVAL_MS = 24 * 60 * 60 * 1000;
@@ -39,14 +40,25 @@ function manifestEntries(items: readonly MemoryManifestItem[]) {
 }
 
 function recentTranscript(messages: readonly TranscriptMessage[]) {
-    let remaining = TRANSCRIPT_CHAR_CAP;
+    let latest = messages.length - 1;
+    while (latest >= 0 && messages[latest].role !== 'user') latest--;
+    if (latest < 0) return [];
+    const user = messages[latest];
+    // 按 Unicode 码点计最低输入量，不猜测短句含义。先为最新用户消息留出预算，防止长回复挤掉它。
+    if (Array.from(user.content.trim().slice(0, MIN_USER_CHARS * 2)).length < MIN_USER_CHARS) return [];
+    const content = user.content.slice(-TRANSCRIPT_CHAR_CAP);
+    let remaining = TRANSCRIPT_CHAR_CAP - content.length;
     const result: TranscriptMessage[] = [];
-    for (let i = messages.length - 1; i >= 0 && remaining > 0; i--) {
-        const { role, content } = messages[i];
-        const text = content.slice(-remaining);
-        result.push({ role, content: text });
-        remaining -= text.length + 1;
+    function appendRecent(start: number, end: number) {
+        for (let i = end - 1; i >= start && remaining > 1; i--) {
+            const text = messages[i].content.slice(1 - remaining);
+            result.push({ role: messages[i].role, content: text });
+            remaining -= text.length + 1;
+        }
     }
+    appendRecent(latest + 1, messages.length);
+    result.push({ role: 'user', content });
+    appendRecent(0, latest);
     return result.reverse();
 }
 
@@ -70,14 +82,8 @@ export function createMemoryMaintenance(
         model: ResolvedModel;
         signal?: AbortSignal;
     }): Promise<void> {
-        // 只按本轮输入量控制成本，不用历史长消息或关键词判断用户意图。
-        const last = [...input.transcript]
-            .reverse()
-            .find((m) => m.role === 'user')
-            ?.content.trim();
-        if (!last || Array.from(last.slice(0, 2)).length === 1) return;
         const transcript = recentTranscript(input.transcript);
-        if (!transcript.some((m) => m.role === 'user')) return;
+        if (!transcript.length) return;
 
         const hasProject = !!input.projectId;
         const revisions = {
