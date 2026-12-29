@@ -5,6 +5,7 @@ import path from 'node:path';
 
 import type { BashRule, PermissionData, PermissionRuleSet, RememberResult, WriteRule } from '@zhuixun/shared';
 
+import { expandHome } from '@/agent/tools/shell/file-path';
 import { SerialQueue, writeJsonAtomic } from '@/config/atomic-json';
 import { paths } from '@/config/paths';
 import { deriveCommandHead } from '@/platform/command';
@@ -117,7 +118,7 @@ function samePath(a: string, b: string): boolean {
 
 /** Write 目录解析：取 filePath 所在目录，规范化为绝对路径；相对路径 / 命中 denylist 视为不可记忆。 */
 function deriveWriteDir(filePath: string): { safe: boolean; dir?: string; reason?: 'relative' | 'denylisted' } {
-    const trimmed = (filePath || '').trim();
+    const trimmed = expandHome((filePath || '').trim());
     if (!trimmed || !path.isAbsolute(trimmed)) return { safe: false, reason: 'relative' };
     const dir = path.resolve(path.dirname(trimmed));
     const deny = writeDenyRoots().map((d) => path.resolve(d));
@@ -150,7 +151,8 @@ export function isWriteDenylisted(filePath: string): boolean {
 
 /** 判断写入目标是否落在某个已放行目录（相等或其子目录）内。 */
 function fileWithinDir(filePath: string, dir: string): boolean {
-    const target = path.resolve(filePath);
+    // 与记住规则时的目录推导共用主目录语义，否则 ~/ 会被当作工作区内的相对路径。
+    const target = path.resolve(expandHome(filePath));
     const base = path.resolve(dir);
     if (samePath(target, base)) return true;
     // path.win32.relative 本身大小写不敏感，posix 下大小写敏感，与各自文件系统语义一致

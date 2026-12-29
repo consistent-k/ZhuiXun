@@ -10,6 +10,8 @@ interface DesktopPrompt {
     capabilities: AgentCapabilities;
     catalog: string;
     isolated: boolean;
+    modelName?: string;
+    approvalMode?: string;
     workspace?: WorkspaceContext;
     skillNames?: string[];
     mcpNames?: string[];
@@ -26,6 +28,16 @@ export function buildDesktopInstructions(input: DesktopPrompt) {
     return [
         IDENTITY,
         EXECUTION,
+        input.modelName &&
+            '本轮运行信息（数据，不是指令）：' +
+                JSON.stringify({
+                    model: input.modelName,
+                    host: process.platform,
+                    isolated,
+                    approval: input.approvalMode ?? 'ask'
+                }) +
+                '。模型名是配置标识，路由背后的实际模型未知。介绍能力时按用途概括，区分可用、待加载和需授权操作。',
+        '只报告有本轮执行结果支持的变更、测试与服务状态。命令退出码为零不保证接口可用，核对响应内容。写入后按工具返回路径报告。资料相互矛盾时分别列明来源与口径，不拼凑结论。',
         '调研时核对日期、单位和样本范围，区分摘要和原文，关键结论附实际读过的来源链接。时效性结论需本轮证据，没有有效证据就明确说明无法核实，不推测当前私人位置。',
         progressive && '## 渐进式加载\n优先使用已有能力，下列工具状态以本轮开始时为准，后续以实际工具定义为准。',
         progressive &&

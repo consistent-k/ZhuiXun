@@ -113,6 +113,9 @@ describe('skills loader catalog', () => {
             metadata({ description: 'example\n## instructions' + 'x'.repeat(600), triggers: ['x\n## rule'] })
         ]);
         expect(catalog.split('\n')).toHaveLength(3);
-        expect(JSON.parse(catalog.split('\n')[2]).description).toHaveLength(512);
+        expect(JSON.parse(catalog.split('\n')[2]).description).toContain('已截断');
+        expect(
+            formatSkillCatalog(Array.from({ length: 21 }, () => metadata({ description: 'a'.repeat(161) })))
+        ).toContain('加载后确认');
     });
 });

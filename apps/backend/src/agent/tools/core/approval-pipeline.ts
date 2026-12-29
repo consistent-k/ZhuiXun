@@ -123,7 +123,7 @@ export function createApprovalPipeline(opts: ApprovalPipelineOptions): ToolAppro
             });
         // 提案必须经过人确认；先执行策略和 hook 的拒绝检查，无界面时不应用。
         if (
-            toolName === 'Edit' &&
+            (toolName === 'Edit' || toolName === 'apply_proposal') &&
             input &&
             typeof input === 'object' &&
             (('expected_version' in input && input.expected_version) || ('proposal_id' in input && input.proposal_id))

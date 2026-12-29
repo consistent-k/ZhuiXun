@@ -7,6 +7,7 @@ import { expect, it, vi, afterEach } from 'vitest';
 import { TelegramChannel } from '../../../../packages/channel-telegram/src/index';
 import { WeixinChannel } from '../../../../packages/channel-weixin/src/index';
 import { processMessage } from '../../../../packages/channels-core/src/process-message';
+import { channelCommand } from '../../../cli/src/channels';
 import { safeDisplay } from '../../../cli/src/safe-display';
 afterEach(() => {
     vi.unstubAllEnvs();
@@ -133,5 +134,22 @@ it('CLI 普通请求一分钟超时，长操作可等待超过一分钟', async 
     } finally {
         timers.mockRestore();
         vi.useRealTimers();
+    }
+});
+
+it('CLI 扫码只按结构化终态退出，等待文案出现失败字样仍继续', async () => {
+    const request = vi
+        .fn()
+        .mockResolvedValueOnce([{ id: 'demo', supportsQr: true }])
+        .mockResolvedValueOnce({ connected: false, message: '上次失败，等待扫码' })
+        .mockResolvedValueOnce({ connected: false, terminal: true, message: 'Session closed' })
+        .mockRejectedValue(new Error('不应继续轮询'));
+    const post = vi.fn().mockResolvedValue({ sessionKey: 'session', qrcodeUrl: 'qr', message: 'scan' });
+    const write = vi.spyOn(process.stdout, 'write').mockReturnValue(true);
+    try {
+        expect(await channelCommand({ request, post } as never, 'login', 'demo')).toBe('Session closed');
+        expect(request).toHaveBeenCalledTimes(3);
+    } finally {
+        write.mockRestore();
     }
 });

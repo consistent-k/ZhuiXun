@@ -372,7 +372,7 @@ it('子助手的独立阅读只计入对应运行，主会话不重复计费', a
     expect(reader.doGenerateCalls).toHaveLength(1);
     expect(result).toMatchObject({ results: [{ ok: true, tokens: 64, sources: [{ excerpt: 'Synthetic' }] }] });
     expect(parent.merge(usage)).toBe(usage);
-    expect(child.doGenerateCalls[2].tools ?? []).toHaveLength(0);
+    expect(child.doGenerateCalls[2].tools?.map((t) => t.name)).toEqual(['report_blocked']);
     expect(JSON.stringify(child.doGenerateCalls[2].prompt)).toContain('重复读取没有新证据');
 });
 

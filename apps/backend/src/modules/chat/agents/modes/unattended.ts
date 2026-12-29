@@ -10,6 +10,7 @@ import { createModel } from '@/agent/model/provider';
 import { estimateTurn, executionUsage } from '@/agent/runtime/usage';
 import { WebReader } from '@/agent/tools/builtin/web-reader';
 import { ToolAssembly } from '@/agent/tools/core/assembly';
+import { submissions } from '@/agent/tools/core/submission';
 import { createSubagentTools } from '@/agent/tools/delegation/subagent-tools';
 import { createSkillCallRepair } from '@/agent/tools/skills/skill-call-repair';
 import { createSkillTools } from '@/agent/tools/skills/skill-tools';
@@ -70,6 +71,62 @@ async function unattendedTools(
     return { assembly, tools, isolated };
 }
 
+// 纯文本可以直接提交。发现工具和派发成功不代表实际执行成功，子任务只认领取到的结果。
+function allBusinessCallsFailed(steps: StepResult<ToolSet>[], assembly: ToolAssembly) {
+    // 只读调研本身可以是目标，但不能抵消发送、写入等操作的失败。未知 MCP 沿用业务调用口径。
+    const kind = (name: string) => {
+        const source = assembly.source(name);
+        if (source === 'meta' || source === 'submission') return;
+        if (source === 'delegation') {
+            if (name === 'spawn_agent' || name === 'resume_agent') return 'dispatch';
+            return name === 'wait_agent' ? 'action' : undefined;
+        }
+        if (
+            (source === 'web' && (name === 'WebSearch' || name === 'WebFetch')) ||
+            (source === 'builtin' && name === 'read_memory')
+        )
+            return 'read';
+        return 'action';
+    };
+    let attemptedAction = false;
+    let attemptedRead = false;
+    let readSucceeded = false;
+    for (const step of steps) {
+        for (const call of step.toolCalls) {
+            const category = kind(call.toolName);
+            if (category === 'read') attemptedRead = true;
+            else if (category) attemptedAction = true;
+        }
+        for (const result of step.toolResults) {
+            const category = kind(result.toolName);
+            if (!category || category === 'dispatch') continue;
+            const out = result.output as {
+                ok?: boolean;
+                success?: boolean;
+                isError?: boolean;
+                error?: unknown;
+                exitCode?: number;
+                pending?: boolean;
+                replayed?: boolean;
+            } | null;
+            if (
+                out != null &&
+                out.ok !== false &&
+                out.success !== false &&
+                !out.error &&
+                !out.isError &&
+                !out.exitCode &&
+                !out.pending &&
+                !out.replayed
+            ) {
+                if (category === 'action') return false;
+                readSucceeded = true;
+            }
+        }
+    }
+    return attemptedAction || (attemptedRead && !readSucceeded);
+}
+
 function unattendedAgent(
     model: ReturnType<typeof createModel>,
     registry: SkillRegistry,
@@ -78,7 +135,8 @@ function unattendedAgent(
     sessionId?: string,
     sandbox?: SandboxPolicy,
     hasPending?: () => boolean,
-    account?: (usage: LanguageModelUsage) => void
+    account?: (usage: LanguageModelUsage) => void,
+    terminal?: ReturnType<typeof submissions>
 ) {
     const tools = assembly.tools;
     const prefs = getAppSettings();
@@ -89,8 +147,35 @@ function unattendedAgent(
         tools,
         repairToolCall: createSkillCallRepair(registry),
         onLanguageModelCallEnd: account ? ({ usage }) => account(usage) : undefined,
-        prepareStep: hasPending ? () => (hasPending() ? { toolChoice: 'required' as const } : undefined) : undefined,
-        stopWhen: guard.stopWhen,
+        prepareStep: terminal
+            ? ({ stepNumber, messages }) => {
+                  // 最后一次调用专用于结算。倒数第二步若仍有子任务，先批量领取。
+                  if (stepNumber >= CHANNEL_MAX_STEPS - 1)
+                      return { activeTools: ['submit_automation'], toolChoice: 'required' as const };
+                  if (hasPending?.())
+                      return stepNumber === CHANNEL_MAX_STEPS - 2
+                          ? {
+                                activeTools: ['wait_agent'],
+                                toolChoice: 'required' as const,
+                                messages: [
+                                    ...messages,
+                                    {
+                                        role: 'user' as const,
+                                        content: '本步调用 wait_agent({all:true}) 领取全部结果，下一步提交执行结论。'
+                                    }
+                                ]
+                            }
+                          : { toolChoice: 'required' as const };
+                  if (stepNumber === CHANNEL_MAX_STEPS - 2)
+                      return {
+                          activeTools: Object.keys(tools).filter(
+                              (name) => !['spawn_agent', 'resume_agent'].includes(name)
+                          )
+                      };
+                  return undefined;
+              }
+            : undefined,
+        stopWhen: terminal ? [terminal.stop, ...guard.stopWhen] : guard.stopWhen,
         maxRetries: prefs.modelMaxRetries,
         toolApproval: asToolApproval(
             buildToolApproval(sessionId, sandbox ? { sandbox } : undefined, {
@@ -186,6 +271,8 @@ export function createAutomationRunAgent(
         const { assembly, tools, isolated } = await unattendedTools(registry, allowedSkills, sandbox, kind);
         let pool: Awaited<ReturnType<typeof delegationOptions>>['pool'] | undefined;
         let hasPending: (() => boolean) | undefined;
+        const terminal = kind === 'automation' ? submissions(['submit_automation']) : undefined;
+        if (terminal) assembly.mount('submission', terminal.tools);
         if (kind === 'automation') {
             // 定时检查可用受控抓取替代 curl，并用全局记忆保存进度，只挂载读写能力。
             if (sandbox?.network !== 'ask' || getWebSettings().allowedHosts?.length)
@@ -233,7 +320,8 @@ export function createAutomationRunAgent(
             hasPending,
             (usage) => {
                 calls.push(usage);
-            }
+            },
+            terminal
         );
         const outstanding: unknown[] = [];
         // 未领取属于交付失败。仍需结算已经发生的消耗，并等待取消和终态写入后再释放线程。
@@ -248,7 +336,7 @@ export function createAutomationRunAgent(
             })
             .catch((err: unknown) => {
                 // SDK 在模型返回后、步骤结束前校验必选工具。此处仍须结算被拒绝的文本和该次调用。
-                if (!ToolChoiceViolationError.isInstance(err) || !hasPending?.()) throw err;
+                if (!ToolChoiceViolationError.isInstance(err) || !terminal) throw err;
                 const total = (key: 'inputTokens' | 'outputTokens' | 'totalTokens') =>
                     calls.every((call) => call[key] != null) ? calls.reduce((n, call) => n + call[key]!, 0) : undefined;
                 return {
@@ -285,10 +373,24 @@ export function createAutomationRunAgent(
                   children
               )
             : undefined;
+        const receipt = terminal?.take();
+        const submission = receipt?.name === 'submit_automation' ? receipt.input : undefined;
+        const failed = submission?.status === 'completed' && allBusinessCallsFailed(steps, assembly);
+        const reason = submission
+            ? submission.status === 'failed' || failed
+                ? 'automation_failed'
+                : 'stop'
+            : terminal && result.finishReason === 'stop'
+              ? 'missing_submission'
+              : result.finishReason;
         return {
-            text: result.text,
+            text: submission?.summary ?? result.text,
             steps: steps.length,
-            stopReason: outstanding.length ? 'uncollected_agents' : (guard.state.stopReason ?? result.finishReason),
+            stopReason: outstanding.length
+                ? 'uncollected_agents'
+                : submission
+                  ? reason
+                  : (guard.state.stopReason ?? reason),
             ...(usage ? { usage } : {})
         };
     };

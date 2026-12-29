@@ -68,6 +68,6 @@ export function recordWebAudit(entry: WebAuditEntry): void {
         });
 }
 
-export function flushWebAudit() {
+export function flushWebAudit(): Promise<void> {
     return auditChain;
 }

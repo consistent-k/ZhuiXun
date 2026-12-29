@@ -438,7 +438,11 @@ describe('chat runner / approval and step callbacks', () => {
             scratchDir: '/tmp/session',
             sandbox: { mode: 'host', network: 'allow' }
         };
-        const parent = { Read: fakeTool('parent'), Edit: fakeTool('parent-edit') };
+        const parent = {
+            Read: fakeTool('parent'),
+            Edit: fakeTool('parent-edit'),
+            apply_proposal: fakeTool('apply_proposal')
+        };
         const child = { Read: fakeTool('child') };
         for (const fail of [false, true]) {
             state.shell.mockResolvedValueOnce(parent);

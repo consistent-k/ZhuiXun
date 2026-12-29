@@ -2,6 +2,7 @@ import path from 'node:path';
 
 import type { LanguageModelUsage, TextStreamPart, ToolSet, UIMessage, UIMessageChunk } from 'ai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { z } from 'zod';
 
 import { microcompactMessages, CLEARED_TOOL_OUTPUT } from '@/agent/compaction/microcompact';
 import { WORKSPACE_DIR } from '@/config/shell';
@@ -149,10 +150,71 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 describe('runChatTurn real UI stream orchestration', () => {
+    it('does not report the SDK subtotal when a step is missing', async () => {
+        const parts = responseParts();
+        parts.splice(2, 0, part({ type: 'finish-step', usage: usage() }), part({ type: 'start-step' }));
+        agent.stream.mockResolvedValueOnce({ stream: streamOf(parts) });
+        const turn = await consume({ messages: [user()], sessionId: 'session' });
+        expect(finishMetadata(turn.chunks)).toMatchObject({ usageMissing: true, usage: { totalTokens: 24 } });
+        expect(finishMetadata(turn.chunks)).not.toMatchObject({ turnTokens: 1200 });
+    });
+
+    it('does not manufacture usage or totals for a partial report', async () => {
+        const parts = responseParts(usage(5));
+        parts[parts.length - 1] = part({ type: 'finish', finishReason: 'stop', totalUsage: usage(5) });
+        agent.stream.mockResolvedValueOnce({ stream: streamOf(parts) });
+        const turn = await consume({ messages: [user()], sessionId: 'session' });
+        expect(finishMetadata(turn.chunks)).toMatchObject({ usageMissing: true, usage: { inputTokens: 5 } });
+        expect(finishMetadata(turn.chunks)).not.toMatchObject({ turnTokens: 5 });
+    });
+
+    it('closes dangling reasoning and saves a visible incomplete turn without replay', async () => {
+        const parts = responseParts();
+        parts.splice(
+            2,
+            3,
+            part({ type: 'reasoning-start', id: 'r' }),
+            part({ type: 'reasoning-delta', id: 'r', text: '推理' })
+        );
+        agent.stream.mockResolvedValueOnce({ stream: streamOf(parts) });
+        const turn = await consume({ messages: [user()], sessionId: 'session' });
+        expect(JSON.stringify(turn.chunks)).toContain('未收到完整交付');
+        expect(JSON.stringify(f.append.mock.calls)).toContain('未收到完整交付');
+        expect(JSON.stringify(f.append.mock.calls)).not.toContain('"state":"streaming"');
+        expect(agent.stream).toHaveBeenCalledTimes(1);
+    });
+    it('preserves unregistered source examples across provider deltas', async () => {
+        const parts = responseParts();
+        parts.splice(
+            3,
+            1,
+            ...['正文\nZHU', 'IXUN_SOURCE {"url":"https://example.test","title":"x"}\n', '尾部\nZHUIXUN_S'].map(
+                (text) => part({ type: 'text-delta', id: 'text', text })
+            )
+        );
+        agent.stream.mockResolvedValueOnce({ stream: streamOf(parts) });
+        const turn = await consume({ messages: [user()], sessionId: 'session' });
+        expect(turn.chunks.map((p) => (p.type === 'text-delta' ? p.delta : '')).join('')).toBe(
+            '正文\nZHUIXUN_SOURCE {"url":"https://example.test","title":"x"}\n尾部\nZHUIXUN_S'
+        );
+        expect(JSON.stringify(f.append.mock.calls)).toContain('example.test');
+    });
+    it.each([
+        '测试通过，服务已启动',
+        '不能确认测试通过，也不能确认服务已启动。',
+        '我已修改文件。',
+        '我现在直接先备份旧文件，再写入新代码：'
+    ])('原样交付非空回复 %s', async (text) => {
+        agent.stream.mockResolvedValueOnce({ stream: streamOf(responseParts(usage(10, 5), text)) });
+        const turn = await consume({ messages: [user()], sessionId: 'session' });
+        expect(turn.chunks.map((p) => (p.type === 'text-delta' ? p.delta : '')).join('')).toBe(text);
+        expect(f.append.mock.calls.at(-1)![1].at(-1).content).toBe(text);
+    });
+
     it.each([
         ['未完成，不能写 <goal_done>', false],
-        ['已完成\r\n<goal_done>  ', true]
-    ] as const)('自驱任务只依据本轮末行判定 %s', async (text, goalDone) => {
+        ['已完成\r\n<goal_done>  ', false]
+    ] as const)('正文不能冒充目标提交 %s', async (text, goalDone) => {
         agent.stream.mockResolvedValueOnce({ stream: streamOf(responseParts(usage(), text)) });
         const turn = await consume({ messages: [user()], sessionId: 'session', origin: 'goal', manageSession: false });
         expect(turn.result).toEqual({ outcome: 'completed', goalDone });
@@ -278,6 +340,7 @@ describe('runChatTurn real UI stream orchestration', () => {
             { role: 'user', content: [{ type: 'text', text: '摘要' }] }
         ]);
         expect(finishMetadata(result.chunks)).toEqual({
+            finishReason: 'stop',
             turnTokens: 1200,
             usage: { inputTokens: 20, outputTokens: 4, totalTokens: 24, cachedInputTokens: 3 },
             title: '主题标题',
@@ -603,6 +666,7 @@ describe('runChatTurn real UI stream orchestration', () => {
         });
         const result = await consume({ messages: [user()] });
         expect(finishMetadata(result.chunks)).toEqual({
+            finishReason: 'stop',
             turnTokens: 1200,
             usage: { inputTokens: 1000, outputTokens: 200, totalTokens: 1200, cachedInputTokens: 3 }
         });
@@ -806,6 +870,44 @@ describe('approval mode on chat turns', () => {
         await expect(runChatTurn({ ...request, approvalGrant }, registry)).rejects.toMatchObject({ status: 403 });
     });
 
+    it.each([
+        [
+            { turnTokens: 11686, estimatedCost: { currency: 'CNY', amount: 0.016 } },
+            { turnTokens: 12886, estimatedCost: { currency: 'CNY', amount: 0.032 } }
+        ],
+        [
+            { turnTokens: 11357, estimatedCost: { currency: 'USD', amount: 0.2 } },
+            { turnTokens: 12557, estimatedCost: null }
+        ],
+        [{ usageMissing: true }, { turnTokens: null, usageMissing: true, estimatedCost: null }]
+    ])('审批续跑仅累计服务端已存用量 %j', async (metadata, expected) => {
+        f.activeModel.mockReturnValue({ ...model, pricing: { currency: 'CNY', input: 10, output: 30 } });
+        const pending = {
+            type: 'tool-Edit',
+            toolCallId: 'call',
+            input: { file_path: 'demo.txt', old_string: 'a', new_string: 'b' },
+            state: 'approval-requested',
+            approval: { id: 'approval' }
+        };
+        const saved = { id: 'assistant', role: 'assistant', parts: [pending], metadata };
+        f.get.mockResolvedValue({
+            messages: [user(), saved],
+            approvalTurn: { turnId: 'user', mode: 'ask', pending: saved }
+        });
+        const submitted = {
+            ...saved,
+            metadata: { turnTokens: 999 },
+            parts: [{ ...pending, state: 'approval-responded', approval: { id: 'approval', approved: true } }]
+        };
+        agent.tools.Edit = {
+            inputSchema: z.object({ file_path: z.string(), old_string: z.string(), new_string: z.string() }),
+            execute: async () => ({ success: true })
+        };
+        const turn = await consume({ messages: [user(), submitted] as UIMessage[], sessionId: 'session' });
+        expect(finishMetadata(turn.chunks)).toMatchObject({ ...expected, usage: { totalTokens: 24 } });
+        expect(f.append.mock.calls.at(-1)![1].at(-1).metadata).toMatchObject(expected);
+    });
+
     it('uses the server tool input and frozen mode on continuation, rejecting replays', async () => {
         const pending = {
             type: 'tool-Bash',
@@ -936,4 +1038,37 @@ it('待确认操作未能持久化时不能在工作区留下不可恢复的 wai
     expect(turn.result?.outcome).toBe('failed');
     expect(turn.chunks.some((c) => c.type === 'error')).toBe(true);
     expect((await workspace.workspaceSummaries('session', new Set(['user']))).at(-1)?.status).toBe('failed');
+});
+
+it('续跑当段用量缺失时清除上段合计，不能延用上段费用', async () => {
+    const pending = {
+        type: 'tool-Edit',
+        toolCallId: 'call',
+        input: { file_path: 'demo.txt', old_string: 'a', new_string: 'b' },
+        state: 'approval-requested',
+        approval: { id: 'approval' }
+    };
+    const saved = {
+        id: 'assistant',
+        role: 'assistant',
+        parts: [pending],
+        metadata: { turnTokens: 1000, estimatedCost: { currency: 'CNY', amount: 0.1 } }
+    };
+    f.get.mockResolvedValue({
+        messages: [user(), saved],
+        approvalTurn: { turnId: 'user', mode: 'ask', pending: saved }
+    });
+    agent.tools.Edit = {
+        inputSchema: z.object({ file_path: z.string(), old_string: z.string(), new_string: z.string() }),
+        execute: async () => ({ success: true })
+    };
+    agent.stream.mockResolvedValueOnce({ stream: streamOf(responseParts(usage())) });
+    const submitted = {
+        ...saved,
+        parts: [{ ...pending, state: 'approval-responded', approval: { id: 'approval', approved: true } }]
+    };
+    const turn = await consume({ messages: [user(), submitted] as UIMessage[], sessionId: 'session' });
+    const expected = { turnTokens: null, estimatedCost: null, usageMissing: true };
+    expect(finishMetadata(turn.chunks)).toMatchObject(expected);
+    expect(f.append.mock.calls.at(-1)![1].at(-1).metadata).toMatchObject(expected);
 });

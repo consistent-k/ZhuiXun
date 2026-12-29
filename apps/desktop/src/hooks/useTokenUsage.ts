@@ -7,6 +7,7 @@ import { resolveContextWindow } from '@/utils/resolveContextWindow';
 
 /** 后端经 messageMetadata 挂在 assistant 消息 metadata 上的 usage 形状（字段均可能缺失）。 */
 interface UsageMeta {
+    usageMissing?: boolean;
     turnTokens?: number;
     usage?: {
         inputTokens?: number;
@@ -22,9 +23,9 @@ export interface TokenUsageResult {
     /** 当前上下文占用 token（取最近一轮 assistant 的 totalTokens，近似「现在喂给模型的大小」）。 */
     usedTokens: number;
     /** 最近一轮 inputTokens（供 hover 明细）。 */
-    inputTokens: number;
+    inputTokens?: number;
     /** 最近一轮 outputTokens（供 hover 明细）。 */
-    outputTokens: number;
+    outputTokens?: number;
     /** 最近一轮 cached 输入 token；该轮未返回缓存信息时为 undefined。 */
     cachedTokens?: number;
     /** 最近一轮写入缓存的输入 token（Anthropic prompt caching）；未返回时为 undefined。 */
@@ -36,6 +37,7 @@ export interface TokenUsageResult {
     /** 剩余上下文百分比（0-100）；上限未知时 undefined。 */
     remainingPercent?: number;
     /** 最近一轮主模型各步骤累计，不能用于判断上下文剩余量。 */
+    usageMissing?: boolean;
     turnTokens?: number;
     /** 是否存在任一带有效 usage 的 assistant 消息。 */
     hasUsage: boolean;
@@ -48,11 +50,12 @@ function clamp(value: number, min: number, max: number): number {
 }
 
 interface LatestUsage {
-    inputTokens: number;
-    outputTokens: number;
+    inputTokens?: number;
+    outputTokens?: number;
     totalTokens: number;
     cachedTokens?: number;
     cacheWriteTokens?: number;
+    usageMissing?: boolean;
     turnTokens?: number;
     hasUsage: boolean;
 }
@@ -64,7 +67,7 @@ interface LatestUsage {
  * 上下文反复计数而严重虚高（可远超窗口上限），且压缩后无法回落、与「剩余上下文」口径自相矛盾。
  * 改取最近一轮即可随压缩实时回落，并与剩余量口径自洽（已用 + 剩余 ≈ 上限）。
  */
-function pickLatestUsage(messages: UIMessage[]): LatestUsage {
+export function pickLatestUsage(messages: Pick<UIMessage, 'role' | 'metadata'>[]): LatestUsage {
     const empty: LatestUsage = {
         inputTokens: 0,
         outputTokens: 0,
@@ -79,15 +82,20 @@ function pickLatestUsage(messages: UIMessage[]): LatestUsage {
         const msg = messages[i];
         if (msg.role !== 'assistant') continue;
         const meta = msg.metadata as UsageMeta | undefined;
+        // 已结束但供应商缺报，不能退回上一轮或把缺失的一侧显示成零。
         const usage = meta?.usage;
+        const partial = usage?.inputTokens == null || usage.outputTokens == null;
+        const knownTotal = Number.isSafeInteger(usage?.totalTokens) && (usage?.totalTokens ?? 0) > 0;
+        if (meta?.usageMissing && partial && !knownTotal) return { ...empty, usageMissing: true };
         if (!usage) continue;
         const input = usage.inputTokens ?? 0;
         const output = usage.outputTokens ?? 0;
         const total = usage.totalTokens ?? input + output;
         if (total <= 0 && input <= 0 && output <= 0) continue;
         return {
-            inputTokens: input,
-            outputTokens: output,
+            usageMissing: partial || meta?.usageMissing,
+            inputTokens: usage.inputTokens,
+            outputTokens: usage.outputTokens,
             totalTokens: total,
             cachedTokens: typeof usage.cachedInputTokens === 'number' ? usage.cachedInputTokens : undefined,
             cacheWriteTokens: typeof usage.cacheWriteTokens === 'number' ? usage.cacheWriteTokens : undefined,
@@ -124,12 +132,13 @@ export function useTokenUsage(messages: UIMessage[]): TokenUsageResult {
     const contextWindow = resolveContextWindow(data, ref ?? data?.activeModel);
     let remaining: number | undefined;
     let remainingPercent: number | undefined;
-    if (contextWindow !== undefined) {
+    if (contextWindow !== undefined && latest.hasUsage) {
         remaining = clamp(contextWindow - latest.totalTokens, 0, contextWindow);
         remainingPercent = clamp((remaining / contextWindow) * 100, 0, 100);
     }
 
     return {
+        usageMissing: latest.usageMissing,
         usedTokens: latest.totalTokens,
         turnTokens: latest.turnTokens,
         inputTokens: latest.inputTokens,

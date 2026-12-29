@@ -148,7 +148,14 @@ function activeHooksConfig(): HookConfig | undefined {
 export function matchingHooks(event: HookEventName, toolName?: string): Array<{ matcher?: string; hook: HookCommand }> {
     const entries = activeHooksConfig()?.[event] ?? [];
     return entries.flatMap(({ pattern, matcher, hooks }) => {
-        if (toolName !== undefined && pattern && !pattern.test(toolName)) return [];
+        // 提案保留原名，同时兼容既有 Edit 限制。同一配置只执行一次。
+        if (
+            toolName !== undefined &&
+            pattern &&
+            !pattern.test(toolName) &&
+            !(toolName === 'apply_proposal' && pattern.test('Edit'))
+        )
+            return [];
         return hooks.map((hook) => ({ matcher, hook: { ...hook } }));
     });
 }

@@ -19,18 +19,18 @@ function buildGoalRoundPrompt(goal: GoalRecord): string {
     return [
         `<goal_round round="${goal.roundsStarted}" max="${goal.maxRounds}">`,
         '你正在自驱执行同一个目标。请基于当前会话已有的进展继续推进下一步，不要重复已经完成的工作。先核对已交付文件与任务状态，遇到失败请解释原因并调整方法。对发送、写入等可能已生效的操作，无法核实时先请求确认。',
-        '请先核对目标和实际结果。仅在全部达成后给出结论，并在回复最后一行单独写 <goal_done>。',
+        '请先核对目标和实际结果。全部达成后单独调用 submit_goal，status 选 done，summary 写明结果与验收依据。',
         '',
         `目标：${goal.goal}`,
         goal.note ? '执行预算提醒：' + goal.note : '',
         goal.criteria ? '验收标准：' + goal.criteria : '',
         goal.requireReview
-            ? '交付前必须将成果交给新建的 mode=review 任务独立复核。给它 read 或 web 能力，要求实际读取已登记交付文件或原始网页并说明核对范围和依据，仅在全部达标时最后单独写 <review_pass>，有分歧先修正后再复审。'
+            ? '交付前必须将成果交给新建的 mode=review 任务独立复核。给它 read 或 web 能力，要求实际读取已登记交付文件或原始网页并说明核对范围和依据，用 submit_review 提交结果，仅在全部达标时选 pass，有分歧先修正后再复审。'
             : '',
         goal.requireArtifact ? '请使用 register_artifact 登记实际交付文件。' : '',
         goal.instruction ? '用户最新补充：' + goal.instruction : '',
         goal.rounds.at(-1)?.issue ? '上轮检查未通过，请修正后再验收：' + goal.rounds.at(-1)?.issue : '',
-        '遇到相同失败请调整计划、换用其他已授权的方法。无法继续时说明阻塞原因，末行单独写 <goal_wait>。不要重复有副作用的操作。',
+        '遇到相同失败请调整计划、换用其他已授权的方法。需要用户介入时单独调用 submit_goal，status 选 wait，summary 说明阻塞原因。不要重复有副作用的操作。',
         '</goal_round>'
     ].join('\n');
 }
@@ -70,7 +70,7 @@ export interface GoalServiceDeps {
 /**
  * 自驱循环（Goal）：
  * - armed 后，每当会话空闲就回灌一轮 `<goal_round>` prompt；
- * - 每轮结束后检查 <goal_done>，达成或失败/触顶则 blocked；
+ * - 每轮结束后检查目标提交状态，达成或失败/触顶则 blocked；
  * - 唤醒节流由 SessionRuntime 统一处理（排队时回退本轮计数，等下一次空闲）。
  */
 export class GoalService {

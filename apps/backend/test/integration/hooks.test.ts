@@ -152,6 +152,7 @@ describe('hooks config', () => {
     it('returns matching commands without exposing the trusted cached configuration', () => {
         trust(editHooks);
         const matches = matchingHooks('PreToolUse', 'Edit');
+        expect(matchingHooks('PreToolUse', 'apply_proposal')).toEqual(matches);
         expect(matches).toEqual([{ matcher: 'Bash|Edit', hook: { command: 'check.sh', timeout: 1 } }]);
         matches[0]!.hook.command = 'changed';
         matches[0]!.matcher = 'different';

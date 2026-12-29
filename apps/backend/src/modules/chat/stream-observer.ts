@@ -19,7 +19,11 @@ interface StreamingAgent {
  * 在上游观察能拿到 part 类型，且观察必然先于下游对后续 finish part 的处理。
  * 与 withPreOutputRecovery 一致，createAgentUIStream 只消费返回值的 `.stream`。
  */
-export function withStreamObserver<T extends object>(agent: T, observe: StreamPartObserver): T {
+export function withStreamObserver<T extends object>(
+    agent: T,
+    observe: StreamPartObserver,
+    guard?: TransformStream<TextStreamPart<ToolSet>, TextStreamPart<ToolSet>>
+): T {
     const delegate = agent as unknown as StreamingAgent;
     const wrapped: StreamingAgent = {
         version: delegate.version,
@@ -29,7 +33,7 @@ export function withStreamObserver<T extends object>(agent: T, observe: StreamPa
         stream: async (options) => {
             const result = await delegate.stream.call(delegate, options);
             return {
-                stream: result.stream.pipeThrough(
+                stream: (guard ? result.stream.pipeThrough(guard) : result.stream).pipeThrough(
                     new TransformStream<TextStreamPart<ToolSet>, TextStreamPart<ToolSet>>({
                         transform(part, controller) {
                             observe(part);

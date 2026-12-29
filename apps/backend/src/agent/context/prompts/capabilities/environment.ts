@@ -26,7 +26,7 @@ export function shellGuidance({ active }: AgentCapabilities, workspace?: Workspa
         active.has('Bash') &&
             '技能要求运行命令时，按权限用 Bash 执行必要步骤。命令找不到只说明当前环境找不到该程序。检索优先用专用工具。',
         active.has('Bash') &&
-            '浏览器操作复用页面，页面变化后更新引用，定向提取实际地址、标题与正文。可单行输出 ZHUIXUN_SOURCE {"url":"实际地址","title":"实际标题"} 登记已读取的来源。'
+            '浏览器操作复用页面，页面变化后更新引用，定向提取实际地址、标题与正文。仅在浏览器脚本的标准输出中可单行打印 ZHUIXUN_SOURCE {"url":"实际地址","title":"实际标题"} 登记已读取的来源。回复中仅使用普通链接，禁止输出登记协议。'
     ]
         .filter(Boolean)
         .join('\n');

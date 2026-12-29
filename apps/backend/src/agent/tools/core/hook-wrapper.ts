@@ -1,5 +1,8 @@
 import type { ToolSet } from 'ai';
 
+import { submissionNames } from '@/agent/tools/core/submission';
+import { expandToolPath } from '@/agent/tools/shell/file-path';
+
 /**
  * Hooks 端口与工具包装（agent 层只依赖端口，实现由 `modules/hooks` 在装配点注入）。
  *
@@ -61,18 +64,22 @@ function isAsyncIterable(value: unknown): value is AsyncIterable<unknown> {
 export function wrapToolsWithHooks<T extends ToolSet>(tools: T, runner?: ToolHookRunner): T {
     if (!runner) return tools;
     const out: ToolSet = {};
-    for (const [name, original] of Object.entries(tools)) {
+    for (const [toolName, original] of Object.entries(tools)) {
         const execute = original.execute;
-        if (!execute || !runner.matches('PostToolUse', name)) {
-            out[name] = original;
+        // 内部回执不执行外部动作，不能被 hook 改写。
+        if (submissionNames.has(toolName) || !execute || !runner.matches('PostToolUse', toolName)) {
+            out[toolName] = original;
             continue;
         }
-        out[name] = {
+        out[toolName] = {
             ...original,
             execute: async (input: unknown, options: { toolCallId?: string }) => {
                 const output: unknown = await (execute as (i: unknown, o: unknown) => unknown)(input, options);
                 if (isAsyncIterable(output)) return output;
-                const post = await runner.post({ toolName: name, input, toolCallId: options?.toolCallId }, output);
+                const post = await runner.post(
+                    { toolName, input: expandToolPath(toolName, input), toolCallId: options?.toolCallId },
+                    output
+                );
                 return mergeHookContext(output, post);
             }
         } as ToolSet[string];

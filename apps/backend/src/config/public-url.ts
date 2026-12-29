@@ -12,6 +12,7 @@ export type WebErrorCode =
     | 'TIMEOUT'
     | 'TOO_LARGE'
     | 'UNSUPPORTED_CONTENT_TYPE'
+    | 'CHALLENGE'
     | 'EMPTY_CONTENT'
     | 'HTTP_ERROR'
     | 'NETWORK_ERROR';

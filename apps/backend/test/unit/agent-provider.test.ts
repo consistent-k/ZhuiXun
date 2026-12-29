@@ -1,7 +1,7 @@
 import type { LanguageModelV4, LanguageModelV4CallOptions } from '@ai-sdk/provider';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { createModel } from '@/agent/model/provider';
+import { compatibleFetch, createModel } from '@/agent/model/provider';
 import { RESPONSE_TIMEOUT_MS } from '@/config/model';
 import type { ResolvedModel } from '@/config/types';
 
@@ -257,4 +257,127 @@ it('本机免密模型不携带 Authorization 且禁止转发对话正文', asyn
     expect(String(url)).toBe('http://127.0.0.1:11434/v1/chat/completions');
     expect(options?.redirect).toBe('error');
     expect(new Headers(options?.headers).has('authorization')).toBe(false);
+});
+
+it('requests streaming usage from compatible providers', async () => {
+    const upstream = vi
+        .fn<typeof fetch>()
+        .mockResolvedValue(new Response('data: [DONE]\n\n', { headers: { 'Content-Type': 'text/event-stream' } }));
+    vi.stubGlobal('fetch', upstream);
+    const result = await modelFor('openai-compatible').doStream({ prompt });
+    await result.stream.cancel();
+    expect(JSON.parse(String(upstream.mock.calls[0][1]?.body)).stream_options).toMatchObject({ include_usage: true });
+});
+
+it('only retries explicit unsupported usage options, once across model instances', async () => {
+    const upstream = vi
+        .fn<typeof fetch>()
+        .mockResolvedValueOnce(Response.json({ error: 'Unsupported parameter: stream_options' }, { status: 400 }))
+        .mockImplementation(
+            async () => new Response('data: [DONE]\n\n', { headers: { 'Content-Type': 'text/event-stream' } })
+        );
+    vi.stubGlobal('fetch', upstream);
+    const model = modelFor('openai-compatible');
+    await (await model.doStream({ prompt })).stream.cancel();
+    const parse = vi.spyOn(JSON, 'parse');
+    try {
+        const large = 'x'.repeat(1024 * 1024);
+        await (
+            await modelFor('openai-compatible').doStream({
+                prompt: [{ role: 'user', content: [{ type: 'text', text: large }] }]
+            })
+        ).stream.cancel();
+        expect(parse.mock.calls.some(([v]) => v.length >= large.length)).toBe(false);
+    } finally {
+        parse.mockRestore();
+    }
+    expect(upstream.mock.calls.map(([, init]) => !!JSON.parse(String(init?.body)).stream_options)).toEqual([
+        true,
+        false,
+        false
+    ]);
+    upstream.mockResolvedValueOnce(Response.json({ error: 'Unsupported model' }, { status: 400 }));
+    await expect(modelFor('openai-compatible').doStream({ prompt })).rejects.toThrow();
+    expect(upstream).toHaveBeenCalledTimes(4);
+});
+
+it('网关拒绝 response_format 后仍由 Output.object 严格校验', async () => {
+    const { Output, generateText } = await import('ai');
+    const { z } = await import('zod');
+    const upstream = vi
+        .fn<typeof fetch>()
+        .mockResolvedValueOnce(Response.json({ error: 'response_format unsupported' }, { status: 400 }))
+        .mockResolvedValueOnce(Response.json(compatibleBody('{"operations":[{"action":"delete"}]}')));
+    vi.stubGlobal('fetch', upstream);
+    const result = await generateText({
+        model: modelFor('openai-compatible'),
+        prompt: 'test',
+        output: Output.object({ schema: z.object({ operations: z.array(z.object({ action: z.literal('delete') })) }) })
+    });
+    expect(result.output.operations).toEqual([{ action: 'delete' }]);
+    expect(upstream.mock.calls.map(([, init]) => JSON.parse(String(init?.body)).response_format)).toEqual([
+        { type: 'json_object' },
+        undefined
+    ]);
+});
+
+it('超过 8 KiB 的错误体不重试并完整透传', async () => {
+    const message = 'unsupported stream_options' + 'x'.repeat(10 * 1024 * 1024);
+    const upstream = vi.fn<typeof fetch>().mockResolvedValueOnce(new Response(message, { status: 422 }));
+    vi.stubGlobal('fetch', upstream);
+    const response = await compatibleFetch('large-error')('https://example.invalid', {
+        body: '{"stream_options":{"include_usage":true}}'
+    });
+    expect((await response.text()).length).toBe(message.length);
+    expect(upstream).toHaveBeenCalledTimes(1);
+});
+it('超时结束慢错误体探测，保留原流且非 JSON 请求透传', async () => {
+    vi.useFakeTimers();
+    const reader = new ReadableStream<Uint8Array>({
+        start(controller) {
+            controller.enqueue(new TextEncoder().encode('unsupported stream_options'));
+        }
+    });
+    const upstream = vi
+        .fn<typeof fetch>()
+        .mockResolvedValueOnce(new Response(reader, { status: 400 }))
+        .mockResolvedValueOnce(new Response('bad', { status: 422 }));
+    vi.stubGlobal('fetch', upstream);
+    const send = compatibleFetch('slow');
+    const pending = send('https://example.invalid', { body: '{"stream_options":{"include_usage":true}}' });
+    await vi.advanceTimersByTimeAsync(1001);
+    const response = await pending;
+    expect(response.status).toBe(400);
+    await response.body?.cancel();
+    const body = 'not JSON "stream_options"';
+    expect((await send('https://example.invalid', { body })).status).toBe(422);
+    expect(upstream.mock.calls[1][1]?.body).toBe(body);
+});
+
+it.each(['format', 'usage-first', 'format-first', 'both'])('网关选项按模型独立记忆和降级 %s', async (mode) => {
+    const key = 'options-' + mode;
+    const body = JSON.stringify({
+        model: key,
+        stream: true,
+        ...(mode === 'format' ? {} : { stream_options: { include_usage: true } }),
+        response_format: { type: 'json_object' }
+    });
+    const upstream = vi.fn<typeof fetch>(async (_, init) => {
+        const req = JSON.parse(String(init?.body));
+        const reject = (field: string) => Response.json({ error: 'Unsupported parameter: ' + field }, { status: 400 });
+        if (req.stream_options && req.response_format && mode === 'both')
+            return reject('stream_options and response_format');
+        if (req.stream_options && mode === 'usage-first') return reject('stream_options');
+        if (req.response_format) return reject('response_format');
+        if (req.stream_options) return reject('include_usage');
+        return Response.json({ ok: true });
+    });
+    vi.stubGlobal('fetch', upstream);
+    const run = () => compatibleFetch(key)('https://example.invalid', { body });
+    expect((await run()).status).toBe(200);
+    const count = mode === 'format' || mode === 'both' ? 2 : 3;
+    expect(upstream).toHaveBeenCalledTimes(count);
+    expect((await run()).status).toBe(200);
+    expect(upstream).toHaveBeenCalledTimes(count + 1);
+    expect(JSON.parse(String(upstream.mock.calls[count][1]?.body))).toEqual({ model: key, stream: true });
 });

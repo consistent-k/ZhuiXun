@@ -1,9 +1,10 @@
+import { z } from 'zod';
+
 import { createLogger } from '@/platform/logging/index';
 
 import { resolveMemoryRoot } from './scope';
 import { getMemoryStore } from './store';
-import type { MemoryType } from './types';
-import { isMemoryScope, isMemoryType, type MemoryScope } from './types';
+import type { MemoryScope, MemoryType } from './types';
 
 const log = createLogger('Memory');
 
@@ -22,44 +23,32 @@ export interface MemoryDeleteOp {
 }
 export type MemoryOp = MemoryWriteOp | MemoryDeleteOp;
 
-function coerceScope(value: unknown, hasProject: boolean): MemoryScope {
-    if (isMemoryScope(value)) return value === 'project' && !hasProject ? 'global' : value;
-    return 'global';
-}
+const target = z.object({ name: z.string().trim().min(1), scope: z.enum(['global', 'project']).optional() });
+const operation = z.discriminatedUnion('action', [
+    target.extend({ action: z.literal('delete') }).strict(),
+    target
+        .extend({
+            action: z.literal('write'),
+            type: z.enum(['user', 'feedback', 'project', 'reference']),
+            description: z.string().optional(),
+            content: z.string().refine((v) => !!v.trim())
+        })
+        .strict()
+]);
 
-/** 容错解析模型返回的记忆操作 JSON（允许前后夹带说明文字，截取首个数组）。 */
-export function parseMemoryOps(text: string, hasProject: boolean): MemoryOp[] {
-    const match = text.match(/\[[\s\S]*\]/u);
-    if (!match) return [];
-    let arr: unknown;
-    try {
-        arr = JSON.parse(match[0]);
-    } catch {
-        return [];
-    }
+// 抽取必须显式指定层。整理的层由调用方锁定，不能把项目操作降级到全局。
+export function parseMemoryOps(arr: unknown, hasProject: boolean, layer?: MemoryScope): MemoryOp[] {
     if (!Array.isArray(arr)) return [];
-
     const ops: MemoryOp[] = [];
     for (const raw of arr) {
-        if (!raw || typeof raw !== 'object') continue;
-        const o = raw as Record<string, unknown>;
-        const name = typeof o.name === 'string' ? o.name : '';
-        if (!name) continue;
-        const scope = coerceScope(o.scope, hasProject);
-        if (o.action === 'delete') {
-            ops.push({ action: 'delete', scope, name });
-            continue;
-        }
-        if ((o.action === 'write' || o.action === undefined) && isMemoryType(o.type)) {
-            ops.push({
-                action: 'write',
-                scope,
-                name,
-                type: o.type,
-                description: typeof o.description === 'string' ? o.description : '',
-                content: typeof o.content === 'string' ? o.content : ''
-            });
-        }
+        const parsed = operation.safeParse(raw);
+        if (!parsed.success) continue;
+        const op = parsed.data;
+        const scope = layer ?? op.scope;
+        if (!scope || (scope === 'project' && !hasProject)) continue;
+        if (op.action === 'delete') ops.push({ ...op, scope });
+        else ops.push({ ...op, scope, description: op.description ?? '' });
+        if (ops.length === 64) break;
     }
     return ops;
 }
@@ -87,7 +76,8 @@ export async function applyMemoryOps(
                     {
                         name: op.name,
                         type: op.type,
-                        description: op.description,
+                        // 省略描述时沿用原索引，避免更新后失去召回依据。
+                        description: op.description.trim() || (await store.read(op.name))?.description || op.name,
                         content: op.content,
                         originSessionId: ctx.sessionId
                     },

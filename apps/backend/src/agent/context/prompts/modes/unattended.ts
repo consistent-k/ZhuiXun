@@ -20,7 +20,7 @@ export function buildUnattendedInstructions(
             : `## ${automation ? '定时任务' : '后台任务'}执行约束\n执行结果将写回会话。`,
         '当前无人值守，无法弹出确认框或向用户提问。仅使用本轮提供的工具，无法执行时说明缺口。',
         automation &&
-            '无法完成指定操作时，在回复最前面写 [AUTOMATION_FAILED]，后接简短原因。不能把仅生成文字当成已完成外部操作。',
+            '最后必须单独调用 submit_automation。实际完成选 completed，无法完成选 failed，summary 写给用户的结果或原因。不能把仅生成文字当成已完成外部操作。',
         automation && caps.active.has('WebFetch') && '若要求用 curl 读取 HTTP(S) 地址，使用 WebFetch 读取同一地址。',
         automation &&
             caps.active.has('read_memory') &&

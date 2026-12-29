@@ -73,8 +73,20 @@ afterEach(async () => {
 });
 
 describe('actual Read/Write.execute on temporary files', () => {
+    it('expands the same home target for Write, Read and Edit', async () => {
+        const file = path.join(project, 'home.txt');
+        const homePath = '~/' + path.relative(os.homedir(), file);
+        expect(await execute('Write', { path: homePath, content: 'before' })).toMatchObject({ path: file });
+        await execute('Edit', { file_path: homePath, old_string: 'before', new_string: 'after' });
+        expect(await execute('Read', { path: homePath })).toEqual({ content: 'after' });
+        expect(await fsp.readFile(file, 'utf8')).toBe('after');
+    });
+
     it('resolves relative/absolute paths and creates parent directories without a checkpoint', async () => {
-        expect(await execute('Write', { path: 'nested/a.txt', content: 'first\n中文' })).toEqual({ success: true });
+        expect(await execute('Write', { path: 'nested/a.txt', content: 'first\n中文' })).toEqual({
+            success: true,
+            path: path.join(project, 'nested/a.txt')
+        });
         expect(await execute('Read', { path: 'nested/a.txt' })).toEqual({ content: 'first\n中文' });
         expect(await execute('Read', { path: path.join(project, 'nested/a.txt') })).toEqual({ content: 'first\n中文' });
         expect(await fsp.readFile(path.join(project, 'nested/a.txt'), 'utf8')).toBe('first\n中文');

@@ -83,8 +83,8 @@ export function ChannelBindModal({ channel, onCancel, onTokenSubmit, onSuccess }
                     onSuccessRef.current();
                     break;
                 }
-                // 已安装的旧插件没有终态字段，兼容其原有中文提示。
-                if (st.data.terminal ?? /过期|失败|已绑定|不存在|请重试扫码/.test(st.data.message)) {
+                // 插件提示只用于展示；缺少终态字段时允许继续轮询或由用户主动换码。
+                if (st.data.terminal === true) {
                     setQrUrl('');
                     break;
                 }
@@ -134,9 +134,7 @@ export function ChannelBindModal({ channel, onCancel, onTokenSubmit, onSuccess }
                     <Flex align="center" justify="center" vertical gap="middle" role="status">
                         {qrLoading ? <Spin /> : qrUrl ? <QRCode value={qrUrl} size={200} /> : null}
                         <span style={{ color: colors.muted, overflowWrap: 'anywhere' }}>{qrMsg}</span>
-                        {!qrLoading && !qrUrl && (
-                            <Button onClick={() => setAttempt((n) => n + 1)}>重新获取二维码</Button>
-                        )}
+                        {!qrLoading && <Button onClick={() => setAttempt((n) => n + 1)}>重新获取二维码</Button>}
                     </Flex>
                 </div>
             ) : (

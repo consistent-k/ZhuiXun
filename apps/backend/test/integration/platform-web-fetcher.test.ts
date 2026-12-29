@@ -625,17 +625,46 @@ describe('platform web fetcher: errors, deadline, abort and concurrency', () => 
 });
 
 describe('platform web facade: extraction and audit over fake transport', () => {
-    async function auditEntries(): Promise<Array<Record<string, unknown>>> {
+    async function auditEntries(url?: string): Promise<Array<Record<string, unknown>>> {
         let records: Array<Record<string, unknown>> = [];
         await vi.waitFor(async () => {
             records = (await fsp.readFile(paths.webAuditFile(), 'utf8'))
                 .trim()
                 .split('\n')
                 .map((line) => JSON.parse(line) as Record<string, unknown>);
-            expect(records.length).toBeGreaterThan(0);
+            // 审计异步追加，同一文件可能已有其他请求的记录，须等目标 URL 落盘。
+            if (url) expect(records.some((entry) => entry.url === url)).toBe(true);
+            else expect(records.length).toBeGreaterThan(0);
         });
         return records;
     }
+
+    it.each([
+        ['Mojeek - Captcha', 'verify', 'CHALLENGE'],
+        ['Captcha', 'article '.repeat(300), ''],
+        ['DuckDuckGo', 'DuckDuckGo', 'EMPTY_CONTENT']
+    ])('正文判定和审计一致 %s', async (title, body, code) => {
+        const url =
+            title === 'DuckDuckGo'
+                ? 'https://html.duckduckgo.com/html/'
+                : 'https://public.example/challenge/' + (code || 'article');
+        replies.push({
+            headers: { 'content-type': 'text/html' },
+            body: Buffer.from(
+                '<title>' +
+                    title +
+                    '</title><body>' +
+                    (title === 'DuckDuckGo' ? '<a href="/">DuckDuckGo</a>' : body) +
+                    '</body>'
+            )
+        });
+        const page = fetchReadablePage(url, { ...policy, maxBytes: 8192, maxChars: 5000 });
+        if (code) await expect(page).rejects.toMatchObject({ code });
+        else await expect(page).resolves.toMatchObject({ content: expect.stringContaining('article') });
+        await vi.waitFor(async () =>
+            expect((await auditEntries()).filter((e) => e.url === url)).toMatchObject([{ ok: !code }])
+        );
+    });
 
     it('extracts redirected HTML, truncates content and audits only metadata with masked URL', async () => {
         const rawUrl = 'https://public.example/article?token=secret-never-persist';
@@ -661,8 +690,9 @@ describe('platform web facade: extraction and audit over fake transport', () => 
         expect(page.content).toContain('已省略中间');
         expect(page.fetchedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
         expect(page.bytesRead).toBeGreaterThan(40);
-        const entries = await auditEntries();
-        const record = entries.find((entry) => entry.ok === true);
+        const auditUrl = 'https://public.example/article?token=***';
+        const entries = await auditEntries(auditUrl);
+        const record = entries.find((entry) => entry.ok === true && entry.url === auditUrl);
         expect(record).toMatchObject({
             tool: 'WebFetch',
             host: 'public.example',

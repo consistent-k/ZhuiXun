@@ -33,8 +33,9 @@ import {
     type TurnFlags
 } from './agents/runner';
 import { sessionRuntime } from './session-runtime';
+import { deliveryGuard } from './turn/delivery';
 import { resolveStopReason, finalizeTurn } from './turn/finalize';
-import { extractLatestUserText, toUsageMetadata } from './turn/messages';
+import { accumulateTurnUsage, extractLatestUserText, toUsageMetadata } from './turn/messages';
 import { persistTurn, maybeGenerateFirstTurnTitle } from './turn/persistence';
 import { prepareTurn, prepareAttachments } from './turn/prepare';
 import { recoveryHandlers } from './turn/recovery';
@@ -335,33 +336,40 @@ export async function runChatTurn(
                         }
                     });
                     // 观察放在恢复层外：已被重试恢复的首输出前错误不会到这里，只看到最终下发的 part。
-                    const reactiveAgent = withStreamObserver(withPreOutputRecovery(agent, handlers), (part) => {
-                        trace.observe(part);
-                        if (part.type === 'finish') {
-                            const combined =
-                                (part.totalUsage && turnFlags.reader?.merge(part.totalUsage)) || part.totalUsage;
-                            trace.usage(combined?.inputTokens, combined?.outputTokens);
-                        }
-                        if (canResume && turnId && (part.type === 'tool-result' || part.type === 'source')) {
-                            workspaceUpdates = workspaceUpdates
-                                .then(() => observeWorkspacePart(chatId, turnId, part))
-                                .catch((err) => log.warn('工作区摘要更新失败', { err }));
-                        }
-                        if (part.type === 'error') {
-                            failTurn(part.error);
-                        } else if (part.type === 'tool-error') {
-                            log.warn('工具调用出错，错误已交回模型', {
-                                chatId,
-                                toolName: part.toolName,
-                                toolCallId: part.toolCallId,
-                                err: part.error
-                            });
-                        }
-                    });
+                    const reactiveAgent = withStreamObserver(
+                        withPreOutputRecovery(agent, handlers),
+                        (part) => {
+                            trace.observe(part);
+                            if (part.type === 'finish') {
+                                const combined =
+                                    (part.totalUsage && turnFlags.reader?.merge(part.totalUsage)) || part.totalUsage;
+                                trace.usage(combined?.inputTokens, combined?.outputTokens);
+                            }
+                            if (canResume && turnId && (part.type === 'tool-result' || part.type === 'source')) {
+                                workspaceUpdates = workspaceUpdates
+                                    .then(() => observeWorkspacePart(chatId, turnId, part))
+                                    .catch((err) => log.warn('工作区摘要更新失败', { err }));
+                            }
+                            if (part.type === 'error') {
+                                failTurn(part.error);
+                            } else if (part.type === 'tool-error') {
+                                log.warn('工具调用出错，错误已交回模型', {
+                                    chatId,
+                                    toolName: part.toolName,
+                                    toolCallId: part.toolCallId,
+                                    err: part.error
+                                });
+                            }
+                        },
+                        origin === 'user'
+                            ? deliveryGuard(() => !!signal?.aborted || !!loopGuard.state.stopReason || streamFailed)
+                            : undefined
+                    );
 
                     // 只记录最后一步的 usage：它才代表本轮结束时的上下文大小。
                     // finish.totalUsage 是所有 step 的累加，多步工具轮会重复计算输入，不能用作压缩判阈基线。
                     let lastStepUsage: LanguageModelUsage | undefined;
+                    let partialUsage = false;
 
                     const agentStream = await createAgentUIStream({
                         agent: reactiveAgent,
@@ -379,19 +387,26 @@ export async function runChatTurn(
                                 };
                             if (part.type === 'finish-step') {
                                 lastStepUsage = part.usage;
+                                // SDK 对缺报步骤按零累加，不能将已知小计误报为整轮消耗。
+                                partialUsage ||= toUsageMetadata(part.usage).totalTokens == null;
                                 return undefined;
                             }
                             if (part.type === 'finish') {
                                 const combined = turnFlags.reader?.merge(part.totalUsage) ?? part.totalUsage;
+                                const segmentTokens = partialUsage ? undefined : toUsageMetadata(combined).totalTokens;
                                 const stopReason = resolveStopReason(loopGuard.state.stopReason, streamFailed);
                                 if (loopGuard.state.stopReason) {
                                     log.info('工具循环护栏截停', { chatId, ...loopGuard.state });
                                 }
                                 return {
+                                    finishReason: part.finishReason,
                                     usage: toUsageMetadata(lastStepUsage ?? part.totalUsage),
-                                    // 全部步骤合计用于查看本轮消耗，不能替代最后一步的压缩判阈。
-                                    turnTokens: toUsageMetadata(combined).totalTokens,
-                                    ...estimateTurn(config, combined),
+                                    ...accumulateTurnUsage(
+                                        segmentTokens == null
+                                            ? { usageMissing: true }
+                                            : { turnTokens: segmentTokens, ...estimateTurn(config, combined) },
+                                        continuing ? (uiMessages.at(-1)?.metadata ?? null) : undefined
+                                    ),
                                     ...(compactionUsageScope ? { compactionUsageScope } : {}),
                                     ...(aiTitle ? { title: aiTitle } : {}),
                                     ...(compactionMarker ? { compaction: compactionMarker } : {}),
@@ -412,6 +427,7 @@ export async function runChatTurn(
                                           origin,
                                           uiMessages,
                                           finalMessages,
+                                          goalSubmission: turnFlags.goalSubmission,
                                           isAborted,
                                           streamFailed,
                                           stopReason: loopGuard.state.stopReason,

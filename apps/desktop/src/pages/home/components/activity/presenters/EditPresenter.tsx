@@ -17,7 +17,8 @@ export function editPresentation(item: ToolItem): ToolPresentation {
     const change = `+${stats.additions} / -${stats.deletions}`;
     return {
         icon: <Pencil />,
-        kindLabel: replaceAll ? '编辑文件（全部替换）' : '编辑文件',
+        kindLabel:
+            item.toolName === 'apply_proposal' ? '应用修改提案' : replaceAll ? '编辑文件（全部替换）' : '编辑文件',
         primary: path ? basename(path) : '编辑文件',
         secondary: path ? `${change} · ${path}` : change,
         sourceLabel: '内置',

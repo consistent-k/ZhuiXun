@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 
-import { generateText, type LanguageModelUsage } from 'ai';
+import { Output, NoObjectGeneratedError, generateText, type LanguageModelUsage } from 'ai';
 import { z } from 'zod';
 
 import { estimateTokens } from '@/agent/compaction/token-estimate';
@@ -57,6 +57,14 @@ export class WebReader {
         this.missing = false;
         return merged;
     }
+    private account(usage: LanguageModelUsage) {
+        const { inputTokens, outputTokens } = usage;
+        this.calls++;
+        if (inputTokens == null || outputTokens == null) this.missing = true;
+        this.input += inputTokens ?? 0;
+        this.output += outputTokens ?? 0;
+        return { inputTokens, outputTokens };
+    }
     async read(question: string, content: string, signal?: AbortSignal, source = '', refresh = false) {
         const prompt = JSON.stringify({ question, content });
         signal?.throwIfAborted();
@@ -80,21 +88,15 @@ export class WebReader {
             const result = await generateText({
                 model: createModel(this.config),
                 instructions,
+                output: Output.object({ schema: response }),
                 prompt,
                 abortSignal: signal,
                 maxRetries: 0,
                 maxOutputTokens: OUTPUT
             });
-            const { inputTokens, outputTokens } = result.totalUsage;
-            this.calls++;
-            if (inputTokens == null || outputTokens == null) this.missing = true;
-            this.input += inputTokens ?? 0;
-            this.output += outputTokens ?? 0;
-            const readerUsage = { inputTokens, outputTokens };
+            const readerUsage = this.account(result.totalUsage);
             try {
-                const data = response.parse(
-                    JSON.parse(result.text.trim().replace(/^\x60{3}(?:json)?\s*|\s*\x60{3}$/gi, ''))
-                );
+                const data = result.output;
                 // 任一引文对不上就丢弃整份生成答案，不能仅删引文而保留未经核实的断言。
                 if (result.finishReason !== 'stop' || !data.evidence.every((e) => content.includes(e.quote)))
                     throw Error();
@@ -113,7 +115,12 @@ export class WebReader {
             } catch {
                 return { fallback: '未取得可逐字核对的引文，返回原文', readerUsage };
             }
-        } catch {
+        } catch (error) {
+            if (NoObjectGeneratedError.isInstance(error) && error.usage) {
+                const readerUsage = this.account(error.usage);
+                signal?.throwIfAborted();
+                return { fallback: '未取得可逐字核对的引文，返回原文', readerUsage };
+            }
             this.calls++;
             this.missing = true;
             signal?.throwIfAborted();

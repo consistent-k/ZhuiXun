@@ -23,6 +23,13 @@ const usage: LanguageModelV4GenerateResult['usage'] = {
     outputTokens: { total: 1, text: 1, reasoning: 0 }
 };
 
+function submission(toolName: string, input: unknown): LanguageModelV4GenerateResult {
+    return {
+        ...textResult(''),
+        content: [{ type: 'tool-call', toolName, toolCallId: crypto.randomUUID(), input: JSON.stringify(input) }],
+        finishReason: { unified: 'tool-calls', raw: undefined }
+    };
+}
 function textResult(text: string): LanguageModelV4GenerateResult {
     return {
         content: [{ type: 'text', text }],
@@ -137,7 +144,8 @@ describe('async agents using a real ToolLoopAgent and fake model', () => {
             'Read',
             'Grep',
             'Glob',
-            'LS'
+            'LS',
+            'report_blocked'
         ]);
         expect(model.doGenerateCalls[0].prompt[0]).toMatchObject({
             role: 'system',
@@ -169,7 +177,11 @@ describe('async agents using a real ToolLoopAgent and fake model', () => {
             result: 'No skills available'
         });
         expect(f.fake.listMetadata).toHaveBeenCalledOnce();
-        expect(model.doGenerateCalls[0].tools?.map((t) => t.name)).toEqual(['load_skill', 'list_skills']);
+        expect(model.doGenerateCalls[0].tools?.map((t) => t.name)).toEqual([
+            'load_skill',
+            'list_skills',
+            'report_blocked'
+        ]);
     });
 
     it('repairs a skill id in a nested SDK loop without exposing unmounted code tools', async () => {
@@ -249,6 +261,20 @@ describe('async agents using a real ToolLoopAgent and fake model', () => {
         }
     );
 
+    it('模型响应超时给出明确原因，不回显异常详情', async () => {
+        const f = fixture();
+        const model = new MockLanguageModelV4({
+            doGenerate: async () => {
+                throw new DOMException('private', 'TimeoutError');
+            }
+        });
+        vi.mocked(createModel).mockReturnValue(model);
+        expect(await execute(f.tools)).toMatchObject({
+            ok: false,
+            error: '模型请求超时，请检查已执行的工具记录后再决定是否重试或切换模型'
+        });
+    });
+
     it('同批助手独立定义职责与能力，不靠名字授权', async () => {
         const { tools } = fixture({ Read: tool({ inputSchema: z.object({}), execute: async () => '' }) });
         const model = new MockLanguageModelV4({ doGenerate: async () => textResult('核查完毕') });
@@ -309,7 +335,7 @@ describe('async agents using a real ToolLoopAgent and fake model', () => {
         const f = fixture();
         const model = new MockLanguageModelV4({
             doGenerate: async ({ tools }) =>
-                !tools?.length
+                !tools?.some((t) => t.name === 'list_skills')
                     ? textResult('已汇总')
                     : {
                           content: [
@@ -385,7 +411,7 @@ describe('自定义模板与委派策略', () => {
             cost: { currency: 'USD', amount: 0.000005 }
         });
         expect(createModel).toHaveBeenLastCalledWith(config);
-        expect(model.doGenerateCalls[0].tools ?? []).toHaveLength(0);
+        expect(model.doGenerateCalls[0].tools?.map((t) => t.name)).toEqual(['report_blocked']);
         const toolModel = new MockLanguageModelV4({
             doGenerate: async () => ({
                 ...textResult(''),
@@ -430,7 +456,7 @@ describe('自定义模板与委派策略', () => {
                     ],
                     finishReason: { unified: 'tool-calls', raw: undefined }
                 },
-                textResult(JSON.stringify({ file_path: 'doc.md', old_string: 'abc', new_string: '文'.repeat(6000) }))
+                submission('submit_proposal', { file_path: 'doc.md', old_string: 'abc', new_string: '文'.repeat(6000) })
             ]
         });
         vi.mocked(createModel).mockReturnValue(model);
@@ -442,7 +468,7 @@ describe('自定义模板与委派策略', () => {
         );
         expect(
             await runChild(f.tools, { task: '修改', mode: 'propose', capabilities: ['read'] }, options)
-        ).toMatchObject({ ok: false, error: expect.stringContaining('Edit') });
+        ).toMatchObject({ ok: false, error: expect.stringContaining('apply_proposal') });
         expect(recordRun).not.toHaveBeenCalled();
         available = true;
         const initial = (await runChild(
@@ -499,7 +525,9 @@ it('末步用量缺失不能按成功返回', async () => {
 
 it('委派前拒绝缺失能力，返回文字不能替代必需工具证据', async () => {
     const { tools } = fixture({ Read: tool({ inputSchema: z.object({}), execute: async () => 'ok' }) });
-    const model = new MockLanguageModelV4({ doGenerate: [textResult('已读取'), textResult('[BLOCKED] 缺少材料')] });
+    const model = new MockLanguageModelV4({
+        doGenerate: [textResult('已读取'), submission('report_blocked', { reason: '缺少材料' })]
+    });
     vi.mocked(createModel).mockReturnValue(model);
     const run = (requiredTools: string[]) => runChild(tools, { capabilities: ['read'], requiredTools }, options);
     expect(await run(['WebFetch'])).toMatchObject({ ok: false, error: expect.stringContaining('能力缺少') });
@@ -706,7 +734,7 @@ it('续聊验收失败仍可从最后一次成功对话继续，不带入失败�
             textResult('原代号 470'),
             textResult('错误结论 800'),
             textResult('470'),
-            ...Array.from({ length: 3 }, () => textResult('[BLOCKED] 模拟失败'))
+            ...Array.from({ length: 3 }, () => submission('report_blocked', { reason: '模拟失败' }))
         ]
     });
     vi.mocked(createModel).mockReturnValue(model);
@@ -844,7 +872,7 @@ it('同批状态查询共享快照，后续调用重新读取', async () => {
     expect(await tools.list_agents.execute!({}, { ...options, messages: [] })).not.toBe(a);
 });
 
-it('共享本轮网页原文，排除旧轮与失败请求，拒绝只有编号的任务', async () => {
+it('共享本轮网页原文，排除旧轮与失败请求，保留以数字开头的任务', async () => {
     const { delegationNotice } = await import('@/agent/tools/delegation/threads');
     const model = new MockLanguageModelV4({ doGenerate: async () => textResult('核实完成') });
     vi.mocked(createModel).mockReturnValue(model);
@@ -877,7 +905,8 @@ it('共享本轮网页原文，排除旧轮与失败请求，拒绝只有编号�
         );
     expect(await run(['核实时间'])).toMatchObject({ ok: false });
     messages.splice(3, 0, page('更新说明'));
-    expect(await run(['1', '2'])).toMatchObject({ ok: false });
+    expect(await run(['2025 年营收', '2026 年营收', '3D建模'])).toMatchObject({ accepted: 3 });
+    expect(await run(['完全相同', '完全相同'])).toMatchObject({ ok: false });
     expect(await run(['核实时间'])).toMatchObject({ accepted: 1 });
     await tools.wait_agent.execute!({ all: true }, options);
     const text = JSON.stringify(model.doGenerateCalls[0].prompt);
@@ -1064,13 +1093,13 @@ it('跨轮核验无清单委派，复核仅采信实际读取，主模型指令�
     const ctx = await delegationOptions(false, sessionId);
     const model = new MockLanguageModelV4({
         doGenerate: [
-            textResult('自述\n<review_pass>'),
+            submission('submit_review', { verdict: 'pass', summary: '自述' }),
             {
                 ...textResult(''),
                 content: [{ type: 'tool-call', toolName: 'Read', toolCallId: 'read', input: '{"path":"doc"}' }],
                 finishReason: { unified: 'tool-calls', raw: undefined }
             },
-            textResult('核对完成\n<review_pass>')
+            submission('submit_review', { verdict: 'pass', summary: '核对完成' })
         ]
     });
     vi.mocked(createModel).mockReturnValue(model);
@@ -1084,7 +1113,10 @@ it('跨轮核验无清单委派，复核仅采信实际读取，主模型指令�
     await ctx.pool.threads.get(first.agentId)!.done;
     const turns = new Set(['one', 'two']);
     expect((await goalEvidence(sessionId, turns, 'two')).unclaimed).toEqual([first.runId]);
-    await tools.wait_agent.execute!({ agentId: first.agentId }, options);
+    expect(await tools.wait_agent.execute!({ agentId: first.agentId }, options)).toMatchObject({
+        ok: false,
+        error: expect.stringContaining('原始证据')
+    });
     expect((await goalEvidence(sessionId, turns, 'two')).unclaimed).toEqual([]);
     expect((await goalEvidence(sessionId, turns, 'one')).reviews.size).toBe(0);
     expect(JSON.stringify(model.doGenerateCalls[0].prompt.filter((m) => m.role === 'system'))).not.toContain(
@@ -1269,7 +1301,7 @@ it('真实读取原文并明确通过才可验收复核清单', async () => {
                     content: [{ type: 'tool-call', toolName: 'Read', toolCallId: 'read', input: '{"path":"doc"}' }],
                     finishReason: { unified: 'tool-calls', raw: undefined }
                 },
-                textResult('已核对原文\n<review_pass>')
+                submission('submit_review', { verdict: 'pass', summary: '已核对原文' })
             ]
         })
     );
@@ -1315,7 +1347,7 @@ it.each([36000, 72000, 100001])('多页并发取证后预留总结，硬超限�
         const last = model.doGenerateCalls[1];
         expect(JSON.stringify(last.prompt).length).toBeLessThan(24000);
         expect(JSON.stringify(last.prompt)).toContain('立即总结');
-        expect(last.tools ?? []).toHaveLength(0);
+        expect(last.tools?.map((t) => t.name)).toEqual(['report_blocked']);
         expect(last.maxOutputTokens).toBeLessThanOrEqual(4096);
     } else expect(model.doGenerateCalls).toHaveLength(1);
 });
@@ -1352,4 +1384,31 @@ it('执行助手可单次写入 6000 字符并收尾', async () => {
     });
     expect(model.doGenerateCalls[0].maxOutputTokens).toBeGreaterThan(6000);
     expect(write).toHaveBeenCalledWith({ content }, expect.anything());
+});
+
+it.each([
+    ['Grep', { matched: false }],
+    ['Glob', { files: [] }],
+    ['LS', { entries: [] }],
+    ['Read', { content: '' }]
+] as const)('复核允许 %s 成功返回空结果', async (name, output) => {
+    const model = new MockLanguageModelV4({
+        doGenerate: [
+            {
+                ...textResult(''),
+                content: [{ type: 'tool-call', toolName: name, toolCallId: 'read', input: '{"path":"doc"}' }],
+                finishReason: { unified: 'tool-calls', raw: undefined }
+            },
+            submission('submit_review', { verdict: 'pass', summary: '已核对' })
+        ]
+    });
+    vi.mocked(createModel).mockReturnValue(model);
+    const { tools } = fixture(
+        { [name]: tool({ inputSchema: z.object({ path: z.string() }), execute: async () => output }) },
+        { agents: [{ ...template, maxSteps: 2, maxTokens: 50000, allowedTools: [name] }] }
+    );
+    expect(
+        await runChild(tools, { mode: 'review', capabilities: ['read'], templateId: 'worker' }, options)
+    ).toMatchObject({ ok: true });
+    expect(model.doGenerateCalls[1].toolChoice).toMatchObject({ type: 'required' });
 });

@@ -130,7 +130,7 @@ interface AutomationFileData {
     automations: AutomationRecord[];
 }
 
-// 只检查明确要求调用内置命令的指令，不能把文中提到 Bash 的分析任务一律拦截。
+// 正文可能包含翻译、引用或代码示例。这里只校验任务字段，执行能力由无人值守工具集和权限策略限制。
 export function validateAutomationContent({
     title,
     prompt,
@@ -140,13 +140,6 @@ export function validateAutomationContent({
     if (reminder !== undefined && !reminderMode.safeParse(reminder).success) throw new Error('提醒方式无效');
     if (reminder && reminder !== 'off' && (title.length > 256 || prompt.length > 4096))
         throw new Error('提醒标题最多 256 字，正文最多 4096 字');
-    if (
-        /(?:^|[。；;：:\n]|\d+[.)、])\s*(?:请)?(?:先)?(?:用|使用|调用|通过)\s*Bash\s*(?:执行|运行)|(?:^|[：:\n])\s*osascript\s+-e\s+['"]display notification/iu.test(
-            prompt
-        )
-    ) {
-        throw new Error('自动化无法使用内置 Bash。发送通知请选固定提醒，正文只填写提醒内容，不要填脚本。');
-    }
 }
 
 /** domain → 前端视图。 */

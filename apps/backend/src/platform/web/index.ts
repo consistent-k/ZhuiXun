@@ -50,6 +50,22 @@ export async function fetchReadablePage(rawUrl: string, options: FetchPageOption
         if (!extracted.content.trim()) {
             throw new WebAccessError('EMPTY_CONTENT', '未抽取到可读正文');
         }
+        // HTTP 200 的人机验证或空搜索壳不能进入正文缓存与阅读器。
+        const title = extracted.title?.trim() ?? '';
+        if (
+            /^(?:(?:mojeek|duckduckgo)\s*[-|:]\s*)?(?:captcha|verify you are human|just a moment\.{3})(?:\s*[-|:]\s*(?:mojeek|duckduckgo))?$/i.test(
+                title
+            ) &&
+            /html/i.test(response.mime) &&
+            (extracted.content.length <= 1024 ||
+                /(^|\.)(mojeek|duckduckgo)\.com$/i.test(URL.parse(response.finalUrl)?.hostname ?? ''))
+        )
+            throw new WebAccessError('CHALLENGE', '网页要求人机验证，请换用可访问的来源');
+        if (
+            /(^|\.)duckduckgo\.com$/i.test(URL.parse(response.finalUrl || rawUrl)?.hostname ?? '') &&
+            !extracted.content.replace(/!?\[\s*(?:duckduckgo)?\s*\]\([^)]+\)/gi, '').trim()
+        )
+            throw new WebAccessError('EMPTY_CONTENT', '搜索页没有可读结果');
         const { content, truncated } = truncateMiddle(extracted.content, options.maxChars);
 
         recordWebAudit({

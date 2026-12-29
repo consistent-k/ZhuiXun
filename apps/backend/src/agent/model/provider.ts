@@ -13,6 +13,7 @@ import {
 
 import { RESPONSE_TIMEOUT_MS } from '@/config/model';
 import type { ResolvedModel } from '@/config/types';
+import { createLogger } from '@/platform/logging/index';
 
 /**
  * 封装 fetch：
@@ -78,6 +79,103 @@ export function createTimeoutFetch(timeoutMs: number): typeof fetch {
 
 const timeoutFetch = createTimeoutFetch(RESPONSE_TIMEOUT_MS);
 
+// 只探测小错误体。超限或慢速响应交还 SDK，不能等待 tee 的另一支消费完才返回。
+async function gatewayError(response: Response) {
+    if (!response.body || Number(response.headers.get('content-length')) > 8192) return '';
+    const reader = response.clone().body!.getReader();
+    const buffer = new Uint8Array(8192);
+    let size = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const expired = new Promise<undefined>((resolve) => {
+        timer = setTimeout(() => resolve(undefined), 1000);
+    });
+    try {
+        while (true) {
+            const chunk = await Promise.race([reader.read(), expired]);
+            if (!chunk) return '';
+            if (chunk.done) return new TextDecoder().decode(buffer.subarray(0, size));
+            if (size + chunk.value.length > buffer.length) return '';
+            buffer.set(chunk.value, size);
+            size += chunk.value.length;
+        }
+    } catch {
+        return '';
+    } finally {
+        clearTimeout(timer);
+        void reader.cancel().catch(() => {});
+    }
+}
+
+// 按网关和模型记住明确拒绝的参数。每次重试至少移除一个选项，最多两次。
+type UnsupportedOptions = { usage?: boolean; format?: boolean };
+const unsupported = new Map<string, UnsupportedOptions>();
+function rememberUnsupported(key: string, removed: UnsupportedOptions) {
+    if (!unsupported.has(key) && unsupported.size >= 128) unsupported.delete(unsupported.keys().next().value!);
+    unsupported.set(key, { ...unsupported.get(key), ...removed });
+}
+
+export function compatibleFetch(key: string): typeof fetch {
+    return async (input, init) => {
+        const body = init?.body;
+        if (typeof body !== 'string') return timeoutFetch(input, init);
+        let usage = body.includes('"stream_options"');
+        let format = body.includes('"response_format"');
+        if (!usage && !format) return timeoutFetch(input, init);
+
+        // 首次成功请求不解析整段对话。仅命中缓存或收到明确的参数错误时才改写顶层字段。
+        let request: { stream_options?: { include_usage?: boolean }; response_format?: { type?: string } } | undefined;
+        let options = init;
+        const omit = (rejected: UnsupportedOptions) => {
+            if (!(usage && rejected.usage) && !(format && rejected.format)) return false;
+            if (!request) {
+                try {
+                    request = JSON.parse(body);
+                } catch {
+                    return false;
+                }
+            }
+            const removed: UnsupportedOptions = {};
+            if (rejected.usage && request?.stream_options?.include_usage) {
+                delete request.stream_options.include_usage;
+                if (!Object.keys(request.stream_options).length) delete request.stream_options;
+                removed.usage = true;
+                usage = false;
+            }
+            // 仅移除兼容传输参数，仍由 SDK Output.object 校验完整响应。
+            if (rejected.format && request?.response_format?.type === 'json_object') {
+                delete request.response_format;
+                removed.format = true;
+                format = false;
+            }
+            if (!removed.usage && !removed.format) return false;
+            options = { ...init, body: JSON.stringify(request) };
+            return removed;
+        };
+        const cached = unsupported.get(key);
+        if (cached) omit(cached);
+        while (true) {
+            const response = await timeoutFetch(input, options);
+            if ((!usage && !format) || (response.status !== 400 && response.status !== 422)) return response;
+            const error = await gatewayError(response);
+            if (
+                !/unsupported|not support|not allowed|unknown (?:field|parameter)|unrecognized|extra inputs are not permitted|不支持/i.test(
+                    error
+                )
+            )
+                return response;
+            const removed = omit({
+                usage: /stream_options|include_usage/i.test(error),
+                format: /response_format|json_schema|json_object/i.test(error)
+            });
+            if (!removed) return response;
+            if (removed.format)
+                createLogger('Model').warn('兼容网关拒绝 response_format，移除传输参数重试，保留 SDK 结构校验');
+            rememberUnsupported(key, removed);
+            void response.body?.cancel().catch(() => {});
+        }
+    };
+}
+
 export function createModel(model: ResolvedModel): LanguageModel {
     switch (model.kind) {
         case 'openai': {
@@ -114,11 +212,13 @@ export function createModel(model: ResolvedModel): LanguageModel {
             // 任意 OpenAI 兼容端点（DeepSeek / 千帆 / 通义 / one-api 网关 / 本地 Ollama 等）。
             // 用 createOpenAICompatible 而非 createOpenAI：后者假定严格 OpenAI 语义，
             // 对兼容网关容易出现不兼容；前者只按通用 chat/completions 协议对接。
+            const key = JSON.stringify([model.baseURL, model.modelName]);
             const compatible = createOpenAICompatible({
                 name: 'openai-compatible',
+                includeUsage: !unsupported.get(key)?.usage,
                 baseURL: model.baseURL,
                 apiKey: model.apiKey,
-                fetch: timeoutFetch
+                fetch: compatibleFetch(key)
             });
             return wrapLanguageModel({
                 model: compatible(model.modelName),

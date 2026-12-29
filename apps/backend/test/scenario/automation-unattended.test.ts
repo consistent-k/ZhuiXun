@@ -1,6 +1,8 @@
+import { tool } from 'ai';
 import type { UIMessage } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { z } from 'zod';
 
 import type * as ProviderModule from '@/agent/model/provider';
 import { ThreadPool } from '@/agent/tools/delegation/threads';
@@ -8,6 +10,7 @@ import {
     addProvider,
     deleteProvider,
     listProviders,
+    saveSearchSettings,
     setActiveModel,
     updateAppSettings,
     updateMemorySettings,
@@ -16,6 +19,7 @@ import {
 import { setGoalService, type GoalService } from '@/modules/goal';
 import { setJobService, type JobService } from '@/modules/jobs';
 import { getPermissionStore } from '@/modules/permission';
+import type * as FetchModule from '@/platform/web/fetcher';
 
 import {
     approvalOf,
@@ -31,8 +35,13 @@ import type { ScriptStep } from '../helpers/scenario';
  * 无人值守执行轮的安全底线（设计 §8 / §11 风险项）：
  * 定时任务的 headless runner 不挂任何危险/交互/递归工具，删掉的是能力而不是靠审批兜底。
  *
- * 这里只替换模型；工具装配、审批管线与 request 组装都是真实实现。
+ * 替换模型和搜索网络请求，工具装配、审批管线与请求组装均走真实实现。
  */
+const searchRequest = vi.hoisted(() => vi.fn());
+vi.mock('@/platform/web/fetcher', async (original) => ({
+    ...(await original<typeof FetchModule>()),
+    requestUrl: searchRequest
+}));
 const scenario = vi.hoisted(() => ({ model: undefined as unknown }));
 vi.mock('@/agent/model/provider', async (original) => ({
     ...(await original<typeof ProviderModule>()),
@@ -118,7 +127,7 @@ describe('scenario: unattended automation run', () => {
         useScript([{ text: '执行完成' }]);
         const run = createAutomationRunAgent(fakeRegistry());
         await run('整理今天的待办', {});
-        expect(toolNamesOf(0)).toEqual(['load_skill', 'list_skills']);
+        expect(toolNamesOf(0)).toEqual(['load_skill', 'list_skills', 'submit_automation']);
     });
 
     it('Job 使用后台任务提示词与原有工具集', async () => {
@@ -260,6 +269,23 @@ describe('scenario: 交互会话委派', () => {
             { toolCalls: [{ name: 'wait_agent', input: {} }] },
             { text: '复核结束' }
         ]);
+        const original = model.doGenerate.bind(model);
+        vi.spyOn(model, 'doGenerate').mockImplementation(async (opts) => {
+            const result = await original(opts);
+            if (!opts.tools?.some((t) => t.name === 'submit_review')) return result;
+            return {
+                ...result,
+                content: [
+                    {
+                        type: 'tool-call',
+                        toolCallId: 'review',
+                        toolName: 'submit_review',
+                        input: JSON.stringify({ verdict: 'revise', summary: '场景测试' })
+                    }
+                ],
+                finishReason: { unified: 'tool-calls', raw: undefined }
+            };
+        });
         const result = await runScenarioTurn({
             messages: [userMessage('请复核样例')],
             agentMode,
@@ -487,6 +513,66 @@ it.each([false, true])('无人值守未领取仍结算主子用量，收尾阻�
     }
 });
 
+it.each(['routed', 'progressive'] as const)('目标只接收本轮单独执行的提交 %s', async (agentMode) => {
+    const { runChatTurn } = await import('@/modules/chat');
+    const submit = { name: 'submit_goal', input: { status: 'done', summary: '核对完成' } };
+    for (const status of ['done', 'wait', 'parallel', 'text']) {
+        const model = useScript(
+            status === 'text'
+                ? [{ text: '核对完成\n<goal_done>' }]
+                : status === 'parallel'
+                  ? [{ toolCalls: [submit, { name: 'list_skills', input: {} }] }, { text: '尚未交付' }]
+                  : [{ toolCalls: [{ ...submit, input: { ...submit.input, status } }] }, { text: '不应重试' }]
+        );
+        const handle = await runChatTurn(
+            {
+                origin: 'goal',
+                goalExecutionId: crypto.randomUUID(),
+                sessionId: crypto.randomUUID(),
+                messages: [userMessage('核实交付')],
+                agentMode
+            },
+            fakeRegistry()
+        );
+        for await (const chunk of handle.stream) {
+            expect(chunk.type).not.toBe('error');
+        }
+        expect(handle.result).toEqual({ outcome: 'completed', goalDone: status === 'done' });
+        if (status === 'done' || status === 'wait') {
+            expect(model.doStreamCalls.length).toBe(1);
+            expect(handle.goalOutput?.message.metadata).toMatchObject({ goalStatus: status });
+            expect(handle.goalOutput?.message.parts.at(-1)).toMatchObject({ type: 'text', text: '核对完成' });
+        }
+    }
+});
+it.each(['completed', 'failed', 'missing'] as const)('自动化通过提交工具报告执行状态 %s', async (status) => {
+    const { createAutomationRunAgent } = await import('@/modules/chat/agents/runner');
+    await getPermissionStore().setRules({ deny: ['submit_automation'], ask: [], allow: [] });
+    const model = useScript([{ text: '测试' }]);
+    const generate = model.doGenerate.bind(model);
+    vi.spyOn(model, 'doGenerate').mockImplementation(async (opts) => {
+        const r = await generate(opts);
+        if (status === 'missing') return r;
+        return {
+            ...r,
+            content: [
+                {
+                    type: 'tool-call',
+                    toolCallId: 'submit',
+                    toolName: 'submit_automation',
+                    input: JSON.stringify({ status, summary: '执行摘要' })
+                }
+            ],
+            finishReason: { unified: 'tool-calls', raw: undefined }
+        };
+    });
+    const result = await createAutomationRunAgent(fakeRegistry())('检查', {});
+    expect(result.stopReason).toBe(
+        status === 'completed' ? 'stop' : status === 'failed' ? 'automation_failed' : 'missing_submission'
+    );
+    expect(model.doGenerateCalls).toHaveLength(1);
+    if (status !== 'missing') expect(result.text).toBe('执行摘要');
+});
 it.each([
     [false, false],
     [true, false],
@@ -552,5 +638,147 @@ it.each([false, true])('审批续跑恢复同一步清单互斥状态 independen
         expect(await getTaskStore().list(sessionId)).toHaveLength(independent ? 1 : 0);
     } finally {
         await getPermissionStore().setRules({ deny: [], ask: [], allow: [] });
+    }
+});
+
+it.each([19, 1, 18])('业务调用 %i 步后提交，按结果和最后一步结算', async (count) => {
+    const { changeProfile } = await import('@/modules/delegation');
+    const profile =
+        count === 18
+            ? (
+                  await changeProfile(undefined, {
+                      enabled: true,
+                      automation: true,
+                      name: '文本助手',
+                      instructions: '整理',
+                      access: 'text',
+                      maxSteps: 4,
+                      maxTokens: 5000
+                  })
+              ).at(-1)
+            : undefined;
+    try {
+        const { createAutomationRunAgent } = await import('@/modules/chat/agents/runner');
+        const registry = fakeRegistry();
+        registry.getMCPAdapter().getAllTools = async () => ({
+            lookup: tool({
+                inputSchema: z.object({ i: z.number() }),
+                execute: async () => {
+                    if (count === 1) throw Error('failed');
+                    return { ok: true };
+                }
+            })
+        });
+        const model = useScript([{ text: 'test' }]);
+        const generate = model.doGenerate.bind(model);
+        let i = 0;
+        vi.spyOn(model, 'doGenerate').mockImplementation(async (opts) => {
+            const r = await generate(opts);
+            if (!opts.tools?.some((t) => ['lookup', 'wait_agent', 'submit_automation'].includes(t.name))) return r;
+            const [toolName, input] =
+                i === 17 && profile
+                    ? [
+                          'spawn_agent',
+                          {
+                              agents: [
+                                  {
+                                      name: '文本助手',
+                                      instructions: '整理',
+                                      task: '整理材料',
+                                      templateId: profile.id,
+                                      capabilities: []
+                                  }
+                              ]
+                          }
+                      ]
+                    : i === 18 && profile
+                      ? ['wait_agent', { all: true }]
+                      : i === 19 || i === count
+                        ? ['submit_automation', { status: 'completed', summary: '完成' }]
+                        : ['lookup', { i }];
+            return {
+                ...r,
+                content: [
+                    {
+                        type: 'tool-call',
+                        toolName: String(toolName),
+                        toolCallId: String(++i),
+                        input: JSON.stringify(input)
+                    }
+                ],
+                finishReason: { unified: 'tool-calls', raw: undefined }
+            };
+        });
+        const result = await createAutomationRunAgent(registry)('test', {});
+        expect(result).toMatchObject({
+            steps: count === 1 ? 2 : 20,
+            stopReason: count === 1 ? 'automation_failed' : 'stop'
+        });
+        if (count !== 1) {
+            const main = model.doGenerateCalls.filter((c) =>
+                c.tools?.some((t) => ['lookup', 'wait_agent', 'submit_automation'].includes(t.name))
+            );
+            if (profile) expect(main[18].tools?.map((t) => t.name)).toEqual(['wait_agent']);
+            expect(main[19].tools?.map((t) => t.name)).toEqual(['submit_automation']);
+            expect(main[19].toolChoice).toMatchObject({ type: 'required' });
+        }
+    } finally {
+        if (profile) await changeProfile(profile.id);
+    }
+});
+
+it.each(['只读成功', '只读失败', '发送失败', '发送成功'])('调研证据和外部操作分开结算 %s', async (mode) => {
+    const { createAutomationRunAgent } = await import('@/modules/chat/agents/runner');
+    const settings = {
+        enabled: true,
+        defaultId: 's',
+        strategy: 'single',
+        limit: 5,
+        providers: [
+            { id: 's', enabled: true, name: 'test', kind: 'searxng', endpoint: 'https://search.invalid/search' }
+        ]
+    };
+    saveSearchSettings(settings);
+    try {
+        searchRequest.mockReset();
+        if (mode === '只读失败') searchRequest.mockRejectedValue(new Error('search failed'));
+        else
+            searchRequest.mockResolvedValue({
+                status: 200,
+                body: Buffer.from(
+                    JSON.stringify({
+                        results: [{ url: 'https://search.invalid/item', title: '示例标题', content: 'snippet' }]
+                    })
+                )
+            });
+        const registry = fakeRegistry();
+        const send = vi.fn(async () => ({ isError: mode === '发送失败' }));
+        registry.getMCPAdapter().getAllTools = async () => ({
+            send: tool({ inputSchema: z.object({}), execute: send })
+        });
+        const sending = mode === '发送成功' || mode === '发送失败';
+        const calls = [
+            { toolName: 'WebSearch', input: { query: 'synthetic' } },
+            ...(sending ? [{ toolName: 'send', input: {} }] : []),
+            { toolName: 'submit_automation', input: { status: 'completed', summary: '完成' } }
+        ];
+        const model = useScript([]);
+        const generate = model.doGenerate.bind(model);
+        let index = 0;
+        vi.spyOn(model, 'doGenerate').mockImplementation(async (opts) => {
+            const { toolName, input } = calls[index++];
+            return {
+                ...(await generate(opts)),
+                content: [{ type: 'tool-call', toolCallId: String(index), toolName, input: JSON.stringify(input) }],
+                finishReason: { unified: 'tool-calls', raw: undefined }
+            };
+        });
+        const result = await createAutomationRunAgent(registry)('调研', { sessionId: crypto.randomUUID() });
+        expect(searchRequest).toHaveBeenCalledOnce();
+        if (mode !== '只读失败') expect(JSON.stringify(model.doGenerateCalls[1].prompt)).toContain('示例标题');
+        expect(send).toHaveBeenCalledTimes(sending ? 1 : 0);
+        expect(result.stopReason).toBe(mode === '只读失败' || mode === '发送失败' ? 'automation_failed' : 'stop');
+    } finally {
+        saveSearchSettings({ ...settings, enabled: false, providers: [], defaultId: '' });
     }
 });

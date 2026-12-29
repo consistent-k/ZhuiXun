@@ -79,7 +79,9 @@ export function boundHistory(messages: ModelMessage[]) {
                 if (part.type !== 'tool-result') return part;
                 const web = part.toolName === 'WebFetch' || part.toolName === 'WebSearch';
                 const skill = part.toolName === 'load_skill';
-                if (!web && (latest || (!skill && part.toolName !== 'Bash'))) return part;
+                // 仅节选此前轮次的文件读取，当前编辑所需原文与提案字段保持完整。
+                const oldFile = index < lastUser && ['Read', 'Grep', 'LS', 'Glob'].includes(part.toolName);
+                if (!web && !oldFile && (latest || (!skill && part.toolName !== 'Bash'))) return part;
                 // 同一步多页并行按批分摊，旧步骤只保留可回查摘要。技能首读保留当前页全文。
                 const limit = web
                     ? Math.max(0, Math.floor((latest ? 12000 : 2400) / pages))
@@ -93,6 +95,15 @@ export function boundHistory(messages: ModelMessage[]) {
                 if (out.type !== 'json' || !out.value || typeof out.value !== 'object' || Array.isArray(out.value))
                     return part;
                 const value: JSONObject = { ...(out.value as JSONObject) };
+                if (oldFile)
+                    for (const key of ['files', 'entries']) {
+                        const items = value[key];
+                        if (Array.isArray(items) && items.length > 24) {
+                            value[key] = items.slice(0, 24);
+                            value.truncated = true;
+                            changed = true;
+                        }
+                    }
                 if (web) {
                     // 原文游标按实际保留的前缀推进。摘要与引文不是原文连续切片，不能据此改写游标。
                     let remaining = limit;
@@ -142,7 +153,7 @@ export function boundHistory(messages: ModelMessage[]) {
                     }
                     take('content');
                 } else
-                    for (const key of skill ? ['instructions'] : ['stdout', 'stderr'])
+                    for (const key of skill ? ['instructions'] : oldFile ? ['content', 'output'] : ['stdout', 'stderr'])
                         if (typeof value[key] === 'string') value[key] = clip(value[key], limit);
                 return { ...part, output: { ...out, value } };
             })
@@ -156,7 +167,7 @@ export function citationGaps(messages: ModelMessage[]) {
     const last = messages.at(-1);
     if (
         last?.role !== 'tool' ||
-        !last.content.some((p) => p.type === 'tool-result' && ['Write', 'Edit'].includes(p.toolName))
+        !last.content.some((p) => p.type === 'tool-result' && ['Write', 'Edit', 'apply_proposal'].includes(p.toolName))
     )
         return [];
     const seen = new Set<string>();
@@ -173,7 +184,9 @@ export function citationGaps(messages: ModelMessage[]) {
     }
     const writes = new Set(
         last.content.flatMap((p) =>
-            p.type === 'tool-result' && ['Write', 'Edit'].includes(p.toolName) && !p.output.type.startsWith('error')
+            p.type === 'tool-result' &&
+            ['Write', 'Edit', 'apply_proposal'].includes(p.toolName) &&
+            !p.output.type.startsWith('error')
                 ? [p.toolCallId]
                 : []
         )
@@ -183,7 +196,7 @@ export function citationGaps(messages: ModelMessage[]) {
             for (const call of message.content) {
                 if (
                     call.type !== 'tool-call' ||
-                    !['Write', 'Edit'].includes(call.toolName) ||
+                    !['Write', 'Edit', 'apply_proposal'].includes(call.toolName) ||
                     !writes.has(call.toolCallId)
                 )
                     continue;
@@ -194,7 +207,7 @@ export function citationGaps(messages: ModelMessage[]) {
                     new_string?: unknown;
                 } | null;
                 const path = input?.file_path ?? input?.path;
-                const text = call.toolName === 'Edit' ? input?.new_string : input?.content;
+                const text = call.toolName === 'Write' ? input?.content : input?.new_string;
                 if (typeof path !== 'string' || !/\.(md|markdown|mdx)$/i.test(path) || typeof text !== 'string')
                     continue;
                 // 保留 URL 内成对括号，遇到 Markdown 链接的外层闭括号停止。

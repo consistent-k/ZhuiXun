@@ -1,4 +1,5 @@
-import { generateText, type LanguageModel } from 'ai';
+import { Output, generateText, type LanguageModel } from 'ai';
+import { z } from 'zod';
 
 import { createModel } from '@/agent/model/provider';
 import type { ResolvedModel } from '@/config/types';
@@ -24,7 +25,7 @@ const SYSTEM = [
     '每行以 `作用域/名称` 开头，后跟类型与描述。只使用清单中的完整标识，不改名、不重复。',
     '判断这条记忆是否会改变答案、操作步骤或必须遵守的约束。仅关键词重叠、泛泛的用户画像或项目背景不足以入选。',
     '最多选 5 项，最有用的排在前面。无法从描述判断用途时跳过。',
-    '只输出一个 JSON 数组（元素是每行开头的 `作用域/名称` 字符串），例如 ["global/foo","project/bar"]；没有相关项就输出 []。'
+    '输出 JSON 对象 {"ids":["global/foo","project/bar"]}，只选候选中有效的作用域/名称，没有相关项时 ids 为空数组。'
 ].join('\n');
 
 function formatManifest(items: readonly TaggedManifestItem[]): string {
@@ -34,22 +35,6 @@ function formatManifest(items: readonly TaggedManifestItem[]): string {
                 `- ${memoryItemId(it)} [${it.type ?? 'user'}]${it.description ? ` — ${it.description.slice(0, 256)}` : ''}`
         )
         .join('\n');
-}
-
-function parseIds(text: string, valid: Set<string>): string[] {
-    const match = text.match(/\[[\s\S]*\]/u);
-    if (!match) return [];
-    try {
-        const arr: unknown = JSON.parse(match[0]);
-        if (!Array.isArray(arr)) return [];
-        // 模型可能重复返回同一 id；先去重再限额，避免重复正文占用召回预算并挤掉其他有效条目。
-        return [...new Set(arr.filter((x): x is string => typeof x === 'string' && valid.has(x)))].slice(
-            0,
-            MAX_SELECTED
-        );
-    } catch {
-        return [];
-    }
 }
 
 /** 选择器：问题 + 候选清单 → ≤5 个记忆标识（`scope/name`）。失败返回空（降级为仅索引注入）。 */
@@ -72,7 +57,8 @@ export async function selectRelevantMemories(input: {
     }
     const note = input.items.length > candidates.length ? '（仅展示部分候选）' : '';
     try {
-        const { text } = await generateText({
+        const { output } = await generateText({
+            output: Output.object({ schema: z.object({ ids: z.array(z.string()) }) }),
             model: (input.modelFactory ?? createModel)(input.model),
             instructions: SYSTEM,
             prompt: `候选记忆${note}：\n${formatManifest(candidates)}\n\n当前用户问题：\n${input.query}`,
@@ -80,7 +66,8 @@ export async function selectRelevantMemories(input: {
             temperature: 0,
             abortSignal: input.signal
         });
-        return parseIds(text, new Set(candidates.map(memoryItemId)));
+        const valid = new Set(candidates.map(memoryItemId));
+        return [...new Set(output.ids.filter((id) => valid.has(id)))].slice(0, MAX_SELECTED);
     } catch (err) {
         log.warn('记忆选择器调用失败，降级为空召回', { err });
         return [];

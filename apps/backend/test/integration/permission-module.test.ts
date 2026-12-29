@@ -327,3 +327,10 @@ it('系统目录子树与代理命令不能记住，损坏权限库不覆盖', a
     ).rejects.toThrow();
     expect(await fs.readFile(file, 'utf8')).toBe('{');
 });
+
+it('展开主目录后记住写入目录', async () => {
+    const { rule } = await store.remember({ tool: 'Write', filePath: '~/notes/a.md', scope: 'permanent' });
+    expect(rule).toMatchObject({ dir: path.join(os.homedir(), 'notes') });
+    await expect(store.resolveWriteApproval('~/notes/b.md')).resolves.toBe('approved');
+    await expect(store.resolveWriteApproval('~/other/b.md')).resolves.toBe('user-approval');
+});

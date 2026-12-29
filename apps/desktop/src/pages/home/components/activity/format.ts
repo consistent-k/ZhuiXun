@@ -17,7 +17,7 @@ export function basename(filePath: string): string {
 /** 取绝对路径所在目录；非绝对路径返回空串（不可记忆） */
 export function dirnameOf(filePath: string): string {
     const normalized = filePath.replace(/\\/g, '/');
-    const isAbsolute = normalized.startsWith('/') || /^[A-Za-z]:\//.test(normalized);
+    const isAbsolute = normalized.startsWith('/') || filePath.startsWith('~/') || /^[A-Za-z]:\//.test(normalized);
     if (!isAbsolute) return '';
     const index = normalized.lastIndexOf('/');
     return index > 0 ? normalized.slice(0, index) : index === 0 ? '/' : '';

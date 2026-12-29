@@ -92,6 +92,8 @@ export async function createProgressiveAgent(
         onSkillLoaded: (skillTools) => {
             // 注入前包装 PostToolUse hooks；仍对同一 liveTools 引用 in-place 变更（见上方不变量）
             assembly.mount('skill', skillTools);
+            if (skillTools.Edit && shellTools.apply_proposal)
+                assembly.mount('shell', { apply_proposal: shellTools.apply_proposal });
         },
         // allowed-tools 解析用的候选池：内置 shell + 内置 Web + 全部已注册 MCP 工具（非 deferred 原件）。
         getBindingPools: async () => ({
@@ -160,6 +162,8 @@ export async function createProgressiveAgent(
         assembly
     });
 
+    if (liveTools.Edit && shellTools.apply_proposal)
+        assembly.mount('shell', { apply_proposal: shellTools.apply_proposal });
     assembly.mount(
         'delegation',
         await desktopDelegation({
@@ -179,6 +183,8 @@ export async function createProgressiveAgent(
     log.info('创建 ProgressiveAgent', { toolCount: toolNames.length, tools: toolNames });
 
     const instructions = buildDesktopInstructions({
+        modelName: modelConfig.modelName,
+        approvalMode: runtime?.approvalMode,
         mode: 'progressive',
         capabilities: capabilitiesOf(liveTools, { shellTools, webTools }),
         catalog,
