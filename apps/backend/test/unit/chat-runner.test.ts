@@ -290,7 +290,12 @@ describe('chat runner / routed composition', () => {
             grepExcludeGlobs: ['!**/.env']
         });
         expect(state.recorder).toHaveBeenCalledWith('session', 'turn');
-        expect(state.tasks).toHaveBeenCalledWith({ taskStore: 'test-task-store' }, 'session', expect.any(Function));
+        expect(state.tasks).toHaveBeenCalledWith(
+            { taskStore: 'test-task-store' },
+            'session',
+            expect.any(Function),
+            expect.any(Function)
+        );
         expect(state.subagent).toHaveBeenCalledWith({
             pool: expect.any(Object),
             cwd: '/project',
@@ -1169,4 +1174,12 @@ it('渐进加载后才可委派工作区 Edit', async () => {
 
     await execute(lastAgent().tools, 'load_skill', { skillId: 'dynamic' });
     expect(delegated()).toHaveProperty('Edit');
+});
+
+it.each(['create', 'unlinked'] as const)('同一步 %s 先到时拦截冲突操作', async (first) => {
+    const { claimPlanStep } = await import('@/modules/chat/agents/assembly/plan-step');
+    const flags = { automationCreated: false };
+    expect(claimPlanStep(flags, first)).toBeUndefined();
+    expect(claimPlanStep(flags, first === 'create' ? 'unlinked' : 'create')).toContain('taskId');
+    expect(claimPlanStep(flags, first)).toBeUndefined();
 });

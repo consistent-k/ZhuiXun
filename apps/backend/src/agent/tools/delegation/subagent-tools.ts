@@ -4,12 +4,13 @@ import path from 'node:path';
 import type { AgentProfile, AgentProgressEvent, AgentRun } from '@zhuixun/shared';
 import { ToolLoopAgent, type ToolLoopAgentSettings, type ToolSet } from 'ai';
 
-import { estimateMessagesTokens } from '@/agent/compaction/token-estimate';
+import { instructionBudget } from '@/agent/compaction/budget';
+import { estimateMessagesTokens, estimateTokens } from '@/agent/compaction/token-estimate';
 import { capabilitiesOf } from '@/agent/context/capabilities';
 import { buildSubagentInstructions } from '@/agent/context/prompts';
 import { boundHistory } from '@/agent/loop/prepare-step';
 import { createModel } from '@/agent/model/provider';
-import { WebReader, readerScope } from '@/agent/tools/builtin/web-reader';
+import { WebReader, readerScope, reviewScope } from '@/agent/tools/builtin/web-reader';
 import type { ToolApprovalFn } from '@/agent/tools/core/approval-pipeline';
 import { wrapToolsWithHooks, type ToolHookRunner } from '@/agent/tools/core/hook-wrapper';
 import { SEARCH_TOOLS } from '@/agent/tools/core/tool-names';
@@ -37,6 +38,7 @@ export type DelegatedRun = AgentRun & {
     turnId?: string;
     evidence?: string[];
     independent?: boolean;
+    sourcesTruncated?: boolean;
     sources?: { url: string; title: string; excerpt: string }[];
 };
 export interface SubagentContext {
@@ -58,7 +60,7 @@ export interface SubagentContext {
     agents?: AgentProfile[];
     automation?: boolean;
     resolveModelRef?: (ref: string) => ResolvedModel | null;
-    startRun?: (row: AgentRun, controller: AbortController) => Promise<string | undefined>;
+    startRun?: (row: DelegatedRun, controller: AbortController) => Promise<string | undefined>;
     recordRun?: (row: AgentRun, fingerprint?: string) => Promise<void>;
     registry: SkillRegistry;
     modelConfig: ResolvedModel;
@@ -188,9 +190,9 @@ export function createSubagentTools(ctx: SubagentContext): ToolSet {
                     allowedTools.push(...readTools);
                 } else if (capability === 'skills') allowedTools.push('list_skills', 'load_skill');
                 else if (capability === 'web') {
-                    if (!extras.WebFetch)
+                    if (!extras.WebFetch && (!extras.WebSearch || mode === 'review'))
                         return rejected('子任务无法访问网页，请主会话先取证，传 sourceUrls 并将 capabilities 设为 []');
-                    allowedTools.push('WebFetch');
+                    if (extras.WebFetch) allowedTools.push('WebFetch');
                     if (extras.WebSearch) allowedTools.push('WebSearch');
                 } else {
                     const selected = Object.keys(extras).filter(
@@ -270,7 +272,9 @@ export function createSubagentTools(ctx: SubagentContext): ToolSet {
             const successful = new Set<string>();
             const meta = () => ({
                 tools: [...row.tools],
-                ...(row.sources?.length && !signal.aborted ? { sources: row.sources } : {}),
+                ...(row.sources?.length && !signal.aborted
+                    ? { sources: row.sources, ...(row.sourcesTruncated ? { sourcesTruncated: true } : {}) }
+                    : {}),
                 successfulTools: [...successful],
                 allowedTools,
                 taskId,
@@ -335,7 +339,15 @@ export function createSubagentTools(ctx: SubagentContext): ToolSet {
                             ...entry,
                             execute: async (input, opts) => {
                                 await recheck();
-                                const scoped = key === 'WebFetch' ? { ...opts, [readerScope]: reader } : opts;
+                                // 复核按 runId 隔离，既不读取主会话缓存，也不合并在途抓取。
+                                const scoped =
+                                    key === 'WebFetch' || key === 'WebSearch'
+                                        ? {
+                                              ...opts,
+                                              [readerScope]: reader,
+                                              ...(mode === 'review' ? { [reviewScope]: `review:${row.id}` } : {})
+                                          }
+                                        : opts;
                                 return execute(input, scoped);
                             }
                         } as typeof entry;
@@ -364,18 +376,25 @@ export function createSubagentTools(ctx: SubagentContext): ToolSet {
                 ]
                     .filter(Boolean)
                     .join('\n');
+                const overhead = instructionBudget({ stable: instructions, volatile: '' }, available);
+                const outputLimit = 1500,
+                    finalLimit = 900;
                 let knownTokens = 0,
                     knownCost = 0,
                     completeUsage = true,
                     priced = !!price;
                 // 子助手使用自己的模型和额度。并发网页阅读共享预占量，并为本步和收尾预留预算。
                 const reader = new WebReader(config, (input, output) => {
-                    const reserve = 2 * (lastInput + 1500);
+                    const reserve = 2 * lastInput;
                     return (
-                        knownTokens + input + output + reserve < (profile?.maxTokens ?? TOKEN_LIMIT) &&
+                        knownTokens + input + output + reserve + outputLimit + finalLimit <
+                            (profile?.maxTokens ?? TOKEN_LIMIT) &&
                         (!profile?.costLimit ||
                             (!!price &&
-                                knownCost + ((input + reserve) * price.input + (output + 1500) * price.output) / 1e6 <
+                                knownCost +
+                                    ((input + reserve) * price.input +
+                                        (output + outputLimit + finalLimit) * price.output) /
+                                        1e6 <
                                     profile.costLimit))
                     );
                 });
@@ -391,7 +410,8 @@ export function createSubagentTools(ctx: SubagentContext): ToolSet {
                         await recheck();
                         // 预算按运行计。历史和工具结果也会占用下一步输入，不能等调用付费后再拦截。
                         const bounded = boundHistory(messages);
-                        const estimated = estimateMessagesTokens(bounded);
+                        const extra = await overhead();
+                        const estimated = estimateMessagesTokens(bounded) + extra.stable + extra.tools;
                         // 以实际输入补足系统提示和工具 schema 的开销，预留一次只写结论的机会。
                         const forecast = Math.max(lastInput, estimated) + 1500;
                         finalizing =
@@ -407,30 +427,40 @@ export function createSubagentTools(ctx: SubagentContext): ToolSet {
                                         profile.costLimit
                                 ));
 
+                        const hint =
+                            (repeated ? '重复读取没有新证据' : '接近预算上限') +
+                            '，停止检索，立即总结。附原始网址，标出未核实项。无法完成时以 [BLOCKED] 开头，不得推测或放宽验收标准。';
+                        const input = finalizing ? estimated - extra.tools + estimateTokens(hint) + 4 : estimated;
+                        lastInput = input;
+                        // 输出上限在发请求前交给 SDK，输入与单价按当前步骤重新计算。
+                        const affordable =
+                            profile?.costLimit && price && price.output > 0
+                                ? Math.floor(
+                                      ((profile.costLimit - knownCost) * 1e6 - input * price.input) / price.output
+                                  )
+                                : Infinity;
+                        const maxOutputTokens = Math.min(
+                            finalizing ? finalLimit : outputLimit,
+                            (profile?.maxTokens ?? TOKEN_LIMIT) - knownTokens - input,
+                            affordable
+                        );
                         if (
-                            estimated + knownTokens > (profile?.maxTokens ?? TOKEN_LIMIT) ||
+                            maxOutputTokens < 1 ||
                             (profile?.costLimit &&
                                 price &&
-                                knownCost + (estimated * price.input) / 1_000_000 > profile.costLimit)
+                                knownCost + (input * price.input) / 1e6 >= profile.costLimit)
                         ) {
                             limit = '历史输入预计超过本次用量或费用上限';
                             throw new Error(limit);
                         }
                         if (finalizing)
                             return {
+                                maxOutputTokens,
                                 activeTools: [],
                                 toolChoice: 'none' as const,
-                                messages: [
-                                    ...bounded,
-                                    {
-                                        role: 'user' as const,
-                                        content:
-                                            (repeated ? '重复读取没有新证据' : '接近预算上限') +
-                                            '，停止检索，立即总结。附原始网址，标出未核实项。无法完成时以 [BLOCKED] 开头，不得推测或放宽验收标准。'
-                                    }
-                                ]
+                                messages: [...bounded, { role: 'user' as const, content: hint }]
                             };
-                        return { messages: bounded };
+                        return { messages: bounded, maxOutputTokens };
                     },
                     maxRetries: 1,
                     ...(skills ? { repairToolCall: createSkillCallRepair(ctx.registry) } : {}),
@@ -503,12 +533,16 @@ export function createSubagentTools(ctx: SubagentContext): ToolSet {
                                         page.content.trim()
                                     ) {
                                         const sources = (row.sources ??= []);
-                                        if (sources.length < 12 && !sources.some((s) => s.url === url))
-                                            sources.push({
-                                                url,
-                                                title: typeof page.title === 'string' ? page.title.slice(0, 180) : '',
-                                                excerpt: page.content.trim().slice(0, 320)
-                                            });
+                                        if (!sources.some((s) => s.url === url)) {
+                                            if (sources.length >= 12) row.sourcesTruncated = true;
+                                            else
+                                                sources.push({
+                                                    url,
+                                                    title:
+                                                        typeof page.title === 'string' ? page.title.slice(0, 180) : '',
+                                                    excerpt: page.content.trim().slice(0, 320)
+                                                });
+                                        }
                                     }
                                 }
                                 if (mode === 'review') {

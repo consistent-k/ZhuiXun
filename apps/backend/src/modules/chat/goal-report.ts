@@ -121,7 +121,10 @@ export function goalReport(
             if (out?.runId) uncollected.delete(out.runId);
             if (
                 out?.tools?.some(
-                    (name) => !['Read', 'LS', 'Glob', 'Grep', 'WebFetch', 'list_skills', 'load_skill'].includes(name)
+                    (name) =>
+                        !['Read', 'LS', 'Glob', 'Grep', 'WebFetch', 'WebSearch', 'list_skills', 'load_skill'].includes(
+                            name
+                        )
                 )
             )
                 lastChange = steps.get(part.toolCallId) ?? 0;
@@ -161,6 +164,8 @@ export function goalReport(
                 'Grep',
                 'Glob',
                 'LS',
+                'WebFetch',
+                'WebSearch',
                 'read_memory',
                 'list_agents',
                 'send_message',

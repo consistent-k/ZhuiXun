@@ -7,6 +7,7 @@ import { presetName } from '@/components/ModelConnection/presets';
 import { SUCCESS_CODE } from '@/constant/code';
 import { createProviderApi, fetchModelConfigApi, setActiveModelApi, testProviderApi } from '@/services';
 import type { ProviderKind } from '@/services';
+import { modelOptions } from '@/stores/modelStore';
 import { providerEndpoints } from '@/utils/provider-endpoint';
 
 interface ModelStepProps {
@@ -40,9 +41,7 @@ export function ModelStep({ onState, onSaving }: ModelStepProps) {
             const config = res.code === SUCCESS_CODE ? res.data : undefined;
             const ref =
                 config?.activeModel &&
-                config.providers.some((provider) =>
-                    provider.models.some((model) => `${provider.name}/${model}` === config.activeModel)
-                )
+                modelOptions(config).some((option) => !option.disabled && option.value === config.activeModel)
                     ? config.activeModel
                     : '';
             setActive(ref);
@@ -75,7 +74,7 @@ export function ModelStep({ onState, onSaving }: ModelStepProps) {
     }
 
     const providers = data.data.providers;
-    const options = providers.flatMap((p) => p.models.map((model) => `${p.name}/${model}`));
+    const options = modelOptions(data.data);
 
     const selectModel = (ref: string) => {
         setExpand(false);
@@ -129,10 +128,7 @@ export function ModelStep({ onState, onSaving }: ModelStepProps) {
                     disabled={saving || testing}
                     value={selected}
                     onChange={selectModel}
-                    options={[
-                        ...options.map((ref) => ({ label: ref, value: ref })),
-                        { label: '添加新服务商', value: '' }
-                    ]}
+                    options={[...options, { label: '添加新服务商', value: '' }]}
                 />
             ) : (
                 <p className="onboarding-step-desc">选择服务商并填写模型 ID。使用自建网关时请选择自定义接口。</p>

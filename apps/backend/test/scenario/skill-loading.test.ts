@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
-import { tool } from 'ai';
+import { tool, type UIMessage } from 'ai';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 
@@ -487,6 +487,7 @@ it.each(['routed', 'progressive'] as const)(
                 { id: 's', enabled: true, name: 'Local', kind: 'searxng', endpoint: 'https://search.invalid/search' }
             ]
         };
+        updateWebSettings({ enabled: true, fetchEnabled: false });
         saveSearchSettings(settings);
         try {
             state.search.mockReset().mockResolvedValue({
@@ -511,7 +512,49 @@ it.each(['routed', 'progressive'] as const)(
             expect(state.search).toHaveBeenCalledOnce();
             expect(JSON.stringify(model.doStreamCalls[1].prompt)).toContain('示例标题');
         } finally {
+            updateWebSettings({ fetchEnabled: true });
             saveSearchSettings({ ...settings, enabled: false, providers: [], defaultId: '' });
         }
     }
 );
+
+it.each([true, false])('搜索审批续跑只执行已确认请求 approved=%s', async (approved) => {
+    const sessionId = randomUUID();
+    saveSearchSettings({
+        enabled: true,
+        defaultId: 's',
+        strategy: 'single',
+        limit: 5,
+        providers: [
+            { id: 's', name: 'test', enabled: true, kind: 'searxng', endpoint: 'https://search.invalid/search' }
+        ]
+    });
+    updateWebSettings({ requireApproval: 'always', fetchEnabled: false });
+    try {
+        state.search.mockReset().mockResolvedValue({ status: 200, body: Buffer.from('{"results":[]}') });
+        state.model = scriptedModel([
+            { toolCalls: [{ name: 'WebSearch', input: { query: 'synthetic' } }] },
+            { text: '完成' }
+        ]);
+        const first = await runScenarioTurn({ messages: [userMessage('test')], sessionId }, registryFixture());
+        expect(approvalOf(first, 'WebSearch')).toBe('requested');
+        expect(state.search).not.toHaveBeenCalled();
+        await vi.waitFor(async () =>
+            expect((await getConversationStore().get(sessionId))?.approvalTurn?.pending).toBeTruthy()
+        );
+        const saved = (await getConversationStore().get(sessionId))!;
+        const messages = structuredClone(saved.messages) as UIMessage[];
+        const last = messages.at(-1)!;
+        last.parts = last.parts.map(
+            (p) =>
+                ('state' in p && p.state === 'approval-requested'
+                    ? { ...p, state: 'approval-responded', approval: { id: p.approval.id, approved } }
+                    : p) as typeof p
+        );
+        await runScenarioTurn({ messages, sessionId }, registryFixture());
+        expect(state.search).toHaveBeenCalledTimes(approved ? 1 : 0);
+    } finally {
+        updateWebSettings({ requireApproval: 'never', fetchEnabled: true });
+        saveSearchSettings({ enabled: false, defaultId: '', strategy: 'single', limit: 5, providers: [] });
+    }
+});

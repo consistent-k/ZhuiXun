@@ -485,3 +485,30 @@ it.each([false, true])('无人值守未领取仍结算主子用量，收尾阻�
         await changeProfile(profile.id);
     }
 });
+
+it.each([
+    [false, false],
+    [true, false],
+    [false, true],
+    [true, true]
+])('同一步创建与派发，派发在前=%s，显式独立=%s', async (spawnFirst, independent) => {
+    const { listRuns } = await import('@/modules/delegation');
+    const { getTaskStore } = await import('@/modules/tasks');
+    const sessionId = crypto.randomUUID();
+    const create = { name: 'TaskCreate', input: { tasks: [{ subject: '原任务' }] } };
+    const spawn = {
+        name: 'spawn_agent',
+        input: { agents: [{ name: '助手', instructions: '核对材料', task: '读取摘要', capabilities: [], independent }] }
+    };
+    useScript([
+        { toolCalls: spawnFirst ? [spawn, create] : [create, spawn] },
+        { toolCalls: [{ name: 'wait_agent', input: { all: true } }] },
+        { text: '完成' }
+    ]);
+    const result = await runScenarioTurn({ sessionId, messages: [userMessage('test')] });
+    expect(toolSequence(result.chunks)).toContain('TaskCreate');
+    const tasks = await getTaskStore().list(sessionId);
+    const runs = (await listRuns()).filter((r) => r.sessionId === sessionId);
+    expect(tasks.length + runs.length).toBe(independent ? 2 : 1);
+    if (tasks.length) expect(tasks[0].status).toBe('pending');
+});

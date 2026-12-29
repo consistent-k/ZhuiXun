@@ -68,6 +68,7 @@ export async function prepareTurn(input: ChatTurnInput, store: IConversationServ
             : [];
     const submittedById = new Map(submitted.map((part) => [part.toolCallId, part]));
     const continuing = submitted.length > 0;
+    const searchDecisions: { id: string; input: unknown; approved: boolean }[] = [];
     const rejectedProposals: ProposalEdit[] = [];
 
     if (continuing) {
@@ -100,6 +101,12 @@ export async function prepareTurn(input: ChatTurnInput, store: IConversationServ
                 part.approval.id === response.approval?.id &&
                 typeof response.approval.approved === 'boolean'
             ) {
+                if (getToolName(part) === 'WebSearch')
+                    searchDecisions.push({
+                        id: part.toolCallId,
+                        input: part.input,
+                        approved: response.approval.approved
+                    });
                 // 只信任服务端保存的提案正文，客户端仅提供匹配的审批决定。
                 if (!response.approval.approved && getToolName(part) === 'Edit') {
                     const edit = part.input as ProposalEdit | undefined;
@@ -191,6 +198,7 @@ export async function prepareTurn(input: ChatTurnInput, store: IConversationServ
         turnId,
         continuing,
         rejectedProposals,
+        searchDecisions,
         approvalMode,
         sandbox,
         approvalTurn,

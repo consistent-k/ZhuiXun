@@ -106,10 +106,17 @@ export function WebAccessPanel() {
                     </div>
                     <Switch
                         aria-label="允许网页访问"
-                        checked={form.enabled && form.fetchEnabled}
-                        onChange={(enabled) =>
-                            setForm({ ...form, enabled, fetchEnabled: enabled || data.fetchEnabled })
-                        }
+                        checked={form.enabled}
+                        onChange={(enabled) => patch('enabled', enabled)}
+                    />
+                </div>
+                <div className="web-access-row">
+                    <div className="web-access-title">允许网页读取</div>
+                    <Switch
+                        aria-label="允许网页读取"
+                        disabled={!form.enabled}
+                        checked={form.fetchEnabled}
+                        onChange={(value) => patch('fetchEnabled', value)}
                     />
                 </div>
 
@@ -262,9 +269,7 @@ export function WebAccessPanel() {
                     {
                         key: 'search',
                         label: '网页搜索',
-                        children: (
-                            <SearchSettings webEnabled={data.enabled && data.fetchEnabled} webDirty={dirty || busy} />
-                        )
+                        children: <SearchSettings webEnabled={data.enabled} webDirty={dirty || busy} />
                     }
                 ]}
             />

@@ -79,7 +79,7 @@ export function boundHistory(messages: ModelMessage[]) {
                 if (!web && (latest || (!skill && part.toolName !== 'Bash'))) return part;
                 // 同一步多页并行按批分摊，旧步骤只保留可回查摘要。技能首读保留当前页全文。
                 const limit = web
-                    ? Math.max(160, Math.floor((latest ? 12000 : 2400) / pages))
+                    ? Math.max(0, Math.floor((latest ? 12000 : 2400) / pages))
                     : index < lastUser
                       ? 1200
                       : skill
@@ -90,21 +90,46 @@ export function boundHistory(messages: ModelMessage[]) {
                 if (out.type !== 'json' || !out.value || typeof out.value !== 'object' || Array.isArray(out.value))
                     return part;
                 const value: JSONObject = { ...(out.value as JSONObject) };
-                if (
-                    web &&
-                    typeof value.content === 'string' &&
-                    typeof value.offset === 'number' &&
-                    !value.evidence &&
-                    value.content.length > limit
-                ) {
-                    // 分页内容只能从尾部裁剪并同步游标，否则下一页会跳过模型未看到的中间段。
-                    value.content = value.content.slice(0, limit);
-                    value.nextOffset = value.offset + limit;
-                    value.truncated = true;
-                    changed = true;
-                }
-                for (const key of web ? ['content'] : skill ? ['instructions'] : ['stdout', 'stderr'])
-                    if (typeof value[key] === 'string') value[key] = clip(value[key], limit);
+                if (web) {
+                    // 原文游标按实际保留的前缀推进。摘要与引文不是原文连续切片，不能据此改写游标。
+                    let remaining = limit;
+                    const take = (key: string, max = remaining) => {
+                        const text = value[key];
+                        if (typeof text !== 'string') return;
+                        const n = Math.min(remaining, max, text.length);
+                        if (n < text.length) {
+                            changed = true;
+                            value.truncated = true;
+                            value[key] = text.slice(0, n);
+                            if (key === 'content' && typeof value.offset === 'number' && !value.evidence)
+                                value.nextOffset = value.offset + n;
+                        }
+                        remaining -= n;
+                    };
+                    take('title', Math.min(512, Math.floor(limit / 8)));
+                    take('answer', Math.floor(limit / 3));
+                    take('fallback', 200);
+                    for (const key of ['unverified', 'evidence']) {
+                        const items = value[key];
+                        if (!Array.isArray(items)) continue;
+                        // 只保留完整证据项，不截断引文后假装是完整原文。
+                        const kept = [];
+                        for (const item of items) {
+                            const size = JSON.stringify(item).length + 2;
+                            if (size > remaining) {
+                                changed = true;
+                                value.truncated = true;
+                                break;
+                            }
+                            kept.push(item);
+                            remaining -= size;
+                        }
+                        value[key] = kept;
+                    }
+                    take('content');
+                } else
+                    for (const key of skill ? ['instructions'] : ['stdout', 'stderr'])
+                        if (typeof value[key] === 'string') value[key] = clip(value[key], limit);
                 return { ...part, output: { ...out, value } };
             })
         };
@@ -115,7 +140,10 @@ export function boundHistory(messages: ModelMessage[]) {
 // 对刚写入的 Markdown 做链接覆盖核对。只给出位置，不复述 URL 或将外部正文提升为指令。
 export function citationGaps(messages: ModelMessage[]) {
     const last = messages.at(-1);
-    if (last?.role !== 'tool' || !last.content.some((p) => p.type === 'tool-result' && p.toolName === 'Write'))
+    if (
+        last?.role !== 'tool' ||
+        !last.content.some((p) => p.type === 'tool-result' && ['Write', 'Edit'].includes(p.toolName))
+    )
         return [];
     const seen = new Set<string>();
     const links = new Set<string>();
@@ -132,7 +160,7 @@ export function citationGaps(messages: ModelMessage[]) {
     }
     const writes = new Set(
         last.content.flatMap((p) =>
-            p.type === 'tool-result' && p.toolName === 'Write' && !p.output.type.startsWith('error')
+            p.type === 'tool-result' && ['Write', 'Edit'].includes(p.toolName) && !p.output.type.startsWith('error')
                 ? [p.toolCallId]
                 : []
         )
@@ -140,16 +168,32 @@ export function citationGaps(messages: ModelMessage[]) {
     for (const message of messages.slice(messages.map((m) => m.role).lastIndexOf('user') + 1)) {
         if (message.role === 'assistant' && Array.isArray(message.content))
             for (const call of message.content) {
-                if (call.type !== 'tool-call' || call.toolName !== 'Write' || !writes.has(call.toolCallId)) continue;
-                const input = call.input as { path?: string; content?: string } | null;
                 if (
-                    typeof input?.path !== 'string' ||
-                    !input.path.toLowerCase().endsWith('.md') ||
-                    typeof input.content !== 'string'
+                    call.type !== 'tool-call' ||
+                    !['Write', 'Edit'].includes(call.toolName) ||
+                    !writes.has(call.toolCallId)
                 )
                     continue;
-                for (const match of input.content.matchAll(/https?:\/\/[^\s<>()\]"'，。；]+/gi)) {
-                    const url = normalize(match[0]);
+                const input = call.input as {
+                    path?: unknown;
+                    file_path?: unknown;
+                    content?: unknown;
+                    new_string?: unknown;
+                } | null;
+                const path = input?.file_path ?? input?.path;
+                const text = call.toolName === 'Edit' ? input?.new_string : input?.content;
+                if (typeof path !== 'string' || !/\.(md|markdown|mdx)$/i.test(path) || typeof text !== 'string')
+                    continue;
+                // 保留 URL 内成对括号，遇到 Markdown 链接的外层闭括号停止。
+                for (const match of text.matchAll(/https?:\/\/[^\s<>\]"'，。；]+/gi)) {
+                    let depth = 0,
+                        raw = '';
+                    for (const char of match[0]) {
+                        if (char === ')' && --depth < 0) break;
+                        if (char === '(') depth++;
+                        raw += char;
+                    }
+                    const url = normalize(raw.replace(/&amp;/gi, '&').replace(/[.,!?]+$/, ''));
                     if (url) links.add(url);
                 }
             }

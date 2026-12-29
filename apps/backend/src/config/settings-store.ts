@@ -22,6 +22,7 @@ import type {
     WebApprovalPolicy
 } from '@/config/types';
 
+import { hasModelAuth } from './model-auth';
 import { paths } from './paths';
 import { normalizeSearch, searchView, type SearchConfig } from './search';
 
@@ -277,8 +278,10 @@ function commitSettings(settings: AppSettings): void {
 function checkedModelSettings({ providers, activeModel }: ModelSettings): ModelSettings {
     const valid =
         activeModel &&
-        providers.some((provider) =>
-            provider.models.some((model) => model && provider.name + '/' + model === activeModel)
+        providers.some(
+            (provider) =>
+                hasModelAuth(provider) &&
+                provider.models.some((model) => model && provider.name + '/' + model === activeModel)
         );
     return { providers, activeModel: valid ? activeModel : undefined };
 }
@@ -321,11 +324,29 @@ function pruneModelMeta(
     return Object.keys(out).length > 0 ? out : undefined;
 }
 
+// 模型基址只承载协议、主机与路径。历史设置可能把密钥写在查询串或用户信息中。
+export function validModelEndpoint(input: string) {
+    const url = URL.parse(input);
+    return (
+        /^https?:\/\/[^/\s]/i.test(input) &&
+        !/[\s\\]/.test(input) &&
+        !!url &&
+        !url.username &&
+        !url.password &&
+        !url.search &&
+        !url.hash
+    );
+}
+export function publicModelEndpoint(input: string) {
+    if (validModelEndpoint(input)) return input;
+    const url = URL.parse(input);
+    return url && ['http:', 'https:'].includes(url.protocol) ? url.origin + url.pathname : '';
+}
 function toView(p: ProviderConfig): ProviderView {
     return structuredClone({
         name: p.name,
         kind: p.kind,
-        baseURL: p.baseURL,
+        baseURL: publicModelEndpoint(p.baseURL),
         models: p.models,
         modelMeta: p.modelMeta,
         configured: !!p.apiKey
@@ -385,13 +406,18 @@ export function getProvider(name: string): ProviderConfig | undefined {
 
 // 首次添加模型即能对话，后续新增不会改变用户选择。
 function firstDefault(settings: ModelSettings, provider: ProviderConfig) {
-    return !settings.activeModel && provider.models.length && !settings.providers.some((p) => p.models.length)
+    return !settings.activeModel &&
+        hasModelAuth(provider) &&
+        provider.models.length &&
+        !settings.providers.some((p) => hasModelAuth(p) && p.models.length)
         ? provider.name + '/' + provider.models[0]
         : settings.activeModel;
 }
 
 /** 新增 provider；name 冲突抛 DUPLICATE_PROVIDER。 */
 export function addProvider(input: ProviderConfig): ProviderView {
+    if (input.baseURL !== undefined && !validModelEndpoint(input.baseURL))
+        throw Error('模型地址不能包含凭据、查询参数或锚点');
     const settings = readModelSettings();
     if (settings.providers.some((p) => p.name === input.name)) {
         throw new ProviderError('DUPLICATE_PROVIDER');
@@ -414,6 +440,8 @@ export function addProvider(input: ProviderConfig): ProviderView {
  * name 不存在抛 PROVIDER_NOT_FOUND；改名撞已有 name 抛 DUPLICATE_PROVIDER。
  */
 export function updateProvider(name: string, patch: Partial<ProviderConfig>, replacement?: string): ProviderView {
+    if (patch.baseURL !== undefined && !validModelEndpoint(patch.baseURL))
+        throw Error('模型地址不能包含凭据、查询参数或锚点');
     const settings = readModelSettings();
     const idx = settings.providers.findIndex((p) => p.name === name);
     if (idx < 0) throw new ProviderError('PROVIDER_NOT_FOUND');
@@ -461,7 +489,7 @@ export function setActiveModel(ref: string): string {
     const name = i > 0 ? ref.slice(0, i) : '';
     const modelName = i > 0 ? ref.slice(i + 1) : '';
     const p = settings.providers.find((x) => x.name === name);
-    if (!p || !modelName || !p.models.includes(modelName)) {
+    if (!p || !hasModelAuth(p) || !modelName || !p.models.includes(modelName)) {
         throw new ProviderError('INVALID_ACTIVE_MODEL');
     }
     saveModelSettings({ ...settings, activeModel: ref });
@@ -806,7 +834,10 @@ export function exportSettings(): AppSettings {
     const settings = readSettings();
     const { proxyUrl: _proxyUrl, ...web } = settings.web ?? {};
     return structuredClone({
-        model: { providers: providers.map((p) => ({ ...p, apiKey: '' })), activeModel },
+        model: {
+            providers: providers.map((p) => ({ ...p, baseURL: publicModelEndpoint(p.baseURL), apiKey: '' })),
+            activeModel
+        },
         env: Object.fromEntries(Object.keys(settings.env ?? {}).map((key) => [key, ''])),
         app: settings.app ?? {},
         persona: settings.persona ?? {},
@@ -827,6 +858,8 @@ export function exportSettings(): AppSettings {
  * @param incoming 外部导入的配置
  */
 export function importSettings(incoming: AppSettings): void {
+    if (incoming.model?.providers.some((p) => !validModelEndpoint(p.baseURL)))
+        throw Error('模型地址不能包含凭据、查询参数或锚点');
     const settings = readSettings();
     const current = readModelSettings();
     const byName = new Map(current.providers.map((p) => [p.name, p]));

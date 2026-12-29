@@ -6,7 +6,7 @@ import { createLogger } from '@/platform/logging/index';
 import { WebAccessError } from '@/platform/web';
 
 import { pageLoader } from './web-pages';
-import { readerScope, type ReaderOptions, type WebReader } from './web-reader';
+import { reviewScope, readerScope, type ReaderOptions, type WebReader } from './web-reader';
 import { searchTools } from './web-search';
 
 const log = createLogger('WebTools');
@@ -61,7 +61,9 @@ export function createWebTools(sameOriginOnly = false, sessionId?: string, reade
                 try {
                     if (mode === 'extract' && !prompt)
                         return { ok: false, code: 'QUESTION_REQUIRED', message: 'extract 需要 prompt' };
-                    const { content: text, ...page } = await load(url, settings, refresh, opts.abortSignal);
+                    const review = (opts as ReaderOptions)[reviewScope];
+                    const fetchPage = review ? pageLoader(review, sameOriginOnly) : load;
+                    const { content: text, ...page } = await fetchPage(url, settings, refresh, opts.abortSignal);
                     const size = Math.min(maxChars ?? settings.maxChars, settings.maxChars);
                     const hit = focus ? text.indexOf(focus, offset) : offset;
                     if (hit < 0 || hit >= text.length)

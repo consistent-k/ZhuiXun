@@ -31,6 +31,12 @@ export function SearchSettings({ webEnabled, webDirty }: { webEnabled: boolean; 
         setBusy('saving');
         try {
             const res = await updateSearchSettingsApi({ ...settings, providers: rows, ...patch });
+            if (res.code === 409) {
+                setEditor(undefined);
+                refresh();
+                message.warning('搜索配置已变更，已重新加载，请重新编辑');
+                return;
+            }
             if (res.code === SUCCESS_CODE && res.data) {
                 mutate(res.data);
                 setEditor(undefined);

@@ -72,3 +72,7 @@ export function recordWebAudit(entry: WebAuditEntry): void {
             log.warn('Web 审计写入失败', { err: error });
         });
 }
+
+export function flushWebAudit() {
+    return auditChain;
+}

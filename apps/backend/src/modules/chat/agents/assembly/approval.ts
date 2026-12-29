@@ -237,7 +237,16 @@ export function buildToolApproval(
                     const hosts = providers.map((p) => new URL(p.endpoint).host).join('、');
                     result = { type: 'user-approval', reason: '搜索词可能发送至 ' + hosts + '，各服务可能单独收费。' };
                 }
-                bindSearch(sessionId, id, stamp, input);
+                if (
+                    !bindSearch(
+                        sessionId,
+                        id,
+                        stamp,
+                        input,
+                        (typeof result === 'string' ? result : result?.type) === 'user-approval'
+                    )
+                )
+                    return { type: 'denied', reason: '搜索授权无效或待确认请求过多，请稍后重试' };
             }
         }
         const edit = options.toolCall.input as ProposalEdit | undefined;

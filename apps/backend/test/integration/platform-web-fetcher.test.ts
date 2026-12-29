@@ -857,3 +857,24 @@ it('搜索排队期间配置撤销，不建立第五个连接', async () => {
     expect((await all)[4]).toMatchObject({ status: 'rejected', reason: { code: 'BLOCKED_HOST' } });
     expect(requests).toHaveLength(4);
 });
+
+it('槽位满时排队取消立即退出，不等活动请求结束', async () => {
+    const { withSlot } = await import('@/platform/web/fetcher');
+    let resolve!: () => void;
+    const promise = new Promise<void>((done) => {
+        resolve = done;
+    });
+    const gate = { promise, resolve };
+    const held = Array.from({ length: 4 }, () => withSlot(() => gate.promise));
+    const ctrl = new AbortController(),
+        task = vi.fn(async () => true);
+    try {
+        const pending = withSlot(task, ctrl.signal);
+        ctrl.abort();
+        await expect(pending).rejects.toMatchObject({ code: 'NETWORK_ERROR' });
+        expect(task).not.toHaveBeenCalled();
+    } finally {
+        gate.resolve();
+        await Promise.all(held);
+    }
+});

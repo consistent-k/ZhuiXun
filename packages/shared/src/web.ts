@@ -50,6 +50,7 @@ export interface SearchProviderView {
     mapping?: SearchMapping;
 }
 export interface SearchSettingsView {
+    revision?: string;
     enabled: boolean;
     strategy: 'single' | 'fallback' | 'parallel';
     defaultId: string;

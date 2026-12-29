@@ -178,7 +178,16 @@ const usage = { inputTokens: 10, outputTokens: 2, totalTokens: 12 } as LanguageM
 function mockReader(quote: string) {
     const model = new MockLanguageModelV4({
         doGenerate: async () => ({
-            content: [{ type: 'text', text: JSON.stringify({ answer: '答案', evidence: [{ claim: '主张', quote }] }) }],
+            content: [
+                {
+                    type: 'text',
+                    text: JSON.stringify({
+                        answer: '答案',
+                        evidence: quote ? [{ claim: '主张', quote }] : [],
+                        unverified: ['年份']
+                    })
+                }
+            ],
             usage: {
                 inputTokens: { total: 20, noCache: 20, cacheRead: 0, cacheWrite: 0 },
                 outputTokens: { total: 8, text: 8, reasoning: 0 }
@@ -382,4 +391,25 @@ it('最后一个消费者退出后中止共享抓取且不写缓存', async () =
     expect(vi.mocked(fetchReadablePage).mock.calls[0][1].signal?.aborted).toBe(true);
     resolve(page);
     expect(await run({ url: page.url }, options)).toMatchObject({ cached: false });
+});
+
+it('主会话缓存不能作为复核的新取证', async () => {
+    const { reviewScope } = await import('@/agent/tools/builtin/web-reader');
+    const fetch = createWebTools(false, 'session-review').WebFetch.execute!;
+    await fetch({ url: page.url }, options);
+    await fetch({ url: page.url }, options);
+    expect(fetchReadablePage).toHaveBeenCalledTimes(1);
+    const scoped = { ...options, [reviewScope]: 'review-1' };
+    await fetch({ url: page.url }, scoped);
+    expect(fetchReadablePage).toHaveBeenCalledTimes(2);
+});
+
+it('无证据保留未核实项，极短匹配不采信', async () => {
+    for (const quote of ['', 'Synt']) {
+        mockReader(quote);
+        const out = await new WebReader(config).read('问题', page.content);
+        expect(out).not.toHaveProperty('answer');
+        expect(out).toHaveProperty('fallback');
+        if (!quote) expect(out).toHaveProperty('unverified', ['年份']);
+    }
 });

@@ -626,7 +626,7 @@ it('执行角色仅挂载当前委派声明的工具，实际审批拒绝不能�
                     access: 'execute',
                     allowedTools: ['Write', 'Edit'],
                     maxSteps: 4,
-                    maxTokens: 400
+                    maxTokens: 4000
                 }
             ],
             extraTools: () => ({ Write, Edit: Write }),
@@ -1305,5 +1305,15 @@ it.each([72000, 100001])('多页并发取证后预留总结，硬超限仍带回
         expect(JSON.stringify(last.prompt).length).toBeLessThan(24000);
         expect(JSON.stringify(last.prompt)).toContain('立即总结');
         expect(last.tools ?? []).toHaveLength(0);
+        expect(last.maxOutputTokens).toBeLessThanOrEqual(1000);
     } else expect(model.doGenerateCalls).toHaveLength(1);
+});
+
+it('小额度先扣指令开销，再限制实际 SDK 请求的输出上限', async () => {
+    const model = new MockLanguageModelV4({ doGenerate: async () => textResult('短答') });
+    vi.mocked(createModel).mockReturnValue(model);
+    const { tools } = fixture({}, { agents: [{ ...template, maxTokens: 1200 }] });
+    await runChild(tools, { templateId: template.id, capabilities: [] }, options);
+    expect(model.doGenerateCalls[0].maxOutputTokens).toBeGreaterThan(0);
+    expect(model.doGenerateCalls[0].maxOutputTokens).toBeLessThan(1200);
 });

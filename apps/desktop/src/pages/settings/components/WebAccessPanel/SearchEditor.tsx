@@ -1,5 +1,5 @@
 import type { SearchKind, SearchMapping, SearchSettingsInput, SearchProviderView } from '@zhuixun/shared';
-import { Form, Input, Select, Switch, Row, Col } from 'antd';
+import { Form, Input, Select, Switch, Row, Col, Typography } from 'antd';
 import { useState } from 'react';
 
 import Modal from '@/components/Modal';
@@ -44,6 +44,7 @@ export function SearchEditor({
     const endpoint = Form.useWatch('endpoint', form) ?? provider?.endpoint ?? '';
     const keep =
         provider?.configured &&
+        provider.kind === kind &&
         (!address || provider.endpoint === endpoint.trim()) &&
         (!custom || provider.mapping?.auth === auth);
     const keyRequired = kind !== 'searxng' && (!custom || auth !== 'none');
@@ -151,6 +152,9 @@ export function SearchEditor({
                             </Form.Item>
                         </Col>
                     </Row>
+                )}
+                {provider?.configured && !keep && (
+                    <Typography.Text type="warning">接口或认证方式已更改，保存将移除原密钥。</Typography.Text>
                 )}
                 {keyRequired && (
                     <Form.Item label="API Key" name="apiKey" rules={keep ? [] : [required]}>

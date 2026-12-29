@@ -40,6 +40,7 @@ interface Plan {
     snippet?: string;
 }
 function plan(p: Provider, { query, limit, language, timeRange, includeDomains }: Query): Plan {
+    if (includeDomains?.length && (p.kind === 'brave' || (p.kind === 'zhipu' && includeDomains.length > 1))) limit = 10;
     const lang = language?.split('-')[0];
     switch (p.kind) {
         case 'brave':
@@ -128,7 +129,7 @@ function clean(value: unknown, size: number) {
               .slice(0, size)
         : '';
 }
-export function parseHits(data: unknown, p: Provider, q: Query) {
+export function parseHits(data: unknown, p: Provider, q: Query, stats?: { filtered: boolean }) {
     const map = plan(p, q);
     const rows = get(data, map.path ?? 'results');
     if (!Array.isArray(rows)) throw Error('格式');
@@ -143,8 +144,10 @@ export function parseHits(data: unknown, p: Provider, q: Query) {
         if (
             q.includeDomains?.length &&
             !q.includeDomains.some((d) => url.hostname === d || url.hostname.endsWith('.' + d))
-        )
+        ) {
+            if (stats) stats.filtered = true;
             continue;
+        }
         if (seen.has(url.href)) continue;
         seen.add(url.href);
         const publishedAt = clean(
@@ -195,7 +198,8 @@ export async function runProvider(p: Provider, q: Query, signal?: AbortSignal) {
             signal
         );
         const data = JSON.parse(response.body.toString('utf8'));
-        const hits = parseHits(data, p, q);
+        const stats = { filtered: false };
+        const hits = parseHits(data, p, q, stats);
         // 自定义服务可能回显请求信息。密钥、响应体和请求头不进入错误信息。
         if (p.apiKey && JSON.stringify(hits).includes(p.apiKey)) throw Error();
         recordWebAudit({
@@ -205,7 +209,7 @@ export async function runProvider(p: Provider, q: Query, signal?: AbortSignal) {
             ok: true,
             bytes: response.bytesRead
         });
-        return { hits };
+        return { hits, filtered: !hits.length && stats.filtered };
     } catch (e) {
         const error = e instanceof WebAccessError ? (e.status ? 'HTTP ' + e.status : e.code) : '接口或结果映射异常';
         recordWebAudit({ ...audit, ms: Date.now() - start, ok: false, errorCode: error });

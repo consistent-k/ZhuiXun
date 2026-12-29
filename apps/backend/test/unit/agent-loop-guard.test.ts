@@ -340,3 +340,76 @@ it('网页正文裁剪后续页游标不跳过未读部分', async () => {
     });
     expect(value.nextOffset).toBe(20300);
 });
+
+it('Edit 支持扩展 Markdown 与括号、转义和句末标点', () => {
+    expect(
+        citationGaps([
+            { role: 'user', content: 'test' },
+            {
+                role: 'tool',
+                content: [
+                    {
+                        type: 'tool-result',
+                        toolName: 'WebFetch',
+                        toolCallId: 'a',
+                        output: { type: 'json', value: { ok: true, url: 'https://example.org/a(b)?x=1&y=2' } }
+                    }
+                ]
+            },
+            {
+                role: 'assistant',
+                content: [
+                    {
+                        type: 'tool-call',
+                        toolName: 'Edit',
+                        toolCallId: 'e',
+                        input: {
+                            file_path: 'doc.mdx',
+                            new_string: '[a](https://example.org/a(b)?x=1&amp;y=2). https://example.org/missing。'
+                        }
+                    }
+                ]
+            },
+            {
+                role: 'tool',
+                content: [
+                    {
+                        type: 'tool-result',
+                        toolName: 'Edit',
+                        toolCallId: 'e',
+                        output: { type: 'json', value: { ok: true } }
+                    }
+                ]
+            }
+        ])
+    ).toEqual([2]);
+});
+it('多页历史中的标题、阅读结论和证据共享字符额度', async () => {
+    const text = 'x'.repeat(20000);
+    const value = {
+        title: text,
+        answer: text,
+        evidence: [{ claim: text, quote: text }],
+        unverified: [text],
+        content: text,
+        nextOffset: 80
+    };
+    const result = await boundCommandHistory({
+        steps: [],
+        messages: [
+            {
+                role: 'tool',
+                content: [1, 2, 3].map((i) => ({
+                    type: 'tool-result',
+                    toolName: 'WebFetch',
+                    toolCallId: String(i),
+                    output: { type: 'json', value }
+                }))
+            }
+        ]
+    });
+    expect(JSON.stringify(result?.messages).length).toBeLessThan(13000);
+    expect(result?.messages?.[0]).toMatchObject({
+        content: [1, 2, 3].map(() => ({ output: { value: { nextOffset: 80 } } }))
+    });
+});

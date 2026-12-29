@@ -176,7 +176,14 @@ async function save(db: Ledger) {
     );
     await writeJsonAtomic(
         file(),
-        { history, latest: db.latest, workers, outstanding: db.outstanding, reviewRequired: db.reviewRequired },
+        {
+            // 来源摘录只随内存中的首次领取交付，写盘副本不能泄露网页片段。
+            history: history.map(({ sources: _, independent: _flag, sourcesTruncated: _more, ...row }) => row),
+            latest: db.latest,
+            workers,
+            outstanding: db.outstanding,
+            reviewRequired: db.reviewRequired
+        },
         { mode: 0o600 }
     );
 }
@@ -226,6 +233,7 @@ export const listRuns = () =>
             delete view.independent;
             // 片段只随本轮有效领取返回，不能通过记录列表重读已失效的网页材料。
             delete view.sources;
+            delete view.sourcesTruncated;
             delete view.collected;
             delete view.turnId;
             return view;

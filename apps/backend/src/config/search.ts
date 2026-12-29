@@ -3,6 +3,8 @@ import { randomUUID } from 'node:crypto';
 import type { SearchKind, SearchSettingsInput, SearchSettingsView } from '@zhuixun/shared';
 import { z } from 'zod';
 
+import { parseAndValidateUrl } from './public-url';
+
 export const endpoints: Partial<Record<SearchKind, string>> = {
     tavily: 'https://api.tavily.com/search',
     brave: 'https://api.search.brave.com/res/v1/web/search',
@@ -74,7 +76,12 @@ export function normalizeSearch(input: unknown, old?: SearchConfig): SearchConfi
             const url = URL.parse(p.endpoint);
             if (!url || url.protocol !== 'https:' || url.username || url.password || /[?#\s]/.test(p.endpoint))
                 throw Error('请填写不含凭据、查询参数或片段的 HTTPS 接口地址');
-            p.endpoint = url.href;
+            // 复用运行时静态公网策略，保存配置时不发起 DNS 请求。
+            try {
+                p.endpoint = parseAndValidateUrl(url.href, { allowedHosts: [], blockedHosts: [] }).href;
+            } catch {
+                throw Error('请使用公网 HTTPS 地址及允许的端口（80、443）');
+            }
         }
         if (p.kind === 'custom' && !p.mapping) throw Error('缺少自定义接口映射');
         if (p.kind !== 'custom') delete p.mapping;
@@ -92,16 +99,20 @@ export function normalizeSearch(input: unknown, old?: SearchConfig): SearchConfi
             if (!p.apiKey) throw Error('请填写密钥，更换接口或鉴权方式后需重新填写');
         }
     }
+    // 沿用已存密钥后再比较，避免空输入绕过重复计费检查。
+    const unique = new Set(data.providers.map((p) => JSON.stringify([p.kind, p.endpoint, p.apiKey])));
+    if (unique.size !== data.providers.length) throw Error('同一搜索服务和密钥不能重复添加');
     if (data.enabled && !data.providers.some((p) => p.id === data.defaultId && p.enabled))
         throw Error('请先启用并选择默认搜索服务');
     return { ...data, revision: randomUUID() };
 }
 export function searchView(config?: SearchConfig): SearchSettingsView {
-    if (!config) return { enabled: false, strategy: 'single', defaultId: '', limit: 5, providers: [] };
+    if (!config) return { revision: '', enabled: false, strategy: 'single', defaultId: '', limit: 5, providers: [] };
     const { enabled, strategy, defaultId, limit, providers } = config;
     return {
         enabled,
         strategy,
+        revision: config.revision,
         defaultId,
         limit,
         providers: providers.map(({ apiKey, ...p }) => ({ ...p, configured: !!apiKey }))

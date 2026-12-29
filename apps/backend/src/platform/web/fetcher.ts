@@ -71,17 +71,31 @@ const USER_AGENT = 'zhuixun-WebFetch/1.0 (+https://zhuixun.local)';
 let activeRequests = 0;
 const waiters: Array<() => void> = [];
 
-async function withSlot<T>(task: () => Promise<T>): Promise<T> {
+export async function withSlot<T>(task: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+    if (signal?.aborted) throw new WebAccessError('NETWORK_ERROR', '请求已取消');
     if (activeRequests >= MAX_CONCURRENT) {
-        await new Promise<void>((resolve) => waiters.push(resolve));
-    }
-    activeRequests += 1;
+        await new Promise<void>((resolve, reject) => {
+            const grant = () => {
+                signal?.removeEventListener('abort', cancel);
+                resolve();
+            };
+            const cancel = () => {
+                const i = waiters.indexOf(grant);
+                if (i >= 0) waiters.splice(i, 1);
+                reject(new WebAccessError('NETWORK_ERROR', '请求已取消'));
+            };
+            waiters.push(grant);
+            signal?.addEventListener('abort', cancel, { once: true });
+        });
+    } else activeRequests++;
     try {
+        if (signal?.aborted) throw new WebAccessError('NETWORK_ERROR', '请求已取消');
         return await task();
     } finally {
-        activeRequests -= 1;
+        // 直接移交槽位，避免在等待者恢复前被插队。
         const next = waiters.shift();
         if (next) next();
+        else activeRequests--;
     }
 }
 
@@ -354,7 +368,7 @@ function performRequest(
  * 就能绕过全部防护）。
  */
 export async function requestUrl(rawUrl: string, policy: FetchPolicy, signal?: AbortSignal): Promise<RawResponse> {
-    const deadline = Date.now() + policy.timeoutMs;
+    let deadline = Date.now() + policy.timeoutMs;
 
     // 直连和代理逐跳使用相同的域名规则。代理可能使用 Fake-IP，最终解析地址只能由可信代理校验。
     let current = parseAndValidateUrl(rawUrl, policy);
@@ -364,6 +378,7 @@ export async function requestUrl(rawUrl: string, policy: FetchPolicy, signal?: A
         if ((policy.api || policy.httpsOnly) && current.protocol !== 'https:')
             throw new WebAccessError('INVALID_URL', '仅允许 HTTPS');
         const response = await withSlot(async () => {
+            if (policy.api) deadline = Date.now() + policy.timeoutMs;
             const remaining = () => {
                 const ms = deadline - Date.now();
                 if (ms <= 0) throw new WebAccessError('TIMEOUT', `抓取超时（${policy.timeoutMs}ms）`);
@@ -404,7 +419,7 @@ export async function requestUrl(rawUrl: string, policy: FetchPolicy, signal?: A
             } finally {
                 proxyAgent.destroy();
             }
-        });
+        }, signal);
 
         if (REDIRECT_STATUS.has(response.status)) {
             if (policy.api) throw new WebAccessError('BLOCKED_HOST', '搜索接口不允许重定向');
