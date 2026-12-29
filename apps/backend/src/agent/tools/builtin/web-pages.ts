@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 
 import type { WebSettingsView } from '@zhuixun/shared';
 
-import { WebAccessError, fetchReadablePage, type ReadablePage } from '@/platform/web';
+import { fetchReadablePage, type ReadablePage } from '@/platform/web';
 
 // 会话间不共享网页，所有会话合计受 LRU 限制；缓存中不保存模型答案。
 const pages = new Map<string, { page: ReadablePage; expires: number }>();
@@ -52,20 +52,6 @@ export function pageLoader(scope: string = randomUUID(), sameOriginOnly = false)
                 maxChars: Number.MAX_SAFE_INTEGER
             })
                 .then((page) => {
-                    // HTTP 200 的人机验证或空搜索壳不能进入正文缓存与阅读器。
-                    const title = page.title?.trim() ?? '';
-                    if (
-                        /^(?:(?:mojeek|duckduckgo)\s*[-|:]\s*)?(?:captcha|verify you are human|just a moment\.{3})(?:\s*[-|:]\s*(?:mojeek|duckduckgo))?$/i.test(
-                            title
-                        ) &&
-                        /html/i.test(page.contentType)
-                    )
-                        throw new WebAccessError('CHALLENGE', '网页要求人机验证，请换用可访问的来源');
-                    if (
-                        /(^|\.)duckduckgo\.com$/i.test(URL.parse(page.finalUrl || url)?.hostname ?? '') &&
-                        !page.content.replace(/!?\[\s*(?:duckduckgo)?\s*\]\([^)]+\)/gi, '').trim()
-                    )
-                        throw new WebAccessError('EMPTY_CONTENT', '搜索页没有可读结果');
                     if (jobs.get(key) === job && !controller.signal.aborted && page.content.length <= SIZE) {
                         remove(key);
                         while (pages.size >= 64 || chars + page.content.length > SIZE)

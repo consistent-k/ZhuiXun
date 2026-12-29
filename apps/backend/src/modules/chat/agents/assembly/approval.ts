@@ -10,6 +10,7 @@ import { createActionReview } from '@/agent/tools/core/action-review';
 import { createApprovalPipeline, type ToolApprovalFn } from '@/agent/tools/core/approval-pipeline';
 import type { ToolAssembly } from '@/agent/tools/core/assembly';
 import { type ToolHookRunner } from '@/agent/tools/core/hook-wrapper';
+import { submissionNames } from '@/agent/tools/core/submission';
 import type { ProposalEdit } from '@/agent/tools/delegation/worker-proposal';
 import { expandHome, expandToolPath } from '@/agent/tools/shell/file-path';
 import { writeIdentity } from '@/agent/tools/shell/write-protection';
@@ -56,8 +57,8 @@ function writeTarget(toolName: string, input: unknown): string {
     return expandHome(readToolField(input, toolName === 'Edit' ? 'file_path' : 'path'));
 }
 
-/** 不参与策略 / hook 的工具：client 交互工具无 execute，审批会让它无法回到前端作答。 */
-const APPROVAL_EXEMPT_TOOLS: ReadonlySet<string> = new Set(['askUserQuestion']);
+/** 交互工具需要回到前端作答，内部提交只登记本实例回执。二者均不执行外部操作。 */
+const APPROVAL_EXEMPT_TOOLS: ReadonlySet<string> = new Set(['askUserQuestion', ...submissionNames]);
 
 /** buildToolApproval 的装配选项。 */
 export interface ToolApprovalOptions {
@@ -143,7 +144,7 @@ export function buildToolApproval(
         exempt: APPROVAL_EXEMPT_TOOLS,
         hooks: opts.hooks,
         policy: async (toolName, input) => {
-            let decision = await engine.evaluate(toolName, input, policyCtx);
+            let decision = await engine.evaluate(toolName === 'apply_proposal' ? 'Edit' : toolName, input, policyCtx);
             // 搜索也要遵守网页域名限制。显式允许搜索不能覆盖对目标域名的拒绝或确认。
             if (toolName === 'WebSearch' && decision.decision !== 'deny') {
                 for (const p of selected(searchConfig())) {
@@ -177,7 +178,7 @@ export function buildToolApproval(
         const name = options.toolCall.toolName === 'apply_proposal' ? 'Edit' : options.toolCall.toolName;
         options = {
             ...options,
-            toolCall: { ...options.toolCall, toolName: name, input: expandToolPath(name, original) }
+            toolCall: { ...options.toolCall, input: expandToolPath(name, original) }
         };
         // 别名写入必须明确显示最终目标，不让已记住的别名目录授权跨到另一目录。
         const search = options.toolCall.toolName === 'WebSearch' ? searchConfig() : undefined;
@@ -185,10 +186,10 @@ export function buildToolApproval(
         let result = await decide(options);
         const { toolName, input } = options.toolCall;
         if (
-            (toolName === 'Write' || toolName === 'Edit') &&
+            (name === 'Write' || name === 'Edit') &&
             (typeof result === 'string' ? result : result?.type) !== 'denied'
         ) {
-            const raw = writeTarget(toolName, input);
+            const raw = writeTarget(name, input);
             if (raw) {
                 const target = path.resolve(policyCtx.cwd!, raw);
                 try {
@@ -203,8 +204,8 @@ export function buildToolApproval(
                             resolved !== path.resolve(writeIdentity(base), relative))
                     ) {
                         const policy = await engine.evaluate(
-                            toolName,
-                            toolName === 'Write' ? { path: resolved } : { file_path: resolved },
+                            name,
+                            name === 'Write' ? { path: resolved } : { file_path: resolved },
                             policyCtx
                         );
                         // 别名拒绝也必须经过下方提案结算，不能提前返回。
@@ -260,7 +261,7 @@ export function buildToolApproval(
         const edit = original as ProposalEdit | undefined;
         if (
             sessionId &&
-            options.toolCall.toolName === 'Edit' &&
+            name === 'Edit' &&
             edit?.proposal_id &&
             (typeof result === 'string' ? result : result?.type) === 'denied'
         ) {

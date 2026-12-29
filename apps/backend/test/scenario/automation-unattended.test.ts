@@ -1,6 +1,8 @@
+import { tool } from 'ai';
 import type { UIMessage } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { z } from 'zod';
 
 import type * as ProviderModule from '@/agent/model/provider';
 import { ThreadPool } from '@/agent/tools/delegation/threads';
@@ -538,6 +540,7 @@ it.each(['routed', 'progressive'] as const)('目标只接收本轮单独执行�
 });
 it.each(['completed', 'failed', 'missing'] as const)('自动化通过提交工具报告执行状态 %s', async (status) => {
     const { createAutomationRunAgent } = await import('@/modules/chat/agents/runner');
+    await getPermissionStore().setRules({ deny: ['submit_automation'], ask: [], allow: [] });
     const model = useScript([{ text: '测试' }]);
     const generate = model.doGenerate.bind(model);
     vi.spyOn(model, 'doGenerate').mockImplementation(async (opts) => {
@@ -628,5 +631,91 @@ it.each([false, true])('审批续跑恢复同一步清单互斥状态 independen
         expect(await getTaskStore().list(sessionId)).toHaveLength(independent ? 1 : 0);
     } finally {
         await getPermissionStore().setRules({ deny: [], ask: [], allow: [] });
+    }
+});
+
+it.each([19, 1, 18])('业务调用 %i 步后提交，按结果和最后一步结算', async (count) => {
+    const { changeProfile } = await import('@/modules/delegation');
+    const profile =
+        count === 18
+            ? (
+                  await changeProfile(undefined, {
+                      enabled: true,
+                      automation: true,
+                      name: '文本助手',
+                      instructions: '整理',
+                      access: 'text',
+                      maxSteps: 4,
+                      maxTokens: 5000
+                  })
+              ).at(-1)
+            : undefined;
+    try {
+        const { createAutomationRunAgent } = await import('@/modules/chat/agents/runner');
+        const registry = fakeRegistry();
+        registry.getMCPAdapter().getAllTools = async () => ({
+            lookup: tool({
+                inputSchema: z.object({ i: z.number() }),
+                execute: async () => {
+                    if (count === 1) throw Error('failed');
+                    return { ok: true };
+                }
+            })
+        });
+        const model = useScript([{ text: 'test' }]);
+        const generate = model.doGenerate.bind(model);
+        let i = 0;
+        vi.spyOn(model, 'doGenerate').mockImplementation(async (opts) => {
+            const r = await generate(opts);
+            if (!opts.tools?.some((t) => ['lookup', 'wait_agent', 'submit_automation'].includes(t.name))) return r;
+            const [toolName, input] =
+                i === 17 && profile
+                    ? [
+                          'spawn_agent',
+                          {
+                              agents: [
+                                  {
+                                      name: '文本助手',
+                                      instructions: '整理',
+                                      task: '整理材料',
+                                      templateId: profile.id,
+                                      capabilities: []
+                                  }
+                              ]
+                          }
+                      ]
+                    : i === 18 && profile
+                      ? ['wait_agent', { all: true }]
+                      : i === 19 || i === count
+                        ? ['submit_automation', { status: 'completed', summary: '完成' }]
+                        : ['lookup', { i }];
+            return {
+                ...r,
+                content: [
+                    {
+                        type: 'tool-call',
+                        toolName: String(toolName),
+                        toolCallId: String(++i),
+                        input: JSON.stringify(input)
+                    }
+                ],
+                finishReason: { unified: 'tool-calls', raw: undefined }
+            };
+        });
+        const result = await createAutomationRunAgent(registry)('test', {});
+        expect(result).toMatchObject({
+            steps: count === 1 ? 2 : 20,
+            stopReason: count === 1 ? 'automation_failed' : 'stop'
+        });
+        if (count !== 1) {
+            const main = model.doGenerateCalls.filter((c) =>
+                c.tools?.some((t) => ['lookup', 'wait_agent', 'submit_automation'].includes(t.name))
+            );
+            if (profile) expect(main[18].tools?.map((t) => t.name)).toEqual(['wait_agent']);
+            expect(main[19].tools?.map((t) => t.name)).toEqual(['submit_automation']);
+            expect(main[19].toolChoice).toMatchObject({ type: 'required' });
+        }
+    } finally {
+        if (profile) await changeProfile(profile.id);
     }
 });

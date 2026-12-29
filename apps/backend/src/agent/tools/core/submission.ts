@@ -42,8 +42,7 @@ export function submissions(names: Name[], accept?: (receipt: Submission) => voi
         const call = step?.toolCalls?.[0];
         const result = step?.toolResults?.[0];
         const record = call && executed.get(call.toolCallId);
-        executed.clear();
-        receipt = undefined;
+        // SDK 或收尾逻辑可能重复检查同一步。首个有效回执由 take 独占消费。
         if (
             !step ||
             step.toolCalls.length !== 1 ||
@@ -57,8 +56,12 @@ export function submissions(names: Name[], accept?: (receipt: Submission) => voi
             result.toolName !== record.name ||
             result.toolCallId !== call.toolCallId ||
             !['stop', 'tool-calls'].includes(step.finishReason)
-        )
+        ) {
+            // 非独立或伪造的结果不得在下一步重放。
+            if (!receipt) executed.clear();
             return false;
+        }
+        if (receipt) return record === receipt;
         receipt = record;
         accept?.(record);
         return true;

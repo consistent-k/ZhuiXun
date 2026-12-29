@@ -2,21 +2,27 @@ import { randomUUID } from 'node:crypto';
 
 import type { TextStreamPart, ToolSet } from 'ai';
 
+import { commandSources } from '@/modules/workspace';
+
 type Part = TextStreamPart<ToolSet>;
 type Delta = Extract<Part, { type: 'text-delta' }>;
 const marker = 'ZHUIXUN_SOURCE ';
-function registration(line: string) {
+function registration(line: string, sources: Map<string, string>) {
     if (!line.startsWith(marker)) return false;
     try {
         const data = JSON.parse(line.slice(marker.length));
-        return typeof data?.title === 'string' && typeof data.url === 'string' && /^https?:\/\//i.test(data.url);
+        return (
+            typeof data?.title === 'string' &&
+            typeof data.url === 'string' &&
+            sources.get(new URL(data.url).href) === data.title.trim().slice(0, 180)
+        );
     } catch {
         return false;
     }
 }
 
 // 只暂存可能的登记行前缀，普通正文立即透传，分块边界不影响协议识别。
-function filterLines() {
+function filterLines(sources: Map<string, string>) {
     let pending = '',
         start = true;
     return (text: string, end = false) => {
@@ -34,7 +40,7 @@ function filterLines() {
                 pending = line;
                 continue;
             }
-            if (!start || line.length > 2401 || !registration(line)) output += line;
+            if (!start || line.length > 2401 || !registration(line, sources)) output += line;
             start = line.endsWith('\n');
         }
         return output;
@@ -43,6 +49,7 @@ function filterLines() {
 
 // 只依据当轮事件补充可核对的状态，不重放工具，也不把推理内容当作答案。
 export function deliveryGuard(skip: () => boolean) {
+    const sources = new Map<string, string>();
     const filters = new Map<string, { filter: ReturnType<typeof filterLines>; part: Delta }>();
     const reasoning = new Set<string>();
     let hasText = false,
@@ -84,7 +91,7 @@ export function deliveryGuard(skip: () => boolean) {
                     break;
                 case 'text-delta': {
                     seen = true;
-                    const filter = filters.get(part.id)?.filter ?? filterLines();
+                    const filter = filters.get(part.id)?.filter ?? filterLines(sources);
                     filters.set(part.id, { filter, part });
                     const text = filter(part.text);
                     if (text) {
@@ -109,6 +116,12 @@ export function deliveryGuard(skip: () => boolean) {
                 case 'abort':
                 case 'tool-approval-request':
                     blocked = true;
+                    break;
+                case 'tool-result':
+                    // 示例行也可能符合协议，只过滤本轮成功命令实际登记过的来源。
+                    if (part.toolName === 'Bash')
+                        for (const [url, title] of commandSources(part.output as Record<string, unknown>))
+                            sources.set(url, title);
                     break;
                 case 'tool-call':
                     if (part.toolName === 'askUserQuestion') blocked = true;

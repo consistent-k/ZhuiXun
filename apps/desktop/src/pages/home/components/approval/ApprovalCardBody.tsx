@@ -103,13 +103,12 @@ export function ApprovalCardBody({
     const record = useMemo(() => asRecord(input), [input]);
     const fileTarget = approvalFileTarget(toolName, record);
     const command = useMemo(() => (toolName === 'Bash' ? readString(record, ['command']) : ''), [record, toolName]);
-    const filePath = useMemo(
-        () => (toolName === 'Write' || toolName === 'Edit' ? readString(record, ['file_path', 'path']) : ''),
-        [record, toolName]
-    );
+    const filePath = ['Write', 'Edit', 'apply_proposal'].includes(toolName) ? fileTarget : '';
     const headPreview = useMemo(() => (command ? previewCommandHead(command) : null), [command]);
     const writeDir = useMemo(() => (filePath ? dirnameOf(filePath) : ''), [filePath]);
-    const canRemember = (toolName === 'Bash' && !!headPreview?.safe) || (!!filePath && !!writeDir);
+    // 提案必须逐次人工确认，不能借提案审批保存普通写入权限。
+    const canRemember =
+        toolName !== 'apply_proposal' && ((toolName === 'Bash' && !!headPreview?.safe) || (!!filePath && !!writeDir));
     const assessment = useMemo(() => assessApproval(toolName, input, requestReason), [toolName, input, requestReason]);
 
     const handleApprove = () => {

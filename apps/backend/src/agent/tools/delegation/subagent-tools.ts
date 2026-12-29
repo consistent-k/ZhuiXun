@@ -483,7 +483,7 @@ export function createSubagentTools(ctx: SubagentContext): ToolSet {
                             return {
                                 maxOutputTokens,
                                 activeTools: Object.keys(terminal.tools),
-                                toolChoice: 'auto' as const,
+                                toolChoice: mode === 'task' ? ('auto' as const) : ('required' as const),
                                 messages: [...bounded, { role: 'user' as const, content: hint }]
                             };
                         return { messages: bounded, maxOutputTokens };
@@ -578,12 +578,23 @@ export function createSubagentTools(ctx: SubagentContext): ToolSet {
                                 if (mode === 'review') {
                                     const data = r.output as { content?: unknown; url?: string; ok?: boolean };
                                     const file = (r.input as { path?: string })?.path;
-                                    if (typeof data.content === 'string' && data.content.trim()) {
-                                        if (r.toolName === 'Read' && file)
-                                            (row.evidence ??= []).push(filePathOf(ctx.cwd ?? '.', file));
-                                        if (r.toolName === 'WebFetch' && data.ok === true && data.url)
-                                            (row.evidence ??= []).push(data.url);
-                                    }
+                                    // 空文件和无命中也是可核验结果。仅接受内置读取工具的有效结果结构。
+                                    const local = r.output as { matched?: boolean; files?: unknown; entries?: unknown };
+                                    if (
+                                        (r.toolName === 'Read' && file && typeof data.content === 'string') ||
+                                        (r.toolName === 'Grep' && typeof local.matched === 'boolean') ||
+                                        (r.toolName === 'Glob' && Array.isArray(local.files)) ||
+                                        (r.toolName === 'LS' && Array.isArray(local.entries))
+                                    )
+                                        (row.evidence ??= []).push(filePathOf(ctx.cwd ?? '.', file || '.'));
+                                    if (
+                                        r.toolName === 'WebFetch' &&
+                                        data.ok === true &&
+                                        data.url &&
+                                        typeof data.content === 'string' &&
+                                        data.content.trim()
+                                    )
+                                        (row.evidence ??= []).push(data.url);
                                 }
                             }
                         }

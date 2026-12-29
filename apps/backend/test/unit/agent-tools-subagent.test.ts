@@ -1385,3 +1385,30 @@ it('执行助手可单次写入 6000 字符并收尾', async () => {
     expect(model.doGenerateCalls[0].maxOutputTokens).toBeGreaterThan(6000);
     expect(write).toHaveBeenCalledWith({ content }, expect.anything());
 });
+
+it.each([
+    ['Grep', { matched: false }],
+    ['Glob', { files: [] }],
+    ['LS', { entries: [] }],
+    ['Read', { content: '' }]
+] as const)('复核允许 %s 成功返回空结果', async (name, output) => {
+    const model = new MockLanguageModelV4({
+        doGenerate: [
+            {
+                ...textResult(''),
+                content: [{ type: 'tool-call', toolName: name, toolCallId: 'read', input: '{"path":"doc"}' }],
+                finishReason: { unified: 'tool-calls', raw: undefined }
+            },
+            submission('submit_review', { verdict: 'pass', summary: '已核对' })
+        ]
+    });
+    vi.mocked(createModel).mockReturnValue(model);
+    const { tools } = fixture(
+        { [name]: tool({ inputSchema: z.object({ path: z.string() }), execute: async () => output }) },
+        { agents: [{ ...template, maxSteps: 2, maxTokens: 50000, allowedTools: [name] }] }
+    );
+    expect(
+        await runChild(tools, { mode: 'review', capabilities: ['read'], templateId: 'worker' }, options)
+    ).toMatchObject({ ok: true });
+    expect(model.doGenerateCalls[1].toolChoice).toMatchObject({ type: 'required' });
+});

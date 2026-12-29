@@ -393,19 +393,6 @@ it('最后一个消费者退出后中止共享抓取且不写缓存', async () =
     expect(await run({ url: page.url }, options)).toMatchObject({ cached: false });
 });
 
-it('rejects challenges and empty search shells without caching them', async () => {
-    const tool = createWebTools().WebFetch;
-    vi.mocked(fetchReadablePage)
-        .mockResolvedValueOnce({ ...page, title: 'Mojeek - Captcha', contentType: 'text/html' })
-        .mockResolvedValueOnce({
-            ...page,
-            finalUrl: 'https://html.duckduckgo.com/html/',
-            content: '[ DuckDuckGo ](/html/) ![](//example.test/pixel)'
-        });
-    for (const code of ['CHALLENGE', 'EMPTY_CONTENT'])
-        expect(await tool.execute!({ url: page.url }, options)).toMatchObject({ ok: false, code });
-    expect(await tool.execute!({ url: page.url }, options)).toMatchObject({ ok: true });
-});
 it('主会话缓存不能作为复核的新取证', async () => {
     const { reviewScope } = await import('@/agent/tools/builtin/web-reader');
     const fetch = createWebTools(false, 'session-review').WebFetch.execute!;

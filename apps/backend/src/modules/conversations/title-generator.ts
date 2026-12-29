@@ -26,7 +26,8 @@ function sanitizeTitle(raw: string): string | null {
     let title = (raw ?? '').trim().split('\n')[0]?.trim() ?? '';
     title = title.replace(/^["'“”‘’「」『』]+|["'“”‘’「」『』]+$/g, '').trim();
     title = title.replace(/[。.!！?？，,、；;：:\s]+$/g, '').trim();
-    if (!title) return null;
+    // 仅剔除完整的供应商分类字段，保留讨论安全主题的正常标题。
+    if (!title || /^(?:user|assistant) safety\s*[:：]\s*(?:safe|unsafe)$/i.test(title)) return null;
     return title.length > MAX_TITLE_LENGTH ? title.slice(0, MAX_TITLE_LENGTH) : title;
 }
 

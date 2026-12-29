@@ -264,16 +264,16 @@ it.each(['search_artifacts', 'read_artifact'])('%s 跨项目必须单独确认�
     expect(await pipeline().call(name, { scope: 'project' })).toBe('not-applicable');
 });
 
-it('matches proposal post hooks against Edit with the expanded target', async () => {
+it('matches proposal post hooks against apply_proposal with the expanded target', async () => {
     const post = vi.fn(async () => ({}));
     const wrapped = wrapToolsWithHooks(
         { apply_proposal: { execute: async () => ({ success: true }), inputSchema: {} as never } },
-        { matches: (_, name) => name === 'Edit', pre: vi.fn(), post }
+        { matches: (_, name) => name === 'apply_proposal', pre: vi.fn(), post }
     );
     const invoke = wrapped.apply_proposal.execute as (...args: unknown[]) => Promise<unknown>;
     await invoke({ file_path: '~/test.txt' }, { toolCallId: 'p' });
     expect(post).toHaveBeenCalledWith(
-        { toolName: 'Edit', toolCallId: 'p', input: { file_path: path.join(os.homedir(), 'test.txt') } },
+        { toolName: 'apply_proposal', toolCallId: 'p', input: { file_path: path.join(os.homedir(), 'test.txt') } },
         { success: true }
     );
 });

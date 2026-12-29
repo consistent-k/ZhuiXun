@@ -500,3 +500,21 @@ it('历史保留完整证据，限制检索结果和地址', async () => {
     expect(JSON.stringify(result)).not.toContain(long);
     expect(JSON.stringify(result)).toContain('truncated');
 });
+
+it('提案写入未读取链接也提示核实', () => {
+    const call = { toolName: 'apply_proposal', toolCallId: 'p' };
+    expect(
+        citationGaps([
+            {
+                role: 'assistant',
+                content: [
+                    { type: 'tool-call', ...call, input: { file_path: 'x.md', new_string: 'https://example.org/' } }
+                ]
+            },
+            {
+                role: 'tool',
+                content: [{ type: 'tool-result', ...call, output: { type: 'json', value: { success: true } } }]
+            }
+        ])
+    ).toEqual([1]);
+});

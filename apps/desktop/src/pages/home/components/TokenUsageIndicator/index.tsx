@@ -66,11 +66,15 @@ export function TokenUsageIndicator() {
             <div className={cx('token-usage-indicator-detail', styles.toString())}>
                 <div className="token-usage-indicator-detail-row">
                     <span className="token-usage-indicator-detail-label">末步输入</span>
-                    <span className="token-usage-indicator-detail-value">{formatTokenCount(inputTokens)}</span>
+                    <span className="token-usage-indicator-detail-value">
+                        {inputTokens == null ? '未知' : formatTokenCount(inputTokens)}
+                    </span>
                 </div>
                 <div className="token-usage-indicator-detail-row">
                     <span className="token-usage-indicator-detail-label">末步输出</span>
-                    <span className="token-usage-indicator-detail-value">{formatTokenCount(outputTokens)}</span>
+                    <span className="token-usage-indicator-detail-value">
+                        {outputTokens == null ? '未知' : formatTokenCount(outputTokens)}
+                    </span>
                 </div>
                 {usageMissing && <div>本轮用量不完整，仅展示已知数据</div>}
                 {turnTokens !== undefined && (

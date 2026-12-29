@@ -270,7 +270,10 @@ export function createEditSearchTools(
             description: [
                 '对单个已有文件做精确字符串替换，优先于用 Write 整文件覆写（避免丢改动）。',
                 'old_string 需与文件内容逐字符一致（含缩进/空白），且默认必须唯一命中；',
-                '不唯一时请补足上下文使其唯一，或设 replace_all:true 全量替换。'
+                '不唯一时请补足上下文使其唯一，或设 replace_all:true 全量替换。',
+                applyProposal
+                    ? '旧版含 proposal_id、expected_version 的提案必须改用 apply_proposal，不能传给 Edit。'
+                    : ''
             ].join(''),
             inputSchema: editFields,
             execute: edit

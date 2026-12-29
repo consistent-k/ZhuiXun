@@ -24,6 +24,7 @@ export type ToolCategory =
     | 'search'
     | 'web'
     | 'subagent'
+    | 'submission'
     | 'plan'
     | 'question'
     | 'memory'
@@ -105,6 +106,12 @@ export function categorize(toolName: string): ToolCategory {
         case 'close_agent':
         case 'wait_agent':
             return 'subagent';
+        case 'submit_goal':
+        case 'submit_review':
+        case 'submit_automation':
+        case 'submit_proposal':
+        case 'report_blocked':
+            return 'submission';
         case 'TaskCreate':
         case 'TaskUpdate':
         case 'TaskList':
@@ -354,6 +361,7 @@ const CATEGORY_ORDER: ToolCategory[] = [
     'search',
     'web',
     'subagent',
+    'submission',
     'plan',
     'skill',
     'memory',
@@ -371,6 +379,7 @@ export const CATEGORY_LABEL: Record<ToolCategory, string> = {
     search: '检索',
     web: '网页',
     subagent: '子任务',
+    submission: '提交',
     plan: '计划',
     question: '问答',
     memory: '记忆',

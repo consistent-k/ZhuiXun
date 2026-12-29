@@ -23,9 +23,9 @@ export interface TokenUsageResult {
     /** 当前上下文占用 token（取最近一轮 assistant 的 totalTokens，近似「现在喂给模型的大小」）。 */
     usedTokens: number;
     /** 最近一轮 inputTokens（供 hover 明细）。 */
-    inputTokens: number;
+    inputTokens?: number;
     /** 最近一轮 outputTokens（供 hover 明细）。 */
-    outputTokens: number;
+    outputTokens?: number;
     /** 最近一轮 cached 输入 token；该轮未返回缓存信息时为 undefined。 */
     cachedTokens?: number;
     /** 最近一轮写入缓存的输入 token（Anthropic prompt caching）；未返回时为 undefined。 */
@@ -50,8 +50,8 @@ function clamp(value: number, min: number, max: number): number {
 }
 
 interface LatestUsage {
-    inputTokens: number;
-    outputTokens: number;
+    inputTokens?: number;
+    outputTokens?: number;
     totalTokens: number;
     cachedTokens?: number;
     cacheWriteTokens?: number;
@@ -84,17 +84,18 @@ export function pickLatestUsage(messages: Pick<UIMessage, 'role' | 'metadata'>[]
         const meta = msg.metadata as UsageMeta | undefined;
         // 已结束但供应商缺报，不能退回上一轮或把缺失的一侧显示成零。
         const usage = meta?.usage;
-        if (meta?.usageMissing && (usage?.inputTokens == null || usage.outputTokens == null))
-            return { ...empty, usageMissing: true };
+        const partial = usage?.inputTokens == null || usage.outputTokens == null;
+        const knownTotal = Number.isSafeInteger(usage?.totalTokens) && (usage?.totalTokens ?? 0) > 0;
+        if (meta?.usageMissing && partial && !knownTotal) return { ...empty, usageMissing: true };
         if (!usage) continue;
         const input = usage.inputTokens ?? 0;
         const output = usage.outputTokens ?? 0;
         const total = usage.totalTokens ?? input + output;
         if (total <= 0 && input <= 0 && output <= 0) continue;
         return {
-            usageMissing: meta?.usageMissing,
-            inputTokens: input,
-            outputTokens: output,
+            usageMissing: partial || meta?.usageMissing,
+            inputTokens: usage.inputTokens,
+            outputTokens: usage.outputTokens,
             totalTokens: total,
             cachedTokens: typeof usage.cachedInputTokens === 'number' ? usage.cachedInputTokens : undefined,
             cacheWriteTokens: typeof usage.cacheWriteTokens === 'number' ? usage.cacheWriteTokens : undefined,

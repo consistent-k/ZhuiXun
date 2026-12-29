@@ -320,10 +320,13 @@ export function formatSkillCatalog(metadata: SkillMetadata[]): string {
     // 外部技能可以带多行描述，逐条编码并限制展示长度，避免伪造新的系统段落。
     // 大目录压缩展示，不影响加载技能时的完整说明和授权声明。
     const compact = metadata.length > 20;
+    const limit = compact ? 160 : 512;
     const lines = metadata.map((s) =>
         JSON.stringify({
             id: s.id,
-            description: String(s.description).slice(0, compact ? 160 : 512),
+            description:
+                String(s.description).slice(0, limit) +
+                (String(s.description).length > limit ? '…（已截断，加载后确认完整约束）' : ''),
             triggers: s.triggers?.length
                 ? s.triggers.slice(0, compact ? 4 : 12).map((t) => String(t).slice(0, 64))
                 : undefined,

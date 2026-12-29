@@ -110,3 +110,8 @@ it('标题请求不根据模型别名强制设置推理参数', async () => {
     });
     expect(boundaries.generateText.mock.calls[0][0].providerOptions).toBeUndefined();
 });
+
+it('供应商安全分类字段不锁定标题', async () => {
+    boundaries.generateText.mockResolvedValue({ text: 'User Safety: safe' });
+    expect(await generateConversationTitle('hello', model)).toBeNull();
+});

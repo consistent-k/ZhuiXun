@@ -183,7 +183,7 @@ describe('runChatTurn real UI stream orchestration', () => {
         expect(JSON.stringify(f.append.mock.calls)).not.toContain('"state":"streaming"');
         expect(agent.stream).toHaveBeenCalledTimes(1);
     });
-    it('strips only complete source registrations across provider deltas', async () => {
+    it('preserves unregistered source examples across provider deltas', async () => {
         const parts = responseParts();
         parts.splice(
             3,
@@ -194,8 +194,10 @@ describe('runChatTurn real UI stream orchestration', () => {
         );
         agent.stream.mockResolvedValueOnce({ stream: streamOf(parts) });
         const turn = await consume({ messages: [user()], sessionId: 'session' });
-        expect(turn.chunks.map((p) => (p.type === 'text-delta' ? p.delta : '')).join('')).toBe('正文\n尾部\nZHUIXUN_S');
-        expect(JSON.stringify(f.append.mock.calls)).not.toContain('example.test');
+        expect(turn.chunks.map((p) => (p.type === 'text-delta' ? p.delta : '')).join('')).toBe(
+            '正文\nZHUIXUN_SOURCE {"url":"https://example.test","title":"x"}\n尾部\nZHUIXUN_S'
+        );
+        expect(JSON.stringify(f.append.mock.calls)).toContain('example.test');
     });
     it.each([
         '测试通过，服务已启动',

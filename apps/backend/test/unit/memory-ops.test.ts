@@ -12,10 +12,8 @@ describe('memory operation parsing', () => {
         ).toEqual([]);
     });
 
-    it('downgrades project scope when no project exists', () => {
-        expect(parseMemoryOps([{ action: 'delete', scope: 'project', name: 'facts' }], false)).toEqual([
-            { action: 'delete', scope: 'global', name: 'facts' }
-        ]);
+    it('refuses project scope when no project exists', () => {
+        expect(parseMemoryOps([{ action: 'delete', scope: 'project', name: 'facts' }], false)).toEqual([]);
     });
 
     it('skips malformed entries and invalid JSON', () => {

@@ -17,35 +17,8 @@ import { globalMemoryRoot, resolveMemoryRoot } from './scope';
 import { getMemoryStore } from './store';
 import type { MemoryManifestItem } from './types';
 
-const memoryOutput = Output.object({
-    schema: z
-        .object({
-            operations: z
-                .array(
-                    z.union([
-                        z
-                            .object({
-                                action: z.literal('write'),
-                                name: z.string().min(1),
-                                scope: z.enum(['global', 'project']).optional(),
-                                type: z.enum(['user', 'feedback', 'project', 'reference']),
-                                description: z.string().optional(),
-                                content: z.string().min(1)
-                            })
-                            .strict(),
-                        z
-                            .object({
-                                action: z.literal('delete'),
-                                name: z.string().min(1),
-                                scope: z.enum(['global', 'project']).optional()
-                            })
-                            .strict()
-                    ])
-                )
-                .max(64)
-        })
-        .strict()
-});
+// 整体校验信封，操作在 parseMemoryOps 内逐项严格校验，避免坏条目吞掉合法操作。
+const memoryOutput = Output.object({ schema: z.object({ operations: z.array(z.unknown()) }).strict() });
 const log = createLogger('Memory');
 
 /** 对话转写（供抽取分析）：只取纯文本的 user/assistant 消息。 */
@@ -61,12 +34,20 @@ const DREAM_MIN_INTERVAL_MS = 24 * 60 * 60 * 1000;
 const DREAM_SCAN_THROTTLE_MS = 10 * 60 * 1000;
 const DREAM_MIN_RECORDS = 3;
 
-function formatManifest(items: readonly MemoryManifestItem[], scope: string): string {
-    if (items.length === 0) return `（${scope} 层暂无记忆）`;
-    return items
-        .slice(0, 200)
-        .map((it) => `- [${scope}/${it.type ?? 'user'}] ${it.name}: ${it.description ?? ''}`)
-        .join('\n');
+function manifestEntries(items: readonly MemoryManifestItem[]) {
+    return items.slice(0, 200).map(({ name, type, description }) => ({ name, type, description }));
+}
+
+function recentTranscript(messages: readonly TranscriptMessage[]) {
+    let remaining = TRANSCRIPT_CHAR_CAP;
+    const result: TranscriptMessage[] = [];
+    for (let i = messages.length - 1; i >= 0 && remaining > 0; i--) {
+        const { role, content } = messages[i];
+        const text = content.slice(-remaining);
+        result.push({ role, content: text });
+        remaining -= text.length + 1;
+    }
+    return result.reverse();
 }
 
 /** 仅注入配置读取与模型边界；在途状态归实例所有，默认实例仍供生产入口共用。 */
@@ -89,8 +70,14 @@ export function createMemoryMaintenance(
         model: ResolvedModel;
         signal?: AbortSignal;
     }): Promise<void> {
-        // 中文等语言不依赖空格分词。仅跳过无用户文本的轮次，是否值得记忆由抽取模型决定。
-        if (!input.transcript.some((m) => m.role === 'user' && m.content.trim())) return;
+        // 只按本轮输入量控制成本，不用历史长消息或关键词判断用户意图。
+        const last = [...input.transcript]
+            .reverse()
+            .find((m) => m.role === 'user')
+            ?.content.trim();
+        if (!last || Array.from(last.slice(0, 2)).length === 1) return;
+        const transcript = recentTranscript(input.transcript);
+        if (!transcript.some((m) => m.role === 'user')) return;
 
         const hasProject = !!input.projectId;
         const revisions = {
@@ -101,24 +88,23 @@ export function createMemoryMaintenance(
             scanManifest(globalMemoryRoot()),
             hasProject ? scanManifest(resolveMemoryRoot('project', input.projectId)) : Promise.resolve([])
         ]);
-        const manifest = `${formatManifest(globalItems, 'global')}\n${hasProject ? formatManifest(projectItems, 'project') : ''}`;
-
-        const convo = input.transcript
-            .map((m) => `${m.role === 'user' ? '用户' : '助手'}：${m.content}`)
-            .join('\n\n')
-            .slice(-TRANSCRIPT_CHAR_CAP);
-
+        const manifest = {
+            global: manifestEntries(globalItems),
+            project: hasProject ? manifestEntries(projectItems) : undefined
+        };
         try {
             const { output } = await generateText({
                 output: memoryOutput,
                 model: modelFactory(input.model),
                 instructions: EXTRACTION_SYSTEM,
-                prompt: `## 已有记忆\n${manifest}\n\n## 最近对话\n${convo}`,
+                prompt: JSON.stringify({ manifest, transcript }),
                 maxOutputTokens: 1024,
                 temperature: 0,
                 abortSignal: input.signal
             });
-            const ops = parseMemoryOps(output.operations, hasProject);
+            const ops = parseMemoryOps(output.operations, hasProject).filter(
+                (op) => op.action !== 'delete' || manifest[op.scope]?.some((item) => item.name === op.name)
+            );
             if (ops.length === 0) return;
             const result = await applyMemoryOps(ops, {
                 revisions,
@@ -204,20 +190,25 @@ export function createMemoryMaintenance(
             const complete = records.filter((r): r is NonNullable<typeof r> => !!r && r.content.length <= 4000);
             if (!complete.length) continue;
             const allowed = new Set(complete.map((r) => r.name));
-            const dump = complete
-                .map((r) => `### ${r.name} [${r.type}]\n描述：${r.description}\n${r.content}`)
-                .join('\n\n');
-
             try {
                 const { output } = await generateText({
                     output: memoryOutput,
                     model: modelFactory(model),
                     instructions: DREAM_SYSTEM,
-                    prompt: `## 当前层：${scope}\n当前日期：${new Date().toISOString().slice(0, 10)}\n\n## 已有记忆\n${dump}`,
+                    prompt: JSON.stringify({
+                        scope,
+                        date: new Date().toISOString().slice(0, 10),
+                        records: complete.map(({ name, type, description, content }) => ({
+                            name,
+                            type,
+                            description,
+                            content
+                        }))
+                    }),
                     maxOutputTokens: 2048,
                     temperature: 0
                 });
-                const ops = parseMemoryOps(output.operations, scope === 'project')
+                const ops = parseMemoryOps(output.operations, scope === 'project', scope)
                     .filter((op) => allowed.has(op.name))
                     .map((op) => ({ ...op, scope }));
                 if (ops.length === 0) continue;

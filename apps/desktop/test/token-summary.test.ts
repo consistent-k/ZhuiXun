@@ -72,3 +72,15 @@ it('流式缺报不能沿用上一轮用量或显示伪造的合计', () => {
         ])
     ).toMatchObject({ hasUsage: true, usageMissing: true, totalTokens: 2 });
 });
+
+it('缺少分项时保留已知合计', () => {
+    expect(
+        pickLatestUsage([{ role: 'assistant', metadata: { usageMissing: true, usage: { totalTokens: 5000 } } }])
+    ).toMatchObject({
+        hasUsage: true,
+        usageMissing: true,
+        totalTokens: 5000,
+        inputTokens: undefined,
+        outputTokens: undefined
+    });
+});

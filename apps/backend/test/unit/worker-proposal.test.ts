@@ -142,6 +142,7 @@ it('普通编辑不接受提案字段，提案工具即使完全访问仍要求�
     const session = randomUUID();
     const tools = createEditSearchTools(dir, undefined, [], proposalHandler(session));
     const input = { ...workerProposal(text, new Map([['a.txt', 'before']]))!, proposal_id: randomUUID() };
+    expect(tools.Edit.description).toContain('apply_proposal');
     expect((tools.Edit.inputSchema as z.ZodType).safeParse(input).success).toBe(false);
     expect((tools.apply_proposal.inputSchema as z.ZodType).safeParse(input).success).toBe(true);
     const approve = buildToolApproval(session, { primaryDir: dir }, { approvalMode: 'full-access' });

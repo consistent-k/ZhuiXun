@@ -167,7 +167,7 @@ export function citationGaps(messages: ModelMessage[]) {
     const last = messages.at(-1);
     if (
         last?.role !== 'tool' ||
-        !last.content.some((p) => p.type === 'tool-result' && ['Write', 'Edit'].includes(p.toolName))
+        !last.content.some((p) => p.type === 'tool-result' && ['Write', 'Edit', 'apply_proposal'].includes(p.toolName))
     )
         return [];
     const seen = new Set<string>();
@@ -184,7 +184,9 @@ export function citationGaps(messages: ModelMessage[]) {
     }
     const writes = new Set(
         last.content.flatMap((p) =>
-            p.type === 'tool-result' && ['Write', 'Edit'].includes(p.toolName) && !p.output.type.startsWith('error')
+            p.type === 'tool-result' &&
+            ['Write', 'Edit', 'apply_proposal'].includes(p.toolName) &&
+            !p.output.type.startsWith('error')
                 ? [p.toolCallId]
                 : []
         )
@@ -194,7 +196,7 @@ export function citationGaps(messages: ModelMessage[]) {
             for (const call of message.content) {
                 if (
                     call.type !== 'tool-call' ||
-                    !['Write', 'Edit'].includes(call.toolName) ||
+                    !['Write', 'Edit', 'apply_proposal'].includes(call.toolName) ||
                     !writes.has(call.toolCallId)
                 )
                     continue;
@@ -205,7 +207,7 @@ export function citationGaps(messages: ModelMessage[]) {
                     new_string?: unknown;
                 } | null;
                 const path = input?.file_path ?? input?.path;
-                const text = call.toolName === 'Edit' ? input?.new_string : input?.content;
+                const text = call.toolName === 'Write' ? input?.content : input?.new_string;
                 if (typeof path !== 'string' || !/\.(md|markdown|mdx)$/i.test(path) || typeof text !== 'string')
                     continue;
                 // 保留 URL 内成对括号，遇到 Markdown 链接的外层闭括号停止。

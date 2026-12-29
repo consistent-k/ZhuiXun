@@ -71,6 +71,42 @@ async function unattendedTools(
     return { assembly, tools, isolated };
 }
 
+// 纯文本可以直接提交。发现工具和派发成功不代表实际执行成功，子任务只认领取到的结果。
+function allBusinessCallsFailed(steps: StepResult<ToolSet>[], assembly: ToolAssembly) {
+    const business = (name: string) =>
+        name === 'wait_agent' || !['meta', 'submission', 'delegation'].includes(assembly.source(name) ?? '');
+    let attempted = false;
+    for (const step of steps) {
+        attempted ||= step.toolCalls.some(
+            (t) => business(t.toolName) || t.toolName === 'spawn_agent' || t.toolName === 'resume_agent'
+        );
+        for (const result of step.toolResults) {
+            if (!business(result.toolName)) continue;
+            const out = result.output as {
+                ok?: boolean;
+                success?: boolean;
+                isError?: boolean;
+                error?: unknown;
+                exitCode?: number;
+                pending?: boolean;
+                replayed?: boolean;
+            } | null;
+            if (
+                out != null &&
+                out.ok !== false &&
+                out.success !== false &&
+                !out.error &&
+                !out.isError &&
+                !out.exitCode &&
+                !out.pending &&
+                !out.replayed
+            )
+                return false;
+        }
+    }
+    return attempted;
+}
+
 function unattendedAgent(
     model: ReturnType<typeof createModel>,
     registry: SkillRegistry,
@@ -91,7 +127,34 @@ function unattendedAgent(
         tools,
         repairToolCall: createSkillCallRepair(registry),
         onLanguageModelCallEnd: account ? ({ usage }) => account(usage) : undefined,
-        prepareStep: hasPending ? () => (hasPending() ? { toolChoice: 'required' as const } : undefined) : undefined,
+        prepareStep: terminal
+            ? ({ stepNumber, messages }) => {
+                  // 最后一次调用专用于结算。倒数第二步若仍有子任务，先批量领取。
+                  if (stepNumber >= CHANNEL_MAX_STEPS - 1)
+                      return { activeTools: ['submit_automation'], toolChoice: 'required' as const };
+                  if (hasPending?.())
+                      return stepNumber === CHANNEL_MAX_STEPS - 2
+                          ? {
+                                activeTools: ['wait_agent'],
+                                toolChoice: 'required' as const,
+                                messages: [
+                                    ...messages,
+                                    {
+                                        role: 'user' as const,
+                                        content: '本步调用 wait_agent({all:true}) 领取全部结果，下一步提交执行结论。'
+                                    }
+                                ]
+                            }
+                          : { toolChoice: 'required' as const };
+                  if (stepNumber === CHANNEL_MAX_STEPS - 2)
+                      return {
+                          activeTools: Object.keys(tools).filter(
+                              (name) => !['spawn_agent', 'resume_agent'].includes(name)
+                          )
+                      };
+                  return undefined;
+              }
+            : undefined,
         stopWhen: terminal ? [terminal.stop, ...guard.stopWhen] : guard.stopWhen,
         maxRetries: prefs.modelMaxRetries,
         toolApproval: asToolApproval(
@@ -253,7 +316,7 @@ export function createAutomationRunAgent(
             })
             .catch((err: unknown) => {
                 // SDK 在模型返回后、步骤结束前校验必选工具。此处仍须结算被拒绝的文本和该次调用。
-                if (!ToolChoiceViolationError.isInstance(err) || !hasPending?.()) throw err;
+                if (!ToolChoiceViolationError.isInstance(err) || !terminal) throw err;
                 const total = (key: 'inputTokens' | 'outputTokens' | 'totalTokens') =>
                     calls.every((call) => call[key] != null) ? calls.reduce((n, call) => n + call[key]!, 0) : undefined;
                 return {
@@ -292,8 +355,9 @@ export function createAutomationRunAgent(
             : undefined;
         const receipt = terminal?.take();
         const submission = receipt?.name === 'submit_automation' ? receipt.input : undefined;
+        const failed = submission?.status === 'completed' && allBusinessCallsFailed(steps, assembly);
         const reason = submission
-            ? submission.status === 'failed'
+            ? submission.status === 'failed' || failed
                 ? 'automation_failed'
                 : 'stop'
             : terminal && result.finishReason === 'stop'
@@ -302,7 +366,11 @@ export function createAutomationRunAgent(
         return {
             text: submission?.summary ?? result.text,
             steps: steps.length,
-            stopReason: outstanding.length ? 'uncollected_agents' : (guard.state.stopReason ?? reason),
+            stopReason: outstanding.length
+                ? 'uncollected_agents'
+                : submission
+                  ? reason
+                  : (guard.state.stopReason ?? reason),
             ...(usage ? { usage } : {})
         };
     };

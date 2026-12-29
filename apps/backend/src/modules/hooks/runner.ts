@@ -318,7 +318,7 @@ export function createHookRunner(ctx: HookRunContext = {}): HookRunner {
     };
 
     const toolEnv = (call: HookToolCall): Record<string, string> => {
-        if (call.toolName !== 'Write' && call.toolName !== 'Edit') return {};
+        if (call.toolName !== 'Write' && call.toolName !== 'Edit' && call.toolName !== 'apply_proposal') return {};
         const raw = inputPath(call.input);
         return raw ? { ZHUIXUN_FILE_PATH: path.resolve(cwd, raw) } : {};
     };

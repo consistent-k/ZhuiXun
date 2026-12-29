@@ -1,5 +1,6 @@
 import type { ToolSet } from 'ai';
 
+import { submissionNames } from '@/agent/tools/core/submission';
 import { expandToolPath } from '@/agent/tools/shell/file-path';
 
 /**
@@ -63,15 +64,14 @@ function isAsyncIterable(value: unknown): value is AsyncIterable<unknown> {
 export function wrapToolsWithHooks<T extends ToolSet>(tools: T, runner?: ToolHookRunner): T {
     if (!runner) return tools;
     const out: ToolSet = {};
-    for (const [name, original] of Object.entries(tools)) {
+    for (const [toolName, original] of Object.entries(tools)) {
         const execute = original.execute;
-        // 提案与普通编辑共享审批、前后置钩子和路径语义。
-        const toolName = name === 'apply_proposal' ? 'Edit' : name;
-        if (!execute || !runner.matches('PostToolUse', toolName)) {
-            out[name] = original;
+        // 内部回执不执行外部动作，不能被 hook 改写。
+        if (submissionNames.has(toolName) || !execute || !runner.matches('PostToolUse', toolName)) {
+            out[toolName] = original;
             continue;
         }
-        out[name] = {
+        out[toolName] = {
             ...original,
             execute: async (input: unknown, options: { toolCallId?: string }) => {
                 const output: unknown = await (execute as (i: unknown, o: unknown) => unknown)(input, options);

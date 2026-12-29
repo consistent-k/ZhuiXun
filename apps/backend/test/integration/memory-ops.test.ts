@@ -71,9 +71,7 @@ describe('memory operations and scope contract', () => {
                 true
             )
         ).toEqual([{ action: 'delete', scope: 'project', name: 'remove' }]);
-        expect(parseMemoryOps([{ name: 'remove', action: 'delete', scope: 'project' }], false)).toEqual([
-            { action: 'delete', scope: 'global', name: 'remove' }
-        ]);
+        expect(parseMemoryOps([{ name: 'remove', action: 'delete', scope: 'project' }], false)).toEqual([]);
     });
 
     it('applies in order, counts only completed operations and isolates scope/session metadata', async () => {

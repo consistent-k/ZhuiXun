@@ -16,6 +16,11 @@ import { writePresentation } from './presenters/WritePresenter';
 
 /** 内置工具名 → 展示名；审批卡、兜底摘要共用，不再各自维护 switch */
 const BUILTIN_LABELS: Record<string, string> = {
+    submit_goal: '提交目标结论',
+    submit_review: '提交复核结论',
+    submit_proposal: '提交修改提案',
+    submit_automation: '提交定时任务结果',
+    report_blocked: '报告阻塞',
     Bash: '执行命令',
     Read: '读取文件',
     Write: '写入文件',
@@ -102,6 +107,16 @@ export function toolDisplayLabel(toolName: string, labels: Record<string, ToolLa
  * 未知工具永远有 JSON 兜底，不会因为新增工具而退化成“只有名字的空白卡”。
  */
 export function resolvePresentation(item: ToolItem, labels: Record<string, ToolLabelInfo> = {}): ToolPresentation {
+    if (item.category === 'submission') {
+        const label = toolDisplayLabel(item.toolName);
+        const summary = readString(readInput(item), ['summary', 'reason', 'file_path']);
+        return {
+            ...genericPresentation(item),
+            kindLabel: label,
+            primary: summary.slice(0, 90) || label,
+            sourceLabel: '内置'
+        };
+    }
     const builtin = BUILTIN_PRESENTERS[item.toolName];
     if (builtin) {
         const presentation = builtin(item);

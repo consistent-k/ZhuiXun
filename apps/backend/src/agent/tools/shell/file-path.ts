@@ -12,6 +12,7 @@ export function filePathOf(cwd: string, file: string) {
     return path.resolve(cwd, expandHome(file));
 }
 export function expandToolPath(name: string, input: unknown) {
+    if (name === 'apply_proposal') name = 'Edit';
     if (!['Edit', 'Read', 'Write', 'Grep', 'Glob', 'LS'].includes(name) || !input || typeof input !== 'object')
         return input;
     const key = name === 'Edit' ? 'file_path' : 'path';
