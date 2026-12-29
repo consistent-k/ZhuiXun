@@ -101,7 +101,7 @@ export async function prepareTurn(input: ChatTurnInput, store: IConversationServ
                 typeof response.approval.approved === 'boolean'
             ) {
                 // 只信任服务端保存的提案正文，客户端仅提供匹配的审批决定。
-                if (!response.approval.approved && getToolName(part) === 'Edit') {
+                if (!response.approval.approved && ['Edit', 'apply_proposal'].includes(getToolName(part))) {
                     const edit = part.input as ProposalEdit | undefined;
                     if (edit?.proposal_id) rejectedProposals.push(edit);
                 }
@@ -125,7 +125,7 @@ export async function prepareTurn(input: ChatTurnInput, store: IConversationServ
             throw new ChatTurnError(409, '会话交互已更新，请重新打开会话');
         });
         if (submittedById.size) throw new ChatTurnError(409, '会话交互已更新，请重新打开会话');
-        messages = [...messages.slice(0, -1), { ...latest, parts }];
+        messages = [...messages.slice(0, -1), { ...latest, metadata: saved.metadata, parts }];
         assertValidQuestionMessages(messages);
     } else if (
         latest?.role === 'assistant' &&

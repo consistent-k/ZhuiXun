@@ -87,6 +87,7 @@ export function categorize(toolName: string): ToolCategory {
             return 'read';
         case 'Write':
             return 'write';
+        case 'apply_proposal':
         case 'Edit':
             return 'edit';
         case 'Grep':

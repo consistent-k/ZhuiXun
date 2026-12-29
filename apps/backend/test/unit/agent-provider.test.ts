@@ -258,3 +258,33 @@ it('本机免密模型不携带 Authorization 且禁止转发对话正文', asyn
     expect(options?.redirect).toBe('error');
     expect(new Headers(options?.headers).has('authorization')).toBe(false);
 });
+
+it('requests streaming usage from compatible providers', async () => {
+    const upstream = vi
+        .fn<typeof fetch>()
+        .mockResolvedValue(new Response('data: [DONE]\n\n', { headers: { 'Content-Type': 'text/event-stream' } }));
+    vi.stubGlobal('fetch', upstream);
+    const result = await modelFor('openai-compatible').doStream({ prompt });
+    await result.stream.cancel();
+    expect(JSON.parse(String(upstream.mock.calls[0][1]?.body)).stream_options).toMatchObject({ include_usage: true });
+});
+
+it('only retries explicit unsupported usage options, once per model instance', async () => {
+    const upstream = vi
+        .fn<typeof fetch>()
+        .mockResolvedValueOnce(Response.json({ error: 'Unsupported parameter: stream_options' }, { status: 400 }))
+        .mockImplementation(
+            async () => new Response('data: [DONE]\n\n', { headers: { 'Content-Type': 'text/event-stream' } })
+        );
+    vi.stubGlobal('fetch', upstream);
+    const model = modelFor('openai-compatible');
+    for (let i = 0; i < 2; i++) await (await model.doStream({ prompt })).stream.cancel();
+    expect(upstream.mock.calls.map(([, init]) => !!JSON.parse(String(init?.body)).stream_options)).toEqual([
+        true,
+        false,
+        false
+    ]);
+    upstream.mockResolvedValueOnce(Response.json({ error: 'Unsupported model' }, { status: 400 }));
+    await expect(modelFor('openai-compatible').doStream({ prompt })).rejects.toThrow();
+    expect(upstream).toHaveBeenCalledTimes(4);
+});

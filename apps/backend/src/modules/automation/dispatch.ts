@@ -153,10 +153,8 @@ export async function dispatchAutomation(
         // 工具可能已经生效。截断后保留部分内容和用量，但不能标记成功或立即重放。
         const interrupted = executionError(result.stopReason);
         const output = result.text?.trim() ?? '';
-        const reported = output.startsWith('[AUTOMATION_FAILED]');
-        const error = interrupted ?? (reported ? '任务未完成' : !output ? '本次自动化任务没有产生文本输出' : undefined);
-        const body = reported ? output.slice('[AUTOMATION_FAILED]'.length).trim() : output;
-        const text = [error, body].filter(Boolean).join('\n');
+        const error = interrupted ?? (!output ? '本次自动化任务没有产生文本输出' : undefined);
+        const text = [error, output].filter(Boolean).join('\n');
         // 模型已完成，写回失败不能算交付成功，也不能重试造成重复副作用。
         try {
             await deps.conversations.appendMessages(conversationId, [textMessage('assistant', text, record)], {

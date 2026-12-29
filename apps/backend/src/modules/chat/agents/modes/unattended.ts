@@ -10,6 +10,7 @@ import { createModel } from '@/agent/model/provider';
 import { estimateTurn, executionUsage } from '@/agent/runtime/usage';
 import { WebReader } from '@/agent/tools/builtin/web-reader';
 import { ToolAssembly } from '@/agent/tools/core/assembly';
+import { submissions } from '@/agent/tools/core/submission';
 import { createSubagentTools } from '@/agent/tools/delegation/subagent-tools';
 import { createSkillCallRepair } from '@/agent/tools/skills/skill-call-repair';
 import { createSkillTools } from '@/agent/tools/skills/skill-tools';
@@ -78,7 +79,8 @@ function unattendedAgent(
     sessionId?: string,
     sandbox?: SandboxPolicy,
     hasPending?: () => boolean,
-    account?: (usage: LanguageModelUsage) => void
+    account?: (usage: LanguageModelUsage) => void,
+    terminal?: ReturnType<typeof submissions>
 ) {
     const tools = assembly.tools;
     const prefs = getAppSettings();
@@ -90,7 +92,7 @@ function unattendedAgent(
         repairToolCall: createSkillCallRepair(registry),
         onLanguageModelCallEnd: account ? ({ usage }) => account(usage) : undefined,
         prepareStep: hasPending ? () => (hasPending() ? { toolChoice: 'required' as const } : undefined) : undefined,
-        stopWhen: guard.stopWhen,
+        stopWhen: terminal ? [terminal.stop, ...guard.stopWhen] : guard.stopWhen,
         maxRetries: prefs.modelMaxRetries,
         toolApproval: asToolApproval(
             buildToolApproval(sessionId, sandbox ? { sandbox } : undefined, {
@@ -186,6 +188,8 @@ export function createAutomationRunAgent(
         const { assembly, tools, isolated } = await unattendedTools(registry, allowedSkills, sandbox, kind);
         let pool: Awaited<ReturnType<typeof delegationOptions>>['pool'] | undefined;
         let hasPending: (() => boolean) | undefined;
+        const terminal = kind === 'automation' ? submissions(['submit_automation']) : undefined;
+        if (terminal) assembly.mount('submission', terminal.tools);
         if (kind === 'automation') {
             // 定时检查可用受控抓取替代 curl，并用全局记忆保存进度，只挂载读写能力。
             if (sandbox?.network !== 'ask' || getWebSettings().allowedHosts?.length)
@@ -233,7 +237,8 @@ export function createAutomationRunAgent(
             hasPending,
             (usage) => {
                 calls.push(usage);
-            }
+            },
+            terminal
         );
         const outstanding: unknown[] = [];
         // 未领取属于交付失败。仍需结算已经发生的消耗，并等待取消和终态写入后再释放线程。
@@ -285,10 +290,19 @@ export function createAutomationRunAgent(
                   children
               )
             : undefined;
+        const receipt = terminal?.take();
+        const submission = receipt?.name === 'submit_automation' ? receipt.input : undefined;
+        const reason = submission
+            ? submission.status === 'failed'
+                ? 'automation_failed'
+                : 'stop'
+            : terminal && result.finishReason === 'stop'
+              ? 'missing_submission'
+              : result.finishReason;
         return {
-            text: result.text,
+            text: submission?.summary ?? result.text,
             steps: steps.length,
-            stopReason: outstanding.length ? 'uncollected_agents' : (guard.state.stopReason ?? result.finishReason),
+            stopReason: outstanding.length ? 'uncollected_agents' : (guard.state.stopReason ?? reason),
             ...(usage ? { usage } : {})
         };
     };

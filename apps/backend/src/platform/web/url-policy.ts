@@ -13,6 +13,7 @@ export type WebErrorCode =
     | 'TOO_LARGE'
     | 'UNSUPPORTED_CONTENT_TYPE'
     | 'EMPTY_CONTENT'
+    | 'CHALLENGE'
     | 'HTTP_ERROR'
     | 'NETWORK_ERROR';
 

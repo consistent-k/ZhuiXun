@@ -366,7 +366,7 @@ it('系统异常保留会话，写入失败不会再次投递；AI 自报未完�
     const appendMessages = vi.fn().mockResolvedValue({});
     const deps = {
         notify: vi.fn().mockRejectedValue(Error('ipc')),
-        runAgent: vi.fn().mockResolvedValue({ text: '[AUTOMATION_FAILED] 无法查询', steps: 1 }),
+        runAgent: vi.fn().mockResolvedValue({ text: '无法查询', stopReason: 'automation_failed', steps: 1 }),
         conversations: { appendMessages } as never
     };
     expect(await dispatchAutomation({ ...task, reminder: 'both' }, deps)).toMatchObject({

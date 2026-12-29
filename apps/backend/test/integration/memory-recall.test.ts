@@ -25,9 +25,9 @@ const items: TaggedManifestItem[] = Array.from({ length: 9 }, (_, index) => ({
 }));
 
 describe('memory selector via real AI SDK', () => {
-    it('filters unknown/non-string ids, preserves scope and caps selection at five', async () => {
+    it('filters unknown ids, preserves scope and caps selection at five', async () => {
         const model = textModel(
-            '结果：[42,"global/unknown","project/item-0","global/item-1","global/item-2","global/item-3","global/item-4","global/item-5"]'
+            '{"ids":["global/unknown","project/item-0","global/item-1","global/item-2","global/item-3","global/item-4","global/item-5"]}'
         );
         const signal = new AbortController().signal;
         await expect(
@@ -48,7 +48,7 @@ describe('memory selector via real AI SDK', () => {
         expect(request.abortSignal).toBeDefined();
     });
 
-    it.each(['not JSON', '[invalid]', '[]'])('fails closed for model output %s', async (text) => {
+    it.each(['not JSON', '[invalid]', '{"ids":[]}'])('fails closed for model output %s', async (text) => {
         const model = textModel(text);
         await expect(
             selectRelevantMemories({ query: 'q', items, model: resolvedModel, modelFactory: () => model })
@@ -68,7 +68,7 @@ describe('memory selector via real AI SDK', () => {
     });
 
     it('deduplicates model ids before applying the five-memory limit', async () => {
-        const model = textModel('["global/item-1","global/item-1","global/item-2"]');
+        const model = textModel('{"ids":["global/item-1","global/item-1","global/item-2"]}');
         await expect(
             selectRelevantMemories({ query: 'q', items, model: resolvedModel, modelFactory: () => model })
         ).resolves.toEqual(['global/item-1', 'global/item-2']);
@@ -114,7 +114,7 @@ describe('memory recall and prompt injection on temporary FS', () => {
                 (nowMs - 3 * 86_400_000) / 1000,
                 (nowMs - 3 * 86_400_000) / 1000
             );
-            const model = textModel('[]');
+            const model = textModel('{"ids":[]}');
             const recalled = await recallMemories({
                 query: 'profile',
                 layers,
@@ -155,7 +155,7 @@ describe('memory recall and prompt injection on temporary FS', () => {
                     content: `fact ${index}`
                 });
             }
-            const model = textModel('["global/item-4"]');
+            const model = textModel('{"ids":["global/item-4"]}');
             const recalled = await recallMemories({
                 query: 'specific question',
                 layers,
@@ -165,7 +165,7 @@ describe('memory recall and prompt injection on temporary FS', () => {
             expect(recalled).toContain('fact 4');
             expect(recalled).not.toContain('fact 3');
             expect(model.doGenerateCalls).toHaveLength(1);
-            const empty = textModel('[]');
+            const empty = textModel('{"ids":[]}');
             await expect(
                 recallMemories({ query: 'q', layers, model: resolvedModel, modelFactory: () => empty })
             ).resolves.toBe('');
@@ -234,7 +234,7 @@ describe('memory recall and prompt injection on temporary FS', () => {
 it('候选列表有上限，未展示的标识不接受', async () => {
     const many = Array.from({ length: 230 }, (_, i) => ({ ...items[1], name: 'record-' + i }));
     many.push(items[0]);
-    const model = textModel('["global/record-222","global/record-1","project/item-0"]');
+    const model = textModel('{"ids":["global/record-222","global/record-1","project/item-0"]}');
     expect(
         await selectRelevantMemories({ query: 'q', items: many, model: resolvedModel, modelFactory: () => model })
     ).toEqual(['global/record-1', 'project/item-0']);

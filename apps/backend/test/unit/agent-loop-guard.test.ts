@@ -10,7 +10,7 @@ import {
     stableStringify,
     type StepLike
 } from '@/agent/loop/guard';
-import { boundCommandHistory, citationGaps, composePrepareStep } from '@/agent/loop/prepare-step';
+import { boundHistory, boundCommandHistory, citationGaps, composePrepareStep } from '@/agent/loop/prepare-step';
 import { markLastMessageForCache, toInstructions, usesExplicitPromptCache } from '@/agent/model/provider';
 
 const err = (toolName: string, error: unknown, input: unknown = {}): StepLike => ({
@@ -339,4 +339,22 @@ it('网页正文裁剪后续页游标不跳过未读部分', async () => {
         content: [{ output: { value: { content: 'x'.repeat(12000), nextOffset: 12300, truncated: true } } }]
     });
     expect(value.nextOffset).toBe(20300);
+});
+
+it('only excerpts previous file results and keeps original and active data intact', () => {
+    const content = '中'.repeat(5000);
+    const files = Array.from({ length: 50 }, (_, i) => String(i));
+    const old: ModelMessage = {
+        role: 'tool',
+        content: [
+            { type: 'tool-result', toolName: 'Read', toolCallId: 'a', output: { type: 'json', value: { content } } },
+            { type: 'tool-result', toolName: 'Glob', toolCallId: 'b', output: { type: 'json', value: { files } } }
+        ]
+    };
+    const messages: ModelMessage[] = [old, { role: 'user', content: 'next' }, old];
+    const result = boundHistory(messages);
+    expect(JSON.stringify(result[0])).toContain('历史输出已节选');
+    expect(JSON.stringify(result[0])).toContain('"truncated":true');
+    expect(JSON.stringify(messages[0])).toContain(content);
+    expect(result[2]).toBe(old);
 });

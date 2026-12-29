@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest';
 
+import { pickLatestUsage } from '@/hooks/useTokenUsage';
 import { summarizeUsage, summarizeCosts, delegatedUsage } from '@/pages/home/components/TokenUsageIndicator/summary';
 
 it('会话总量只计入已报告的整轮消耗，区分旧历史和异常导入值', () => {
@@ -57,4 +58,17 @@ it('子任务用量独立于主模型，重放去重，币种分开且不补造�
             { currency: 'USD', amount: 0.02, count: 1 }
         ]
     });
+});
+
+it('流式缺报不能沿用上一轮用量或显示伪造的合计', () => {
+    const previous = { role: 'assistant' as const, metadata: { usage: { inputTokens: 4, outputTokens: 5 } } };
+    expect(
+        pickLatestUsage([previous, { role: 'assistant', metadata: { usageMissing: true, usage: { inputTokens: 1 } } }])
+    ).toMatchObject({ hasUsage: false, usageMissing: true });
+    expect(
+        pickLatestUsage([
+            previous,
+            { role: 'assistant', metadata: { usageMissing: true, usage: { inputTokens: 1, outputTokens: 1 } } }
+        ])
+    ).toMatchObject({ hasUsage: true, usageMissing: true, totalTokens: 2 });
 });

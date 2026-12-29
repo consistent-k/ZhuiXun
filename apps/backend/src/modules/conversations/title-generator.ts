@@ -22,34 +22,11 @@ const TITLE_SYSTEM_PROMPT = [
     '帮我把 PDF 里的表格转成 Excel → PDF表格转Excel'
 ].join('\n');
 
-/**
- * 分类器式输出识别。
- *
- * 依据：`openrouter/free` 这类「自动路由」模型会把标题请求随机分发到内容安全审核模型
- * 提示词约束对分类器无效，只能在输出侧识别：命中即视为「不是标题」，
- * 返回 null 让调用方降级到 `deriveTitleFromMessages` 的确定性派生标题。
- */
-const CLASSIFIER_VERDICT_PATTERNS: RegExp[] = [
-    /^user\s*safety\b/i, // "User Safety: safe"
-    /^(analysis|safety|risk|moderation|content[\s-]*safety)\s*[:：]/i,
-    /^(safe|unsafe|none|null|n\/a)$/i,
-    /^(user\s*)?(input|request|query|prompt)\s+is\s+(safe|unsafe|benign|harmful)/i,
-    // 中文审核模型：单独的判定词，或「安全评估：安全」这类「判定项：判定值」形态。
-    // 刻意要求冒号在判定项之后，避免误伤「安全帽佩戴规范」这类正常主题标题。
-    /^(安全|不安全|安全评估|风险评估|内容安全)$/,
-    /^(安全|不安全|安全评估|风险评估|内容安全)\s*[:：]\s*(安全|不安全|是|否|无风险|有风险|safe|unsafe)?$/i
-];
-
-/** 清洗模型输出为可用标题：取首行、去首尾引号与标点、拦截分类器判定、截断；无有效内容返回 null。 */
 function sanitizeTitle(raw: string): string | null {
     let title = (raw ?? '').trim().split('\n')[0]?.trim() ?? '';
     title = title.replace(/^["'“”‘’「」『』]+|["'“”‘’「」『』]+$/g, '').trim();
     title = title.replace(/[。.!！?？，,、；;：:\s]+$/g, '').trim();
     if (!title) return null;
-    if (CLASSIFIER_VERDICT_PATTERNS.some((re) => re.test(title))) {
-        log.warn('标题生成返回分类器式判定，降级为派生标题', { raw: title });
-        return null;
-    }
     return title.length > MAX_TITLE_LENGTH ? title.slice(0, MAX_TITLE_LENGTH) : title;
 }
 

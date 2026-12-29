@@ -39,6 +39,7 @@ import {
 } from '@/platform/shell/windows-shell';
 
 import { createEditSearchTools } from './edit-search-tools';
+import { filePathOf, expandHome } from './file-path';
 import { hostWriteGuard, fileWrites, writeIdentity, isProtectedWrite } from './write-protection';
 
 const log = createLogger('Shell');
@@ -759,12 +760,12 @@ export async function createShellTools(skillsDir: string, options: CreateShellTo
     // 会被拼接到进程 cwd 之后成为不存在的路径。改用平台原生 path.resolve（posix 上两者等价）。
     const read: typeof tools.readFile = {
         ...tools.readFile,
-        execute: async ({ path: filePath }) => ({ content: await sandbox.readFile(path.resolve(cwd, filePath)) })
+        execute: async ({ path: filePath }) => ({ content: await sandbox.readFile(filePathOf(cwd, filePath)) })
     };
     const write: typeof tools.writeFile = {
         ...tools.writeFile,
         execute: async ({ path: filePath, content }) => {
-            const target = path.resolve(cwd, filePath);
+            const target = filePathOf(cwd, filePath);
             const identity = writeIdentity(target);
             return fileWrites.run(identity, async () => {
                 // 升权敏感路径护栏：即便在自动放行/危险模式下也拒绝（.git/.ssh/应用数据目录等）。
@@ -779,7 +780,7 @@ export async function createShellTools(skillsDir: string, options: CreateShellTo
                 await fsp.mkdir(path.dirname(destination), { recursive: true });
                 await writeChecked(guard, destination, content, true);
                 await options.recordAfterWrite?.(identity);
-                return { success: true };
+                return { success: true, path: target };
             });
         }
     };
@@ -823,6 +824,7 @@ export async function createShellTools(skillsDir: string, options: CreateShellTo
     if (options.delegated) {
         delete local.Write;
         delete local.Edit;
+        delete local.apply_proposal;
     }
     const bash = local.Bash;
     if (bash?.execute) {
@@ -843,8 +845,10 @@ export async function createShellTools(skillsDir: string, options: CreateShellTo
                     else {
                         const args = input as { path?: string; file_path?: string; pattern?: string };
                         await boundary.check(
-                            (name === 'Edit' ? args.file_path : args.path) ?? '.',
-                            name === 'Edit' || name === 'Write'
+                            expandHome(
+                                (name === 'Edit' || name === 'apply_proposal' ? args.file_path : args.path) ?? '.'
+                            ),
+                            name === 'Edit' || name === 'apply_proposal' || name === 'Write'
                         );
                         if (
                             name === 'Glob' &&

@@ -11,6 +11,7 @@ import { createApprovalPipeline, type ToolApprovalFn } from '@/agent/tools/core/
 import type { ToolAssembly } from '@/agent/tools/core/assembly';
 import { type ToolHookRunner } from '@/agent/tools/core/hook-wrapper';
 import type { ProposalEdit } from '@/agent/tools/delegation/worker-proposal';
+import { expandHome, expandToolPath } from '@/agent/tools/shell/file-path';
 import { writeIdentity } from '@/agent/tools/shell/write-protection';
 import { isDangerouslySkipPermissions } from '@/config/danger-mode';
 import { selected } from '@/config/search';
@@ -52,7 +53,7 @@ function readToolField(input: unknown, key: string): string {
  * 导致 Write 的目标恒为空串 → broker 判为相对路径 → 每次都询问，信任项目与「记住目录」对 Write 从未生效。
  */
 function writeTarget(toolName: string, input: unknown): string {
-    return readToolField(input, toolName === 'Edit' ? 'file_path' : 'path');
+    return expandHome(readToolField(input, toolName === 'Edit' ? 'file_path' : 'path'));
 }
 
 /** 不参与策略 / hook 的工具：client 交互工具无 execute，审批会让它无法回到前端作答。 */
@@ -171,6 +172,13 @@ export function buildToolApproval(
         fallback
     });
     return async (options) => {
+        // 提案沿用 Edit 策略和强制人工审批。保留原始输入供台账匹配，只在审批副本中展开路径。
+        const original = options.toolCall.input;
+        const name = options.toolCall.toolName === 'apply_proposal' ? 'Edit' : options.toolCall.toolName;
+        options = {
+            ...options,
+            toolCall: { ...options.toolCall, toolName: name, input: expandToolPath(name, original) }
+        };
         // 别名写入必须明确显示最终目标，不让已记住的别名目录授权跨到另一目录。
         const search = options.toolCall.toolName === 'WebSearch' ? searchConfig() : undefined;
         const stamp = search && fingerprint(search);
@@ -240,7 +248,7 @@ export function buildToolApproval(
                 bindSearch(sessionId, id, stamp, input);
             }
         }
-        const edit = options.toolCall.input as ProposalEdit | undefined;
+        const edit = original as ProposalEdit | undefined;
         if (
             sessionId &&
             options.toolCall.toolName === 'Edit' &&

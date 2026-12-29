@@ -21,10 +21,10 @@ async function seed(root: string) {
 }
 
 describe('memory maintenance with AI SDK model boundary and real FS', () => {
-    it('skips disabled, unconfigured, non-substantial and extraction-disabled runs', async () => {
+    it('skips disabled, unconfigured, blank user input and extraction-disabled runs', async () => {
         const fixture = await memoryFixture();
         try {
-            const model = textModel('[]');
+            const model = textModel('{"operations":[]}');
             for (const settings of [{ ...autoExtract, enabled: false }, noAuto, autoExtract]) {
                 const runner = createMemoryMaintenance({
                     getSettings: () => settings,
@@ -33,7 +33,7 @@ describe('memory maintenance with AI SDK model boundary and real FS', () => {
                 });
                 await runner.runMemoryMaintenance({
                     transcript: [
-                        { role: 'user', content: 'hi' },
+                        { role: 'user', content: '  ' },
                         { role: 'assistant', content: 'assistant prose is not user prose' }
                     ]
                 });
@@ -56,6 +56,22 @@ describe('memory maintenance with AI SDK model boundary and real FS', () => {
         }
     });
 
+    it('无空格的中文偏好也交给模型抽取，可明确返回空操作', async () => {
+        const fixture = await memoryFixture();
+        try {
+            const model = textModel('{"operations":[]}');
+            const runner = createMemoryMaintenance({
+                getSettings: () => autoExtract,
+                getModel: () => resolvedModel,
+                modelFactory: () => model
+            });
+            await runner.runMemoryMaintenance({ transcript: [{ role: 'user', content: '以后请用简体中文回复。' }] });
+            expect(model.doGenerateCalls).toHaveLength(1);
+        } finally {
+            await fixture.cleanup();
+        }
+    });
+
     it('extracts scoped writes/deletes, skips invalid ops and persists origin session', async () => {
         const fixture = await memoryFixture();
         try {
@@ -69,19 +85,21 @@ describe('memory maintenance with AI SDK model boundary and real FS', () => {
                 content: 'existing project'
             });
             const model = textModel(
-                JSON.stringify([
-                    { action: 'delete', scope: 'global', name: 'old' },
-                    { action: 'write', scope: 'global', name: '../bad', type: 'user', content: 'unsafe' },
-                    { action: 'write', scope: 'global', name: 'empty', type: 'user', content: ' ' },
-                    {
-                        action: 'write',
-                        scope: 'project',
-                        name: 'preference',
-                        type: 'feedback',
-                        description: 'concise',
-                        content: 'use short explanations'
-                    }
-                ])
+                JSON.stringify({
+                    operations: [
+                        { action: 'delete', scope: 'global', name: 'old' },
+                        { action: 'write', scope: 'global', name: '../bad', type: 'user', content: 'unsafe' },
+                        { action: 'write', scope: 'global', name: 'empty', type: 'user', content: ' ' },
+                        {
+                            action: 'write',
+                            scope: 'project',
+                            name: 'preference',
+                            type: 'feedback',
+                            description: 'concise',
+                            content: 'use short explanations'
+                        }
+                    ]
+                })
             );
             const runner = createMemoryMaintenance({
                 getSettings: () => autoExtract,
@@ -115,7 +133,9 @@ describe('memory maintenance with AI SDK model boundary and real FS', () => {
     it('caps transcript, falls back to global without a project and ignores empty/failed generations', async () => {
         const fixture = await memoryFixture();
         try {
-            const model = textModel('[{"name":"prefs","scope":"project","type":"user","content":"concise"}]');
+            const model = textModel(
+                '{"operations":[{"action":"write","name":"prefs","scope":"project","type":"user","content":"concise"}]}'
+            );
             const runner = createMemoryMaintenance({
                 getSettings: () => autoExtract,
                 getModel: () => resolvedModel,
@@ -129,7 +149,7 @@ describe('memory maintenance with AI SDK model boundary and real FS', () => {
             expect(prompt).not.toContain('removed prefix');
             expect(prompt).toContain('keep suffix');
             expect(prompt).toContain('global 层暂无记忆');
-            const empty = textModel('[]');
+            const empty = textModel('{"operations":[]}');
             await createMemoryMaintenance({
                 getSettings: () => autoExtract,
                 getModel: () => resolvedModel,
@@ -157,7 +177,7 @@ describe('memory maintenance with AI SDK model boundary and real FS', () => {
                 doGenerate: async () => {
                     entered.resolve();
                     await release.promise;
-                    return generated('[]');
+                    return generated('{"operations":[]}');
                 }
             });
             const runner = createMemoryMaintenance({
@@ -184,7 +204,7 @@ describe('memory maintenance with AI SDK model boundary and real FS', () => {
         const fixture = await memoryFixture();
         try {
             await seed(fixture.memory);
-            const model = textModel('[]');
+            const model = textModel('{"operations":[]}');
             const runner = createMemoryMaintenance({
                 getSettings: () => noAuto,
                 getModel: () => resolvedModel,
@@ -203,7 +223,7 @@ describe('memory maintenance with AI SDK model boundary and real FS', () => {
             const global = await seed(fixture.memory);
             const project = await seed(projectMemoryRoot('demo'));
             const model = textModel(
-                '[{"action":"delete","scope":"global","name":"one"},{"action":"write","scope":"project","name":"two","type":"reference","description":"merged","content":"merged facts"}]'
+                '{"operations":[{"action":"delete","scope":"global","name":"one"},{"action":"write","scope":"project","name":"two","type":"reference","description":"merged","content":"merged facts"}]}'
             );
             const runner = createMemoryMaintenance({
                 getSettings: () => noAuto,
@@ -236,7 +256,7 @@ describe('memory maintenance with AI SDK model boundary and real FS', () => {
         const fixture = await memoryFixture();
         try {
             await seed(fixture.memory);
-            const model = textModel('[]');
+            const model = textModel('{"operations":[]}');
             const runner = createMemoryMaintenance({
                 getSettings: () => noAuto,
                 getModel: () => resolvedModel,
@@ -266,7 +286,7 @@ describe('memory maintenance with AI SDK model boundary and real FS', () => {
         try {
             await seed(fixture.memory);
             let calls = 0;
-            const model = textModel('[]');
+            const model = textModel('{"operations":[]}');
             const runner = createMemoryMaintenance({
                 getSettings: () => noAuto,
                 getModel: () => resolvedModel,
@@ -288,7 +308,7 @@ describe('memory maintenance with AI SDK model boundary and real FS', () => {
     it('delegates auto dream with extraction disabled and skips layers below minimum size', async () => {
         const fixture = await memoryFixture();
         try {
-            const model = textModel('[]');
+            const model = textModel('{"operations":[]}');
             let modelReads = 0;
             const runner = createMemoryMaintenance({
                 getSettings: () => ({ ...noAuto, autoDream: true }),
@@ -318,7 +338,7 @@ it('整理不能修改未完整展示的长记录', async () => {
         const global = await seed(fixture.memory);
         const content = 'x'.repeat(4100) + 'tail';
         await global.write({ name: 'long', type: 'user', description: 'long', content });
-        const model = textModel('[{"action":"delete","name":"long"},{"action":"delete","name":"one"}]');
+        const model = textModel('{"operations":[{"action":"delete","name":"long"},{"action":"delete","name":"one"}]}');
         await createMemoryMaintenance({
             getSettings: () => noAuto,
             getModel: () => resolvedModel,

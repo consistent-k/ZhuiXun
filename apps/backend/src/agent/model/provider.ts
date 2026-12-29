@@ -78,6 +78,38 @@ export function createTimeoutFetch(timeoutMs: number): typeof fetch {
 
 const timeoutFetch = createTimeoutFetch(RESPONSE_TIMEOUT_MS);
 
+// 仅当网关明确拒绝流式用量字段，且尚未返回模型输出时，去掉该字段再请求一次。
+function compatibleFetch(): typeof fetch {
+    let unsupported = false;
+    return async (input, init) => {
+        if (typeof init?.body !== 'string' || !init.body.includes('"stream_options"')) return timeoutFetch(input, init);
+        const request = JSON.parse(init.body);
+        if (!request.stream_options?.include_usage) return timeoutFetch(input, init);
+        const withoutUsage = () => {
+            delete request.stream_options.include_usage;
+            if (!Object.keys(request.stream_options).length) delete request.stream_options;
+            return timeoutFetch(input, { ...init, body: JSON.stringify(request) });
+        };
+        if (unsupported) return withoutUsage();
+        const response = await timeoutFetch(input, init);
+        if (response.status !== 400 && response.status !== 422) return response;
+        const error = await response
+            .clone()
+            .text()
+            .catch(() => '');
+        if (
+            !/stream_options|include_usage/i.test(error) ||
+            !/unsupported|not support|not allowed|unknown (?:field|parameter)|unrecognized|extra inputs are not permitted|不支持/i.test(
+                error
+            )
+        )
+            return response;
+        unsupported = true;
+        await response.body?.cancel().catch(() => {});
+        return withoutUsage();
+    };
+}
+
 export function createModel(model: ResolvedModel): LanguageModel {
     switch (model.kind) {
         case 'openai': {
@@ -116,9 +148,10 @@ export function createModel(model: ResolvedModel): LanguageModel {
             // 对兼容网关容易出现不兼容；前者只按通用 chat/completions 协议对接。
             const compatible = createOpenAICompatible({
                 name: 'openai-compatible',
+                includeUsage: true,
                 baseURL: model.baseURL,
                 apiKey: model.apiKey,
-                fetch: timeoutFetch
+                fetch: compatibleFetch()
             });
             return wrapLanguageModel({
                 model: compatible(model.modelName),

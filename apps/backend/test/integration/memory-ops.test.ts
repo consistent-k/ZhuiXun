@@ -42,21 +42,36 @@ describe('memory operations and scope contract', () => {
         expect(parseMemoryOps('no JSON', true)).toEqual([]);
         expect(
             parseMemoryOps(
-                '[null,42,"text",{}, {"name":5}, {"name":"bad","action":"rename","type":"user"}, {"name":"bad-type","type":"bogus"}]',
+                [
+                    null,
+                    42,
+                    'text',
+                    {},
+                    { name: 5 },
+                    { name: 'bad', action: 'rename', type: 'user' },
+                    { name: 'bad-type', type: 'bogus' }
+                ],
                 true
             )
         ).toEqual([]);
         expect(
             parseMemoryOps(
-                '[{"name":"default","type":"user"},{"name":"remove","action":"delete","scope":"project"},{"name":"write","action":"write","type":"feedback","scope":"invalid","description":5,"content":false}]',
+                [
+                    { name: 'default', type: 'user' },
+                    { name: 'remove', action: 'delete', scope: 'project' },
+                    {
+                        name: 'write',
+                        action: 'write',
+                        type: 'feedback',
+                        scope: 'invalid',
+                        description: 5,
+                        content: false
+                    }
+                ],
                 true
             )
-        ).toEqual([
-            { action: 'write', scope: 'global', name: 'default', type: 'user', description: '', content: '' },
-            { action: 'delete', scope: 'project', name: 'remove' },
-            { action: 'write', scope: 'global', name: 'write', type: 'feedback', description: '', content: '' }
-        ]);
-        expect(parseMemoryOps('[{"name":"remove","action":"delete","scope":"project"}]', false)).toEqual([
+        ).toEqual([{ action: 'delete', scope: 'project', name: 'remove' }]);
+        expect(parseMemoryOps([{ name: 'remove', action: 'delete', scope: 'project' }], false)).toEqual([
             { action: 'delete', scope: 'global', name: 'remove' }
         ]);
     });

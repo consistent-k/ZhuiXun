@@ -363,7 +363,7 @@ it('子助手的独立阅读只计入对应运行，主会话不重复计费', a
     expect(reader.doGenerateCalls).toHaveLength(1);
     expect(result).toMatchObject({ results: [{ ok: true, tokens: 64, sources: [{ excerpt: 'Synthetic' }] }] });
     expect(parent.merge(usage)).toBe(usage);
-    expect(child.doGenerateCalls[2].tools ?? []).toHaveLength(0);
+    expect(child.doGenerateCalls[2].tools?.map((t) => t.name)).toEqual(['report_blocked']);
     expect(JSON.stringify(child.doGenerateCalls[2].prompt)).toContain('重复读取没有新证据');
 });
 
@@ -382,4 +382,18 @@ it('最后一个消费者退出后中止共享抓取且不写缓存', async () =
     expect(vi.mocked(fetchReadablePage).mock.calls[0][1].signal?.aborted).toBe(true);
     resolve(page);
     expect(await run({ url: page.url }, options)).toMatchObject({ cached: false });
+});
+
+it('rejects challenges and empty search shells without caching them', async () => {
+    const tool = createWebTools().WebFetch;
+    vi.mocked(fetchReadablePage)
+        .mockResolvedValueOnce({ ...page, title: 'Mojeek - Captcha', contentType: 'text/html' })
+        .mockResolvedValueOnce({
+            ...page,
+            finalUrl: 'https://html.duckduckgo.com/html/',
+            content: '[ DuckDuckGo ](/html/) ![](//example.test/pixel)'
+        });
+    for (const code of ['CHALLENGE', 'EMPTY_CONTENT'])
+        expect(await tool.execute!({ url: page.url }, options)).toMatchObject({ ok: false, code });
+    expect(await tool.execute!({ url: page.url }, options)).toMatchObject({ ok: true });
 });

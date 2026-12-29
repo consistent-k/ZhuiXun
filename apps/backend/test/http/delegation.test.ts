@@ -248,16 +248,17 @@ it('补充指令只投递到指定运行，终态和无效输入被拒绝', asyn
 });
 
 it.each([
-    ['', '核对\n<review_pass>', false],
-    ['/doc', '有缺陷', false],
-    ['/doc', '核对\n<review_pass>', true]
-] as const)('清单独立复核须取证且明确通过 %s %s', async (source, result, ok) => {
+    ['', '核对', 'pass', false],
+    ['/doc', '有缺陷', 'revise', false],
+    ['/doc', '核对', undefined, false],
+    ['/doc', '核对', 'pass', true]
+] as const)('清单独立复核须取证且明确通过 %s %s %s', async (source, result, verdict, ok) => {
     const id = randomUUID(),
         service = await delegationOptions();
     const [task] = await getTaskStore().create(id, [{ subject: '复核' }]);
     const review = { ...row(id), mode: 'review' as const, taskId: task.id };
     expect(await service.startRun(review, new AbortController())).toBeUndefined();
-    const completed = { ...review, state: 'completed' as const, result, evidence: source ? [source] : [] };
+    const completed = { ...review, state: 'completed' as const, verdict, result, evidence: source ? [source] : [] };
     await service.recordRun(completed);
     await service.collectRuns([review.id]);
     expect((await updatePlan(id, [{ taskId: task.id, status: 'completed', acceptance: '核对' }])).ok).toBe(ok);

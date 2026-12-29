@@ -1,11 +1,13 @@
 import type { SearchKind } from '@zhuixun/shared';
-import { beforeEach, it, expect, vi } from 'vitest';
+import { afterEach, beforeEach, it, expect, vi } from 'vitest';
 
 import { runProvider } from '@/agent/tools/builtin/search-providers';
 import { searchTools, runSearch } from '@/agent/tools/builtin/web-search';
 import { normalizeSearch, type Provider } from '@/config/search';
 import { searchConfig, saveSearchSettings, updateWebSettings } from '@/config/settings-store';
 import { buildToolApproval } from '@/modules/chat/agents/assembly/approval';
+import { flushPermissionAudit } from '@/modules/permission/policy';
+import { flushWebAudit } from '@/platform/web/audit';
 import { requestUrl, type RawResponse } from '@/platform/web/fetcher';
 import { WebAccessError } from '@/platform/web/url-policy';
 vi.mock('@/platform/web/fetcher', () => ({ requestUrl: vi.fn() }));
@@ -165,4 +167,9 @@ it('同名调用并发审批按参数绑定，禁止用批准的编号替换查�
     expect(await run(q, opts)).toMatchObject({ ok: true });
     expect(await run(q, opts)).toMatchObject({ ok: true });
     expect(await run(q, opts)).toMatchObject({ ok: false });
+});
+
+// 审批与搜索各有独立写队列，两者都落盘后才能回收临时目录。
+afterEach(async () => {
+    await Promise.all([flushPermissionAudit(), flushWebAudit()]);
 });

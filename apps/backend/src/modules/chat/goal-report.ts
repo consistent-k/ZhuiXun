@@ -16,13 +16,16 @@ export function goalReport(
     evidence?: { unclaimed: string[]; reviews: Map<string, { result: string; sources: string[] }> }
 ): GoalRound {
     const parts = message.parts.filter(isToolUIPart);
-    const metadata = message.metadata as { turnTokens?: number; estimatedCost?: AgentRun['cost'] } | undefined;
+    const metadata = message.metadata as
+        { goalStatus?: 'done' | 'wait'; turnTokens?: number; estimatedCost?: AgentRun['cost'] } | undefined;
     const text = message.parts
         .filter((p) => p.type === 'text')
         .map((p) => p.text)
         .join('\n')
         .trim();
-    const summary = text.replace(/<goal_(done|wait)>$/, '').trim();
+    // 交付说明位于最后一段，防止长轮次的早期过程文字挤掉正式结论。
+    const last = message.parts.at(-1);
+    const summary = metadata?.goalStatus && last?.type === 'text' ? last.text.trim() : text;
     const endedAt = Date.now();
     const report: GoalRound = {
         turnId,
@@ -63,6 +66,7 @@ export function goalReport(
     });
     for (const part of expanded) {
         const name = getToolName(part);
+        if (name === 'submit_goal') continue;
         const out = part.output as
             | {
                   mode?: string;
@@ -119,9 +123,23 @@ export function goalReport(
         }
         if (name === 'wait_agent') {
             if (out?.runId) uncollected.delete(out.runId);
+            // 子任务的提交工具只记录结论，不能视为在复核启动之后又修改了成果。
             if (
                 out?.tools?.some(
-                    (name) => !['Read', 'LS', 'Glob', 'Grep', 'WebFetch', 'list_skills', 'load_skill'].includes(name)
+                    (name) =>
+                        ![
+                            'Read',
+                            'LS',
+                            'Glob',
+                            'Grep',
+                            'WebFetch',
+                            'WebSearch',
+                            'list_skills',
+                            'load_skill',
+                            'submit_review',
+                            'submit_proposal',
+                            'report_blocked'
+                        ].includes(name)
                 )
             )
                 lastChange = steps.get(part.toolCallId) ?? 0;
@@ -135,13 +153,11 @@ export function goalReport(
                 if (current < reviewStep) continue;
                 if (current > reviewStep) rejectedReview = false;
                 reviewStep = current;
-                // 仅有通过标记不能证明已复核，必须能追溯到子任务并有独立的复核说明。
-                // 工具名和通过标签不是执行凭据。必须对应本轮已领取且实际取证的复核记录。
+                // 台账只提供已领取、已取证、明确通过的复核。模型自报的 verdict 不能替代台账。
                 const proof = evidence?.reviews.get(out.runId ?? '');
                 const artifacts = goal.requireArtifact
                     ? ([...work].reverse().find((w) => w.artifacts.length)?.artifacts ?? [])
                     : [];
-                const lines = typeof out.result === 'string' ? out.result.trim().split('\n') : [];
                 if (
                     !proof ||
                     !proof.sources.length ||
@@ -150,8 +166,7 @@ export function goalReport(
                     out.ok !== true ||
                     typeof out.runId !== 'string' ||
                     !out.runId.trim() ||
-                    lines.pop()?.trim() !== '<review_pass>' ||
-                    !lines.some((line) => line.trim() && line.trim() !== '<review_pass>')
+                    !proof.result.trim()
                 )
                     rejectedReview = true;
             }
@@ -179,7 +194,7 @@ export function goalReport(
     if (proposals.size) report.proposalIds = [...proposals];
     report.taskIds = [...ids];
     if (pending) report.pendingApproval = true;
-    if (pending || text.endsWith('<goal_wait>')) {
+    if (pending || metadata?.goalStatus === 'wait') {
         report.needsInput = true;
         report.issue = '等待用户确认，请打开原会话处理';
     } else if (!done && failure) report.issue = '工具调用未成功，请检查原因并调整方案';

@@ -3,6 +3,7 @@ import { getToolName, isToolUIPart, type UIMessage } from 'ai';
 
 import type { LoopStopReason } from '@/agent/loop/guard';
 import { settleTurn } from '@/agent/runtime/outcome';
+import type { GoalSubmission } from '@/agent/tools/core/submission';
 import type { IConversationService, TurnMeta } from '@/modules/conversations';
 import type { createHookRunner } from '@/modules/hooks';
 import { runMemoryMaintenance } from '@/modules/memory';
@@ -32,6 +33,7 @@ export async function finalizeTurn(input: {
     origin: SessionEventSource;
     uiMessages: UIMessage[];
     finalMessages: UIMessage[];
+    goalSubmission?: GoalSubmission;
     isAborted: boolean;
     streamFailed: boolean;
     stopReason?: LoopStopReason;
@@ -67,6 +69,13 @@ export async function finalizeTurn(input: {
         machine.to('finalizing');
     }
     const lastMessage = merged.at(-1);
+    // 只有本轮真实执行的提交工具可以结束目标。把交付说明作为可见正文保存，忽略历史或客户端伪造的状态。
+    const submission =
+        origin === 'goal' && !isAborted && !streamFailed && !stopReason ? input.goalSubmission : undefined;
+    if (submission && lastMessage?.role === 'assistant') {
+        lastMessage.parts = [...lastMessage.parts, { type: 'text', text: submission.summary, state: 'done' }];
+        lastMessage.metadata = { ...(lastMessage.metadata ?? {}), goalStatus: submission.status };
+    }
     const pending =
         lastMessage?.role === 'assistant' &&
         lastMessage.parts.some(
@@ -79,7 +88,11 @@ export async function finalizeTurn(input: {
             : undefined;
     // 中断没有 finish 帧。结束流式状态，同时独立记录中断，避免历史回放显示仍在思考。
     if (
-        (isAborted || streamFailed) &&
+        (isAborted ||
+            streamFailed ||
+            lastMessage?.parts.some(
+                (part) => (part.type === 'text' || part.type === 'reasoning') && part.state === 'streaming'
+            )) &&
         !pending &&
         lastMessage?.role === 'assistant' &&
         lastMessage.id !== uiMessages.at(-1)?.id
@@ -113,7 +126,7 @@ export async function finalizeTurn(input: {
         saved,
         pending: !!pending,
         stopReason,
-        finalText: lastMessage?.role === 'assistant' ? lastAssistantText([lastMessage]) : ''
+        goalSubmitted: submission?.status === 'done'
     });
     if (settled.deliveryFailed) throw new Error(pending ? '未能保存待确认操作，请重新提交请求' : '后台结果未保存');
     try {

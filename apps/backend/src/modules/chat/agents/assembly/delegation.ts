@@ -74,8 +74,8 @@ export async function desktopDelegation({
             workspace?.sandbox?.mode !== 'readonly' &&
             !!sessionId &&
             !!childTools.Read &&
-            !!shellTools.Edit &&
-            !!assembly.tools.Edit,
+            !!shellTools.apply_proposal &&
+            assembly.original('apply_proposal') === shellTools.apply_proposal,
         ...delegation,
         onProgress: runtime?.onAgentProgress,
         hooks: runtime?.hooks,

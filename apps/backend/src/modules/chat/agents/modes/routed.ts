@@ -128,6 +128,8 @@ export async function createRoutedAgent(
 
     // 从最终工具集派生提示，不能把候选工具、失败详情或技能元数据当成本轮已授权能力。
     const instructions = buildDesktopInstructions({
+        modelName: modelConfig.modelName,
+        approvalMode: runtime?.approvalMode,
         mode: 'routed',
         capabilities: capabilitiesOf(mergedTools),
         catalog,

@@ -7,6 +7,7 @@ import { createLoopGuard, type LoopGuard } from '@/agent/loop/guard';
 import { boundCommandHistory, citationGaps, composePrepareStep, type PrepareStepPart } from '@/agent/loop/prepare-step';
 import { markLastMessageForCache, toInstructions, usesExplicitPromptCache } from '@/agent/model/provider';
 import type { ToolAssembly } from '@/agent/tools/core/assembly';
+import { submissions } from '@/agent/tools/core/submission';
 import { delegationNotice } from '@/agent/tools/delegation/threads';
 import { getAppSettings } from '@/config/settings-store';
 import type { ResolvedModel } from '@/config/types';
@@ -53,13 +54,20 @@ export function loopSettings(
     tools: ToolSet = {},
     assembly?: ToolAssembly
 ) {
+    const flags = runtime?.turnFlags;
+    const goal =
+        runtime?.goalExecutionId && flags && assembly
+            ? submissions(['submit_goal'], (r) => {
+                  if (r.name === 'submit_goal') flags.goalSubmission = r.input;
+              })
+            : undefined;
+    if (goal) assembly?.mount('submission', goal.tools);
     const control = (name: string) =>
         assembly?.source(name) === 'delegation' && !!assembly.original(name) && tools[name] === assembly.tools[name];
     const prefs = getAppSettings();
     const guard = runtime?.loopGuard ?? createTurnLoopGuard();
     const caching = usesExplicitPromptCache(modelConfig.kind, prefs.promptCaching);
-    // 创建定时任务后仅允许控制仍在执行的助手，处理完后清空工具。
-    // 模型只能输出一次纯文本确认，避免「建完任务继续调别的工具」把交互拖长（§11 决策）。
+    // 建立定时任务后先收齐子任务，再仅允许自驱提交结论或普通对话输出文本。
     const automationLock: PrepareStepPart = () => {
         if (!runtime?.turnFlags?.automationCreated) return undefined;
         if (runtime.turnFlags.childStatus?.().length && control('wait_agent'))
@@ -67,7 +75,9 @@ export function loopSettings(
                 activeTools: ['wait_agent', 'stop_agent', 'send_message'].filter(control),
                 toolChoice: 'required'
             };
-        return { activeTools: [], toolChoice: 'none' };
+        return goal
+            ? { activeTools: ['submit_goal'], toolChoice: 'required' }
+            : { activeTools: [], toolChoice: 'none' };
     };
     const budget = instructionBudget(parts, tools);
     const compact: PrepareStepPart = async (input) => {
@@ -113,7 +123,7 @@ export function loopSettings(
     ) as unknown as PrepareStepFunction<ToolSet>;
     return {
         instructions: toInstructions(parts, modelConfig.kind, prefs.promptCaching),
-        stopWhen: guard.stopWhen,
+        stopWhen: goal ? [goal.stop, ...guard.stopWhen] : guard.stopWhen,
         prepareStep,
         maxRetries: prefs.modelMaxRetries
     };

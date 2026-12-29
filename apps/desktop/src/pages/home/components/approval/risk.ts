@@ -26,7 +26,7 @@ function readString(record: Record<string, unknown>, keys: readonly string[]): s
 
 /** 只显示本地文件工具的目标；队列中不展开任意连接器参数或命令正文。 */
 export function approvalFileTarget(toolName: string, input: unknown) {
-    if (!['Read', 'Write', 'Edit', 'Grep', 'Glob', 'LS'].includes(toolName)) return '';
+    if (!['Read', 'Write', 'Edit', 'apply_proposal', 'Grep', 'Glob', 'LS'].includes(toolName)) return '';
     return readString(asRecord(input), ['file_path', 'path', 'directory']);
 }
 
@@ -63,7 +63,7 @@ export function assessApproval(toolName: string, input: unknown, requestReason?:
         return { level, source, scope: head.head ?? truncateSingleLine(command, 80) };
     }
 
-    if (toolName === 'Write' || toolName === 'Edit') {
+    if (toolName === 'Write' || toolName === 'Edit' || toolName === 'apply_proposal') {
         const filePath = readString(record, ['file_path', 'path']);
         return {
             level: isSensitivePath(filePath) ? 'high' : 'medium',

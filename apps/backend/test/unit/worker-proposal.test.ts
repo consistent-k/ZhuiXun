@@ -2,17 +2,20 @@ import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
-import { expect, it } from 'vitest';
+import { afterEach, expect, it } from 'vitest';
+import type { z } from 'zod';
 
 import { createApprovalPipeline } from '@/agent/tools/core/approval-pipeline';
 import { workerProposal, proposalFingerprint } from '@/agent/tools/delegation/worker-proposal';
 import { createEditSearchTools } from '@/agent/tools/shell/edit-search-tools';
 import { paths } from '@/config/paths';
+import { buildToolApproval } from '@/modules/chat/agents/assembly/approval';
 import { getCheckpointStore } from '@/modules/conversations';
 import { delegationOptions, listRuns, proposalHandler, rejectProposal, updatePlan } from '@/modules/delegation';
+import { flushPermissionAudit } from '@/modules/permission/policy';
 import { getTaskStore } from '@/modules/tasks';
 
-const text = JSON.stringify({ file_path: 'a.txt', old_string: 'before', new_string: 'after' });
+const text = { file_path: 'a.txt', old_string: 'before', new_string: 'after' };
 it('Worker 只可提议已经读取且唯一匹配的替换；有界面需确认，无界面拒绝，deny 优先', async () => {
     expect(workerProposal(text, new Map())).toBeUndefined();
     expect(workerProposal(text, new Map([['a.txt', 'beforebefore']]))).toBeUndefined();
@@ -80,8 +83,8 @@ it.each(['completed', 'conflict', 'denied', 'failed'])(
             (await updatePlan(session, [{ taskId: task.id, status: 'completed', acceptance: '已核对' }])).ok;
         expect(await finish()).toBe(false);
         const run = async (id: string = session, data = input) =>
-            createEditSearchTools(dir, getCheckpointStore().recorder(session, 'turn'), [], proposalHandler(id)).Edit
-                .execute!(data, { toolCallId: randomUUID(), messages: [], context: {} });
+            createEditSearchTools(dir, getCheckpointStore().recorder(session, 'turn'), [], proposalHandler(id))
+                .apply_proposal.execute!(data, { toolCallId: randomUUID(), messages: [], context: {} });
         await expect(run(randomUUID())).rejects.toThrow();
         await expect(run(session, { ...input, new_string: 'changed' })).rejects.toThrow();
         if (state === 'denied') await rejectProposal(session, input);
@@ -132,4 +135,26 @@ it('被拒后成功重试覆盖旧提案，裁剪展示记录不丢失验收事�
     expect(await unresolvedProposals(sessionId, [first.id, retry.id])).toEqual([]);
     await clearRuns(sessionId, true);
     expect(await unresolvedProposals(sessionId, [first.id])).toEqual([first.id]);
+});
+
+it('普通编辑不接受提案字段，提案工具即使完全访问仍要求人工确认', async () => {
+    const dir = paths.sessionsDir();
+    const session = randomUUID();
+    const tools = createEditSearchTools(dir, undefined, [], proposalHandler(session));
+    const input = { ...workerProposal(text, new Map([['a.txt', 'before']]))!, proposal_id: randomUUID() };
+    expect((tools.Edit.inputSchema as z.ZodType).safeParse(input).success).toBe(false);
+    expect((tools.apply_proposal.inputSchema as z.ZodType).safeParse(input).success).toBe(true);
+    const approve = buildToolApproval(session, { primaryDir: dir }, { approvalMode: 'full-access' });
+    expect(
+        await approve({ toolCall: { toolName: 'apply_proposal', input } } as Parameters<typeof approve>[0])
+    ).toMatchObject({ type: 'user-approval' });
+});
+
+// 等待审批审计落盘，再由测试环境回收临时目录。
+afterEach(() => flushPermissionAudit());
+
+it('拒绝把提案正文或 Markdown 代码块作为工具输入', () => {
+    const reads = new Map([['a.txt', 'before']]);
+    expect(workerProposal(JSON.stringify(text), reads)).toBeUndefined();
+    expect(workerProposal('~~~json\n' + JSON.stringify(text) + '\n~~~', reads)).toBeUndefined();
 });

@@ -35,7 +35,7 @@ const agentName = z
 export const assignment = z.object({
     name: agentName,
     instructions: z.string().trim().min(1).max(5000).describe('为这个助手定义独立职责、方法和交付标准。'),
-    task: message.describe('本次具体分工和输入材料，不得仅传编号。'),
+    task: message.describe('本次具体分工和输入材料。'),
     templateId: z.string().trim().min(1).max(80).optional().describe('可选，限已启用用户模板 ID。'),
     mode: z
         .enum(['task', 'review', 'propose'])
@@ -153,7 +153,7 @@ export class ThreadPool {
         // 重读只返回结论，不能再次作为验收证据或计费用量。
         const existing = agentId && this.threads.get(agentId);
         if (existing && existing.collected) {
-            const { ok, result, error, proposal } = await existing.done;
+            const { ok, result, error, proposal, verdict } = await existing.done;
             return {
                 ok,
                 agentId,
@@ -161,6 +161,7 @@ export class ThreadPool {
                 result,
                 error,
                 ...(proposal ? { proposal } : {}),
+                ...(verdict ? { verdict } : {}),
                 replayed: true
             };
         }
@@ -546,16 +547,12 @@ export function threadTools(
                     .describe('仅传本轮 WebFetch 成功读取的公开来源，最多三个。')
             }),
             execute: async ({ agents, material, sourceUrls }, { messages, abortSignal }) => {
-                const tasks = agents.map((a) =>
-                    a.task.replace(/^\s*(?:任务|分工|task)?\s*#?\d+[.、:：)\s-]*/i, '').trim()
-                );
+                // 分工里的年份、型号和编号都是有效输入，仅排除完全相同的委派。
                 if (
-                    tasks.some((s) => !s) ||
-                    new Set(
-                        agents.map((a, i) => JSON.stringify([tasks[i], a.instructions, a.templateId, a.mode ?? 'task']))
-                    ).size !== agents.length
+                    new Set(agents.map(({ name: _name, ...assignment }) => JSON.stringify(assignment))).size !==
+                    agents.length
                 )
-                    return error('请给每个助手填写具体、不同的分工，不能只给编号');
+                    return error('请勿重复提交完全相同的分工');
                 const pages = sourceUrls ? sourceMaterial(messages, sourceUrls) : '';
                 if (pages === undefined) return error('请只引用本轮 WebFetch 成功读取的原始网址');
                 const results = await Promise.all(

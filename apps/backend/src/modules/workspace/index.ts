@@ -7,6 +7,7 @@ import type { Task, WorkspaceFileReference } from '@zhuixun/shared';
 import { tool, type TextStreamPart, type ToolSet } from 'ai';
 import { z } from 'zod';
 
+import { filePathOf } from '@/agent/tools/shell/file-path';
 import { paths } from '@/config/paths';
 
 import { artifactId } from './artifact-id';
@@ -158,7 +159,8 @@ export async function observeWorkspacePart(id: string, turnId: string, part: Tex
     const input = part.input as Record<string, unknown> | undefined;
     const task = ['TaskCreate', 'TaskUpdate', 'TaskList'].includes(part.toolName);
     const file =
-        ['Read', 'Write', 'Edit'].includes(part.toolName) && typeof (input?.path ?? input?.file_path) === 'string'
+        ['Read', 'Write', 'Edit', 'apply_proposal'].includes(part.toolName) &&
+        typeof (input?.path ?? input?.file_path) === 'string'
             ? String(input?.path ?? input?.file_path)
             : undefined;
     const url =
@@ -176,7 +178,7 @@ export async function observeWorkspacePart(id: string, turnId: string, part: Tex
         }
         if (task && Array.isArray(output?.tasks)) turn.summary.tasks = output.tasks as Task[];
         if (file) {
-            const absolute = path.resolve(turn.cwd, file);
+            const absolute = filePathOf(turn.cwd, file);
             if (!turn.files.includes(absolute)) turn.files.push(absolute);
             if (part.toolName === 'Read') {
                 if (!turn.summary.sources.some((s) => s.id === absolute))

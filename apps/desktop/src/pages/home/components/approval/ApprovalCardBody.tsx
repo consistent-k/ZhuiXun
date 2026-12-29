@@ -149,7 +149,7 @@ export function ApprovalCardBody({
 
         return (
             <>
-                {toolName === 'Edit' && (
+                {(toolName === 'Edit' || toolName === 'apply_proposal') && (
                     <DiffView
                         oldText={readString(record, ['old_string'])}
                         newText={readString(record, ['new_string'])}

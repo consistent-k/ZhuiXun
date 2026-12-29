@@ -117,7 +117,7 @@ describe('scenario: unattended automation run', () => {
         useScript([{ text: '执行完成' }]);
         const run = createAutomationRunAgent(fakeRegistry());
         await run('整理今天的待办', {});
-        expect(toolNamesOf(0)).toEqual(['load_skill', 'list_skills']);
+        expect(toolNamesOf(0)).toEqual(['load_skill', 'list_skills', 'submit_automation']);
     });
 
     it('Job 使用后台任务提示词与原有工具集', async () => {
@@ -259,6 +259,23 @@ describe('scenario: 交互会话委派', () => {
             { toolCalls: [{ name: 'wait_agent', input: {} }] },
             { text: '复核结束' }
         ]);
+        const original = model.doGenerate.bind(model);
+        vi.spyOn(model, 'doGenerate').mockImplementation(async (opts) => {
+            const result = await original(opts);
+            if (!opts.tools?.some((t) => t.name === 'submit_review')) return result;
+            return {
+                ...result,
+                content: [
+                    {
+                        type: 'tool-call',
+                        toolCallId: 'review',
+                        toolName: 'submit_review',
+                        input: JSON.stringify({ verdict: 'revise', summary: '场景测试' })
+                    }
+                ],
+                finishReason: { unified: 'tool-calls', raw: undefined }
+            };
+        });
         const result = await runScenarioTurn({
             messages: [userMessage('请复核样例')],
             agentMode,
@@ -484,4 +501,64 @@ it.each([false, true])('无人值守未领取仍结算主子用量，收尾阻�
     } finally {
         await changeProfile(profile.id);
     }
+});
+
+it.each(['routed', 'progressive'] as const)('目标只接收本轮单独执行的提交 %s', async (agentMode) => {
+    const { runChatTurn } = await import('@/modules/chat');
+    const submit = { name: 'submit_goal', input: { status: 'done', summary: '核对完成' } };
+    for (const status of ['done', 'wait', 'parallel', 'text']) {
+        const model = useScript(
+            status === 'text'
+                ? [{ text: '核对完成\n<goal_done>' }]
+                : status === 'parallel'
+                  ? [{ toolCalls: [submit, { name: 'list_skills', input: {} }] }, { text: '尚未交付' }]
+                  : [{ toolCalls: [{ ...submit, input: { ...submit.input, status } }] }, { text: '不应重试' }]
+        );
+        const handle = await runChatTurn(
+            {
+                origin: 'goal',
+                goalExecutionId: crypto.randomUUID(),
+                sessionId: crypto.randomUUID(),
+                messages: [userMessage('核实交付')],
+                agentMode
+            },
+            fakeRegistry()
+        );
+        for await (const chunk of handle.stream) {
+            expect(chunk.type).not.toBe('error');
+        }
+        expect(handle.result).toEqual({ outcome: 'completed', goalDone: status === 'done' });
+        if (status === 'done' || status === 'wait') {
+            expect(model.doStreamCalls.length).toBe(1);
+            expect(handle.goalOutput?.message.metadata).toMatchObject({ goalStatus: status });
+            expect(handle.goalOutput?.message.parts.at(-1)).toMatchObject({ type: 'text', text: '核对完成' });
+        }
+    }
+});
+it.each(['completed', 'failed', 'missing'] as const)('自动化通过提交工具报告执行状态 %s', async (status) => {
+    const { createAutomationRunAgent } = await import('@/modules/chat/agents/runner');
+    const model = useScript([{ text: '测试' }]);
+    const generate = model.doGenerate.bind(model);
+    vi.spyOn(model, 'doGenerate').mockImplementation(async (opts) => {
+        const r = await generate(opts);
+        if (status === 'missing') return r;
+        return {
+            ...r,
+            content: [
+                {
+                    type: 'tool-call',
+                    toolCallId: 'submit',
+                    toolName: 'submit_automation',
+                    input: JSON.stringify({ status, summary: '执行摘要' })
+                }
+            ],
+            finishReason: { unified: 'tool-calls', raw: undefined }
+        };
+    });
+    const result = await createAutomationRunAgent(fakeRegistry())('检查', {});
+    expect(result.stopReason).toBe(
+        status === 'completed' ? 'stop' : status === 'failed' ? 'automation_failed' : 'missing_submission'
+    );
+    expect(model.doGenerateCalls).toHaveLength(1);
+    if (status !== 'missing') expect(result.text).toBe('执行摘要');
 });

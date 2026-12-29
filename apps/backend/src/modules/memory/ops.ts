@@ -27,18 +27,9 @@ function coerceScope(value: unknown, hasProject: boolean): MemoryScope {
     return 'global';
 }
 
-/** 容错解析模型返回的记忆操作 JSON（允许前后夹带说明文字，截取首个数组）。 */
-export function parseMemoryOps(text: string, hasProject: boolean): MemoryOp[] {
-    const match = text.match(/\[[\s\S]*\]/u);
-    if (!match) return [];
-    let arr: unknown;
-    try {
-        arr = JSON.parse(match[0]);
-    } catch {
-        return [];
-    }
+// 仅消费 SDK 校验后的操作，不从模型说明文字中提取写入或删除指令。
+export function parseMemoryOps(arr: unknown, hasProject: boolean): MemoryOp[] {
     if (!Array.isArray(arr)) return [];
-
     const ops: MemoryOp[] = [];
     for (const raw of arr) {
         if (!raw || typeof raw !== 'object') continue;
@@ -50,14 +41,14 @@ export function parseMemoryOps(text: string, hasProject: boolean): MemoryOp[] {
             ops.push({ action: 'delete', scope, name });
             continue;
         }
-        if ((o.action === 'write' || o.action === undefined) && isMemoryType(o.type)) {
+        if (o.action === 'write' && isMemoryType(o.type) && typeof o.content === 'string' && o.content.trim()) {
             ops.push({
                 action: 'write',
                 scope,
                 name,
                 type: o.type,
                 description: typeof o.description === 'string' ? o.description : '',
-                content: typeof o.content === 'string' ? o.content : ''
+                content: o.content
             });
         }
     }

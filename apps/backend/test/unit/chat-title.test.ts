@@ -78,41 +78,10 @@ describe('generateConversationTitle', () => {
         expect(boundaries.warn).toHaveBeenCalledWith('标题生成结果为空，降级为派生标题');
     });
 
-    it.each([
-        'User Safety: safe',
-        'user safety',
-        'Analysis: safe',
-        'safety： unsafe',
-        'Risk: none',
-        'Moderation: harmless',
-        'Content-Safety: safe',
-        'safe',
-        'UNSAFE',
-        'none',
-        'null',
-        'n/a',
-        'User input is safe',
-        'Request is unsafe',
-        'query is benign',
-        'prompt is harmful',
-        '安全',
-        '不安全',
-        '安全评估',
-        '风险评估',
-        '内容安全',
-        '安全评估：安全',
-        '风险评估: 无风险',
-        '内容安全：unsafe',
-        '不安全：',
-        '安全：是'
-    ])('rejects classifier verdict %j rather than presenting it as a title', async (text) => {
+    it.each(['安全评估', '风险评估', 'safe', '内容安全'])('保留正常标题 %j', async (text) => {
         boundaries.generateText.mockResolvedValue({ text });
-        await expect(generateConversationTitle('question', model)).resolves.toBeNull();
-        expect(boundaries.warn).toHaveBeenCalledWith('标题生成返回分类器式判定，降级为派生标题', {
-            raw: text.replace(/[:：]$/, '')
-        });
+        await expect(generateConversationTitle('question', model)).resolves.toBe(text);
     });
-
     it('returns null when provider creation fails instead of rejecting the conversation', async () => {
         const failure = new Error('provider unavailable');
         boundaries.createModel.mockImplementation(() => {

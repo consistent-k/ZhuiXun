@@ -1,5 +1,7 @@
 import type { ToolSet } from 'ai';
 
+import { expandToolPath } from '@/agent/tools/shell/file-path';
+
 /**
  * Hooks 端口与工具包装（agent 层只依赖端口，实现由 `modules/hooks` 在装配点注入）。
  *
@@ -63,7 +65,9 @@ export function wrapToolsWithHooks<T extends ToolSet>(tools: T, runner?: ToolHoo
     const out: ToolSet = {};
     for (const [name, original] of Object.entries(tools)) {
         const execute = original.execute;
-        if (!execute || !runner.matches('PostToolUse', name)) {
+        // 提案与普通编辑共享审批、前后置钩子和路径语义。
+        const toolName = name === 'apply_proposal' ? 'Edit' : name;
+        if (!execute || !runner.matches('PostToolUse', toolName)) {
             out[name] = original;
             continue;
         }
@@ -72,7 +76,10 @@ export function wrapToolsWithHooks<T extends ToolSet>(tools: T, runner?: ToolHoo
             execute: async (input: unknown, options: { toolCallId?: string }) => {
                 const output: unknown = await (execute as (i: unknown, o: unknown) => unknown)(input, options);
                 if (isAsyncIterable(output)) return output;
-                const post = await runner.post({ toolName: name, input, toolCallId: options?.toolCallId }, output);
+                const post = await runner.post(
+                    { toolName, input: expandToolPath(toolName, input), toolCallId: options?.toolCallId },
+                    output
+                );
                 return mergeHookContext(output, post);
             }
         } as ToolSet[string];

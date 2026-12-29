@@ -18,11 +18,11 @@ const message: UIMessage = {
     id: 'a',
     role: 'assistant',
     metadata: { turnTokens: 120, estimatedCost: { currency: 'CNY', amount: 0.1 } },
-    parts: [{ type: 'text', text: '核对完成\n<goal_done>' }]
+    parts: [{ type: 'text', text: '核对完成' }]
 };
 const proof = (id: string, summary: string) => ({
     unclaimed: [],
-    reviews: new Map([[id, { result: summary + '\n<review_pass>', sources: ['/doc'] }]])
+    reviews: new Map([[id, { result: summary, sources: ['/doc'] }]])
 });
 const spawn = (runId: string) => ({
     type: 'tool-spawn_agent' as const,
@@ -53,7 +53,9 @@ it('只采纳实际 独立复核任务 工具结果，主模型自述不能替�
                 output: {
                     ok: true,
                     mode: 'review',
-                    result: '已核对\n<review_pass>',
+                    result: '已核对',
+                    tools: ['Read', 'submit_review'],
+                    verdict: 'pass',
                     tokens: 10,
                     runId: 'run',
                     cost: { amount: 0.05, currency: 'USD' }
@@ -123,7 +125,7 @@ it('同一步写入与复核不能互证，后一步重新核对才放行；多�
         toolCallId: 'review',
         state: 'output-available' as const,
         input: {},
-        output: { mode: 'review', runId: 'review', ok: true, result: '核对完成\n<review_pass>' }
+        output: { mode: 'review', runId: 'review', ok: true, result: '核对完成' }
     };
     const m: UIMessage = {
         ...message,
@@ -196,7 +198,7 @@ it.each(['connector_cli_send', 'write_memory', 'mcp__unknown'])('复审替代旧
             {
                 ...review,
                 toolCallId: '2',
-                output: { ...review.output, runId: 'second', result: '已核对修正项\n<review_pass>' }
+                output: { ...review.output, runId: 'second', result: '已核对修正项' }
             },
             ...message.parts
         ]
@@ -212,8 +214,8 @@ it.each(['connector_cli_send', 'write_memory', 'mcp__unknown'])('复审替代旧
 });
 it.each([
     { runId: 'run', result: '<review_pass>' },
-    { runId: 'run', result: '<review_pass>\n<review_pass>' },
-    { result: '核对完成\n<review_pass>' },
+    { runId: 'run', result: '<review_pass>' },
+    { result: '核对完成' },
     { result: '<review_pass>' }
 ])('无正式复核证据时，无关的委派与通过标记不能放行 %j', (evidence) => {
     const m: UIMessage = {
@@ -249,7 +251,7 @@ it('复核后批量登记完成与验收依据保留结论，变更任务范围�
                 toolCallId: 'review',
                 state: 'output-available',
                 input: {},
-                output: { mode: 'review', runId: 'r', ok: true, result: '已核对算式\n<review_pass>' }
+                output: { mode: 'review', runId: 'r', ok: true, result: '已核对算式' }
             },
             { type: 'step-start' },
             {
@@ -305,7 +307,7 @@ it('异步审查按启动时刻校验，晚领取不能为后续写入背书，�
         toolCallId: 'wait',
         state: 'output-available',
         input: {},
-        output: { ok: true, agentId: 'a', runId: 'r', mode: 'review', result: '已核对原文\n<review_pass>' }
+        output: { ok: true, agentId: 'a', runId: 'r', mode: 'review', result: '已核对原文' }
     });
     expect(check().reviewed).toBe(false);
     expect(check().agents).toBe(1);
@@ -314,4 +316,20 @@ it('跨轮审批后直接声明完成仍受未领取记录阻断', () => {
     expect(
         goalReport(g, '2', message, true, false, [], [], [], { unclaimed: ['previous'], reviews: new Map() }).issue
     ).toContain('未领取');
+});
+
+it('只有结构化等待决定暂停自驱，普通文本保留原样', () => {
+    const m: UIMessage = { ...message, parts: [{ type: 'text', text: '示例 <goal_wait>' }] };
+    expect(goalReport(g, 't', m, false, false, [], [], []).needsInput).toBeUndefined();
+    const waiting = goalReport(
+        g,
+        't',
+        { ...m, metadata: { goalStatus: 'wait' }, parts: [...m.parts, { type: 'text', text: '请选择文件' }] },
+        false,
+        false,
+        [],
+        [],
+        []
+    );
+    expect(waiting).toMatchObject({ needsInput: true, summary: '请选择文件' });
 });

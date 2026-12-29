@@ -2,29 +2,19 @@ import { createHash } from 'node:crypto';
 
 import { z } from 'zod';
 export const workerInstructions =
-    '只读提案模式。先用 Read 读取目标文件，再仅返回一个 JSON 对象 {"file_path":"与 Read 完全相同的路径","old_string":"唯一命中的原文","new_string":"替换文本"}。无法确认时说明原因。不能直接落盘。';
+    '只读提案模式。先用 Read 读取目标文件，最后单独调用 submit_proposal，file_path 与 Read 完全相同，old_string 必须唯一匹配。无法确认时调用 report_blocked。不能直接落盘。';
+export const proposalSchema = z
+    .object({
+        file_path: z.string().min(1),
+        old_string: z.string().min(1).max(50000),
+        new_string: z.string().max(50000)
+    })
+    .strict();
 export function versionOf(content: string) {
     return createHash('sha256').update(content).digest('hex');
 }
-export function workerProposal(text: string, reads: Map<string, string>) {
-    let value: unknown;
-    try {
-        value = JSON.parse(
-            text
-                .trim()
-                .replace(/^```(?:json)?\s*/i, '')
-                .replace(/```$/, '')
-        );
-    } catch {
-        return;
-    }
-    const parsed = z
-        .object({
-            file_path: z.string().min(1),
-            old_string: z.string().min(1).max(50000),
-            new_string: z.string().max(50000)
-        })
-        .safeParse(value);
+export function workerProposal(value: unknown, reads: Map<string, string>) {
+    const parsed = proposalSchema.safeParse(value);
     if (!parsed.success) return;
     const edit = parsed.data;
     const content = reads.get(edit.file_path);

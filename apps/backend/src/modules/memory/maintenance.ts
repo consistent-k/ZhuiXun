@@ -1,7 +1,8 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
-import { generateText } from 'ai';
+import { Output, generateText } from 'ai';
+import { z } from 'zod';
 
 import { createModel } from '@/agent/model/provider';
 import { activeModel } from '@/config/model';
@@ -16,6 +17,35 @@ import { globalMemoryRoot, resolveMemoryRoot } from './scope';
 import { getMemoryStore } from './store';
 import type { MemoryManifestItem } from './types';
 
+const memoryOutput = Output.object({
+    schema: z
+        .object({
+            operations: z
+                .array(
+                    z.union([
+                        z
+                            .object({
+                                action: z.literal('write'),
+                                name: z.string().min(1),
+                                scope: z.enum(['global', 'project']).optional(),
+                                type: z.enum(['user', 'feedback', 'project', 'reference']),
+                                description: z.string().optional(),
+                                content: z.string().min(1)
+                            })
+                            .strict(),
+                        z
+                            .object({
+                                action: z.literal('delete'),
+                                name: z.string().min(1),
+                                scope: z.enum(['global', 'project']).optional()
+                            })
+                            .strict()
+                    ])
+                )
+                .max(64)
+        })
+        .strict()
+});
 const log = createLogger('Memory');
 
 /** 对话转写（供抽取分析）：只取纯文本的 user/assistant 消息。 */
@@ -24,20 +54,12 @@ export interface TranscriptMessage {
     content: string;
 }
 
-const MIN_USER_WORDS = 3;
 const TRANSCRIPT_CHAR_CAP = 12_000;
 
 const DREAM_LOCK_FILE = '.consolidate-lock';
 const DREAM_MIN_INTERVAL_MS = 24 * 60 * 60 * 1000;
 const DREAM_SCAN_THROTTLE_MS = 10 * 60 * 1000;
 const DREAM_MIN_RECORDS = 3;
-
-/** 近似「有实质用户输入」：任一 user 文本词数 ≥ 阈值。 */
-function hasSubstantialUserProse(transcript: readonly TranscriptMessage[]): boolean {
-    return transcript.some(
-        (m) => m.role === 'user' && m.content.trim().split(/\s+/u).filter(Boolean).length >= MIN_USER_WORDS
-    );
-}
 
 function formatManifest(items: readonly MemoryManifestItem[], scope: string): string {
     if (items.length === 0) return `（${scope} 层暂无记忆）`;
@@ -67,7 +89,8 @@ export function createMemoryMaintenance(
         model: ResolvedModel;
         signal?: AbortSignal;
     }): Promise<void> {
-        if (!hasSubstantialUserProse(input.transcript)) return;
+        // 中文等语言不依赖空格分词。仅跳过无用户文本的轮次，是否值得记忆由抽取模型决定。
+        if (!input.transcript.some((m) => m.role === 'user' && m.content.trim())) return;
 
         const hasProject = !!input.projectId;
         const revisions = {
@@ -86,7 +109,8 @@ export function createMemoryMaintenance(
             .slice(-TRANSCRIPT_CHAR_CAP);
 
         try {
-            const { text } = await generateText({
+            const { output } = await generateText({
+                output: memoryOutput,
                 model: modelFactory(input.model),
                 instructions: EXTRACTION_SYSTEM,
                 prompt: `## 已有记忆\n${manifest}\n\n## 最近对话\n${convo}`,
@@ -94,7 +118,7 @@ export function createMemoryMaintenance(
                 temperature: 0,
                 abortSignal: input.signal
             });
-            const ops = parseMemoryOps(text, hasProject);
+            const ops = parseMemoryOps(output.operations, hasProject);
             if (ops.length === 0) return;
             const result = await applyMemoryOps(ops, {
                 revisions,
@@ -185,14 +209,15 @@ export function createMemoryMaintenance(
                 .join('\n\n');
 
             try {
-                const { text } = await generateText({
+                const { output } = await generateText({
+                    output: memoryOutput,
                     model: modelFactory(model),
                     instructions: DREAM_SYSTEM,
                     prompt: `## 当前层：${scope}\n当前日期：${new Date().toISOString().slice(0, 10)}\n\n## 已有记忆\n${dump}`,
                     maxOutputTokens: 2048,
                     temperature: 0
                 });
-                const ops = parseMemoryOps(text, scope === 'project')
+                const ops = parseMemoryOps(output.operations, scope === 'project')
                     .filter((op) => allowed.has(op.name))
                     .map((op) => ({ ...op, scope }));
                 if (ops.length === 0) continue;

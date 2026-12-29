@@ -49,14 +49,13 @@ function latestFor(db: Ledger, row: Latest) {
 }
 // 清单与目标复用同一取证条件。发现问题也可以正常结束，但不能据此验收。
 function reviewPassed(row: DelegatedRun) {
-    const lines = row.result?.trim().split('\n') ?? [];
     return (
         !row.automation &&
         row.mode === 'review' &&
         row.state === 'completed' &&
         !!row.evidence?.some((source) => source.trim()) &&
-        lines.pop()?.trim() === '<review_pass>' &&
-        lines.some((line) => line.trim() && line.trim() !== '<review_pass>')
+        row.verdict === 'pass' &&
+        !!row.result?.trim()
     );
 }
 function track(db: Ledger, row: DelegatedRun) {
@@ -111,6 +110,7 @@ const ledgerSchema = z.object({
         identity.extend({
             turnId: z.string().optional(),
             evidence: z.array(z.string()).optional(),
+            verdict: z.enum(['pass', 'revise']).optional(),
             collected: z.boolean().optional(),
             mode: z.enum(['task', 'review', 'propose']).optional(),
             name: z.string(),

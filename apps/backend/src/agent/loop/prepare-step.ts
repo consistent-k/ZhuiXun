@@ -76,7 +76,9 @@ export function boundHistory(messages: ModelMessage[]) {
                 if (part.type !== 'tool-result') return part;
                 const web = part.toolName === 'WebFetch';
                 const skill = part.toolName === 'load_skill';
-                if (!web && (latest || (!skill && part.toolName !== 'Bash'))) return part;
+                // 仅节选此前轮次的文件读取，当前编辑所需原文与提案字段保持完整。
+                const oldFile = index < lastUser && ['Read', 'Grep', 'LS', 'Glob'].includes(part.toolName);
+                if (!web && !oldFile && (latest || (!skill && part.toolName !== 'Bash'))) return part;
                 // 同一步多页并行按批分摊，旧步骤只保留可回查摘要。技能首读保留当前页全文。
                 const limit = web
                     ? Math.max(160, Math.floor((latest ? 12000 : 2400) / pages))
@@ -103,7 +105,22 @@ export function boundHistory(messages: ModelMessage[]) {
                     value.truncated = true;
                     changed = true;
                 }
-                for (const key of web ? ['content'] : skill ? ['instructions'] : ['stdout', 'stderr'])
+                if (oldFile)
+                    for (const key of ['files', 'entries']) {
+                        const items = value[key];
+                        if (Array.isArray(items) && items.length > 24) {
+                            value[key] = items.slice(0, 24);
+                            value.truncated = true;
+                            changed = true;
+                        }
+                    }
+                for (const key of web
+                    ? ['content']
+                    : skill
+                      ? ['instructions']
+                      : oldFile
+                        ? ['content', 'output']
+                        : ['stdout', 'stderr'])
                     if (typeof value[key] === 'string') value[key] = clip(value[key], limit);
                 return { ...part, output: { ...out, value } };
             })

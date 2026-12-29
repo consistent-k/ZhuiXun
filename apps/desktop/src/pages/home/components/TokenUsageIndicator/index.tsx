@@ -21,6 +21,7 @@ export function TokenUsageIndicator() {
     const { styles, cx } = useStyles();
     const messages = useChatMessages();
     const {
+        usageMissing,
         usedTokens,
         turnTokens,
         inputTokens,
@@ -34,6 +35,12 @@ export function TokenUsageIndicator() {
         loading
     } = useTokenUsage(messages);
 
+    if (usageMissing && !hasUsage)
+        return (
+            <div className={cx('token-usage-indicator', styles.toString())}>
+                <span className="token-usage-indicator-text">本轮用量未知</span>
+            </div>
+        );
     if (!hasUsage) {
         return loading ? (
             <div className={cx('token-usage-indicator', 'is-loading', styles.toString())}>
@@ -65,6 +72,7 @@ export function TokenUsageIndicator() {
                     <span className="token-usage-indicator-detail-label">末步输出</span>
                     <span className="token-usage-indicator-detail-value">{formatTokenCount(outputTokens)}</span>
                 </div>
+                {usageMissing && <div>本轮用量不完整，仅展示已知数据</div>}
                 {turnTokens !== undefined && (
                     <div className="token-usage-indicator-detail-row">
                         <span className="token-usage-indicator-detail-label">本轮全部步骤</span>

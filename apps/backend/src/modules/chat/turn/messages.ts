@@ -20,8 +20,7 @@ function attachmentLabel(parts: Array<{ type?: string; mediaType?: string; filen
  */
 export function toUsageMetadata(usage: LanguageModelUsage) {
     const { inputTokens, outputTokens, totalTokens, inputTokenDetails } = usage;
-    const fallbackTotal =
-        inputTokens != null || outputTokens != null ? (inputTokens ?? 0) + (outputTokens ?? 0) : undefined;
+    const fallbackTotal = inputTokens != null && outputTokens != null ? inputTokens + outputTokens : undefined;
     return {
         inputTokens,
         outputTokens,
@@ -29,6 +28,38 @@ export function toUsageMetadata(usage: LanguageModelUsage) {
         cachedInputTokens: inputTokenDetails?.cacheReadTokens,
         cacheWriteTokens: inputTokenDetails?.cacheWriteTokens
     };
+}
+
+type Cost = { currency: 'CNY' | 'USD'; amount: number };
+type TurnUsage = { turnTokens?: number; usageMissing?: boolean; estimatedCost?: Cost };
+
+// 审批和提问续跑沿用同一条 assistant 消息。只累加每段新增用量，末步上下文仍单独计算。
+export function accumulateTurnUsage(segment: TurnUsage, previous?: unknown) {
+    if (previous === undefined) return segment;
+    const prior = previous as TurnUsage | null;
+    const before = prior?.turnTokens;
+    const current = segment.turnTokens;
+    // SDK 合并 metadata 时不会清除省略字段。缺报时显式覆盖旧小计，避免将其当成总量。
+    if (
+        prior?.usageMissing ||
+        segment.usageMissing ||
+        before == null ||
+        current == null ||
+        before < 0 ||
+        current < 0 ||
+        !Number.isSafeInteger(before) ||
+        !Number.isSafeInteger(current) ||
+        !Number.isSafeInteger(before + current)
+    )
+        return { turnTokens: null, usageMissing: true, estimatedCost: null };
+    const a = prior?.estimatedCost,
+        b = segment.estimatedCost;
+    // 段间可能切换模型和单价，只累加同币种的已知费用。
+    const estimatedCost =
+        a && b && a.currency === b.currency && a.amount >= 0 && Number.isFinite(a.amount + b.amount)
+            ? { currency: b.currency, amount: a.amount + b.amount }
+            : null;
+    return { turnTokens: before + current, estimatedCost };
 }
 
 /** UIMessage[] → 落库结构：抽出文本、透明保留 parts，丢弃无内容/无工具/无附件的消息 */

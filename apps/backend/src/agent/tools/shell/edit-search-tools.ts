@@ -7,13 +7,19 @@ import path from 'node:path';
 import { tool, type ToolSet } from 'ai';
 import { z } from 'zod';
 
-import { versionOf, ProposalConflict, type ApplyProposal } from '@/agent/tools/delegation/worker-proposal';
+import {
+    versionOf,
+    ProposalConflict,
+    type ProposalEdit,
+    type ApplyProposal
+} from '@/agent/tools/delegation/worker-proposal';
 import { ripgrepBinaryPath } from '@/config/runtime';
 import { MAX_OUTPUT_LENGTH } from '@/config/shell';
 import type { CheckpointRecorder } from '@/modules/conversations';
 import { createLogger } from '@/platform/logging/index';
 import { commandEnv, writeChecked, type Boundary } from '@/platform/sandbox';
 
+import { filePathOf } from './file-path';
 import { hostWriteGuard, fileWrites, isProtectedWrite, writeIdentity } from './write-protection';
 
 const log = createLogger('EditSearch');
@@ -189,6 +195,76 @@ export function createEditSearchTools(
                 throw Error('文件被读取策略拒绝');
         }
     };
+    const editFields = z
+        .object({
+            file_path: z.string().describe('要编辑的文件路径（相对则相对于工作目录）'),
+            old_string: z.string().describe('被替换的原文（逐字符一致，含缩进与空白）'),
+            new_string: z.string().describe('替换后的新内容'),
+            replace_all: z.boolean().optional().describe('是否替换所有匹配，默认 false（要求唯一命中）')
+        })
+        .strict();
+    const proposalFields = editFields
+        .omit({ replace_all: true })
+        .extend({ proposal_id: z.string().uuid(), expected_version: z.string().regex(/^[0-9a-f]{64}$/) });
+    const edit = async (input: ProposalEdit) => {
+        const { file_path, old_string, new_string, replace_all, expected_version } = input;
+        const target = filePathOf(cwd, file_path);
+        // 同一文件的多个提案必须串行复查版本，避免同时通过旧版本检查。
+        const identity = writeIdentity(target);
+        const perform = () =>
+            fileWrites.run(identity, async () => {
+                if (writeIdentity(target) !== identity) throw Error('写入路径已经变化');
+                // 排队期间路径可能已被替换，读写两端都要重新校验。
+                await boundary?.check(target, true);
+                if (isProtectedWrite(target)) {
+                    throw new Error(`拒绝写入受保护路径：${target}（.git / .ssh / 应用数据目录等升权敏感位置不可写）`);
+                }
+                const guard = boundary ?? hostWriteGuard(target, identity);
+                if (old_string === '') throw new Error('old_string 不能为空');
+                if (old_string === new_string) throw new Error('old_string 与 new_string 相同，无需编辑');
+                let content: string;
+                try {
+                    content = await fsp.readFile(target, 'utf8');
+                } catch (error) {
+                    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+                        throw new Error(`File not found: ${target}`, { cause: error });
+                    }
+                    throw error;
+                }
+                if (expected_version && (replace_all || versionOf(content) !== expected_version))
+                    throw new ProposalConflict('文件已变更或提案范围不符，请重新读取并复核');
+                const occurrences = content.split(old_string).length - 1;
+                if (occurrences === 0) throw new Error('old_string 未在文件中找到（含缩进/空白需逐字符一致）');
+                if (occurrences > 1 && !replace_all) {
+                    throw new Error(`old_string 命中 ${occurrences} 处，不唯一；请补充上下文或设 replace_all:true`);
+                }
+                let next: string;
+                if (replace_all) {
+                    next = content.split(old_string).join(new_string);
+                } else {
+                    const idx = content.indexOf(old_string);
+                    next = content.slice(0, idx) + new_string + content.slice(idx + old_string.length);
+                }
+                await checkpoint?.record(target);
+                await boundary?.check(target, true);
+                if (writeIdentity(target) !== identity) throw Error('写入路径已经变化');
+                if (expected_version && versionOf(await fsp.readFile(target, 'utf8')) !== expected_version)
+                    throw new ProposalConflict('文件已变更，请重新复核');
+                await writeChecked(guard, boundary ? target : identity, next, false);
+                if (expected_version && (await fsp.readFile(target, 'utf8')) !== next)
+                    throw new ProposalConflict('写入后校验失败，请复核文件');
+                // 与 Write 共用写锁，提案通过回读校验之后才能记录本次成功编辑。
+                await recordAfterWrite?.(identity);
+                log.info('Edit 文件', { path: target, replacements: replace_all ? occurrences : 1 });
+                return { success: true, path: target, replacements: replace_all ? occurrences : 1 };
+            });
+        if (applyProposal && expected_version && !input.proposal_id) throw Error('提案缺少 proposal_id');
+        if (input.proposal_id) {
+            if (!applyProposal || !expected_version) throw Error('提案缺少会话或版本');
+            return applyProposal(input, perform);
+        }
+        return perform();
+    };
     return {
         Edit: tool({
             description: [
@@ -196,83 +272,19 @@ export function createEditSearchTools(
                 'old_string 需与文件内容逐字符一致（含缩进/空白），且默认必须唯一命中；',
                 '不唯一时请补足上下文使其唯一，或设 replace_all:true 全量替换。'
             ].join(''),
-            inputSchema: z.object({
-                file_path: z.string().describe('要编辑的文件路径（相对则相对于工作目录）'),
-                proposal_id: z.string().uuid().optional().describe('修改提案 ID，须与版本和修改内容一起原样提供'),
-                expected_version: z
-                    .string()
-                    .regex(/^[0-9a-f]{64}$/)
-                    .optional()
-                    .describe('应用 Worker 提案时必须原样提交版本号'),
-                old_string: z.string().describe('被替换的原文（逐字符一致，含缩进与空白）'),
-                new_string: z.string().describe('替换后的新内容'),
-                replace_all: z.boolean().optional().describe('是否替换所有匹配，默认 false（要求唯一命中）')
-            }),
-            execute: async (input) => {
-                const { file_path, old_string, new_string, replace_all, expected_version } = input;
-                const target = path.resolve(cwd, file_path);
-                // 同一文件的多个提案必须串行复查版本，避免同时通过旧版本检查。
-                const identity = writeIdentity(target);
-                const perform = () =>
-                    fileWrites.run(identity, async () => {
-                        if (writeIdentity(target) !== identity) throw Error('写入路径已经变化');
-                        // 排队期间路径可能已被替换，读写两端都要重新校验。
-                        await boundary?.check(target, true);
-                        if (isProtectedWrite(target)) {
-                            throw new Error(
-                                `拒绝写入受保护路径：${target}（.git / .ssh / 应用数据目录等升权敏感位置不可写）`
-                            );
-                        }
-                        const guard = boundary ?? hostWriteGuard(target, identity);
-                        if (old_string === '') throw new Error('old_string 不能为空');
-                        if (old_string === new_string) throw new Error('old_string 与 new_string 相同，无需编辑');
-                        let content: string;
-                        try {
-                            content = await fsp.readFile(target, 'utf8');
-                        } catch (error) {
-                            if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
-                                throw new Error(`File not found: ${target}`, { cause: error });
-                            }
-                            throw error;
-                        }
-                        if (expected_version && (replace_all || versionOf(content) !== expected_version))
-                            throw new ProposalConflict('文件已变更或提案范围不符，请重新读取并复核');
-                        const occurrences = content.split(old_string).length - 1;
-                        if (occurrences === 0) throw new Error('old_string 未在文件中找到（含缩进/空白需逐字符一致）');
-                        if (occurrences > 1 && !replace_all) {
-                            throw new Error(
-                                `old_string 命中 ${occurrences} 处，不唯一；请补充上下文或设 replace_all:true`
-                            );
-                        }
-                        let next: string;
-                        if (replace_all) {
-                            next = content.split(old_string).join(new_string);
-                        } else {
-                            const idx = content.indexOf(old_string);
-                            next = content.slice(0, idx) + new_string + content.slice(idx + old_string.length);
-                        }
-                        await checkpoint?.record(target);
-                        await boundary?.check(target, true);
-                        if (writeIdentity(target) !== identity) throw Error('写入路径已经变化');
-                        if (expected_version && versionOf(await fsp.readFile(target, 'utf8')) !== expected_version)
-                            throw new ProposalConflict('文件已变更，请重新复核');
-                        await writeChecked(guard, boundary ? target : identity, next, false);
-                        if (expected_version && (await fsp.readFile(target, 'utf8')) !== next)
-                            throw new ProposalConflict('写入后校验失败，请复核文件');
-                        // 与 Write 共用写锁，提案通过回读校验之后才能记录本次成功编辑。
-                        await recordAfterWrite?.(identity);
-                        log.info('Edit 文件', { path: target, replacements: replace_all ? occurrences : 1 });
-                        return { success: true, path: target, replacements: replace_all ? occurrences : 1 };
-                    });
-                if (applyProposal && expected_version && !input.proposal_id) throw Error('提案缺少 proposal_id');
-                if (input.proposal_id) {
-                    if (!applyProposal || !expected_version) throw Error('提案缺少会话或版本');
-                    return applyProposal(input, perform);
-                }
-                return perform();
-            }
+            inputSchema: editFields,
+            execute: edit
         }),
-
+        ...(applyProposal
+            ? {
+                  apply_proposal: tool({
+                      description:
+                          '仅应用 wait_agent 领取的完整 proposal，逐字段原样传入，必须人工确认。普通编辑请用 Edit。',
+                      inputSchema: proposalFields,
+                      execute: async (input) => edit(proposalFields.parse(input))
+                  })
+              }
+            : {}),
         Grep: tool({
             description: [
                 '用 ripgrep 在文件内容中按正则检索（代码搜索），优先于用 Bash 调 grep/sed。只读、无需审批。',
@@ -314,7 +326,7 @@ export function createEditSearchTools(
                     args.push('--no-heading', '-n', '-m', String(maxMatches ?? 200));
                     if (contextLines) args.push('-C', String(contextLines));
                 }
-                const root = path.resolve(cwd, searchPath ?? '.');
+                const root = filePathOf(cwd, searchPath ?? '.');
                 if (canRead) await check(root);
                 args.push('-e', pattern);
                 const { stdout, exitCode, truncated } =
@@ -342,7 +354,7 @@ export function createEditSearchTools(
                 path: z.string().optional().describe('搜索根目录（相对则相对于工作目录），默认工作目录')
             }),
             execute: async ({ pattern, path: base }) => {
-                const root = path.resolve(cwd, base ?? '.');
+                const root = filePathOf(cwd, base ?? '.');
                 const matches: string[] = [];
                 let truncated = false;
                 for await (const m of fsp.glob(pattern, { cwd: root })) {
@@ -381,7 +393,7 @@ export function createEditSearchTools(
                 ignoreHidden: z.boolean().optional().describe('忽略以 . 开头的隐藏项，默认 false')
             }),
             execute: async ({ path: p, ignoreHidden }) => {
-                const target = path.resolve(cwd, p);
+                const target = filePathOf(cwd, p);
                 let entries;
                 try {
                     entries = await fsp.readdir(target, { withFileTypes: true });
