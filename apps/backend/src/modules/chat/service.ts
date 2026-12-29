@@ -199,7 +199,8 @@ export async function runChatTurn(
             machine.fail(error);
         };
         const loopGuard = createTurnLoopGuard();
-        const turnFlags: TurnFlags = { automationCreated: false };
+        // SDK 先执行上一步已批准的工具，进入下一个 prepareStep 后才释放上一步占位。
+        const turnFlags: TurnFlags = { automationCreated: false, planAction: approvalTurn?.planAction };
         // 每轮一个 hook 运行器：每次执行都重读配置与信任状态，hooks.json 被改后立即停止执行
         const hooks = createHookRunner({
             sandbox,
@@ -421,7 +422,9 @@ export async function runChatTurn(
                                               roots: sourceRoots,
                                               personaId,
                                               modelRef,
-                                              approvalTurn
+                                              approvalTurn: approvalTurn
+                                                  ? { ...approvalTurn, planAction: turnFlags.planAction }
+                                                  : undefined
                                           },
                                           guard,
                                           hooks,

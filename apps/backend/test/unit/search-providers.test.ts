@@ -109,7 +109,7 @@ it('默认只查一个，缓存按会话和配置隔离，域名过滤匹配子�
     await search('one');
     expect(transport).toHaveBeenCalledTimes(3);
 });
-it('故障切换只在服务失败后启用，拒绝与空结果均不触发', async () => {
+it('目标不可用时尝试独立校验的备用服务，无筛选空结果不触发', async () => {
     saveSearchSettings(config('fallback', [provider('searxng'), provider('tavily')]));
     transport.mockRejectedValueOnce(new WebAccessError('HTTP_ERROR', 'error', 503));
     expect(await runSearch(searchConfig()!, q, 'a')).toMatchObject({
@@ -120,8 +120,8 @@ it('故障切换只在服务失败后启用，拒绝与空结果均不触发', a
     transport.mockResolvedValueOnce(result({ results: [] }));
     expect(await runSearch(searchConfig()!, q, 'b')).toMatchObject({ ok: true, results: [] });
     transport.mockRejectedValueOnce(new WebAccessError('BLOCKED_HOST', 'blocked'));
-    expect(await runSearch(searchConfig()!, q, 'c')).toMatchObject({ ok: false });
-    expect(transport).toHaveBeenCalledTimes(4);
+    expect(await runSearch(searchConfig()!, q, 'c')).toMatchObject({ ok: true, results: [{ providers: ['tavily'] }] });
+    expect(transport).toHaveBeenCalledTimes(5);
 });
 it('并行按排名融合，单个引擎失败保留结果，不回传错误细节', async () => {
     saveSearchSettings(config('parallel', [provider('searxng'), provider('tavily'), provider('brave')]));
@@ -272,4 +272,44 @@ it('前一家超时后总时限不再重置', async () => {
     const out = await runSearch(searchConfig()!, q, 'deadline');
     expect(out).toMatchObject({ ok: false, errors: [{ error: 'TIMEOUT' }] });
     expect(transport).toHaveBeenCalledTimes(1);
+});
+
+it('原生域名过滤空结果继续切换', async () => {
+    saveSearchSettings(config('fallback', [provider('tavily'), provider('searxng')]));
+    transport.mockResolvedValueOnce(result({ results: [] }));
+    expect(await runSearch(searchConfig()!, { ...q, includeDomains: ['example.org'] }, 'native')).toMatchObject({
+        results: [{ url: link }]
+    });
+});
+it('跨适配器同一端点和密钥不能重复收费', () => {
+    const a = provider('tavily'),
+        b = { ...provider('custom'), endpoint: 'https://api.tavily.com/search/' };
+    expect(() => normalizeSearch(config('parallel', [a, b]))).toThrow();
+});
+
+it.each(['brave', 'searxng', 'tavily', 'exa', 'zhipu', 'custom'] as const)(
+    '检索条件按实际协议下发或显式报告 %s',
+    async (kind) => {
+        saveSearchSettings(config('single', [provider(kind)]));
+        const out = await runSearch(searchConfig()!, { ...q, language: 'zh-TW', timeRange: 'week' }, 'options');
+        const [url, opts] = transport.mock.calls[0];
+        const args = opts.api?.body ? JSON.parse(opts.api.body) : Object.fromEntries(new URL(url).searchParams);
+        if (kind === 'brave') expect(args).toMatchObject({ search_lang: 'zh-hant', freshness: 'pw' });
+        if (kind === 'searxng') expect(args).toMatchObject({ language: 'zh-TW', time_range: 'week' });
+        if (kind === 'tavily') expect(args.time_range).toBe('week');
+        if (kind === 'exa') expect(args.startPublishedDate).toBeTruthy();
+        if (kind === 'zhipu') expect(args.search_recency_filter).toBe('oneWeek');
+        if (!['searxng', 'brave'].includes(kind)) expect(JSON.stringify(out)).toContain('language');
+        if (kind === 'custom') expect(JSON.stringify(out)).toContain('timeRange');
+    }
+);
+
+it('搜索合并参数乱序的同页，保留签名链接原样', () => {
+    const a = { url: link + '?z=x%20y&a=2&spm=track', title: 'a', snippet: 's', providers: ['a'] };
+    const b = { ...a, url: link + '?a=2&z=x+y', title: 'long', snippet: 'longer', providers: ['b'] };
+    const signed = link + '?z=x%20y&a=2&X-Amz-Signature=example';
+    expect(rank([[a], [b, { ...b, url: signed }]], 5)).toMatchObject([
+        { url: link + '?z=x%20y&a=2', title: 'long', snippet: 'longer' },
+        { url: signed }
+    ]);
 });

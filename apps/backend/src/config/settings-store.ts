@@ -24,6 +24,7 @@ import type {
 
 import { hasModelAuth } from './model-auth';
 import { paths } from './paths';
+import { normalizeHostPattern } from './public-url';
 import { normalizeSearch, searchView, type SearchConfig } from './search';
 
 /** HTTP 响应与落盘偏好共享字段定义；落盘允许省略，由读取层填充默认值。 */
@@ -255,7 +256,24 @@ export function configuredSecrets(): string[] {
         ...(cache?.model?.providers ?? []),
         ...(Array.isArray(cache?.search?.providers) ? cache.search.providers : [])
     ]
-        .map((p) => p?.apiKey)
+        .flatMap((p) => {
+            const values = [p?.apiKey];
+            if (p && 'baseURL' in p) {
+                const url = URL.parse(p.baseURL);
+                if (url) {
+                    for (const v of [url.username, url.password, ...url.searchParams.values()]) {
+                        if (!v) continue;
+                        values.push(v, encodeURIComponent(v));
+                        try {
+                            values.push(decodeURIComponent(v));
+                        } catch {
+                            /* 保留原始编码 */
+                        }
+                    }
+                }
+            }
+            return values;
+        })
         .filter((key): key is string => typeof key === 'string' && key.length > 0);
 }
 function readSettings(): AppSettings {
@@ -450,15 +468,19 @@ export function updateProvider(name: string, patch: Partial<ProviderConfig>, rep
     if (nextName !== name && settings.providers.some((p) => p.name === nextName)) {
         throw new ProviderError('DUPLICATE_PROVIDER');
     }
+    // 旧地址经列表脱敏后回传时，保留原始路由和密钥。切换协议时不能携带旧地址里的凭据。
+    const sameKind = (patch.kind ?? cur.kind) === cur.kind;
+    const baseURL =
+        sameKind && (patch.baseURL === undefined || patch.baseURL === publicModelEndpoint(cur.baseURL))
+            ? cur.baseURL
+            : (patch.baseURL ?? publicModelEndpoint(cur.baseURL));
     const nextModels = patch.models ?? cur.models;
     const merged: ProviderConfig = {
         name: nextName,
         kind: patch.kind ?? cur.kind,
-        baseURL: patch.baseURL ?? cur.baseURL,
+        baseURL,
         // 更换接收地址或协议时，不能把旧服务的密钥发给新服务。
-        apiKey:
-            patch.apiKey ||
-            ((patch.kind ?? cur.kind) === cur.kind && (patch.baseURL ?? cur.baseURL) === cur.baseURL ? cur.apiKey : ''),
+        apiKey: patch.apiKey || (sameKind && baseURL === cur.baseURL ? cur.apiKey : ''),
         models: nextModels,
         modelMeta: pruneModelMeta(nextModels, patch.modelMeta ?? cur.modelMeta)
     };
@@ -731,7 +753,7 @@ function normalizeHosts(value: unknown): string[] {
     const out: string[] = [];
     for (const item of value) {
         if (typeof item !== 'string') continue;
-        const host = item.trim().toLowerCase().replace(/^\.+/, '');
+        const host = normalizeHostPattern(item);
         if (!host || host.includes('/') || host.includes('://') || /\s/.test(host)) continue;
         if (!out.includes(host)) out.push(host);
         if (out.length >= WEB_LIMITS.hostsMax) break;
@@ -865,15 +887,12 @@ export function importSettings(incoming: AppSettings): void {
     const byName = new Map(current.providers.map((p) => [p.name, p]));
     for (const p of incoming.model?.providers ?? []) {
         const existing = byName.get(p.name);
+        const preserve = existing && existing.kind === p.kind && publicModelEndpoint(existing.baseURL) === p.baseURL;
         byName.set(p.name, {
             name: p.name,
             kind: p.kind,
-            baseURL: p.baseURL,
-            apiKey: p.apiKey
-                ? p.apiKey
-                : existing && existing.kind === p.kind && existing.baseURL === p.baseURL
-                  ? existing.apiKey
-                  : '',
+            baseURL: preserve ? existing.baseURL : p.baseURL,
+            apiKey: p.apiKey || (preserve ? existing.apiKey : ''),
             models: p.models ?? [],
             modelMeta: pruneModelMeta(p.models ?? [], p.modelMeta ?? existing?.modelMeta)
         });

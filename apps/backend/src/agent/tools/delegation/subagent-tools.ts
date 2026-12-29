@@ -363,7 +363,11 @@ export function createSubagentTools(ctx: SubagentContext): ToolSet {
                       }
                     : tools;
                 const reads = new Map<string, string>();
+                const outputLimit =
+                    mode === 'propose' ? 32768 : requested.has('write') || requested.has('shell') ? 16384 : 8192;
+                const finalLimit = mode === 'propose' ? outputLimit : mode === 'review' ? 8192 : 4096;
                 const instructions = [
+                    `单步/收尾上限 ${outputLimit}/${finalLimit} token，受剩余预算约束，输入为估算值。大文件分步编辑。`,
                     buildSubagentInstructions(
                         skills ? ctx.registry.getCatalog({ omitEmpty: true }) : '',
                         mode === 'review'
@@ -377,8 +381,7 @@ export function createSubagentTools(ctx: SubagentContext): ToolSet {
                     .filter(Boolean)
                     .join('\n');
                 const overhead = instructionBudget({ stable: instructions, volatile: '' }, available);
-                const outputLimit = 1500,
-                    finalLimit = 900;
+
                 let knownTokens = 0,
                     knownCost = 0,
                     completeUsage = true,
@@ -401,6 +404,7 @@ export function createSubagentTools(ctx: SubagentContext): ToolSet {
                 let repeated = false;
                 const pagesRead = new Set<string>();
                 let lastInput = 0,
+                    previousEstimate = 0,
                     finalizing = false;
                 const agent = new ToolLoopAgent({
                     model: createModel(config),
@@ -413,9 +417,13 @@ export function createSubagentTools(ctx: SubagentContext): ToolSet {
                         const extra = await overhead();
                         const estimated = estimateMessagesTokens(bounded) + extra.stable + extra.tools;
                         // 以实际输入补足系统提示和工具 schema 的开销，预留一次只写结论的机会。
-                        const forecast = Math.max(lastInput, estimated) + 1500;
+                        // 用上一请求实报校正估算偏差，保留新增历史及 5% 输入余量。首请求无法预知提供方分词。
+                        const adjusted = Math.ceil(
+                            Math.max(estimated, lastInput + Math.max(0, estimated - previousEstimate)) * 1.05
+                        );
+                        previousEstimate = estimated;
+                        const forecast = adjusted + 1500;
                         finalizing =
-                            requested.has('web') &&
                             row.steps > 0 &&
                             ((repeated && !thread.inFlight) ||
                                 row.steps + 1 >= (profile?.maxSteps ?? SUBAGENT_MAX_STEPS) ||
@@ -429,8 +437,11 @@ export function createSubagentTools(ctx: SubagentContext): ToolSet {
 
                         const hint =
                             (repeated ? '重复读取没有新证据' : '接近预算上限') +
-                            '，停止检索，立即总结。附原始网址，标出未核实项。无法完成时以 [BLOCKED] 开头，不得推测或放宽验收标准。';
-                        const input = finalizing ? estimated - extra.tools + estimateTokens(hint) + 4 : estimated;
+                            '，停止工具调用，立即总结。' +
+                            (requested.has('web') ? '附原始网址。' : '说明实际完成的操作和依据。') +
+                            (mode === 'propose' ? '只返回规定格式的完整提案。' : '') +
+                            '无法完成时以 [BLOCKED] 开头，标出未核实项，不得推测。';
+                        const input = finalizing ? adjusted - extra.tools + estimateTokens(hint) + 4 : adjusted;
                         lastInput = input;
                         // 输出上限在发请求前交给 SDK，输入与单价按当前步骤重新计算。
                         const affordable =
@@ -462,7 +473,8 @@ export function createSubagentTools(ctx: SubagentContext): ToolSet {
                             };
                         return { messages: bounded, maxOutputTokens };
                     },
-                    maxRetries: 1,
+                    // SDK 不上报失败尝试的实际消耗，受预算约束的子任务不自动重试。
+                    maxRetries: 0,
                     ...(skills ? { repairToolCall: createSkillCallRepair(ctx.registry) } : {}),
                     stopWhen: () =>
                         !!limit || thread.inbox.length > 0 || row.steps >= (profile?.maxSteps ?? SUBAGENT_MAX_STEPS),
@@ -624,7 +636,7 @@ export function createSubagentTools(ctx: SubagentContext): ToolSet {
                     return fail(
                         limit ||
                             (result.finishReason === 'length'
-                                ? '输出被截断'
+                                ? '输出被截断，请缩小单次交付范围并检查已执行的工具，避免重复写入'
                                 : row.steps >= (profile?.maxSteps ?? SUBAGENT_MAX_STEPS)
                                   ? '达到步数上限'
                                   : '未返回完整结论')

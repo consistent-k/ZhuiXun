@@ -160,7 +160,15 @@ export async function prepareTurn(input: ChatTurnInput, store: IConversationServ
         throw new ChatTurnError(403, '完全访问只对当前已授权的桌面会话有效，请重新确认');
     }
     const sandbox = approvalMode === 'full-access' ? hostPolicy : workspacePolicy;
-    const approvalTurn: ApprovalTurn | undefined = turnId ? { turnId, mode: approvalMode ?? 'ask' } : undefined;
+    const approvalTurn: ApprovalTurn | undefined = turnId
+        ? {
+              turnId,
+              mode: approvalMode ?? 'ask',
+              ...(continuing && sessionConv?.approvalTurn?.turnId === turnId && sessionConv.approvalTurn.planAction
+                  ? { planAction: sessionConv.approvalTurn.planAction }
+                  : {})
+          }
+        : undefined;
     // 只保存显式选择，默认模型在发起每轮对话时解析。
     const modelRef = input.model ?? sessionConv?.modelRef;
     const config = resolveModel(modelRef);

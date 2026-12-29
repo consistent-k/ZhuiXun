@@ -4,6 +4,7 @@ import { tool, type ToolSet } from 'ai';
 
 import { selected, type SearchConfig } from '@/config/search';
 import { getWebSettings, searchConfig } from '@/config/settings-store';
+import { canonicalWebUrl, searchResultUrl } from '@/platform/web/canonical';
 
 import { querySchema, runProvider, type Hit, type Query } from './search-providers';
 import type { ReaderOptions } from './web-reader';
@@ -75,26 +76,20 @@ export function resolveSearchApproval(session: string | undefined, id: string, i
 }
 const cache = new Map<string, { expires: number; hits: Hit[] }>();
 export function rank(groups: Hit[][], limit: number) {
-    function canonical(raw: string) {
-        const url = URL.parse(raw);
-        if (!url) return raw;
-        url.hash = '';
-        // 仅去掉已知跟踪参数，保留文章 ID、页号等内容参数。
-        for (const name of [...url.searchParams.keys()])
-            if (/^(utm_.+|gclid|fbclid)$/i.test(name)) url.searchParams.delete(name);
-        return url.href;
-    }
     const map = new Map<string, { hit: Hit; score: number }>();
     // 按各服务内排名做倒数排名融合，避免直接比较不同引擎的分数。
     for (const hits of groups)
         hits.forEach((hit, i) => {
-            const id = canonical(hit.url);
-            const entry = map.get(id) ?? { hit: { ...hit, providers: [] as string[] }, score: 0 };
+            const id = canonicalWebUrl(hit.url);
+            const entry = map.get(id) ?? {
+                hit: { ...hit, url: searchResultUrl(hit.url), providers: [] as string[] },
+                score: 0
+            };
             if (hit.providers.some((name) => !entry.hit.providers.includes(name))) entry.score += 1 / (61 + i);
             entry.hit.providers = [...new Set([...entry.hit.providers, ...hit.providers])];
-            if (!entry.hit.title) entry.hit.title = hit.title;
+            if (hit.title.length > entry.hit.title.length) entry.hit.title = hit.title;
             if (!entry.hit.publishedAt && hit.publishedAt) entry.hit.publishedAt = hit.publishedAt;
-            if (!entry.hit.snippet) entry.hit.snippet = hit.snippet;
+            if (hit.snippet.length > entry.hit.snippet.length) entry.hit.snippet = hit.snippet;
             map.set(id, entry);
         });
     return [...map.values()]
@@ -141,11 +136,11 @@ export async function runSearch(config: SearchConfig, input: Query, session: str
         for (const p of providers) {
             const result = await run(p);
             rows.push(result);
-            // 空结果是一次有效检索，不向备用服务额外发送查询。访问策略拒绝也不能自动切换。
+            // 仅在显式配置故障切换时继续。每个备用目标仍独立执行域名、DNS 与重定向校验。
             if (
                 budget.aborted ||
-                (result.hits && !('filtered' in result && result.filtered)) ||
-                ['BLOCKED_HOST', 'INVALID_URL', '配置已变更'].includes(result.error ?? '')
+                (result.hits && (result.hits.length > 0 || !query.includeDomains?.length)) ||
+                result.error === '配置已变更'
             )
                 break;
         }
@@ -156,6 +151,15 @@ export async function runSearch(config: SearchConfig, input: Query, session: str
     return {
         ok: groups.length > 0,
         results: rank(groups, query.limit),
+        limitations: providers
+            .filter((p) => rows.some((r) => r.name === p.name))
+            .flatMap((p) => {
+                const fields: string[] = [];
+                if (query.language && !['brave', 'searxng'].includes(p.kind)) fields.push('language');
+                if (query.timeRange && p.kind === 'custom') fields.push('timeRange');
+                if (['custom', 'searxng'].includes(p.kind)) fields.push('limit 仅本地截取');
+                return fields.length ? [{ provider: p.name, notSent: fields }] : [];
+            }),
         cached: rows.every((r) => r.cached),
         errors,
         providers: rows.map((r) => r.name),
@@ -169,7 +173,7 @@ export function searchTools(sessionId?: string): ToolSet {
     return {
         WebSearch: tool({
             description:
-                '搜索公开资料，只传查询和筛选条件。不要输入敏感内容。摘要仅作线索，另用 WebFetch 核实原始页面。默认返回 ' +
+                '搜索公开资料，返回 limitations 列出未下发的筛选条件，不得视为已生效。不要输入敏感内容。摘要仅作线索，另用 WebFetch 核实原始页面。默认返回 ' +
                 config.limit +
                 ' 项。',
             inputSchema: querySchema,

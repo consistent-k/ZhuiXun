@@ -213,7 +213,7 @@ export function SearchSettings({ webEnabled, webDirty }: { webEnabled: boolean; 
                             </label>
                         </div>
                         <div className="web-access-hint">
-                            失败后切换会按列表顺序尝试备用服务，空结果不切换。并行搜索会同时查询所有启用的服务，可能多次计费。
+                            服务不可用或限定域名后无结果时会按顺序切换。并行搜索会同时查询所有启用的服务，同一服务的多个账号也会分别计费。
                         </div>
                     </details>
                 </>

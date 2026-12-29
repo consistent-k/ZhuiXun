@@ -6,9 +6,13 @@ import { createRoot } from 'react-dom/client';
 import { it, expect, vi } from 'vitest';
 
 import { ModelConnection } from '@/components/ModelConnection';
+import { Removal } from '@/pages/settings/components/ModelProviderPanel/Removal';
 import { SearchEditor } from '@/pages/settings/components/WebAccessPanel/SearchEditor';
 
-vi.mock('@/components/Modal', () => ({ default: ({ children }: { children: ReactNode }) => children }));
+vi.mock('@/components/Modal', () => ({
+    default: ({ children, onOk }: { children: ReactNode; onOk: () => void }) =>
+        h('div', {}, children, h('button', { 'data-confirm': 'yes', onClick: onOk }))
+}));
 // 仅替换下拉菜单交互，保留真实 Form 字段注册、联动、警告与折叠状态。
 vi.mock('antd', async (importOriginal) => ({
     ...(await importOriginal<typeof Antd>()),
@@ -110,3 +114,44 @@ it('搜索改成无认证时提示移除已存密钥', async () => {
         dispose();
     }
 });
+
+it.each([false, true])('删除默认项时跳过未配置模型，有可用替代=%s', async (available) => {
+    const remove = vi.fn();
+    const { host, dispose } = await mount(
+        h(Removal, {
+            provider: { name: 'a', kind: 'openai', models: ['m'], baseURL: 'https://example.org', configured: true },
+            active: 'a/m',
+            busy: false,
+            close: () => {},
+            remove,
+            options: [
+                { label: 'b', value: 'b/m', disabled: true },
+                { label: 'c', value: 'c/m', disabled: !available }
+            ]
+        })
+    );
+    try {
+        host.querySelector<HTMLButtonElement>('[data-confirm]')!.click();
+        expect(remove).toHaveBeenCalledWith(available ? 'c/m' : undefined);
+    } finally {
+        dispose();
+    }
+});
+it.each(['http://remote.example', 'http://localhost:8000', 'https://remote.example'])(
+    '远程明文传输提醒 %s',
+    async (baseURL) => {
+        const provider = { name: 'test', kind: 'openai-compatible' as const, baseURL, configured: true, models: [] };
+        const { host, dispose } = await mount(
+            h(
+                Form,
+                { initialValues: provider },
+                h(ModelConnection, { names: [], provider, expand: false, setExpanded: () => {} })
+            )
+        );
+        try {
+            expect(host.textContent?.includes('明文发送密钥')).toBe(baseURL === 'http://remote.example');
+        } finally {
+            dispose();
+        }
+    }
+);

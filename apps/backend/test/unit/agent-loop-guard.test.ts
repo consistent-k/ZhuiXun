@@ -413,3 +413,73 @@ it('多页历史中的标题、阅读结论和证据共享字符额度', async (
         content: [1, 2, 3].map(() => ({ output: { value: { nextOffset: 80 } } }))
     });
 });
+
+it('强调和行内代码的引用与跟踪参数不影响核对', () => {
+    expect(
+        citationGaps([
+            { role: 'user', content: 'test' },
+            {
+                role: 'tool',
+                content: [
+                    {
+                        type: 'tool-result',
+                        toolName: 'WebFetch',
+                        toolCallId: 'a',
+                        output: { type: 'json', value: { ok: true, url: 'https://example.org/a?x=1' } }
+                    }
+                ]
+            },
+            {
+                role: 'assistant',
+                content: [
+                    {
+                        type: 'tool-call',
+                        toolName: 'Write',
+                        toolCallId: 'b',
+                        input: {
+                            path: 'a.md',
+                            content: '**https://example.org/a?utm_source=test&x=1**！ `https://example.org/a?x=1`'
+                        }
+                    }
+                ]
+            },
+            {
+                role: 'tool',
+                content: [
+                    { type: 'tool-result', toolName: 'Write', toolCallId: 'b', output: { type: 'json', value: {} } }
+                ]
+            }
+        ])
+    ).toEqual([]);
+});
+it('历史保留完整证据，限制检索结果和地址', async () => {
+    const long = 'x'.repeat(18000);
+    const result = await boundCommandHistory({
+        steps: [],
+        messages: [
+            {
+                role: 'tool',
+                content: [
+                    {
+                        type: 'tool-result',
+                        toolName: 'WebFetch',
+                        toolCallId: 'p',
+                        output: {
+                            type: 'json',
+                            value: { url: long, evidence: [{ quote: 'abcdefgh' }], unverified: [long] }
+                        }
+                    },
+                    {
+                        type: 'tool-result',
+                        toolName: 'WebSearch',
+                        toolCallId: 's',
+                        output: { type: 'json', value: { results: [{ url: long }] } }
+                    }
+                ]
+            }
+        ]
+    });
+    expect(JSON.stringify(result)).toContain('abcdefgh');
+    expect(JSON.stringify(result)).not.toContain(long);
+    expect(JSON.stringify(result)).toContain('truncated');
+});

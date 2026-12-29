@@ -175,7 +175,7 @@ const config = {
     apiKey: 'fake'
 };
 const usage = { inputTokens: 10, outputTokens: 2, totalTokens: 12 } as LanguageModelUsage;
-function mockReader(quote: string) {
+function mockReader(quote: string, count = 1) {
     const model = new MockLanguageModelV4({
         doGenerate: async () => ({
             content: [
@@ -183,7 +183,7 @@ function mockReader(quote: string) {
                     type: 'text',
                     text: JSON.stringify({
                         answer: '答案',
-                        evidence: quote ? [{ claim: '主张', quote }] : [],
+                        evidence: quote ? Array.from({ length: count }, () => ({ claim: '主张', quote })) : [],
                         unverified: ['年份']
                     })
                 }
@@ -297,8 +297,8 @@ it('取消一个消费者不影响共享抓取，失败不入缓存', async () =
     expect(fetchReadablePage).toHaveBeenCalledTimes(1);
     vi.mocked(fetchReadablePage).mockRejectedValueOnce(new WebAccessError('TIMEOUT', '超时'));
     expect(await run({ url: page.url, refresh: true }, options)).toMatchObject({ ok: false });
-    expect(await run({ url: page.url }, options)).toMatchObject({ ok: true, cached: false });
-    expect(fetchReadablePage).toHaveBeenCalledTimes(3);
+    expect(await run({ url: page.url }, options)).toMatchObject({ ok: true, cached: true });
+    expect(fetchReadablePage).toHaveBeenCalledTimes(2);
 });
 it('子助手的独立阅读只计入对应运行，主会话不重复计费', async () => {
     const { createSubagentTools } = await import('@/agent/tools/delegation/subagent-tools');
@@ -412,4 +412,43 @@ it('无证据保留未核实项，极短匹配不采信', async () => {
         expect(out).toHaveProperty('fallback');
         if (!quote) expect(out).toHaveProperty('unverified', ['年份']);
     }
+});
+
+it('刷新隔离在途抓取，旧响应与刷新失败不能覆盖成功缓存', async () => {
+    const { pageLoader } = await import('@/agent/tools/builtin/web-pages');
+    const load = pageLoader('refresh-generation');
+    let finish!: (v: typeof page) => void;
+    vi.mocked(fetchReadablePage)
+        .mockImplementationOnce(
+            () =>
+                new Promise((resolve) => {
+                    finish = resolve;
+                })
+        )
+        .mockResolvedValueOnce({ ...page, content: 'fresh' });
+    const slow = load(page.url, settings);
+    const fresh = load(page.url, settings, true);
+    finish(page);
+    await slow;
+    expect((await fresh).content).toBe('fresh');
+    vi.mocked(fetchReadablePage).mockRejectedValueOnce(Error('failed'));
+    await expect(load(page.url, settings, true)).rejects.toThrow();
+    expect(await load(page.url, settings)).toMatchObject({ content: 'fresh', cached: true });
+});
+it('主会话阅读失败后能继续取证，同时保留用量不完整状态', async () => {
+    const reader = new WebReader(config);
+    vi.mocked(createModel).mockImplementationOnce(() => {
+        throw Error('network');
+    });
+    await reader.read('question', page.content);
+    mockReader('Synthetic');
+    expect(await reader.read('question', page.content)).toHaveProperty('evidence');
+    expect(reader.merge(usage).totalTokens).toBeUndefined();
+});
+
+it('七条已核对证据保留前六条', async () => {
+    mockReader('Synthetic', 7);
+    expect(await new WebReader(config).read('问题', page.content)).toMatchObject({
+        evidence: Array.from({ length: 6 }, () => ({ quote: 'Synthetic' }))
+    });
 });

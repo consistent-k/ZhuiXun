@@ -8,6 +8,7 @@
 import type { JSONObject } from '@ai-sdk/provider';
 import type { Instructions, ModelMessage } from 'ai';
 
+import { canonicalWebUrl } from '@/platform/web/canonical';
 export interface PrepareStepInput {
     messages: ModelMessage[];
     steps: readonly unknown[];
@@ -56,7 +57,9 @@ export function boundHistory(messages: ModelMessage[]) {
     const copy = messages.map((message, index): ModelMessage => {
         if (message.role !== 'tool') return message;
         const latest = index === messages.length - 1;
-        const pages = message.content.filter((p) => p.type === 'tool-result' && p.toolName === 'WebFetch').length;
+        const pages = message.content.filter(
+            (p) => p.type === 'tool-result' && ['WebFetch', 'WebSearch'].includes(p.toolName)
+        ).length;
         if (latest && !pages) return message;
         function clip(text: string, limit: number) {
             if (text.length <= limit) return text;
@@ -74,7 +77,7 @@ export function boundHistory(messages: ModelMessage[]) {
             ...message,
             content: message.content.map((part) => {
                 if (part.type !== 'tool-result') return part;
-                const web = part.toolName === 'WebFetch';
+                const web = part.toolName === 'WebFetch' || part.toolName === 'WebSearch';
                 const skill = part.toolName === 'load_skill';
                 if (!web && (latest || (!skill && part.toolName !== 'Bash'))) return part;
                 // 同一步多页并行按批分摊，旧步骤只保留可回查摘要。技能首读保留当前页全文。
@@ -106,10 +109,21 @@ export function boundHistory(messages: ModelMessage[]) {
                         }
                         remaining -= n;
                     };
+                    // URL 不得截成另一个可点击地址；放不下则标注省略。
+                    for (const k of ['url', 'finalUrl']) {
+                        const url = value[k];
+                        if (typeof url !== 'string') continue;
+                        if (url.length > limit / 5) {
+                            delete value[k];
+                            changed = true;
+                            value.truncated = true;
+                            value.urlOmitted = true;
+                        } else remaining -= url.length;
+                    }
                     take('title', Math.min(512, Math.floor(limit / 8)));
                     take('answer', Math.floor(limit / 3));
                     take('fallback', 200);
-                    for (const key of ['unverified', 'evidence']) {
+                    for (const key of ['evidence', 'unverified', 'results']) {
                         const items = value[key];
                         if (!Array.isArray(items)) continue;
                         // 只保留完整证据项，不截断引文后假装是完整原文。
@@ -151,8 +165,7 @@ export function citationGaps(messages: ModelMessage[]) {
         if (typeof raw !== 'string' || !URL.canParse(raw)) return;
         const url = new URL(raw);
         if (!['https:', 'http:'].includes(url.protocol)) return;
-        url.hash = '';
-        return url.href;
+        return canonicalWebUrl(url.href);
     }
     function record(raw: unknown) {
         const url = normalize(raw);
@@ -193,7 +206,7 @@ export function citationGaps(messages: ModelMessage[]) {
                         if (char === '(') depth++;
                         raw += char;
                     }
-                    const url = normalize(raw.replace(/&amp;/gi, '&').replace(/[.,!?]+$/, ''));
+                    const url = normalize(raw.replace(/&amp;/gi, '&').replace(/[.,!?*。，！？；：）】》`]+$/u, ''));
                     if (url) links.add(url);
                 }
             }

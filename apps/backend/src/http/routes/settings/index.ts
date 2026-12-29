@@ -8,6 +8,7 @@ import { discoverModels, modelFailure } from '@/agent/model/discovery';
 import { createModel } from '@/agent/model/provider';
 import { runProvider } from '@/agent/tools/builtin/search-providers';
 import { hasModelAuth } from '@/config/model-auth';
+import { normalizeHostPattern } from '@/config/public-url';
 import {
     addProvider,
     APP_PREFS_DEFAULTS,
@@ -256,7 +257,8 @@ const webHostRule = z
     .trim()
     .min(1)
     .max(253)
-    .regex(/^(\*|(\*\.)?[a-z0-9][a-z0-9._-]*)$/i, '仅支持域名或 *.example.com 形式');
+    .transform(normalizeHostPattern)
+    .refine(Boolean, '仅支持域名或 *.example.com，不要填写协议或端口');
 
 const webWriteSchema = z.object({
     enabled: z.boolean().optional(),

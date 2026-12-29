@@ -494,6 +494,15 @@ it('旧配置地址只在列表和导出保留主机与路径', async () => {
             expect(items?.[0].baseURL).toBe('https://example.test/v1');
             expect(JSON.stringify(items)).not.toContain('old-secret');
         }
+        const view = store.listProviders()[0];
+        store.updateProvider(view.name, { name: 'renamed', baseURL: view.baseURL, apiKey: '' });
+        store.importSettings(store.exportSettings());
+        expect(store.getProvider('renamed')).toMatchObject({
+            baseURL: 'https://legacy:private@example.test/v1?token=old-secret',
+            apiKey: provider.apiKey
+        });
+        const { redact } = await import('@/platform/logging/redact');
+        expect(redact('private old-secret')).not.toMatch(/private|old-secret/);
     } finally {
         await fs.writeFile(file, saved);
     }
@@ -510,4 +519,10 @@ it('未配置远程服务时禁止默认激活，允许本机免密服务', asyn
         baseURL: 'http://localhost:11434/v1'
     });
     expect(settingsStore.getModelSettings().activeModel).toBe('local/m');
+});
+
+it('国际化域名保存为 ASCII，端口规则明确拒绝', async () => {
+    const out = await request('web', 'PUT', { blockedHosts: ['例子.测试'] });
+    expect(out.data).toMatchObject({ blockedHosts: [new URL('https://例子.测试').hostname] });
+    await request('web', 'PUT', { blockedHosts: ['example.com:443'] }, 400);
 });

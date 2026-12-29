@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 
 import type { WebSettingsView } from '@zhuixun/shared';
 
@@ -29,9 +29,11 @@ export function pageLoader(scope: string = randomUUID(), sameOriginOnly = false)
             timeoutMs,
             maxBytes
         };
-        const key = JSON.stringify([scope, url.split('#')[0], policy]);
+        const key = createHash('sha256')
+            .update(JSON.stringify([scope, URL.parse(url)?.href.split('#')[0] ?? url, policy]))
+            .digest('hex');
         const entry = pages.get(key);
-        if (entry) {
+        if (entry && !refresh) {
             remove(key);
             if (!refresh && entry.expires > Date.now()) {
                 pages.set(key, entry);
@@ -39,7 +41,8 @@ export function pageLoader(scope: string = randomUUID(), sameOriginOnly = false)
                 return { ...entry.page, url, cached: true };
             }
         }
-        let job = jobs.get(key);
+        // 强制刷新单独启动，只有最新请求能替换缓存，失败时保留上次成功结果。
+        let job = refresh ? undefined : jobs.get(key);
         if (!job) {
             // 截断在每次读取时完成。底层仍执行解压后字节限制、超时和重定向检查。
             const controller = new AbortController();
@@ -49,7 +52,8 @@ export function pageLoader(scope: string = randomUUID(), sameOriginOnly = false)
                 maxChars: Number.MAX_SAFE_INTEGER
             })
                 .then((page) => {
-                    if (!controller.signal.aborted && page.content.length <= SIZE) {
+                    if (jobs.get(key) === job && !controller.signal.aborted && page.content.length <= SIZE) {
+                        remove(key);
                         while (pages.size >= 64 || chars + page.content.length > SIZE)
                             remove(pages.keys().next().value!);
                         pages.set(key, { page, expires: Date.now() + TTL });
@@ -79,8 +83,8 @@ export function pageLoader(scope: string = randomUUID(), sameOriginOnly = false)
             return { ...page, url, cached: false };
         } finally {
             if (abort) signal?.removeEventListener('abort', abort);
-            if (--job.consumers === 0 && jobs.get(key) === job) {
-                jobs.delete(key);
+            if (--job.consumers === 0 && !job.controller.signal.aborted && signal?.aborted) {
+                if (jobs.get(key) === job) jobs.delete(key);
                 job.controller.abort();
             }
         }

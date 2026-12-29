@@ -100,7 +100,7 @@ export function normalizeSearch(input: unknown, old?: SearchConfig): SearchConfi
         }
     }
     // 沿用已存密钥后再比较，避免空输入绕过重复计费检查。
-    const unique = new Set(data.providers.map((p) => JSON.stringify([p.kind, p.endpoint, p.apiKey])));
+    const unique = new Set(data.providers.map((p) => JSON.stringify([p.endpoint.replace(/\/+$/, ''), p.apiKey])));
     if (unique.size !== data.providers.length) throw Error('同一搜索服务和密钥不能重复添加');
     if (data.enabled && !data.providers.some((p) => p.id === data.defaultId && p.enabled))
         throw Error('请先启用并选择默认搜索服务');

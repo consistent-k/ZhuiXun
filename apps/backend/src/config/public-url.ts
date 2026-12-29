@@ -1,4 +1,5 @@
 import { isIP } from 'node:net';
+import { domainToASCII } from 'node:url';
 
 /**
  * Web 访问的错误码。工具层据此返回结构化错误，前端不依赖具体文案。
@@ -68,9 +69,21 @@ function hostWithoutTrailingDot(hostname: string): string {
     return hostname.toLowerCase().replace(/\.+$/, '');
 }
 
+export function normalizeHostPattern(raw: string) {
+    const pattern = raw
+        .trim()
+        .toLowerCase()
+        .replace(/^\.+|\.+$/g, '');
+    if (pattern === '*') return pattern;
+    const wildcard = pattern.startsWith('*.');
+    const domain = wildcard ? pattern.slice(2) : pattern;
+    if (!/^[\p{L}\p{M}\p{N}._-]+$/u.test(domain)) return '';
+    const ascii = domainToASCII(domain);
+    return ascii && ascii.length <= 253 && /^[a-z0-9][a-z0-9._-]*$/.test(ascii) ? (wildcard ? '*.' : '') + ascii : '';
+}
 /** 单条 host 规则匹配：`*` 全匹配，`*.example.com` 匹配子域与自身。 */
 export function matchesHost(host: string, pattern: string): boolean {
-    const p = pattern.trim().toLowerCase().replace(/^\.+/, '').replace(/\.+$/, '');
+    const p = normalizeHostPattern(pattern);
     if (!p) return false;
     if (p === '*') return true;
     if (p.startsWith('*.')) {
@@ -114,7 +127,17 @@ function isPublicIpv4(ip: string): boolean {
 
 /** 公网 IPv6 判定。IPv4-mapped / NAT64 形式拆出内嵌 IPv4 再判定。 */
 function isPublicIpv6(ip: string): boolean {
-    const s = ip.toLowerCase();
+    // 先统一 DNS 返回的展开写法与 URL 字面量，再判断特殊用途前缀。
+    const s = URL.parse('http://[' + ip + ']/')?.hostname.slice(1, -1);
+    if (!s) return false;
+    if (
+        s.startsWith('2002:') ||
+        s.startsWith('2001::') ||
+        s.startsWith('2001:0:') ||
+        s.startsWith('64:ff9b:1:') ||
+        /^fe[c-f]/.test(s)
+    )
+        return false;
     if (s === '::' || s === '::1') return false;
 
     // 点分形式（部分解析器会保留）：::ffff:127.0.0.1 / 64:ff9b::10.0.0.1
