@@ -87,9 +87,9 @@ describe('Web audit URL masking', () => {
     ])('masks the exact sensitive query key %s', (key) => {
         const masked = new URL(audit.maskUrl(`https://example.com/path?${key}=private-value&topic=public#section`));
         expect(masked.searchParams.get(key)).toBe('***');
-        expect(masked.searchParams.get('topic')).toBe('public');
+        expect(masked.searchParams.get('topic')).toBe('***');
         expect(masked.pathname).toBe('/path');
-        expect(masked.hash).toBe('#section');
+        expect(masked.hash).toBe('');
         expect(masked.href).not.toContain('private-value');
     });
 
@@ -101,14 +101,14 @@ describe('Web audit URL masking', () => {
         );
         expect(masked.searchParams.getAll('token')).toEqual(['***']);
         expect(masked.searchParams.get('auth')).toBe('***');
-        expect(masked.searchParams.get('mytoken')).toBe('safe');
-        expect(masked.searchParams.get('keynote')).toBe('ok');
-        expect(masked.searchParams.get('topic')).toBe('a b');
+        expect(masked.searchParams.get('mytoken')).toBe('***');
+        expect(masked.searchParams.get('keynote')).toBe('***');
+        expect(masked.searchParams.get('topic')).toBe('***');
     });
 
-    it('preserves a valid URL without query secrets and returns malformed input unchanged', () => {
+    it('preserves a valid URL without query secrets and redacts malformed input', () => {
         expect(audit.maskUrl('https://example.com/path')).toBe('https://example.com/path');
-        expect(audit.maskUrl('not a URL')).toBe('not a URL');
+        expect(audit.maskUrl('not a URL')).toBe('[invalid URL]');
     });
 });
 
@@ -172,7 +172,7 @@ describe('Web audit persistence under temporary homedir', () => {
         audit.recordWebAudit(entry({ host: '' }));
         const records = await waitForRecords(3);
         expect(records.map((record) => record.host)).toEqual(['example.com:80', '', '']);
-        expect(records[1]).toMatchObject({ url: 'invalid URL', ok: false, errorCode: 'INVALID_URL' });
+        expect(records[1]).toMatchObject({ url: '[invalid URL]', ok: false, errorCode: 'INVALID_URL' });
         expect(records[1]).not.toHaveProperty('status');
         expect(records[1]).not.toHaveProperty('bytes');
         expect(records[1]).not.toHaveProperty('truncated');
@@ -229,4 +229,12 @@ describe('Web audit persistence under temporary homedir', () => {
         expect(mkdir).toHaveBeenCalledExactlyOnceWith(auditDir, { recursive: true });
         expect(append).not.toHaveBeenCalled();
     });
+});
+
+it('失败审计不写用户信息、签名和片段', async () => {
+    audit.recordWebAudit(
+        entry({ url: 'https://name:password@example.org/a?X-Amz-Signature=secret#access_token=private', ok: false })
+    );
+    await audit.flushWebAudit();
+    expect(JSON.stringify(await readRecords())).not.toMatch(/password|secret|private/);
 });

@@ -11,6 +11,7 @@ import type { SkillRegistry } from '@/modules/skills';
 import type { AgentRuntimeOptions, AgentWorkspace, TurnFlags } from '../types';
 
 import { buildToolApproval } from './approval';
+import { claimPlanStep } from './plan-step';
 import { delegatedShell } from './tools';
 
 // 同名 MCP 工具不能借用内置工具的权限，尤其不能被当作只读工具。
@@ -64,8 +65,8 @@ export async function desktopDelegation({
     // 子任务没有审批界面。沙盒要求逐页批准且无允许域名时，只有主会话能实际取证。
     const web = getWebSettings();
     const childWeb =
-        !!webTools.WebFetch &&
-        assembly.source('WebFetch') === 'web' &&
+        ((!!webTools.WebFetch && assembly.source('WebFetch') === 'web') ||
+            (!!webTools.WebSearch && assembly.source('WebSearch') === 'web')) &&
         web.requireApproval !== 'always' &&
         (workspace?.sandbox?.network !== 'ask' || web.allowedHosts.length > 0);
     const childTools = await delegatedShell(registry, workspace);
@@ -77,6 +78,13 @@ export async function desktopDelegation({
             !!shellTools.Edit &&
             !!assembly.tools.Edit,
         ...delegation,
+        startRun: async (row, controller) => {
+            if (!row.taskId && !row.independent) {
+                const issue = claimPlanStep(turnFlags, 'unlinked');
+                if (issue) return issue;
+            }
+            return delegation.startRun(row, controller);
+        },
         onProgress: runtime?.onAgentProgress,
         hooks: runtime?.hooks,
         scope,
@@ -84,9 +92,14 @@ export async function desktopDelegation({
         cwd: workspace?.primaryDir ?? workspace?.temporaryDir,
         continuing: !!runtime?.continuing,
         goalExecutionId: runtime?.goalExecutionId,
+        childWeb,
         extraTools: () => {
             const selected: ToolSet = {};
-            if (childWeb) selected.WebFetch = webTools.WebFetch;
+            if (childWeb) {
+                if (webTools.WebFetch && assembly.source('WebFetch') === 'web') selected.WebFetch = webTools.WebFetch;
+                if (webTools.WebSearch && assembly.source('WebSearch') === 'web')
+                    selected.WebSearch = webTools.WebSearch;
+            }
             if (!runtime?.background && sessionId && turnId) {
                 for (const name of ['Bash', 'Write', 'Edit', ...assembly.mcpNames]) {
                     if (

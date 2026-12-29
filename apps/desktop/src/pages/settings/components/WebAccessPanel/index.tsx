@@ -1,5 +1,5 @@
 import { useRequest } from 'ahooks';
-import { App, Button, ConfigProvider, Input, InputNumber, Radio, Switch } from 'antd';
+import { App, Button, ConfigProvider, Input, InputNumber, Radio, Switch, Tabs } from 'antd';
 import { useState } from 'react';
 
 import { LoadFailure, LoadingState } from '@/components/ContentState';
@@ -8,13 +8,14 @@ import { fetchWebSettingsApi, testWebFetchApi, updateWebSettingsApi } from '@/se
 import type { WebSettingsView } from '@/services';
 
 import { webPatch } from './draft';
+import { SearchSettings } from './SearchSettings';
 import useStyles from './styles';
 
 /**
- * Web 访问设置面板（本期仅 WebFetch）。
+ * Web 访问设置面板。
  *
  * 真源在后端 settings.json；面板维护一份草稿，点「保存」后以后端返回为准。
- * 搜索相关配置在 WebSearch 阶段再新增，这里不预留无效输入项。
+ * 搜索服务单独提交，测试只读取已保存配置。
  */
 export function WebAccessPanel() {
     const { styles, cx } = useStyles();
@@ -93,45 +94,80 @@ export function WebAccessPanel() {
         }
     };
 
-    return (
-        <div className={cx('web-access-panel', styles.toString())}>
-            <ConfigProvider componentDisabled={busy}>
-                <div className="web-access-rows">
-                    <div className="web-access-row">
-                        <div>
-                            <div className="web-access-title">开启 Web 访问</div>
-                            <div className="web-access-hint">网址和正文会发送给模型服务并写入会话记录。</div>
+    const reading = (
+        <ConfigProvider componentDisabled={busy}>
+            <div className="web-access-rows">
+                <div className="web-access-row">
+                    <div>
+                        <div className="web-access-title">允许网页访问</div>
+                        <div className="web-access-hint">
+                            同时控制网页读取和搜索。网址和正文会发送给模型并写入会话。
                         </div>
-                        <Switch
-                            aria-label="开启 Web 访问"
-                            checked={form.enabled}
-                            onChange={(checked) => patch('enabled', checked)}
-                        />
                     </div>
-
-                    <div className="web-access-row">
-                        <div className="web-access-title">允许读取网页（WebFetch）</div>
-                        <Switch
-                            aria-label="允许读取网页"
-                            checked={form.fetchEnabled}
-                            disabled={busy || !form.enabled}
-                            onChange={(checked) => patch('fetchEnabled', checked)}
-                        />
-                    </div>
-
-                    <div className="web-access-row">
-                        <div className="web-access-title">网页读取确认方式</div>
-                        <Radio.Group
-                            aria-label="网页读取确认方式"
-                            value={form.requireApproval}
-                            onChange={(event) => patch('requireApproval', event.target.value)}
-                        >
-                            <Radio value="never">自动放行</Radio>
-                            <Radio value="always">每次确认</Radio>
-                        </Radio.Group>
-                    </div>
+                    <Switch
+                        aria-label="允许网页访问"
+                        checked={form.enabled}
+                        onChange={(enabled) => patch('enabled', enabled)}
+                    />
+                </div>
+                <div className="web-access-row">
+                    <div className="web-access-title">允许网页读取</div>
+                    <Switch
+                        aria-label="允许网页读取"
+                        disabled={!form.enabled}
+                        checked={form.fetchEnabled}
+                        onChange={(value) => patch('fetchEnabled', value)}
+                    />
                 </div>
 
+                <div className="web-access-row">
+                    <div className="web-access-title">读取与搜索确认方式</div>
+                    <Radio.Group
+                        aria-label="读取与搜索确认方式"
+                        value={form.requireApproval}
+                        onChange={(event) => patch('requireApproval', event.target.value)}
+                    >
+                        <Radio value="never">自动放行</Radio>
+                        <Radio value="always">每次确认</Radio>
+                    </Radio.Group>
+                </div>
+            </div>
+
+            <details className="web-group">
+                <summary>
+                    域名规则<span>{allowedText.trim() || blockedText.trim() ? '已设置规则' : '未设置'}</span>
+                </summary>
+                <div className="web-access-hint">
+                    每行一个域名，支持 *.example.com。禁止列表优先，规则也适用于搜索服务。
+                </div>
+                <div className="web-access-columns">
+                    <label className="web-access-field">
+                        <span className="web-access-field-label">允许的域名（留空表示不限制）</span>
+                        <Input.TextArea
+                            rows={3}
+                            placeholder={'example.com\n*.wikipedia.org'}
+                            value={allowedText}
+                            onChange={(event) => setAllowedText(event.target.value)}
+                        />
+                    </label>
+                    <label className="web-access-field">
+                        <span className="web-access-field-label">禁止的域名</span>
+                        <Input.TextArea
+                            rows={3}
+                            placeholder={'internal.example.com'}
+                            value={blockedText}
+                            onChange={(event) => setBlockedText(event.target.value)}
+                        />
+                    </label>
+                </div>
+            </details>
+            <details className="web-group">
+                <summary>
+                    请求限制与代理
+                    <span>
+                        {form.timeoutMs / 1000} 秒 · {form.proxyUrl.trim() ? '手动代理' : '自动代理'}
+                    </span>
+                </summary>
                 <div className="web-access-grid">
                     <label className="web-access-field">
                         <span className="web-access-field-label">超时（秒）</span>
@@ -146,7 +182,7 @@ export function WebAccessPanel() {
                         />
                     </label>
                     <label className="web-access-field">
-                        <span className="web-access-field-label">解压后完整响应上限（KiB）</span>
+                        <span className="web-access-field-label">解压后上限（KiB）</span>
                         <InputNumber
                             min={64}
                             max={10 * 1024}
@@ -158,7 +194,7 @@ export function WebAccessPanel() {
                         />
                     </label>
                     <label className="web-access-field">
-                        <span className="web-access-field-label">返回正文上限（字符）</span>
+                        <span className="web-access-field-label">正文上限（字符）</span>
                         <InputNumber
                             min={1000}
                             max={100_000}
@@ -180,67 +216,63 @@ export function WebAccessPanel() {
                         />
                     </label>
                 </div>
-
-                <div className="web-access-columns">
-                    <label className="web-access-field">
-                        <span className="web-access-field-label">允许的域名（留空表示不限制）</span>
-                        <Input.TextArea
-                            rows={4}
-                            placeholder={'example.com\n*.wikipedia.org'}
-                            value={allowedText}
-                            onChange={(event) => setAllowedText(event.target.value)}
-                        />
-                    </label>
-                    <label className="web-access-field">
-                        <span className="web-access-field-label">禁止的域名（优先于允许列表）</span>
-                        <Input.TextArea
-                            rows={4}
-                            placeholder={'internal.example.com'}
-                            value={blockedText}
-                            onChange={(event) => setBlockedText(event.target.value)}
-                        />
-                    </label>
-                </div>
-                <div className="web-access-hint web-access-hint--block">每行一个域名，支持 *.example.com。</div>
-
-                <div className="web-access-actions">
-                    <Button type="primary" disabled={busy || !dirty} loading={saving} onClick={handleSave}>
-                        保存
+            </details>
+            <div className="web-access-test">
+                <div className="web-access-title">测试网页读取</div>
+                {dirty && <div className="web-access-hint">保存读取设置后即可测试。</div>}
+                <div className="web-access-test-row">
+                    <Input
+                        placeholder="https://example.com"
+                        aria-label="测试网址"
+                        value={testUrl}
+                        onChange={(event) => {
+                            setTestUrl(event.target.value);
+                            setTestResult(null);
+                        }}
+                        onPressEnter={handleTest}
+                    />
+                    <Button loading={testing} disabled={busy || dirty || !testUrl.trim()} onClick={handleTest}>
+                        测试读取
                     </Button>
                 </div>
-
-                <div className="web-access-test">
-                    <div className="web-access-title">连通性测试</div>
-                    {dirty && <div className="web-access-hint">请先保存修改再测试。</div>}
-                    <div className="web-access-test-row">
-                        <Input
-                            placeholder="https://example.com"
-                            aria-label="测试网址"
-                            value={testUrl}
-                            onChange={(event) => {
-                                setTestUrl(event.target.value);
-                                setTestResult(null);
-                            }}
-                            onPressEnter={handleTest}
-                        />
-                        <Button loading={testing} disabled={busy || dirty || !testUrl.trim()} onClick={handleTest}>
-                            测试
-                        </Button>
+                {!dirty && testResult && (
+                    <div
+                        role="status"
+                        className={
+                            testResult.ok
+                                ? 'web-access-test-result web-access-test-result--ok'
+                                : 'web-access-test-result web-access-test-result--error'
+                        }
+                    >
+                        {testResult.ok ? '抓取成功' : '抓取失败'} · {testResult.ms}ms · {testResult.detail}
                     </div>
-                    {!dirty && testResult && (
-                        <div
-                            role="status"
-                            className={
-                                testResult.ok
-                                    ? 'web-access-test-result web-access-test-result--ok'
-                                    : 'web-access-test-result web-access-test-result--error'
-                            }
-                        >
-                            {testResult.ok ? '抓取成功' : '抓取失败'} · {testResult.ms}ms · {testResult.detail}
-                        </div>
-                    )}
-                </div>
-            </ConfigProvider>
+                )}
+            </div>
+
+            <div className={cx('web-access-actions', dirty && 'is-dirty')}>
+                {dirty && (
+                    <Button disabled={busy} onClick={() => applyForm(data)}>
+                        撤销修改
+                    </Button>
+                )}
+                <Button type="primary" disabled={busy || !dirty} loading={saving} onClick={handleSave}>
+                    保存读取设置
+                </Button>
+            </div>
+        </ConfigProvider>
+    );
+    return (
+        <div className={cx('web-access-panel', styles.toString())}>
+            <Tabs
+                items={[
+                    { key: 'read', label: dirty ? '网页读取 · 未保存' : '网页读取', children: reading },
+                    {
+                        key: 'search',
+                        label: '网页搜索',
+                        children: <SearchSettings webEnabled={data.enabled} webDirty={dirty || busy} />
+                    }
+                ]}
+            />
         </div>
     );
 }

@@ -144,11 +144,13 @@ export function createSkillTools(registry: SkillRegistry, options: SkillToolOpti
 
     const metaTools = {
         load_skill: tool({
-            description: '读取技能流程和本轮工具信息。加载不会执行流程，收到 instructions 后按需调用工具。',
+            description:
+                '仅加载范围匹配的技能，公开调研勿加载内部知识库。长流程按 nextOffset 续读，执行前读完相关要求。加载不会执行流程，收到 instructions 后按需调用工具。',
             inputSchema: z.object({
+                offset: z.number().int().nonnegative().optional(),
                 skillId: z.string().describe('要加载的技能 ID（取自 list_skills / 技能目录中列出的 id）')
             }),
-            execute: async ({ skillId: requestedId }) => {
+            execute: async ({ skillId: requestedId, offset = 0 }) => {
                 log.info('load_skill 被调用', { skillId: requestedId });
                 // 停用的技能不允许加载：否则模型仍能通过 load_skill 注入其 systemPrompt/行为，
                 // 绕过前端「停用」。availableSkills 也只返回启用的，避免把停用 id 泄露给模型。
@@ -192,6 +194,17 @@ export function createSkillTools(registry: SkillRegistry, options: SkillToolOpti
                 // 本轮该技能新增可用的工具 = 技能自带代码工具 + allowed-tools 解析命中的 shell/MCP 工具。
                 // 解析 allowed-tools 需要候选池（shell + MCP），只有渐进式模式会传入 getBindingPools。
                 // 名称冲突时技能自带代码工具优先（它做过名称归一等处理）。
+                // 后续分页只读文档，不重复覆盖已挂载的工具实例。
+                if (offset && offset >= skill.systemPrompt.length)
+                    return { success: false, error: '技能正文偏移超出范围' };
+                const end = offset + 12000;
+                const page = {
+                    instructions: skill.systemPrompt.slice(offset, end),
+                    ...(end < skill.systemPrompt.length
+                        ? { nextOffset: end, totalChars: skill.systemPrompt.length }
+                        : {})
+                };
+                if (offset) return { success: true, skillId: skill.id, ...page };
                 let extraTools: ToolSet = { ...(skill.tools || {}) };
                 if (getBindingPools && skill.allowedTools && skill.allowedTools.length > 0) {
                     try {
@@ -226,7 +239,7 @@ export function createSkillTools(registry: SkillRegistry, options: SkillToolOpti
                     skillId: skill.id,
                     name: skill.name,
                     description: skill.description,
-                    instructions: skill.systemPrompt,
+                    ...page,
                     directory: location.directory,
                     files: location.files,
                     runtimeTools,

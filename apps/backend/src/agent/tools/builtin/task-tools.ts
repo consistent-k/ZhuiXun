@@ -30,8 +30,9 @@ export function createTaskTools(
     sessionId?: string,
     updatePlan?: (
         session: string | undefined,
-        patches: Array<TaskUpdateInput & { acceptance?: string }>
-    ) => Promise<TaskBatchResult>
+        patches: Array<TaskUpdateInput & { acceptance?: string; takeoverOf?: string }>
+    ) => Promise<TaskBatchResult>,
+    beforeCreate?: () => string | undefined
 ) {
     const statusEnum = z.enum(['pending', 'in_progress', 'completed']) satisfies z.ZodType<TaskStatus>;
 
@@ -40,7 +41,7 @@ export function createTaskTools(
             description: [
                 '为当前多步骤任务创建任务清单（一次可建多条）。',
                 '当任务包含 3 个及以上步骤、或用户给出多项要求时，开工前先建清单，让用户看到计划与进度。',
-                '服务端会为每条任务分配自增 id；后续用 TaskUpdate 按 id 更新状态。',
+                '不要同一步派发未关联工作。服务端会为每条任务分配自增 id；后续用 TaskUpdate 按 id 更新状态。',
                 '不要为一两步的简单任务建清单。'
             ].join(''),
             inputSchema: z.object({
@@ -59,6 +60,8 @@ export function createTaskTools(
                     .describe('要创建的任务列表')
             }),
             execute: async ({ tasks }) => {
+                const error = beforeCreate?.();
+                if (error) return { ok: false, error };
                 const all = await store.create(sessionId, tasks);
                 return { ok: true, tasks: all };
             }
@@ -81,6 +84,13 @@ export function createTaskTools(
                     .array(
                         z.object({
                             taskId: z.coerce.string().describe('要更新的任务 id'),
+                            takeoverOf: z
+                                .string()
+                                .uuid()
+                                .optional()
+                                .describe(
+                                    '主会话亲自补做并核验后填已领取的失败 task 的 runId，acceptance 写明补做内容与来源。复核和提案禁止接管。'
+                                ),
                             acceptance: z
                                 .string()
                                 .trim()

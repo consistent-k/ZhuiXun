@@ -3,6 +3,7 @@ import { ToolLoopAgent, type ToolSet } from 'ai';
 import { capabilitiesOf } from '@/agent/context/capabilities';
 import { buildDesktopInstructions } from '@/agent/context/prompts';
 import { createModel } from '@/agent/model/provider';
+import { WebReader } from '@/agent/tools/builtin/web-reader';
 import { ToolAssembly } from '@/agent/tools/core/assembly';
 import { createSkillCallRepair } from '@/agent/tools/skills/skill-call-repair';
 import { createSkillTools } from '@/agent/tools/skills/skill-tools';
@@ -80,7 +81,11 @@ export async function createRoutedAgent(
     }
 
     // 内置 Web 工具（本期 WebFetch）。放在 shell 之后、MCP 之前，保持 MCP 覆盖语义不变。
-    const webTools = createWebToolsSafely(workspace?.sandbox);
+    const webTools = createWebToolsSafely(
+        workspace?.sandbox,
+        sessionId,
+        (turnFlags.reader ??= new WebReader(modelConfig))
+    );
     const webToolNames = Object.keys(webTools);
     assembly.mount('web', webTools);
     if (webToolNames.length > 0) {

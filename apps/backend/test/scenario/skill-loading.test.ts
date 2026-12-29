@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
-import { tool } from 'ai';
+import { tool, type UIMessage } from 'ai';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 
@@ -11,6 +11,7 @@ import {
     addProvider,
     deleteProvider,
     listProviders,
+    saveSearchSettings,
     setActiveModel,
     updateAppSettings,
     updateWebSettings
@@ -22,6 +23,7 @@ import { getPermissionStore } from '@/modules/permission';
 import type { LoadedSkill, SkillMetadata } from '@/modules/skills';
 import { WebAccessError } from '@/platform/web';
 import type * as WebModule from '@/platform/web';
+import type * as FetchModule from '@/platform/web/fetcher';
 
 import {
     approvalOf,
@@ -33,12 +35,16 @@ import {
     userMessage
 } from '../helpers/scenario';
 
-const state = vi.hoisted(() => ({ model: undefined as unknown, fetch: vi.fn() }));
+const state = vi.hoisted(() => ({ model: undefined as unknown, fetch: vi.fn(), search: vi.fn() }));
 vi.mock('@/agent/model/provider', async (original) => ({
     ...(await original<typeof ProviderModule>()),
     createModel: () => state.model
 }));
 // 只替换网页抓取边界；WebFetch schema、执行映射、SDK 循环和审批均走生产实现。
+vi.mock('@/platform/web/fetcher', async (original) => ({
+    ...(await original<typeof FetchModule>()),
+    requestUrl: state.search
+}));
 vi.mock('@/platform/web', async (original) => ({
     ...(await original<typeof WebModule>()),
     fetchReadablePage: state.fetch
@@ -467,4 +473,88 @@ it.each([false, true])('applies MCP deny to a late connection (history=%s)', asy
     expect(adapter.getAllTools).toHaveBeenCalledTimes(2);
     expect(approvalOf(result, 'server_lookup')).toBe('denied');
     expect(execute).not.toHaveBeenCalled();
+});
+
+it.each(['routed', 'progressive'] as const)(
+    '%s executes query-only WebSearch through the approval pipeline',
+    async (agentMode) => {
+        const settings = {
+            enabled: true,
+            defaultId: 's',
+            strategy: 'single',
+            limit: 5,
+            providers: [
+                { id: 's', enabled: true, name: 'Local', kind: 'searxng', endpoint: 'https://search.invalid/search' }
+            ]
+        };
+        updateWebSettings({ enabled: true, fetchEnabled: false });
+        saveSearchSettings(settings);
+        try {
+            state.search.mockReset().mockResolvedValue({
+                status: 200,
+                body: Buffer.from(
+                    JSON.stringify({
+                        results: [{ url: 'https://search.invalid/item', title: '示例标题', content: 'snippet' }]
+                    })
+                )
+            });
+            const model = scriptedModel([
+                { toolCalls: [{ name: 'WebSearch', input: { query: 'synthetic' } }] },
+                { text: '完成' }
+            ]);
+            state.model = model;
+            const result = await runScenarioTurn(
+                { messages: [userMessage('搜索资料')], sessionId: randomUUID(), agentMode },
+                registryFixture()
+            );
+            expectToolSequence(result, ['WebSearch']);
+            expect(approvalOf(result, 'WebSearch')).toBe('executed');
+            expect(state.search).toHaveBeenCalledOnce();
+            expect(JSON.stringify(model.doStreamCalls[1].prompt)).toContain('示例标题');
+        } finally {
+            updateWebSettings({ fetchEnabled: true });
+            saveSearchSettings({ ...settings, enabled: false, providers: [], defaultId: '' });
+        }
+    }
+);
+
+it.each([true, false])('搜索审批续跑只执行已确认请求 approved=%s', async (approved) => {
+    const sessionId = randomUUID();
+    saveSearchSettings({
+        enabled: true,
+        defaultId: 's',
+        strategy: 'single',
+        limit: 5,
+        providers: [
+            { id: 's', name: 'test', enabled: true, kind: 'searxng', endpoint: 'https://search.invalid/search' }
+        ]
+    });
+    updateWebSettings({ requireApproval: 'always', fetchEnabled: false });
+    try {
+        state.search.mockReset().mockResolvedValue({ status: 200, body: Buffer.from('{"results":[]}') });
+        state.model = scriptedModel([
+            { toolCalls: [{ name: 'WebSearch', input: { query: 'synthetic' } }] },
+            { text: '完成' }
+        ]);
+        const first = await runScenarioTurn({ messages: [userMessage('test')], sessionId }, registryFixture());
+        expect(approvalOf(first, 'WebSearch')).toBe('requested');
+        expect(state.search).not.toHaveBeenCalled();
+        await vi.waitFor(async () =>
+            expect((await getConversationStore().get(sessionId))?.approvalTurn?.pending).toBeTruthy()
+        );
+        const saved = (await getConversationStore().get(sessionId))!;
+        const messages = structuredClone(saved.messages) as UIMessage[];
+        const last = messages.at(-1)!;
+        last.parts = last.parts.map(
+            (p) =>
+                ('state' in p && p.state === 'approval-requested'
+                    ? { ...p, state: 'approval-responded', approval: { id: p.approval.id, approved } }
+                    : p) as typeof p
+        );
+        await runScenarioTurn({ messages, sessionId }, registryFixture());
+        expect(state.search).toHaveBeenCalledTimes(approved ? 1 : 0);
+    } finally {
+        updateWebSettings({ requireApproval: 'never', fetchEnabled: true });
+        saveSearchSettings({ enabled: false, defaultId: '', strategy: 'single', limit: 5, providers: [] });
+    }
 });

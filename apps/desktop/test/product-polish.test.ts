@@ -44,7 +44,9 @@ it('支持本地网关和自定义路径，排除无协议、无主机和内嵌�
         'https:///v1',
         'https://u:p@example.org',
         'https://host:99999',
-        'https://bad host/'
+        'https://bad host/',
+        'https://demo.test/?key=secret',
+        'https://demo.test/?token=secret'
     ])
         expect(validEndpoint(address)).toBe(false);
 });

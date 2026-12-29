@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { ActivityGroup } from '@/pages/home/components/activity/ActivityGroup';
 import { buildTimeline, transcriptSegments, type ToolItem } from '@/pages/home/components/activity/model';
+import { WebFetchBody } from '@/pages/home/components/activity/presenters/bodies/WebFetchBody';
 import { ChatScrollContext } from '@/pages/home/components/chat-scroll-context';
 
 const pending = new Set<string>();
@@ -190,4 +191,30 @@ it('清单工具审批和没有后续回答的终止错误保持可见', () => {
     expect(host.querySelector('[data-step="a"]')).not.toBeNull();
     render([{ type: 'tool-Read', toolCallId: 'b', input: {}, state: 'output-error', errorText: '失败' }]);
     expect(host.querySelector('[data-step="b"]')).not.toBeNull();
+});
+
+it('网页工具分别展示阅读结论与原文，搜索结果过滤异常行', () => {
+    const show = (toolName: string, output: object) => {
+        const item = { toolName, part: { state: 'output-available', output } } as ToolItem;
+        act(() => root.render(createElement(WebFetchBody, { item })));
+    };
+    show('WebFetch', { cached: true, answer: '结论甲', content: '摘录乙', unverified: ['日期'] });
+    expect(host.textContent).toContain('已缓存');
+    expect(host.textContent).toContain('结论甲');
+    expect(host.textContent).toContain('日期');
+    expect(host.querySelector('blockquote')?.textContent).toBe('摘录乙');
+    show('WebFetch', { content: '', answer: '回答', unverified: ['年份'], fallback: '不可核实' });
+    for (const text of ['回答', '年份', '不可核实']) expect(host.textContent).toContain(text);
+    show('WebSearch', {
+        errors: [{ provider: 'Tavily', error: 'HTTP 401' }],
+        results: [null, { providers: ['Brave', 'Exa'], url: 'https://example.com', title: '示例', snippet: '摘要' }]
+    });
+    expect(host.textContent).toContain('摘要');
+    expect(host.textContent).toContain('Brave');
+    expect(host.textContent).toContain('HTTP 401');
+});
+
+it('审批摘要显示将发送的搜索词', async () => {
+    const { assessApproval } = await import('@/pages/home/components/approval/risk');
+    expect(assessApproval('WebSearch', { query: '测试词' }).scope).toBe('测试词');
 });

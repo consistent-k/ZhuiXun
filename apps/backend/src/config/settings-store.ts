@@ -22,7 +22,10 @@ import type {
     WebApprovalPolicy
 } from '@/config/types';
 
+import { hasModelAuth } from './model-auth';
 import { paths } from './paths';
+import { normalizeHostPattern } from './public-url';
+import { normalizeSearch, searchView, type SearchConfig } from './search';
 
 /** HTTP 响应与落盘偏好共享字段定义；落盘允许省略，由读取层填充默认值。 */
 export type { AgentMode };
@@ -103,7 +106,7 @@ export interface PersonaSettings {
 
 /**
  * Web 访问配置段（settings.json 的 web）。
- * 本期只覆盖 WebFetch；搜索字段在 WebSearch 阶段再新增。
+ * 搜索端点只在本机配置，不随导入覆盖。
  */
 export interface WebSettings {
     enabled?: boolean;
@@ -158,7 +161,7 @@ export interface AppSettings {
     memory?: MemorySettings;
     /** 智能体风格配置段。 */
     persona?: PersonaSettings;
-    /** Web 访问配置段（本期仅 WebFetch）。 */
+    search?: SearchConfig;
     web?: WebSettings;
     /**
      * Hooks 信任与开关（hooks.json 本身只手工编辑）。**不参与导入导出**：
@@ -227,6 +230,7 @@ function loadSettings(): AppSettings {
             memory: raw.memory ?? {},
             persona: raw.persona ?? {},
             web: raw.web ?? {},
+            search: raw.search ? restoreSearch(raw.search) : undefined,
             hooks: raw.hooks ?? {}
         };
     } catch (error) {
@@ -248,8 +252,28 @@ function loadSettings(): AppSettings {
 
 // 日志只查询已经加载的缓存，不在写日志时触发配置加载或文件 I/O。
 export function configuredSecrets(): string[] {
-    return (cache?.model?.providers ?? [])
-        .map((p) => p?.apiKey)
+    return [
+        ...(cache?.model?.providers ?? []),
+        ...(Array.isArray(cache?.search?.providers) ? cache.search.providers : [])
+    ]
+        .flatMap((p) => {
+            const values = [p?.apiKey];
+            if (p && 'baseURL' in p) {
+                const url = URL.parse(p.baseURL);
+                if (url) {
+                    for (const v of [url.username, url.password, ...url.searchParams.values()]) {
+                        if (!v) continue;
+                        values.push(v, encodeURIComponent(v));
+                        try {
+                            values.push(decodeURIComponent(v));
+                        } catch {
+                            /* 保留原始编码 */
+                        }
+                    }
+                }
+            }
+            return values;
+        })
         .filter((key): key is string => typeof key === 'string' && key.length > 0);
 }
 function readSettings(): AppSettings {
@@ -272,8 +296,10 @@ function commitSettings(settings: AppSettings): void {
 function checkedModelSettings({ providers, activeModel }: ModelSettings): ModelSettings {
     const valid =
         activeModel &&
-        providers.some((provider) =>
-            provider.models.some((model) => model && provider.name + '/' + model === activeModel)
+        providers.some(
+            (provider) =>
+                hasModelAuth(provider) &&
+                provider.models.some((model) => model && provider.name + '/' + model === activeModel)
         );
     return { providers, activeModel: valid ? activeModel : undefined };
 }
@@ -316,11 +342,29 @@ function pruneModelMeta(
     return Object.keys(out).length > 0 ? out : undefined;
 }
 
+// 模型基址只承载协议、主机与路径。历史设置可能把密钥写在查询串或用户信息中。
+export function validModelEndpoint(input: string) {
+    const url = URL.parse(input);
+    return (
+        /^https?:\/\/[^/\s]/i.test(input) &&
+        !/[\s\\]/.test(input) &&
+        !!url &&
+        !url.username &&
+        !url.password &&
+        !url.search &&
+        !url.hash
+    );
+}
+export function publicModelEndpoint(input: string) {
+    if (validModelEndpoint(input)) return input;
+    const url = URL.parse(input);
+    return url && ['http:', 'https:'].includes(url.protocol) ? url.origin + url.pathname : '';
+}
 function toView(p: ProviderConfig): ProviderView {
     return structuredClone({
         name: p.name,
         kind: p.kind,
-        baseURL: p.baseURL,
+        baseURL: publicModelEndpoint(p.baseURL),
         models: p.models,
         modelMeta: p.modelMeta,
         configured: !!p.apiKey
@@ -380,13 +424,18 @@ export function getProvider(name: string): ProviderConfig | undefined {
 
 // 首次添加模型即能对话，后续新增不会改变用户选择。
 function firstDefault(settings: ModelSettings, provider: ProviderConfig) {
-    return !settings.activeModel && provider.models.length && !settings.providers.some((p) => p.models.length)
+    return !settings.activeModel &&
+        hasModelAuth(provider) &&
+        provider.models.length &&
+        !settings.providers.some((p) => hasModelAuth(p) && p.models.length)
         ? provider.name + '/' + provider.models[0]
         : settings.activeModel;
 }
 
 /** 新增 provider；name 冲突抛 DUPLICATE_PROVIDER。 */
 export function addProvider(input: ProviderConfig): ProviderView {
+    if (input.baseURL !== undefined && !validModelEndpoint(input.baseURL))
+        throw Error('模型地址不能包含凭据、查询参数或锚点');
     const settings = readModelSettings();
     if (settings.providers.some((p) => p.name === input.name)) {
         throw new ProviderError('DUPLICATE_PROVIDER');
@@ -405,10 +454,12 @@ export function addProvider(input: ProviderConfig): ProviderView {
 // MODEL_PROVIDER_CRUD_2
 
 /**
- * 更新 provider。空/缺省 apiKey 保留已存密钥；改名时同步改写 activeModel 前缀（避免引用断链）。
+ * 更新 provider。同协议同地址时空/缺省 apiKey 保留已存密钥；改名时同步改写 activeModel 前缀（避免引用断链）。
  * name 不存在抛 PROVIDER_NOT_FOUND；改名撞已有 name 抛 DUPLICATE_PROVIDER。
  */
 export function updateProvider(name: string, patch: Partial<ProviderConfig>, replacement?: string): ProviderView {
+    if (patch.baseURL !== undefined && !validModelEndpoint(patch.baseURL))
+        throw Error('模型地址不能包含凭据、查询参数或锚点');
     const settings = readModelSettings();
     const idx = settings.providers.findIndex((p) => p.name === name);
     if (idx < 0) throw new ProviderError('PROVIDER_NOT_FOUND');
@@ -417,12 +468,19 @@ export function updateProvider(name: string, patch: Partial<ProviderConfig>, rep
     if (nextName !== name && settings.providers.some((p) => p.name === nextName)) {
         throw new ProviderError('DUPLICATE_PROVIDER');
     }
+    // 旧地址经列表脱敏后回传时，保留原始路由和密钥。切换协议时不能携带旧地址里的凭据。
+    const sameKind = (patch.kind ?? cur.kind) === cur.kind;
+    const baseURL =
+        sameKind && (patch.baseURL === undefined || patch.baseURL === publicModelEndpoint(cur.baseURL))
+            ? cur.baseURL
+            : (patch.baseURL ?? publicModelEndpoint(cur.baseURL));
     const nextModels = patch.models ?? cur.models;
     const merged: ProviderConfig = {
         name: nextName,
         kind: patch.kind ?? cur.kind,
-        baseURL: patch.baseURL ?? cur.baseURL,
-        apiKey: patch.apiKey ? patch.apiKey : cur.apiKey,
+        baseURL,
+        // 更换接收地址或协议时，不能把旧服务的密钥发给新服务。
+        apiKey: patch.apiKey || (sameKind && baseURL === cur.baseURL ? cur.apiKey : ''),
         models: nextModels,
         modelMeta: pruneModelMeta(nextModels, patch.modelMeta ?? cur.modelMeta)
     };
@@ -453,7 +511,7 @@ export function setActiveModel(ref: string): string {
     const name = i > 0 ? ref.slice(0, i) : '';
     const modelName = i > 0 ? ref.slice(i + 1) : '';
     const p = settings.providers.find((x) => x.name === name);
-    if (!p || !modelName || !p.models.includes(modelName)) {
+    if (!p || !hasModelAuth(p) || !modelName || !p.models.includes(modelName)) {
         throw new ProviderError('INVALID_ACTIVE_MODEL');
     }
     saveModelSettings({ ...settings, activeModel: ref });
@@ -695,7 +753,7 @@ function normalizeHosts(value: unknown): string[] {
     const out: string[] = [];
     for (const item of value) {
         if (typeof item !== 'string') continue;
-        const host = item.trim().toLowerCase().replace(/^\.+/, '');
+        const host = normalizeHostPattern(item);
         if (!host || host.includes('/') || host.includes('://') || /\s/.test(host)) continue;
         if (!out.includes(host)) out.push(host);
         if (out.length >= WEB_LIMITS.hostsMax) break;
@@ -711,6 +769,32 @@ export function isValidWebProxyUrl(value: string): boolean {
     return !!url?.hostname && url.pathname === '/';
 }
 
+// 单独隔离损坏的搜索配置，不能让错误的端点覆盖内置服务或影响模型配置加载。
+function restoreSearch(raw: unknown) {
+    try {
+        return normalizeSearch(raw);
+    } catch {
+        // 不能因其他设置写入永久覆盖损坏的服务列表和密钥。备份失败时不允许写回。
+        const file = settingsFile();
+        const backup = file + '.search-corrupt-' + Date.now();
+        fs.copyFileSync(file, backup, fs.constants.COPYFILE_EXCL);
+        fs.chmodSync(backup, 0o600);
+        console.warn('[Settings] 搜索配置已禁用，原配置已备份', { backup });
+        return undefined;
+    }
+}
+export function searchConfig() {
+    return readSettings().search;
+}
+export function getSearchSettings() {
+    return searchView(searchConfig());
+}
+export function saveSearchSettings(input: unknown) {
+    const settings = readSettings();
+    const search = normalizeSearch(input, settings.search);
+    commitSettings({ ...settings, search });
+    return searchView(search);
+}
 /** 读取 Web 访问配置（含默认值兜底与区间 clamp）。 */
 export function getWebSettings(): Required<WebSettings> {
     const w = readSettings().web ?? {};
@@ -772,7 +856,10 @@ export function exportSettings(): AppSettings {
     const settings = readSettings();
     const { proxyUrl: _proxyUrl, ...web } = settings.web ?? {};
     return structuredClone({
-        model: { providers: providers.map((p) => ({ ...p, apiKey: '' })), activeModel },
+        model: {
+            providers: providers.map((p) => ({ ...p, baseURL: publicModelEndpoint(p.baseURL), apiKey: '' })),
+            activeModel
+        },
         env: Object.fromEntries(Object.keys(settings.env ?? {}).map((key) => [key, ''])),
         app: settings.app ?? {},
         persona: settings.persona ?? {},
@@ -793,20 +880,19 @@ export function exportSettings(): AppSettings {
  * @param incoming 外部导入的配置
  */
 export function importSettings(incoming: AppSettings): void {
+    if (incoming.model?.providers.some((p) => !validModelEndpoint(p.baseURL)))
+        throw Error('模型地址不能包含凭据、查询参数或锚点');
     const settings = readSettings();
     const current = readModelSettings();
     const byName = new Map(current.providers.map((p) => [p.name, p]));
     for (const p of incoming.model?.providers ?? []) {
         const existing = byName.get(p.name);
+        const preserve = existing && existing.kind === p.kind && publicModelEndpoint(existing.baseURL) === p.baseURL;
         byName.set(p.name, {
             name: p.name,
             kind: p.kind,
-            baseURL: p.baseURL,
-            apiKey: p.apiKey
-                ? p.apiKey
-                : existing && existing.kind === p.kind && existing.baseURL === p.baseURL
-                  ? existing.apiKey
-                  : '',
+            baseURL: preserve ? existing.baseURL : p.baseURL,
+            apiKey: p.apiKey || (preserve ? existing.apiKey : ''),
             models: p.models ?? [],
             modelMeta: pruneModelMeta(p.models ?? [], p.modelMeta ?? existing?.modelMeta)
         });

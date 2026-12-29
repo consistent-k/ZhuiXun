@@ -4,6 +4,7 @@ import type { AgentRun } from '@zhuixun/shared';
 import { tool, type ModelMessage, type ToolSet } from 'ai';
 import { z } from 'zod';
 
+import { boundHistory } from '@/agent/loop/prepare-step';
 import { stepSnapshot } from '@/agent/tools/core/step-snapshot';
 import { SEARCH_TOOLS } from '@/agent/tools/core/tool-names';
 import { createLogger } from '@/platform/logging/index';
@@ -44,6 +45,7 @@ export const assignment = z.object({
         .array(z.enum(['read', 'web', 'skills', 'write', 'shell', 'mcp']))
         .max(6)
         .describe('只分析给定材料时必须传 []。需要工具时仅列出必要能力，不要复制所有可选项。'),
+    independent: z.boolean().optional().describe('有未完成清单且本次工作确实与之无关时显式传 true，否则关联 taskId'),
     taskId: z
         .string()
         .trim()
@@ -67,7 +69,7 @@ export type Assignment = z.infer<typeof assignment>;
 export function capabilityForTool(name: string): Assignment['capabilities'][number] {
     if (['Read', ...SEARCH_TOOLS].includes(name)) return 'read';
     if (['load_skill', 'list_skills'].includes(name)) return 'skills';
-    if (name === 'WebFetch') return 'web';
+    if (name === 'WebFetch' || name === 'WebSearch') return 'web';
     if (name === 'Bash') return 'shell';
     if (name === 'Write' || name === 'Edit') return 'write';
     return 'mcp';
@@ -507,8 +509,11 @@ export function threadTools(
                     }
                     resolve(out);
                 }
-                if (out.ok && t.row?.state === 'completed') t.committed = t.messages;
-                else {
+                if (out.ok && t.row?.state === 'completed') {
+                    // 缓存的是可续聊副本，避免跨轮常驻整批网页正文。
+                    t.messages = boundHistory(t.messages);
+                    t.committed = t.messages;
+                } else {
                     t.committed = previous?.committed;
                     t.messages = t.committed ?? [];
                 }

@@ -357,3 +357,18 @@ describe('agent skill tools execute', () => {
         }
     });
 });
+
+it('长技能可逐页读取，不重复挂载', async () => {
+    const { fake, registry } = fixture();
+    const onSkillLoaded = vi.fn();
+    fake.get.mockResolvedValue({ ...skill, systemPrompt: '甲'.repeat(12000) + '结尾' });
+    const tools = createSkillTools(registry, { onSkillLoaded });
+    expect(await execute(tools, 'load_skill', { skillId: meta.id })).toMatchObject({
+        nextOffset: 12000,
+        instructions: '甲'.repeat(12000)
+    });
+    expect(await execute(tools, 'load_skill', { skillId: meta.id, offset: 12000 })).toMatchObject({
+        instructions: '结尾'
+    });
+    expect(onSkillLoaded).toHaveBeenCalledTimes(1);
+});

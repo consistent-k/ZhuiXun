@@ -7,6 +7,7 @@ import { getToolName, isToolUIPart, type UIMessage } from 'ai';
 import { QuestionValidationError, validateQuestionMessages } from '@/agent/tools/builtin/question-validation';
 import type { ProposalEdit } from '@/agent/tools/delegation/worker-proposal';
 import { activeModel, modelByRef } from '@/config/model';
+import { hasModelAuth } from '@/config/model-auth';
 import { WORKSPACE_DIR } from '@/config/shell';
 import type { ResolvedModel } from '@/config/types';
 import { normalizeAttachments } from '@/modules/chat/attachments/normalize';
@@ -34,7 +35,7 @@ function assertValidQuestionMessages(messages: UIMessage[]): void {
 /** 解析模型：请求指定引用优先，否则用激活模型；密钥始终留在后端。 */
 function resolveModel(ref?: string): ResolvedModel {
     const config = ref ? modelByRef(ref) : activeModel();
-    if (!config || !config.apiKey) {
+    if (!config || !hasModelAuth(config)) {
         throw new ChatTurnError(
             400,
             ref
@@ -67,6 +68,7 @@ export async function prepareTurn(input: ChatTurnInput, store: IConversationServ
             : [];
     const submittedById = new Map(submitted.map((part) => [part.toolCallId, part]));
     const continuing = submitted.length > 0;
+    const searchDecisions: { id: string; input: unknown; approved: boolean }[] = [];
     const rejectedProposals: ProposalEdit[] = [];
 
     if (continuing) {
@@ -99,6 +101,12 @@ export async function prepareTurn(input: ChatTurnInput, store: IConversationServ
                 part.approval.id === response.approval?.id &&
                 typeof response.approval.approved === 'boolean'
             ) {
+                if (getToolName(part) === 'WebSearch')
+                    searchDecisions.push({
+                        id: part.toolCallId,
+                        input: part.input,
+                        approved: response.approval.approved
+                    });
                 // 只信任服务端保存的提案正文，客户端仅提供匹配的审批决定。
                 if (!response.approval.approved && getToolName(part) === 'Edit') {
                     const edit = part.input as ProposalEdit | undefined;
@@ -152,7 +160,15 @@ export async function prepareTurn(input: ChatTurnInput, store: IConversationServ
         throw new ChatTurnError(403, '完全访问只对当前已授权的桌面会话有效，请重新确认');
     }
     const sandbox = approvalMode === 'full-access' ? hostPolicy : workspacePolicy;
-    const approvalTurn: ApprovalTurn | undefined = turnId ? { turnId, mode: approvalMode ?? 'ask' } : undefined;
+    const approvalTurn: ApprovalTurn | undefined = turnId
+        ? {
+              turnId,
+              mode: approvalMode ?? 'ask',
+              ...(continuing && sessionConv?.approvalTurn?.turnId === turnId && sessionConv.approvalTurn.planAction
+                  ? { planAction: sessionConv.approvalTurn.planAction }
+                  : {})
+          }
+        : undefined;
     // 只保存显式选择，默认模型在发起每轮对话时解析。
     const modelRef = input.model ?? sessionConv?.modelRef;
     const config = resolveModel(modelRef);
@@ -190,6 +206,7 @@ export async function prepareTurn(input: ChatTurnInput, store: IConversationServ
         turnId,
         continuing,
         rejectedProposals,
+        searchDecisions,
         approvalMode,
         sandbox,
         approvalTurn,

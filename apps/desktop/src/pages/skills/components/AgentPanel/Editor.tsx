@@ -7,6 +7,7 @@ import { useState } from 'react';
 import { SUCCESS_CODE } from '@/constant/code';
 import { deleteAgent, saveAgent } from '@/services/delegation';
 import { fetchModelConfigApi } from '@/services/settings';
+import { localEndpoint } from '@/utils/provider-endpoint';
 
 export function Editor({ agent, close, refresh }: { agent: AgentProfile; close: () => void; refresh: () => void }) {
     const [form] = Form.useForm<AgentProfile>();
@@ -15,7 +16,9 @@ export function Editor({ agent, close, refresh }: { agent: AgentProfile; close: 
     const models = useRequest(fetchModelConfigApi);
     const choices =
         models.data?.data?.providers.flatMap((p) =>
-            p.configured ? p.models.map((model) => ({ value: p.name + '/' + model })) : []
+            p.configured || localEndpoint(p.kind, p.baseURL)
+                ? p.models.map((model) => ({ value: p.name + '/' + model }))
+                : []
         ) ?? [];
     const save = async (action: 'save' | 'delete' = 'save') => {
         if (busy) return;

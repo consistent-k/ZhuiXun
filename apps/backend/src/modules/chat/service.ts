@@ -8,6 +8,7 @@ import { maybeCompactContext, withPreOutputRecovery, type CompactionMarker } fro
 import { describeModelError } from '@/agent/model/resilience';
 import { startTrace } from '@/agent/runtime/trace';
 import { estimateTurn } from '@/agent/runtime/usage';
+import { resolveSearchApproval } from '@/agent/tools/builtin/web-search';
 import { withStreamObserver } from '@/modules/chat/stream-observer';
 import { getConversationStore, isValidConversationId } from '@/modules/conversations';
 import { rejectProposal } from '@/modules/delegation';
@@ -84,6 +85,7 @@ export async function runChatTurn(
             turnId,
             continuing,
             rejectedProposals,
+            searchDecisions,
             approvalMode,
             sandbox,
             approvalTurn,
@@ -105,6 +107,7 @@ export async function runChatTurn(
         // 这里传 manageSession:false 跳过；没有合法会话 id 的草稿轮无从唤醒，也不登记。
         const origin: SessionEventSource = input.origin ?? 'user';
         const trace = startTrace(origin, chatId, turnId);
+        const approvedSearches: Array<() => void> = [];
         const trackSession = canResume && input.manageSession !== false;
         let sessionEnded = false;
         // 续跑开始时已消费审批，即使模型失败也要解除等待。只有新审批落库成功时才保留入口。
@@ -150,6 +153,10 @@ export async function runChatTurn(
                 guard
             );
             approvalConsumed = continuing && origin === 'user';
+            for (const decision of searchDecisions) {
+                const arm = resolveSearchApproval(chatId, decision.id, decision.input, decision.approved);
+                if (arm) approvedSearches.push(arm);
+            }
             for (const edit of rejectedProposals)
                 await rejectProposal(chatId, edit).catch(() => log.warn('提案拒绝记录更新失败'));
         }
@@ -192,7 +199,8 @@ export async function runChatTurn(
             machine.fail(error);
         };
         const loopGuard = createTurnLoopGuard();
-        const turnFlags: TurnFlags = { automationCreated: false };
+        // SDK 先执行上一步已批准的工具，进入下一个 prepareStep 后才释放上一步占位。
+        const turnFlags: TurnFlags = { automationCreated: false, planAction: approvalTurn?.planAction };
         // 每轮一个 hook 运行器：每次执行都重读配置与信任状态，hooks.json 被改后立即停止执行
         const hooks = createHookRunner({
             sandbox,
@@ -309,6 +317,7 @@ export async function runChatTurn(
                                   runtime
                               );
 
+                    for (const arm of approvedSearches) arm();
                     const handlers = recoveryHandlers({
                         trace,
                         agent,
@@ -328,8 +337,11 @@ export async function runChatTurn(
                     // 观察放在恢复层外：已被重试恢复的首输出前错误不会到这里，只看到最终下发的 part。
                     const reactiveAgent = withStreamObserver(withPreOutputRecovery(agent, handlers), (part) => {
                         trace.observe(part);
-                        if (part.type === 'finish')
-                            trace.usage(part.totalUsage?.inputTokens, part.totalUsage?.outputTokens);
+                        if (part.type === 'finish') {
+                            const combined =
+                                (part.totalUsage && turnFlags.reader?.merge(part.totalUsage)) || part.totalUsage;
+                            trace.usage(combined?.inputTokens, combined?.outputTokens);
+                        }
                         if (canResume && turnId && (part.type === 'tool-result' || part.type === 'source')) {
                             workspaceUpdates = workspaceUpdates
                                 .then(() => observeWorkspacePart(chatId, turnId, part))
@@ -370,6 +382,7 @@ export async function runChatTurn(
                                 return undefined;
                             }
                             if (part.type === 'finish') {
+                                const combined = turnFlags.reader?.merge(part.totalUsage) ?? part.totalUsage;
                                 const stopReason = resolveStopReason(loopGuard.state.stopReason, streamFailed);
                                 if (loopGuard.state.stopReason) {
                                     log.info('工具循环护栏截停', { chatId, ...loopGuard.state });
@@ -377,8 +390,8 @@ export async function runChatTurn(
                                 return {
                                     usage: toUsageMetadata(lastStepUsage ?? part.totalUsage),
                                     // 全部步骤合计用于查看本轮消耗，不能替代最后一步的压缩判阈。
-                                    turnTokens: toUsageMetadata(part.totalUsage).totalTokens,
-                                    ...estimateTurn(config, part.totalUsage),
+                                    turnTokens: toUsageMetadata(combined).totalTokens,
+                                    ...estimateTurn(config, combined),
                                     ...(compactionUsageScope ? { compactionUsageScope } : {}),
                                     ...(aiTitle ? { title: aiTitle } : {}),
                                     ...(compactionMarker ? { compaction: compactionMarker } : {}),
@@ -409,7 +422,9 @@ export async function runChatTurn(
                                               roots: sourceRoots,
                                               personaId,
                                               modelRef,
-                                              approvalTurn
+                                              approvalTurn: approvalTurn
+                                                  ? { ...approvalTurn, planAction: turnFlags.planAction }
+                                                  : undefined
                                           },
                                           guard,
                                           hooks,

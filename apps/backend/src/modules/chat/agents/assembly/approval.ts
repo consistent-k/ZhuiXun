@@ -5,6 +5,7 @@ import { type ToolApprovalStatus, type ToolLoopAgentSettings, type ToolSet } fro
 
 import type { createModel } from '@/agent/model/provider';
 import type { RunTrace } from '@/agent/runtime/trace';
+import { bindSearch, fingerprint } from '@/agent/tools/builtin/web-search';
 import { createActionReview } from '@/agent/tools/core/action-review';
 import { createApprovalPipeline, type ToolApprovalFn } from '@/agent/tools/core/approval-pipeline';
 import type { ToolAssembly } from '@/agent/tools/core/assembly';
@@ -12,7 +13,8 @@ import { type ToolHookRunner } from '@/agent/tools/core/hook-wrapper';
 import type { ProposalEdit } from '@/agent/tools/delegation/worker-proposal';
 import { writeIdentity } from '@/agent/tools/shell/write-protection';
 import { isDangerouslySkipPermissions } from '@/config/danger-mode';
-import { getWebSettings } from '@/config/settings-store';
+import { selected } from '@/config/search';
+import { searchConfig, getWebSettings } from '@/config/settings-store';
 import { WORKSPACE_DIR } from '@/config/shell';
 import type { AgentWorkspace, AgentRuntimeOptions } from '@/modules/chat/agents/types';
 import { rejectProposal } from '@/modules/delegation';
@@ -115,6 +117,7 @@ export function buildToolApproval(
             case 'create_skill':
             case 'update_skill':
                 return danger ? 'approved' : 'user-approval';
+            case 'WebSearch':
             case 'WebFetch':
                 // 注意：返回 user-approval 时前端复用现有 ToolApprovalCard，无需新组件。
                 return getWebSettings().requireApproval === 'always' ? 'user-approval' : 'approved';
@@ -139,7 +142,18 @@ export function buildToolApproval(
         exempt: APPROVAL_EXEMPT_TOOLS,
         hooks: opts.hooks,
         policy: async (toolName, input) => {
-            const decision = await engine.evaluate(toolName, input, policyCtx);
+            let decision = await engine.evaluate(toolName, input, policyCtx);
+            // 搜索也要遵守网页域名限制。显式允许搜索不能覆盖对目标域名的拒绝或确认。
+            if (toolName === 'WebSearch' && decision.decision !== 'deny') {
+                for (const p of selected(searchConfig())) {
+                    const web = await engine.evaluate('WebFetch', { url: p.endpoint }, policyCtx);
+                    if (web.decision === 'deny') {
+                        decision = web;
+                        break;
+                    }
+                    if (web.decision === 'ask') decision = web;
+                }
+            }
             recordPermissionAudit({ sessionId, toolName, input, decision });
             return {
                 ...decision,
@@ -158,6 +172,8 @@ export function buildToolApproval(
     });
     return async (options) => {
         // 别名写入必须明确显示最终目标，不让已记住的别名目录授权跨到另一目录。
+        const search = options.toolCall.toolName === 'WebSearch' ? searchConfig() : undefined;
+        const stamp = search && fingerprint(search);
         let result = await decide(options);
         const { toolName, input } = options.toolCall;
         if (
@@ -204,6 +220,34 @@ export function buildToolApproval(
                 type: opts.hasUi === false ? 'denied' : 'user-approval',
                 reason: '沙盒要求本次网页访问单独确认'
             };
+        }
+        if (toolName === 'WebSearch') {
+            const providers = selected(search);
+            const status = typeof result === 'string' ? result : result?.type;
+            if (status !== 'denied') {
+                const id = options.toolCall.toolCallId;
+                if (!id || !providers.length || !stamp) return { type: 'denied', reason: '搜索服务未配置' };
+                if (
+                    status === 'user-approval' ||
+                    getWebSettings().requireApproval === 'always' ||
+                    (workspace?.sandbox?.network === 'ask' &&
+                        providers.some((p) => !permittedWebHost({ url: p.endpoint })))
+                ) {
+                    if (opts.hasUi === false) return { type: 'denied', reason: '搜索需要人工确认' };
+                    const hosts = providers.map((p) => new URL(p.endpoint).host).join('、');
+                    result = { type: 'user-approval', reason: '搜索词可能发送至 ' + hosts + '，各服务可能单独收费。' };
+                }
+                if (
+                    !bindSearch(
+                        sessionId,
+                        id,
+                        stamp,
+                        input,
+                        (typeof result === 'string' ? result : result?.type) === 'user-approval'
+                    )
+                )
+                    return { type: 'denied', reason: '搜索授权无效或待确认请求过多，请稍后重试' };
+            }
         }
         const edit = options.toolCall.input as ProposalEdit | undefined;
         if (

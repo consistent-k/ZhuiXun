@@ -176,13 +176,21 @@ async function save(db: Ledger) {
     );
     await writeJsonAtomic(
         file(),
-        { history, latest: db.latest, workers, outstanding: db.outstanding, reviewRequired: db.reviewRequired },
+        {
+            // 来源摘录只随内存中的首次领取交付，写盘副本不能泄露网页片段。
+            history: history.map(({ sources: _, independent: _flag, sourcesTruncated: _more, ...row }) => row),
+            latest: db.latest,
+            workers,
+            outstanding: db.outstanding,
+            reviewRequired: db.reviewRequired
+        },
         { mode: 0o600 }
     );
 }
 function retryable(db: Ledger, row: AgentRun) {
     return (
         !!row.sessionId &&
+        !row.acceptance &&
         !row.automation &&
         ['failed', 'interrupted', 'canceled', 'conflict', 'denied'].includes(row.state) &&
         row.attempt < MAX_RUN_ATTEMPTS &&
@@ -222,6 +230,10 @@ export const listRuns = () =>
             if (pending(r) && active.get(r.id)?.signal.aborted) view.error = '已请求取消，等待底层执行退出';
             delete view.fingerprint;
             delete view.evidence;
+            delete view.independent;
+            // 片段只随本轮有效领取返回，不能通过记录列表重读已失效的网页材料。
+            delete view.sources;
+            delete view.sourcesTruncated;
             delete view.collected;
             delete view.turnId;
             return view;
@@ -287,6 +299,15 @@ export function startRun(row: DelegatedRun, controller: AbortController) {
     return queue.run(async () => {
         if (row.automation && (row.taskId || row.retryOf)) return '定时任务不能关联交互清单或重试会话任务';
         const db = await load();
+        // 不猜测编号。清单创建与派发可能同一步更新状态，pending 也需要明确选择。
+        if (
+            row.sessionId &&
+            !row.taskId &&
+            !row.independent &&
+            !row.automation &&
+            (await getTaskStore().list(row.sessionId)).some((t) => t.status !== 'completed')
+        )
+            return '存在未完成清单，请关联已有 taskId；确实无关的独立工作请传 independent:true';
         if (row.taskId) {
             if (!row.sessionId) return '需要会话才能关联任务';
             const tasks = await getTaskStore().list(row.sessionId);
@@ -444,7 +465,7 @@ export function goalEvidence(sessionId: string, turns: Set<string>, turnId: stri
 // 关联任务的完成判定与新委派共用串行队列，避免检查后又插入尚未结束的子任务。
 export function updatePlan(
     sessionId: string | undefined,
-    patches: Array<TaskUpdateInput & { acceptance?: string }>
+    patches: Array<TaskUpdateInput & { acceptance?: string; takeoverOf?: string }>
 ): Promise<TaskBatchResult> {
     return queue.run(async () => {
         const store = getTaskStore();
@@ -472,6 +493,24 @@ export function updatePlan(
             ) {
                 rejected.push({ taskId: p.taskId, message: '请先派发独立复核并领取结果' });
                 return false;
+            }
+            // 接管只验收主会话补做的成果，原失败记录、复核要求与提案审批均不改变。
+            if (p.takeoverOf) {
+                if (
+                    latest?.id !== p.takeoverOf ||
+                    latest.mode !== 'task' ||
+                    latest.state !== 'failed' ||
+                    !latest.collected ||
+                    !p.acceptance?.trim()
+                ) {
+                    rejected.push({
+                        taskId: p.taskId,
+                        message: '接管仅限已领取的最新失败 task，请填写对应 runId 和主会话补做的验收依据'
+                    });
+                    return false;
+                }
+                accepted.set(latest, '主会话接管 ' + latest.id + '：' + p.acceptance.trim());
+                return true;
             }
             if (!latest) return true;
             if (latest.state === 'completed' && !latest.collected) {

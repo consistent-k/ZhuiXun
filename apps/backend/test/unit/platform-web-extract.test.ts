@@ -208,3 +208,26 @@ describe('middle truncation', () => {
         });
     });
 });
+
+it('订阅源保留链接与日期，拒绝 DTD 和任意 XML', () => {
+    for (const mime of ['text/xml', 'application/rss+xml', 'application/atom+xml']) {
+        expect(extract('<rss><item><link>https://example.org</link></item></rss>', { mime }).content).toContain(
+            'https://example.org'
+        );
+        expect(extract('<feed><entry><updated>2026</updated></entry></feed>', { mime }).content).toContain('2026');
+        expect(() => extract('<!DOCTYPE rss><rss/>', { mime })).toThrow();
+        expect(() => extract('<root/>', { mime })).toThrow();
+    }
+});
+
+it('限制超长标题并还原订阅链接', () => {
+    expect(extract('<title>' + 'a'.repeat(1024 * 1024) + '</title><p>ok</p>').title?.length).toBeLessThanOrEqual(512);
+});
+it('保留 Atom 条目和链接', () => {
+    const { content } = extract('<feed><entry><link href="https://example.org?a=1&amp;b=2"/></entry></feed>', {
+        mime: 'application/atom+xml'
+    });
+    expect(content).not.toContain('PYEND');
+    expect(content).toContain('<entry>');
+    expect(content).toContain('a=1&b=2');
+});

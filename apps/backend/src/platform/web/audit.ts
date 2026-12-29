@@ -7,20 +7,15 @@ import { createLogger } from '@/platform/logging/index';
 
 const log = createLogger('WebAudit');
 
-/** 查询串里的敏感参数：值替换为 `***`，避免把 token / 签名写进审计文件。 */
-const SENSITIVE_PARAM = /^(token|access_token|key|api_key|apikey|sig|signature|password|passwd|secret|code|auth)$/i;
-
-/** 打码 URL 的敏感查询参数；非法 URL 原样返回。 */
-export function maskUrl(raw: string): string {
-    try {
-        const url = new URL(raw);
-        for (const key of [...url.searchParams.keys()]) {
-            if (SENSITIVE_PARAM.test(key)) url.searchParams.set(key, '***');
-        }
-        return url.toString();
-    } catch {
-        return raw;
-    }
+// 自定义签名键名不可枚举。只记录请求路径与参数名，不保留参数值、用户信息和片段。
+export function maskUrl(raw: string) {
+    const url = URL.parse(raw);
+    if (!url || !['http:', 'https:'].includes(url.protocol)) return '[invalid URL]';
+    url.username = '';
+    url.password = '';
+    url.hash = '';
+    for (const key of [...url.searchParams.keys()]) url.searchParams.set(key, '***');
+    return url.href;
 }
 
 function hostOf(raw: string): string {
@@ -32,7 +27,7 @@ function hostOf(raw: string): string {
 }
 
 export interface WebAuditEntry {
-    tool: 'WebFetch';
+    tool: 'WebFetch' | 'WebSearch';
     url: string;
     host?: string;
     /** HTTP 状态码（成功或 HTTP_ERROR 时）。 */
@@ -71,4 +66,8 @@ export function recordWebAudit(entry: WebAuditEntry): void {
         .catch((error: unknown) => {
             log.warn('Web 审计写入失败', { err: error });
         });
+}
+
+export function flushWebAudit() {
+    return auditChain;
 }

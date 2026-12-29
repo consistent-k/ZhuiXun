@@ -15,6 +15,7 @@ import {
 } from '@/services';
 import { useChatStore } from '@/stores/chatStore';
 import { modelOptions, useModelStore } from '@/stores/modelStore';
+import { localEndpoint } from '@/utils/provider-endpoint';
 
 import { ProviderForm } from '../ProviderForm';
 
@@ -183,7 +184,13 @@ export function ModelProviderPanel() {
                             <Flex justify="space-between" wrap align="center" gap={6}>
                                 <Flex align="center" wrap gap={8}>
                                     <strong>{p.name}</strong>
-                                    <Tag>{p.configured ? '密钥已配置' : '未配置密钥'}</Tag>
+                                    <Tag>
+                                        {p.configured
+                                            ? '密钥已配置'
+                                            : localEndpoint(p.kind, p.baseURL)
+                                              ? '本机免密'
+                                              : '未配置密钥'}
+                                    </Tag>
                                 </Flex>
                                 <Flex>
                                     <Button type="text" disabled={locked} onClick={() => show({ type: 'edit' })}>
@@ -215,7 +222,14 @@ export function ModelProviderPanel() {
                                         停止后续测试
                                     </Button>
                                 ) : (
-                                    <Button disabled={locked || !p.models.length || !p.configured} onClick={testAll}>
+                                    <Button
+                                        disabled={
+                                            locked ||
+                                            !p.models.length ||
+                                            !(p.configured || localEndpoint(p.kind, p.baseURL))
+                                        }
+                                        onClick={testAll}
+                                    >
                                         全部测试
                                     </Button>
                                 )}
@@ -281,7 +295,7 @@ export function ModelProviderPanel() {
                                             <Button
                                                 size="small"
                                                 type="link"
-                                                disabled={locked || !p.configured}
+                                                disabled={locked || !(p.configured || localEndpoint(p.kind, p.baseURL))}
                                                 onClick={() => activate(ref)}
                                             >
                                                 设为默认
@@ -290,7 +304,9 @@ export function ModelProviderPanel() {
                                         <Button
                                             size="small"
                                             type="text"
-                                            disabled={batch || saving || !p.configured}
+                                            disabled={
+                                                batch || saving || !(p.configured || localEndpoint(p.kind, p.baseURL))
+                                            }
                                             loading={result?.running}
                                             onClick={() => test(id)}
                                         >
@@ -337,6 +353,7 @@ export function ModelProviderPanel() {
             )}
             {(dialog?.type === 'create' || dialog?.type === 'edit') && (
                 <ProviderForm
+                    names={providers.map((v) => v.name)}
                     {...common}
                     provider={dialog.type === 'edit' ? p : undefined}
                     save={(values) =>

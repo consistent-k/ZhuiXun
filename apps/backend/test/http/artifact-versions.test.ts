@@ -236,3 +236,26 @@ it('只登记成功命令明确标记的网页，去重并忽略异常链接', (
     expect([...commandSources(output)]).toEqual([['https://example.org/page', '文章']]);
     expect(commandSources({ ...output, exitCode: 1 }).size).toBe(0);
 });
+
+it('部分失败的批量领取仍登记成功读取的网页，去重并过滤非公开链接', async () => {
+    const { file, id } = await fixture();
+    const turn = randomUUID();
+    await beginWorkspace(id, turn, path.dirname(file), [], true);
+    const source = { url: 'https://example.org/article', title: '文章' };
+    await observeWorkspacePart(id, turn, {
+        type: 'tool-result',
+        toolName: 'wait_agent',
+        toolCallId: 'wait',
+        input: { all: true },
+        output: {
+            ok: false,
+            results: [
+                { ok: false, sources: [source, { url: 'file:///tmp/test' }] },
+                { ok: true, sources: [source] }
+            ]
+        }
+    } as Parameters<typeof observeWorkspacePart>[2]);
+    expect((await readWorkspace(id)).turns.find((x) => x.summary.turnId === turn)?.summary.sources).toEqual([
+        { id: source.url, url: source.url, name: '文章' }
+    ]);
+});
