@@ -1,3 +1,4 @@
+import dayjs from 'dayjs';
 import { z } from 'zod';
 
 import type { Provider } from '@/config/search';
@@ -40,6 +41,7 @@ interface Plan {
     snippet?: string;
 }
 function plan(p: Provider, { query, limit, language, timeRange, includeDomains }: Query): Plan {
+    if (includeDomains?.length && (p.kind === 'brave' || (p.kind === 'zhipu' && includeDomains.length > 1))) limit = 10;
     const lang = language?.split('-')[0];
     switch (p.kind) {
         case 'brave':
@@ -47,7 +49,8 @@ function plan(p: Provider, { query, limit, language, timeRange, includeDomains }
                 params: {
                     q: query,
                     count: limit,
-                    search_lang: lang === 'zh' ? 'zh-hans' : lang,
+                    search_lang:
+                        lang === 'zh' ? (/^zh-(tw|hk|mo)$/i.test(language ?? '') ? 'zh-hant' : 'zh-hans') : lang,
                     freshness: timeRange && { day: 'pd', week: 'pw', month: 'pm', year: 'py' }[timeRange]
                 },
                 header: 'X-Subscription-Token',
@@ -88,6 +91,7 @@ function plan(p: Provider, { query, limit, language, timeRange, includeDomains }
                 params: {
                     query,
                     numResults: limit,
+                    startPublishedDate: timeRange ? dayjs().subtract(1, timeRange).toISOString() : undefined,
                     includeDomains: includeDomains?.length ? includeDomains : undefined,
                     contents: { highlights: true }
                 },
@@ -143,8 +147,9 @@ export function parseHits(data: unknown, p: Provider, q: Query) {
         if (
             q.includeDomains?.length &&
             !q.includeDomains.some((d) => url.hostname === d || url.hostname.endsWith('.' + d))
-        )
+        ) {
             continue;
+        }
         if (seen.has(url.href)) continue;
         seen.add(url.href);
         const publishedAt = clean(

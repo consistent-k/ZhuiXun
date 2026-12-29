@@ -224,6 +224,11 @@ describe('settings source and persistence', () => {
             model: { providers: [provider('one', { apiKey: 'replacement' })], activeModel: 'new/workspace' }
         });
         expect(store.getProvider('one')?.apiKey).toBe('replacement');
+        // 导入只恢复服务信息，缺少密钥的远程模型不能通过导入绕过激活校验。
+        expect(store.getModelSettings().activeModel).toBeUndefined();
+        expect(() => store.setActiveModel('new/workspace')).toThrow();
+        store.updateProvider('new', { apiKey: 'configured-test-key' });
+        store.setActiveModel('new/workspace');
         expect(store.getModelSettings().activeModel).toBe('new/workspace');
         expect(JSON.stringify(store.exportSettings())).not.toContain('replacement');
         expect(store.exportSettings().env).toEqual({ FIXTURE_A: '', FIXTURE_B: '' });

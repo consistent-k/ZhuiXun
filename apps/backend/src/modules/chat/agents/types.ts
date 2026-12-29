@@ -30,6 +30,7 @@ export interface AgentWorkspace {
 /** 单轮内可变标记：工具 execute 置位、prepareStep 读取（同一轮共享）。 */
 export interface TurnFlags {
     goalSubmission?: GoalSubmission;
+    planAction?: 'create' | 'unlinked';
     reader?: WebReader;
     childStatus?: () => { agentId: string; state?: string }[];
     interruptChildren?: () => Promise<void>;

@@ -358,3 +358,145 @@ it('only excerpts previous file results and keeps original and active data intac
     expect(JSON.stringify(messages[0])).toContain(content);
     expect(result[2]).toBe(old);
 });
+it('Edit 支持扩展 Markdown 与括号、转义和句末标点', () => {
+    expect(
+        citationGaps([
+            { role: 'user', content: 'test' },
+            {
+                role: 'tool',
+                content: [
+                    {
+                        type: 'tool-result',
+                        toolName: 'WebFetch',
+                        toolCallId: 'a',
+                        output: { type: 'json', value: { ok: true, url: 'https://example.org/a(b)?x=1&y=2' } }
+                    }
+                ]
+            },
+            {
+                role: 'assistant',
+                content: [
+                    {
+                        type: 'tool-call',
+                        toolName: 'Edit',
+                        toolCallId: 'e',
+                        input: {
+                            file_path: 'doc.mdx',
+                            new_string: '[a](https://example.org/a(b)?x=1&amp;y=2). https://example.org/missing。'
+                        }
+                    }
+                ]
+            },
+            {
+                role: 'tool',
+                content: [
+                    {
+                        type: 'tool-result',
+                        toolName: 'Edit',
+                        toolCallId: 'e',
+                        output: { type: 'json', value: { ok: true } }
+                    }
+                ]
+            }
+        ])
+    ).toEqual([2]);
+});
+it('多页历史中的标题、阅读结论和证据共享字符额度', async () => {
+    const text = 'x'.repeat(20000);
+    const value = {
+        title: text,
+        answer: text,
+        evidence: [{ claim: text, quote: text }],
+        unverified: [text],
+        content: text,
+        nextOffset: 80
+    };
+    const result = await boundCommandHistory({
+        steps: [],
+        messages: [
+            {
+                role: 'tool',
+                content: [1, 2, 3].map((i) => ({
+                    type: 'tool-result',
+                    toolName: 'WebFetch',
+                    toolCallId: String(i),
+                    output: { type: 'json', value }
+                }))
+            }
+        ]
+    });
+    expect(JSON.stringify(result?.messages).length).toBeLessThan(13000);
+    expect(result?.messages?.[0]).toMatchObject({
+        content: [1, 2, 3].map(() => ({ output: { value: { nextOffset: 80 } } }))
+    });
+});
+
+it('强调和行内代码的引用与跟踪参数不影响核对', () => {
+    expect(
+        citationGaps([
+            { role: 'user', content: 'test' },
+            {
+                role: 'tool',
+                content: [
+                    {
+                        type: 'tool-result',
+                        toolName: 'WebFetch',
+                        toolCallId: 'a',
+                        output: { type: 'json', value: { ok: true, url: 'https://example.org/a?x=1' } }
+                    }
+                ]
+            },
+            {
+                role: 'assistant',
+                content: [
+                    {
+                        type: 'tool-call',
+                        toolName: 'Write',
+                        toolCallId: 'b',
+                        input: {
+                            path: 'a.md',
+                            content: '**https://example.org/a?utm_source=test&x=1**！ `https://example.org/a?x=1`'
+                        }
+                    }
+                ]
+            },
+            {
+                role: 'tool',
+                content: [
+                    { type: 'tool-result', toolName: 'Write', toolCallId: 'b', output: { type: 'json', value: {} } }
+                ]
+            }
+        ])
+    ).toEqual([]);
+});
+it('历史保留完整证据，限制检索结果和地址', async () => {
+    const long = 'x'.repeat(18000);
+    const result = await boundCommandHistory({
+        steps: [],
+        messages: [
+            {
+                role: 'tool',
+                content: [
+                    {
+                        type: 'tool-result',
+                        toolName: 'WebFetch',
+                        toolCallId: 'p',
+                        output: {
+                            type: 'json',
+                            value: { url: long, evidence: [{ quote: 'abcdefgh' }], unverified: [long] }
+                        }
+                    },
+                    {
+                        type: 'tool-result',
+                        toolName: 'WebSearch',
+                        toolCallId: 's',
+                        output: { type: 'json', value: { results: [{ url: long }] } }
+                    }
+                ]
+            }
+        ]
+    });
+    expect(JSON.stringify(result)).toContain('abcdefgh');
+    expect(JSON.stringify(result)).not.toContain(long);
+    expect(JSON.stringify(result)).toContain('truncated');
+});

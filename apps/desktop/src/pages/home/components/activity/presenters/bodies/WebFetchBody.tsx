@@ -64,7 +64,8 @@ export function WebFetchBody({ item }: { item: ToolItem }) {
         ? output.unverified.filter((x) => typeof x === 'string').join('、')
         : '';
     const content = readString(output, ['content']);
-    if (!content) return <div className="tool-presenter-empty">（网页没有可读正文）</div>;
+    if (!content && !answer && !unverified && !fallback)
+        return <div className="tool-presenter-empty">（网页没有可读正文）</div>;
     return (
         <div className={cx('tool-presenter', styles.toString())}>
             {note}
@@ -73,17 +74,19 @@ export function WebFetchBody({ item }: { item: ToolItem }) {
                 <>
                     <strong>阅读结论</strong>
                     <p>{answer}</p>
-                    {unverified && <p>未核实 · {unverified}</p>}
-                    <strong>原文摘录</strong>
+                    {content && <strong>原文摘录</strong>}
                 </>
             )}
-            <div className="tool-presenter-markdown">
-                {answer ? (
-                    <blockquote style={{ whiteSpace: 'pre-wrap' }}>{content}</blockquote>
-                ) : (
-                    <StreamingMarkdown text={content} />
-                )}
-            </div>
+            {unverified && <p>未核实 · {unverified}</p>}
+            {content && (
+                <div className="tool-presenter-markdown">
+                    {answer ? (
+                        <blockquote style={{ whiteSpace: 'pre-wrap' }}>{content}</blockquote>
+                    ) : (
+                        <StreamingMarkdown text={content} />
+                    )}
+                </div>
+            )}
             {output.truncated === true && (
                 <div className="tool-presenter-note">
                     {typeof output.nextOffset === 'number' ? '仅显示部分内容，可继续读取' : '仅显示部分内容'}

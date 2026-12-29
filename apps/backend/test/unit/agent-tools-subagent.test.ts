@@ -334,22 +334,28 @@ describe('async agents using a real ToolLoopAgent and fake model', () => {
     it('enforces the 25-step budget for a model repeatedly calling read-only tools', async () => {
         const f = fixture();
         const model = new MockLanguageModelV4({
-            doGenerate: async () => ({
-                content: [{ type: 'tool-call', toolCallId: 'loop-list', toolName: 'list_skills', input: '{}' }],
-                finishReason: { unified: 'tool-calls', raw: undefined },
-                usage,
-                warnings: []
-            })
+            doGenerate: async ({ tools }) =>
+                !tools?.some((t) => t.name === 'list_skills')
+                    ? textResult('已汇总')
+                    : {
+                          content: [
+                              { type: 'tool-call', toolCallId: 'loop-list', toolName: 'list_skills', input: '{}' }
+                          ],
+                          finishReason: { unified: 'tool-calls', raw: undefined },
+                          usage,
+                          warnings: []
+                      }
         });
         vi.mocked(createModel).mockReturnValue(model);
         expect(await execute(f.tools)).toMatchObject({
             description: 'Find synthetic evidence',
-            ok: false,
-            error: '达到步数上限',
+            ok: true,
+            result: '已汇总',
             steps: 25
         });
         expect(model.doGenerateCalls).toHaveLength(25);
-        expect(f.fake.listMetadata).toHaveBeenCalledTimes(25);
+        expect(f.fake.listMetadata).toHaveBeenCalledTimes(24);
+        expect(JSON.stringify(model.doGenerateCalls[24].prompt)).toContain('立即总结');
     });
 });
 describe('自定义模板与委派策略', () => {
@@ -450,7 +456,7 @@ describe('自定义模板与委派策略', () => {
                     ],
                     finishReason: { unified: 'tool-calls', raw: undefined }
                 },
-                submission('submit_proposal', { file_path: 'doc.md', old_string: 'abc', new_string: 'def' })
+                submission('submit_proposal', { file_path: 'doc.md', old_string: 'abc', new_string: '文'.repeat(6000) })
             ]
         });
         vi.mocked(createModel).mockReturnValue(model);
@@ -471,11 +477,16 @@ describe('自定义模板与委派策略', () => {
             options
         )) as { agentId: string; proposal: unknown };
         const replay = await f.tools.wait_agent.execute!({ agentId: initial.agentId }, options);
+        expect(model.doGenerateCalls[1].maxOutputTokens).toBeGreaterThan(6000);
         expect(replay).toMatchObject({ replayed: true, proposal: initial.proposal });
         expect(replay).not.toHaveProperty('runId');
         expect(initial).toMatchObject({
             ok: true,
-            proposal: { proposal_id: expect.any(String), expected_version: expect.any(String), new_string: 'def' }
+            proposal: {
+                proposal_id: expect.any(String),
+                expected_version: expect.any(String),
+                new_string: '文'.repeat(6000)
+            }
         });
         expect(recordRun).toHaveBeenLastCalledWith(expect.objectContaining({ state: 'proposed' }), expect.any(String));
         expect(model.doGenerateCalls[0].tools?.map((t) => t.name)).not.toContain('Edit');
@@ -654,7 +665,7 @@ it('执行角色仅挂载当前委派声明的工具，实际审批拒绝不能�
                     access: 'execute',
                     allowedTools: ['Write', 'Edit'],
                     maxSteps: 4,
-                    maxTokens: 400
+                    maxTokens: 4000
                 }
             ],
             extraTools: () => ({ Write, Edit: Write }),
@@ -983,7 +994,7 @@ const template = {
     instructions: '校对',
     access: 'execute' as const,
     allowedTools: ['Write'],
-    maxTokens: 500,
+    maxTokens: 1000,
     maxSteps: 4,
     automation: false
 };
@@ -1303,7 +1314,7 @@ it('真实读取原文并明确通过才可验收复核清单', async () => {
     expect((await finish()).ok).toBe(true);
 });
 
-it.each([72000, 100001])('多页并发取证后预留总结，硬超限仍带回来源 %i', async (tokens) => {
+it.each([36000, 72000, 100001])('多页并发取证后预留总结，硬超限仍带回来源 %i', async (tokens) => {
     const url = 'https://example.org/news';
     const WebFetch = tool({
         inputSchema: z.object({ url: z.string() }),
@@ -1329,13 +1340,48 @@ it.each([72000, 100001])('多页并发取证后预留总结，硬超限仍带回
     vi.mocked(createModel).mockReturnValue(model);
     const out = await runChild(tools, { capabilities: ['web'], requiredTools: ['WebFetch'] }, options);
     expect(out).toMatchObject({
-        ok: tokens < 100000,
+        ok: tokens < 50000,
         sources: [{ url, title: '新闻', excerpt: expect.stringContaining('原始事实') }]
     });
-    if (tokens < 100000) {
+    if (tokens < 50000) {
         const last = model.doGenerateCalls[1];
         expect(JSON.stringify(last.prompt).length).toBeLessThan(24000);
         expect(JSON.stringify(last.prompt)).toContain('立即总结');
         expect(last.tools?.map((t) => t.name)).toEqual(['report_blocked']);
+        expect(last.maxOutputTokens).toBeLessThanOrEqual(4096);
     } else expect(model.doGenerateCalls).toHaveLength(1);
+});
+
+it('小额度先扣指令开销，再限制实际 SDK 请求的输出上限', async () => {
+    const model = new MockLanguageModelV4({ doGenerate: async () => textResult('短答') });
+    vi.mocked(createModel).mockReturnValue(model);
+    const { tools } = fixture({}, { agents: [{ ...template, maxTokens: 1200 }] });
+    await runChild(tools, { templateId: template.id, capabilities: [] }, options);
+    expect(model.doGenerateCalls[0].maxOutputTokens).toBeGreaterThan(0);
+    expect(model.doGenerateCalls[0].maxOutputTokens).toBeLessThan(1200);
+});
+
+it('执行助手可单次写入 6000 字符并收尾', async () => {
+    const content = '文'.repeat(6000);
+    const write = vi.fn(async () => ({ ok: true }));
+    const Write = tool({ inputSchema: z.object({ content: z.string() }), execute: write });
+    const { tools } = fixture({}, { extraTools: () => ({ Write }), toolApproval: async () => 'approved' as const });
+    const model = new MockLanguageModelV4({
+        doGenerate: [
+            {
+                ...textResult(''),
+                content: [
+                    { type: 'tool-call', toolCallId: 'long', toolName: 'Write', input: JSON.stringify({ content }) }
+                ],
+                finishReason: { unified: 'tool-calls', raw: undefined }
+            },
+            textResult('完成')
+        ]
+    });
+    vi.mocked(createModel).mockReturnValue(model);
+    expect(await runChild(tools, { capabilities: ['write'], requiredTools: ['Write'] }, options)).toMatchObject({
+        ok: true
+    });
+    expect(model.doGenerateCalls[0].maxOutputTokens).toBeGreaterThan(6000);
+    expect(write).toHaveBeenCalledWith({ content }, expect.anything());
 });

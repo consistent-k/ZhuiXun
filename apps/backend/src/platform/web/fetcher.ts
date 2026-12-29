@@ -71,17 +71,31 @@ const USER_AGENT = 'zhuixun-WebFetch/1.0 (+https://zhuixun.local)';
 let activeRequests = 0;
 const waiters: Array<() => void> = [];
 
-async function withSlot<T>(task: () => Promise<T>): Promise<T> {
+export async function withSlot<T>(task: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+    if (signal?.aborted) throw new WebAccessError('NETWORK_ERROR', '请求已取消');
     if (activeRequests >= MAX_CONCURRENT) {
-        await new Promise<void>((resolve) => waiters.push(resolve));
-    }
-    activeRequests += 1;
+        await new Promise<void>((resolve, reject) => {
+            const grant = () => {
+                signal?.removeEventListener('abort', cancel);
+                resolve();
+            };
+            const cancel = () => {
+                const i = waiters.indexOf(grant);
+                if (i >= 0) waiters.splice(i, 1);
+                reject(new WebAccessError('NETWORK_ERROR', '请求已取消'));
+            };
+            waiters.push(grant);
+            signal?.addEventListener('abort', cancel, { once: true });
+        });
+    } else activeRequests++;
     try {
+        if (signal?.aborted) throw new WebAccessError('NETWORK_ERROR', '请求已取消');
         return await task();
     } finally {
-        activeRequests -= 1;
+        // 直接移交槽位，避免在等待者恢复前被插队。
         const next = waiters.shift();
         if (next) next();
+        else activeRequests--;
     }
 }
 
@@ -174,7 +188,11 @@ function performRequest(
         let request: http.ClientRequest;
 
         const onAbort = (): void => {
-            request.destroy(new WebAccessError('NETWORK_ERROR', '请求已取消'));
+            request.destroy(
+                signal?.reason instanceof WebAccessError
+                    ? signal.reason
+                    : new WebAccessError('NETWORK_ERROR', '请求已取消')
+            );
         };
 
         const safeLookup = (
@@ -224,7 +242,7 @@ function performRequest(
                     if (REDIRECT_STATUS.has(status)) {
                         const locationHeader = response.headers.location;
                         const location = Array.isArray(locationHeader) ? locationHeader[0] : locationHeader;
-                        response.resume();
+                        response.destroy();
                         finish(() =>
                             resolve({
                                 status,
@@ -242,7 +260,7 @@ function performRequest(
 
                     // 非 2xx：不读取正文，由上层抛 HTTP_ERROR
                     if (status < 200 || status >= 300) {
-                        response.resume();
+                        response.destroy();
                         finish(() =>
                             resolve({
                                 status,
@@ -336,7 +354,11 @@ function performRequest(
 
         if (signal) {
             if (signal.aborted) {
-                request.destroy(new WebAccessError('NETWORK_ERROR', '请求已取消'));
+                request.destroy(
+                    signal?.reason instanceof WebAccessError
+                        ? signal.reason
+                        : new WebAccessError('NETWORK_ERROR', '请求已取消')
+                );
             } else {
                 signal.addEventListener('abort', onAbort, { once: true });
             }
@@ -354,6 +376,37 @@ function performRequest(
  * 就能绕过全部防护）。
  */
 export async function requestUrl(rawUrl: string, policy: FetchPolicy, signal?: AbortSignal): Promise<RawResponse> {
+    // 总时限涵盖排队、DNS、代理探测、重定向和响应体，任何阶段都不能重置。
+    const controller = new AbortController();
+    const cancel = () => controller.abort(new WebAccessError('NETWORK_ERROR', '请求已取消'));
+    if (signal?.aborted) cancel();
+    else signal?.addEventListener('abort', cancel, { once: true });
+    const timer = setTimeout(
+        () => controller.abort(new WebAccessError('TIMEOUT', `抓取超时（${policy.timeoutMs}ms）`)),
+        policy.timeoutMs
+    );
+    try {
+        return await requestWithinDeadline(rawUrl, policy, controller.signal);
+    } catch (error) {
+        if (controller.signal.aborted) throw controller.signal.reason;
+        throw error;
+    } finally {
+        clearTimeout(timer);
+        signal?.removeEventListener('abort', cancel);
+    }
+}
+// 系统 lookup 没有取消接口，放弃迟到结果，及时释放槽位且不再发起建连。
+function interruptible<T>(promise: Promise<T>, signal: AbortSignal) {
+    return new Promise<T>((resolve, reject) => {
+        const abort = () => reject(signal.reason);
+        if (signal.aborted) abort();
+        else signal.addEventListener('abort', abort, { once: true });
+        Promise.resolve(promise)
+            .then(resolve, reject)
+            .finally(() => signal.removeEventListener('abort', abort));
+    });
+}
+async function requestWithinDeadline(rawUrl: string, policy: FetchPolicy, signal: AbortSignal): Promise<RawResponse> {
     const deadline = Date.now() + policy.timeoutMs;
 
     // 直连和代理逐跳使用相同的域名规则。代理可能使用 Fake-IP，最终解析地址只能由可信代理校验。
@@ -375,7 +428,7 @@ export async function requestUrl(rawUrl: string, policy: FetchPolicy, signal?: A
             let proxyUrl = policy.proxyUrl;
             if (!proxyUrl) {
                 try {
-                    const pinned = await resolvePublicAddress(current.hostname);
+                    const pinned = await interruptible(resolvePublicAddress(current.hostname), signal);
                     return performRequest(current, { pinned }, policy, remaining(), signal);
                 } catch (error) {
                     // 仅 WebFetch 明确传入空配置才自动探测，技能下载等调用不改变网络边界。
@@ -387,7 +440,7 @@ export async function requestUrl(rawUrl: string, policy: FetchPolicy, signal?: A
                         !current.hostname.includes('.')
                     )
                         throw error;
-                    proxyUrl = await detectFakeIpProxy(error.address, signal);
+                    proxyUrl = await interruptible(detectFakeIpProxy(error.address, signal), signal);
                     if (!proxyUrl) throw error;
                 }
             }
@@ -404,7 +457,7 @@ export async function requestUrl(rawUrl: string, policy: FetchPolicy, signal?: A
             } finally {
                 proxyAgent.destroy();
             }
-        });
+        }, signal);
 
         if (REDIRECT_STATUS.has(response.status)) {
             if (policy.api) throw new WebAccessError('BLOCKED_HOST', '搜索接口不允许重定向');

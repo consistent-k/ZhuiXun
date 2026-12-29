@@ -87,6 +87,10 @@ export function loopSettings(
         return apply(input);
     };
     const prepareStep = composePrepareStep(
+        () => {
+            if (runtime?.turnFlags) delete runtime.turnFlags.planAction;
+            return undefined;
+        },
         boundCommandHistory,
         ({ messages }) => {
             const gaps = citationGaps(messages);

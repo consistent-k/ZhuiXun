@@ -319,7 +319,8 @@ describe('platform web fetcher: redirect security at every hop', () => {
             lookup('ignored', {}, callback);
             expect(callback).toHaveBeenCalledWith(null, address, i === 2 ? 6 : 4);
         }
-        expect(requests[0].response?.resume).toHaveBeenCalledOnce();
+        expect(requests[0].response?.destroy).toHaveBeenCalledOnce();
+        expect(requests[0].response?.resume).not.toHaveBeenCalled();
     });
 
     it.each([
@@ -383,7 +384,8 @@ describe('platform web fetcher: redirect security at every hop', () => {
                 code: 'HTTP_ERROR',
                 status: reply.noStatus ? 0 : reply.status
             });
-            expect(requests[0].response?.resume).toHaveBeenCalledOnce();
+            expect(requests[0].response?.destroy).toHaveBeenCalledOnce();
+            expect(requests[0].response?.resume).not.toHaveBeenCalled();
         }
     );
 });
@@ -570,7 +572,7 @@ describe('platform web fetcher: errors, deadline, abort and concurrency', () => 
         expect(requests).toHaveLength(2);
         await vi.advanceTimersByTimeAsync(100);
         await check;
-        expect(requests[1].destroy).toHaveBeenCalledWith(expect.objectContaining({ message: '抓取超时（100ms）' }));
+        expect(requests[1].destroy).toHaveBeenCalledWith(expect.objectContaining({ code: 'TIMEOUT' }));
     });
 
     it.each([false, true])('aborts request (already aborted: %s) and removes signal listeners', async (already) => {
@@ -856,4 +858,41 @@ it('搜索排队期间配置撤销，不建立第五个连接', async () => {
     for (const req of requests) req.deliver();
     expect((await all)[4]).toMatchObject({ status: 'rejected', reason: { code: 'BLOCKED_HOST' } });
     expect(requests).toHaveLength(4);
+});
+
+it('槽位满时排队取消立即退出，不等活动请求结束', async () => {
+    const { withSlot } = await import('@/platform/web/fetcher');
+    let resolve!: () => void;
+    const promise = new Promise<void>((done) => {
+        resolve = done;
+    });
+    const gate = { promise, resolve };
+    const held = Array.from({ length: 4 }, () => withSlot(() => gate.promise));
+    const ctrl = new AbortController(),
+        task = vi.fn(async () => true);
+    try {
+        const pending = withSlot(task, ctrl.signal);
+        ctrl.abort();
+        await expect(pending).rejects.toMatchObject({ code: 'NETWORK_ERROR' });
+        expect(task).not.toHaveBeenCalled();
+    } finally {
+        gate.resolve();
+        await Promise.all(held);
+    }
+});
+
+it('排队和未返回的 DNS 都受总时限限制并释放槽', async () => {
+    vi.useFakeTimers();
+    vi.mocked(dns.lookup).mockImplementation(() => new Promise<never>(() => {}));
+    const jobs = Array.from({ length: 5 }, (_, i) =>
+        expect(
+            requestUrl('https://public.example', { ...policy, timeoutMs: i === 4 ? 50 : 100 })
+        ).rejects.toMatchObject({ code: 'TIMEOUT' })
+    );
+    await vi.advanceTimersByTimeAsync(50);
+    await jobs[4];
+    await vi.advanceTimersByTimeAsync(50);
+    await Promise.all(jobs);
+    replies.push({});
+    expect((await requestUrl('https://8.8.8.8', policy)).status).toBe(200);
 });

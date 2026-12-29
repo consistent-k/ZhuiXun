@@ -7,6 +7,7 @@ import { createJobTools } from '@/agent/tools/builtin/job-tools';
 import { createMemoryTools } from '@/agent/tools/builtin/memory-tools';
 import { createTaskTools } from '@/agent/tools/builtin/task-tools';
 import type { WebReader } from '@/agent/tools/builtin/web-reader';
+import { searchTools } from '@/agent/tools/builtin/web-search';
 import { createWebTools } from '@/agent/tools/builtin/web-tools';
 import { createShellTools } from '@/agent/tools/shell/shell-tools';
 import { getMemorySettings, getWebSettings } from '@/config/settings-store';
@@ -24,6 +25,8 @@ import { getTaskStore } from '@/modules/tasks';
 import { artifactWriteRecorder, createWorkspaceTools, retrievalTools } from '@/modules/workspace';
 import { createLogger } from '@/platform/logging/index';
 import type { SandboxPolicy } from '@/platform/sandbox';
+
+import { claimPlanStep } from './plan-step';
 
 const log = createLogger('Agent');
 
@@ -100,7 +103,8 @@ export function createWebToolsSafely(policy?: SandboxPolicy, sessionId?: string,
     if (policy?.network === 'deny') return {};
     try {
         const settings = getWebSettings();
-        if (!settings.enabled || !settings.fetchEnabled) return {};
+        if (!settings.enabled) return {};
+        if (!settings.fetchEnabled) return searchTools(sessionId);
         return createWebTools(policy?.network === 'ask', sessionId, reader);
     } catch (error) {
         log.error('创建 Web 工具失败，本轮不提供 WebFetch', { err: error });
@@ -135,7 +139,9 @@ export async function desktopTools(
 ): Promise<ToolSet> {
     const memTools = await memoryTools({ projectId, sessionId });
     const interactionTools = createInteractionTools() as ToolSet;
-    const taskTools = createTaskTools(getTaskStore(), sessionId, updatePlan) as ToolSet;
+    const taskTools = createTaskTools(getTaskStore(), sessionId, updatePlan, () =>
+        claimPlanStep(turnFlags, 'create')
+    ) as ToolSet;
     const automationTools = createAutomationTools(getAutomationService(), sessionId, {
         onCreated: () => {
             turnFlags.automationCreated = true;

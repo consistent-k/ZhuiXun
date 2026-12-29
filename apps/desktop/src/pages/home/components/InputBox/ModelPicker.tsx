@@ -49,7 +49,11 @@ export function ModelPicker({ disabled }: { disabled?: boolean }) {
             popupMatchSelectWidth={320}
             showSearch={{ optionFilterProp: 'label', searchIcon: <Search /> }}
             options={[
-                { value: '', label: '跟随默认 · ' + (config?.activeModel || '未设置'), disabled: !config?.activeModel },
+                {
+                    value: '',
+                    label: '跟随默认 · ' + (config?.activeModel || '未设置'),
+                    disabled: !options.some((o) => o.value === config?.activeModel && !o.disabled)
+                },
                 ...options
             ]}
             labelRender={() => (

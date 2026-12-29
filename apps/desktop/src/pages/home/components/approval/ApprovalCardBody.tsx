@@ -164,7 +164,10 @@ export function ApprovalCardBody({
     };
 
     if (actions === 'full' && status === 'pending' && !isAutomatic) {
-        const target = command || fileTarget || readString(record, ['url', 'name']) || assessment.scope;
+        const target =
+            toolName === 'WebSearch'
+                ? assessment.scope
+                : command || fileTarget || readString(record, ['url', 'name']) || assessment.scope;
         const detail = detailOpen ? renderDetail() : null;
         const rememberLabel = toolName === 'Bash' ? '记住此命令' : '记住此目录';
 

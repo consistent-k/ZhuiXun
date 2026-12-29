@@ -176,6 +176,8 @@ export function goalReport(
                 'Grep',
                 'Glob',
                 'LS',
+                'WebFetch',
+                'WebSearch',
                 'read_memory',
                 'list_agents',
                 'send_message',

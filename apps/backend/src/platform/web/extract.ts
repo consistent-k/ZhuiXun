@@ -53,19 +53,23 @@ function stripNoise(html: string): string {
 function decodeHtmlEntities(text: string): string {
     return text
         .replace(/&nbsp;/gi, ' ')
-        .replace(/&amp;/gi, '&')
+        .replace(/&apos;/gi, "'")
         .replace(/&lt;/gi, '<')
         .replace(/&gt;/gi, '>')
         .replace(/&quot;/gi, '"')
         .replace(/&#39;/gi, "'")
-        .replace(/&#(\d+);/g, (_, code: string) => String.fromCodePoint(Number(code)));
+        .replace(/&#(x[0-9a-f]+|\d+);/gi, (full, code: string) => {
+            const n = code[0].toLowerCase() === 'x' ? parseInt(code.slice(1), 16) : Number(code);
+            return n <= 0x10ffff ? String.fromCodePoint(n) : full;
+        })
+        .replace(/&amp;/gi, '&');
 }
 
 function extractTitle(html: string): string | undefined {
     const og = html.match(/<meta[^>]+property=["']og:title["'][^>]+content=["']([^"']+)["']/i);
-    if (og?.[1]) return decodeHtmlEntities(og[1]).trim();
+    if (og?.[1]) return decodeHtmlEntities(og[1]).trim().slice(0, 512);
     const title = html.match(/<title\b[^>]*>([\s\S]*?)<\/title>/i);
-    if (title?.[1]) return decodeHtmlEntities(title[1]).replace(/\s+/g, ' ').trim();
+    if (title?.[1]) return decodeHtmlEntities(title[1]).replace(/\s+/g, ' ').trim().slice(0, 512);
     return undefined;
 }
 
@@ -140,12 +144,14 @@ export function extractPage(body: Buffer, options: ExtractOptions): ExtractedPag
     const text = decodeBody(body, options.charset);
     const mime = options.mime.toLowerCase();
 
-    // 只接受订阅源，作为惰性文本保留标题、日期和链接。禁止 DTD，不解析实体、不跟随链接。
+    // 只接受订阅源，作为惰性文本保留标题、日期和链接。禁止 DTD，只解码内置字符引用、不跟随链接。
     if (['application/rss+xml', 'application/atom+xml', 'application/xml', 'text/xml'].includes(mime)) {
         if (/<!DOCTYPE|<!ENTITY/i.test(text) || !/^\s*(?:<\?xml[^>]*>\s*)?<(?:rss|feed)(?:\s|>)/i.test(text))
             throw new WebAccessError('UNSUPPORTED_CONTENT_TYPE', '仅支持 RSS 或 Atom 订阅源');
         return {
-            content: normalizeMarkdown(text.replace(/<\?xml[^>]*>/i, '').replace(/<(?:item|entry)\b/gi, '\nPYEND'))
+            content: normalizeMarkdown(
+                decodeHtmlEntities(text.replace(/<\?xml[^>]*>/i, '').replace(/<(?:item|entry)\b/gi, '\n$&'))
+            )
         };
     }
     if (mime === 'application/json') {

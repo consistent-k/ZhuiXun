@@ -285,3 +285,19 @@ it('在途清单明确关联，领取失败后只允许按最新普通任务编�
         acceptance: expect.stringContaining('接管')
     });
 });
+
+it('来源只在内存保留，领取后磁盘不含来源片段', async () => {
+    const service = await delegationOptions(false);
+    const r = {
+        ...row(randomUUID()),
+        independent: true,
+        turnId: 'test',
+        sources: [{ url: 'https://example.org', title: 'private-title', excerpt: 'private-excerpt' }]
+    };
+    await service.startRun(r, new AbortController());
+    await service.recordRun({ ...r, state: 'completed' });
+    await service.collectRuns([r.id], [r.id]);
+    const db = await fs.readFile(path.join(paths.sessionsDir(), '.delegation', 'runs.json'), 'utf8');
+    expect(db).not.toMatch(/private-title|private-excerpt|"independent"/);
+    expect(r.sources[0].title).toBe('private-title');
+});

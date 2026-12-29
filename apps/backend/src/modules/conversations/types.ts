@@ -99,6 +99,7 @@ export interface ConversationUpsert {
 
 /** 追加消息（一轮对话落库）时可选的会话元信息。 */
 export interface ApprovalTurn {
+    planAction?: 'create' | 'unlinked';
     turnId: string;
     mode: ApprovalMode;
     pending?: Pick<StoredMessage, 'id' | 'parts'>;

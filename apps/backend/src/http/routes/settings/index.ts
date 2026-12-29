@@ -8,6 +8,7 @@ import { discoverModels, modelFailure } from '@/agent/model/discovery';
 import { createModel } from '@/agent/model/provider';
 import { runProvider } from '@/agent/tools/builtin/search-providers';
 import { hasModelAuth } from '@/config/model-auth';
+import { normalizeHostPattern } from '@/config/public-url';
 import {
     addProvider,
     APP_PREFS_DEFAULTS,
@@ -21,6 +22,7 @@ import {
     isValidUserEnvKey,
     isValidWebProxyUrl,
     getSearchSettings,
+    validModelEndpoint,
     saveSearchSettings,
     searchConfig,
     listEnvKeys,
@@ -85,7 +87,7 @@ const modelMetaSchema = z
 const providerCreateSchema = z.object({
     name: providerNameRule,
     kind: providerKindEnum,
-    baseURL: z.string().min(1),
+    baseURL: z.string().trim().min(1).refine(validModelEndpoint, '模型地址不能包含凭据、查询参数或锚点'),
     apiKey: z.string().optional(),
     models: z.array(z.string().min(1)).default([]),
     modelMeta: modelMetaSchema
@@ -93,7 +95,7 @@ const providerCreateSchema = z.object({
 const providerUpdateSchema = z.object({
     name: providerNameRule.optional(),
     kind: providerKindEnum.optional(),
-    baseURL: z.string().min(1).optional(),
+    baseURL: z.string().trim().min(1).refine(validModelEndpoint, '模型地址不能包含凭据、查询参数或锚点').optional(),
     apiKey: z.string().optional(),
     models: z.array(z.string().min(1)).optional(),
     modelMeta: modelMetaSchema
@@ -106,7 +108,7 @@ function providerErrorResponse(c: Context, error: unknown): Response | null {
     const map: Record<string, { code: number; message: string }> = {
         DUPLICATE_PROVIDER: { code: 409, message: 'provider 名称已存在' },
         PROVIDER_NOT_FOUND: { code: 404, message: 'provider 不存在' },
-        INVALID_ACTIVE_MODEL: { code: 400, message: '激活模型无效：provider 不存在或该模型不在其模型列表内' }
+        INVALID_ACTIVE_MODEL: { code: 400, message: '激活模型无效：服务商未配置、缺少密钥或模型不存在' }
     };
     const m = map[error.code];
     return fail(c, m.code, m.message, m.code as 400 | 404 | 409);
@@ -255,7 +257,8 @@ const webHostRule = z
     .trim()
     .min(1)
     .max(253)
-    .regex(/^(\*|(\*\.)?[a-z0-9][a-z0-9._-]*)$/i, '仅支持域名或 *.example.com 形式');
+    .transform(normalizeHostPattern)
+    .refine(Boolean, '仅支持域名或 *.example.com，不要填写协议或端口');
 
 const webWriteSchema = z.object({
     enabled: z.boolean().optional(),
@@ -282,7 +285,11 @@ const importSchema = z.object({
                     z.object({
                         name: providerNameRule,
                         kind: providerKindEnum,
-                        baseURL: z.string().min(1),
+                        baseURL: z
+                            .string()
+                            .trim()
+                            .min(1)
+                            .refine(validModelEndpoint, '模型地址不能包含凭据、查询参数或锚点'),
                         apiKey: z.string().optional(),
                         models: z.array(z.string()).optional(),
                         modelMeta: modelMetaSchema
@@ -379,6 +386,9 @@ settings.get('/api/settings/search', (c) => ok(c, getSearchSettings()));
 settings.put('/api/settings/search', async (c) => {
     const body = await c.req.json().catch(() => null);
     try {
+        // 比较与同步写入之间不能让出事件循环，否则两个窗口仍能同时覆盖。
+        if ((body?.revision ?? '') !== getSearchSettings().revision)
+            return fail(c, 409, '搜索配置已被其他窗口修改，请刷新后重试', 409);
         return ok(c, saveSearchSettings(body));
     } catch (error) {
         if (error instanceof Error && !('code' in error)) return fail(c, 400, error.message);
@@ -390,7 +400,7 @@ settings.post('/api/settings/search/test', async (c) => {
     const p = searchConfig()?.providers.find((x) => x.id === id);
     if (!p) return fail(c, 400, '请先保存搜索服务');
     const web = getWebSettings();
-    if (!web.enabled || !web.fetchEnabled) return fail(c, 400, '请先开启 Web 访问与网页读取');
+    if (!web.enabled) return fail(c, 400, '请先开启 Web 访问');
     const start = Date.now();
     const result = await runProvider(p, { query: 'example domain', limit: 3 }, c.req.raw.signal);
     return ok(c, {

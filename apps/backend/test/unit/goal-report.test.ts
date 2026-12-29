@@ -91,6 +91,12 @@ it('只采纳实际 独立复核任务 工具结果，主模型自述不能替�
         );
     expect(checkFile('/different').reviewed).toBe(false);
     expect(checkFile('/doc').reviewed).toBe(true);
+    const output = (review.parts[1] as { output: { tools?: string[] } }).output;
+    for (const name of ['WebSearch', 'Write', 'Bash']) {
+        output.tools = [name, 'WebFetch'];
+        expect(checkFile('/doc').reviewed).toBe(name === 'WebSearch');
+    }
+    delete output.tools;
     const result = goalReport(goal, '1', review, true, false, [], [], [], proof('run', '已核对'));
     expect(result.issue).toBeUndefined();
     expect(result).toMatchObject({

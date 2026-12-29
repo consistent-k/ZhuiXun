@@ -28,6 +28,7 @@ describe('Web host rules and URL validation', () => {
         ['badexample.com', '*.example.com', false],
         ['example.com.evil.test', '*.example.com', false],
         ['any.test', '*', true],
+        ['xn--fsqu00a.com', '例子.com', true],
         ['example.com', ' ... ', false],
         ['api.example.com', 'example.com', false]
     ])('matches %s against %s as %s', (host, pattern, expected) => {
@@ -245,3 +246,11 @@ describe('public address resolution and pinning', () => {
         });
     });
 });
+
+it.each(['fec0::1', '2001:0:abcd::1', '2002:7f00:1::1', '64:ff9b:1::7f00:1', '0:0:0:0:0:ffff:7f00:1'])(
+    '拒绝特殊地址 %s',
+    async (ip) => {
+        const { isPublicIp } = await import('@/config/public-url');
+        expect(isPublicIp(ip)).toBe(false);
+    }
+);

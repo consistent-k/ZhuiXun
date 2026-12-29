@@ -31,6 +31,12 @@ export function SearchSettings({ webEnabled, webDirty }: { webEnabled: boolean; 
         setBusy('saving');
         try {
             const res = await updateSearchSettingsApi({ ...settings, providers: rows, ...patch });
+            if (res.code === 409) {
+                setEditor(undefined);
+                refresh();
+                message.warning('搜索配置已变更，已重新加载，请重新编辑');
+                return;
+            }
             if (res.code === SUCCESS_CODE && res.data) {
                 mutate(res.data);
                 setEditor(undefined);
@@ -207,7 +213,7 @@ export function SearchSettings({ webEnabled, webDirty }: { webEnabled: boolean; 
                             </label>
                         </div>
                         <div className="web-access-hint">
-                            失败后切换会按列表顺序尝试备用服务，空结果不切换。并行搜索会同时查询所有启用的服务，可能多次计费。
+                            服务不可用或限定域名后无结果时会按顺序切换。并行搜索会同时查询所有启用的服务，同一服务的多个账号也会分别计费。
                         </div>
                     </details>
                 </>

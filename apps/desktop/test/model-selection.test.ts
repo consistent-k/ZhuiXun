@@ -25,3 +25,18 @@ it('模型选择隔离会话，保留多段 ID，重命名同步，删除或跟�
     sync({ providers: [{ ...provider, name: 'two', models: ['a'] }], activeModel: 'two/a' });
     expect(useModelStore.getState().byId).toEqual({});
 });
+
+it('无密钥的远程选项禁用，本机兼容服务可用', () => {
+    const p = {
+        kind: 'openai-compatible' as const,
+        configured: false,
+        models: ['a'],
+        name: 'r',
+        baseURL: 'https://example.org'
+    };
+    expect(
+        modelOptions({ providers: [p, { ...p, name: 'l', baseURL: 'http://localhost:8080' }], activeModel: '' }).map(
+            (o) => o.disabled
+        )
+    ).toEqual([true, false]);
+});

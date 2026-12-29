@@ -23,11 +23,12 @@ export function Removal({
     close: () => void;
     remove: (ref?: string) => void;
 }) {
-    const remaining = options.filter((o) =>
-        id ? o.value !== provider.name + '/' + id : !o.value.startsWith(provider.name + '/')
-    );
+    const remaining = options
+        .filter((o) => !o.disabled)
+        .filter((o) => (id ? o.value !== provider.name + '/' + id : !o.value.startsWith(provider.name + '/')));
     const affected = active && !remaining.some((o) => o.value === active);
-    const [next, setNext] = useState(remaining[0]?.value);
+    const [selected, setNext] = useState<string>();
+    const next = remaining.find((o) => o.value === selected)?.value ?? remaining[0]?.value;
     return (
         <Modal
             open

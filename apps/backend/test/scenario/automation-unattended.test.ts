@@ -1,3 +1,4 @@
+import type { UIMessage } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -561,4 +562,71 @@ it.each(['completed', 'failed', 'missing'] as const)('自动化通过提交工�
     );
     expect(model.doGenerateCalls).toHaveLength(1);
     if (status !== 'missing') expect(result.text).toBe('执行摘要');
+});
+it.each([
+    [false, false],
+    [true, false],
+    [false, true],
+    [true, true]
+])('同一步创建与派发，派发在前=%s，显式独立=%s', async (spawnFirst, independent) => {
+    const { listRuns } = await import('@/modules/delegation');
+    const { getTaskStore } = await import('@/modules/tasks');
+    const sessionId = crypto.randomUUID();
+    const create = { name: 'TaskCreate', input: { tasks: [{ subject: '原任务' }] } };
+    const spawn = {
+        name: 'spawn_agent',
+        input: { agents: [{ name: '助手', instructions: '核对材料', task: '读取摘要', capabilities: [], independent }] }
+    };
+    useScript([
+        { toolCalls: spawnFirst ? [spawn, create] : [create, spawn] },
+        { toolCalls: [{ name: 'wait_agent', input: { all: true } }] },
+        { text: '完成' }
+    ]);
+    const result = await runScenarioTurn({ sessionId, messages: [userMessage('test')] });
+    expect(toolSequence(result.chunks)).toContain('TaskCreate');
+    const tasks = await getTaskStore().list(sessionId);
+    const runs = (await listRuns()).filter((r) => r.sessionId === sessionId);
+    expect(tasks.length + runs.length).toBe(independent ? 2 : 1);
+    if (tasks.length) expect(tasks[0].status).toBe('pending');
+});
+
+it.each([false, true])('审批续跑恢复同一步清单互斥状态 independent=%s', async (independent) => {
+    const { getConversationStore } = await import('@/modules/conversations');
+    const { getTaskStore } = await import('@/modules/tasks');
+    const { listRuns } = await import('@/modules/delegation');
+    const sessionId = crypto.randomUUID();
+    await getPermissionStore().setRules({ deny: [], ask: ['TaskCreate'], allow: [] });
+    try {
+        const create = { name: 'TaskCreate', input: { tasks: [{ subject: 'test' }] } };
+        const spawn = {
+            name: 'spawn_agent',
+            input: {
+                agents: [{ name: '助手', instructions: '核对材料', task: '读取摘要', capabilities: [], independent }]
+            }
+        };
+        useScript([
+            { toolCalls: [spawn, create] },
+            { toolCalls: [{ name: 'wait_agent', input: { all: true } }] },
+            { text: '完成' }
+        ]);
+        const first = await runScenarioTurn({ sessionId, messages: [userMessage('test')] });
+        expect(approvalOf(first, 'TaskCreate')).toBe('requested');
+        await vi.waitFor(async () =>
+            expect((await getConversationStore().get(sessionId))?.approvalTurn?.pending).toBeTruthy()
+        );
+        const saved = (await getConversationStore().get(sessionId))!;
+        const messages = structuredClone(saved.messages) as UIMessage[];
+        const last = messages.at(-1)!;
+        last.parts = last.parts.map(
+            (p) =>
+                ('state' in p && p.state === 'approval-requested'
+                    ? { ...p, state: 'approval-responded', approval: { id: p.approval.id, approved: true } }
+                    : p) as typeof p
+        );
+        await runScenarioTurn({ messages, sessionId });
+        expect((await listRuns()).filter((r) => r.sessionId === sessionId)).toHaveLength(1);
+        expect(await getTaskStore().list(sessionId)).toHaveLength(independent ? 1 : 0);
+    } finally {
+        await getPermissionStore().setRules({ deny: [], ask: [], allow: [] });
+    }
 });
