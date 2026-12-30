@@ -1,10 +1,11 @@
 import { fileURLToPath, URL } from 'node:url';
 
 import react from '@vitejs/plugin-react';
-import { defineConfig } from 'vite';
+import { defineConfig, type Connect } from 'vite';
 import electron from 'vite-plugin-electron/simple';
 
 import { resolveMacDevLauncher } from './electron/dev-mac-app.ts';
+import { previewHeaders } from './electron/preview-policy.ts';
 import { DEFAULT_THEME_ID, getTheme, themes } from './src/theme/themes';
 import { rounded, spacing, typography } from './src/theme/tokens';
 
@@ -30,9 +31,17 @@ const initialThemeScript = `
     } catch { /* 损坏偏好沿用生成的默认 CSS。 */ }
 `;
 
+function previewMiddleware({ middlewares }: { middlewares: Connect.Server }) {
+    middlewares.use('/preview-host.html', (_request, response, next) => {
+        for (const [key, value] of Object.entries(previewHeaders)) response.setHeader(key, value);
+        next();
+    });
+}
+
 export default defineConfig({
     plugins: [
         react(),
+        { name: 'preview-headers', configureServer: previewMiddleware, configurePreviewServer: previewMiddleware },
         {
             name: 'initial-theme',
             // 生产环境首屏主题仍同步执行，通过独立同源资源加载，无需放开内联脚本。

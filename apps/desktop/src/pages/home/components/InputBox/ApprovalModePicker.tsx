@@ -60,8 +60,8 @@ export function ApprovalModePicker({ disabled, dangerMode }: { disabled?: boolea
 
     if (dangerMode) {
         return (
-            <Tag color="error" icon={<TriangleAlert />}>
-                启动参数已启用危险审批模式
+            <Tag className="danger-warning" title="启动参数已启用危险审批模式" color="error" icon={<TriangleAlert />}>
+                危险模式
             </Tag>
         );
     }
@@ -106,7 +106,7 @@ export function ApprovalModePicker({ disabled, dangerMode }: { disabled?: boolea
                 aria-label={`权限模式：${active.label}`}
                 aria-haspopup="menu"
             >
-                {active.label} <ChevronDown />
+                <span className="approval-label">{active.label}</span> <ChevronDown />
             </Button>
         </Dropdown>
     );

@@ -32,7 +32,6 @@ export async function createRoutedAgent(
     workspace?: AgentWorkspace,
     latestUserText?: string,
     turnId?: string,
-    personaId?: string,
     runtime?: AgentRuntimeOptions
 ): Promise<ToolLoopAgent> {
     const model = createModel(modelConfig);
@@ -139,7 +138,7 @@ export async function createRoutedAgent(
         mcpNames: mcpToolNames,
         mcpFailed
     });
-    const parts = await buildChatInstructions(instructions, { projectId, sessionId, latestUserText, personaId });
+    const parts = await buildChatInstructions(instructions, { projectId, sessionId, latestUserText });
 
     return new ToolLoopAgent({
         model,

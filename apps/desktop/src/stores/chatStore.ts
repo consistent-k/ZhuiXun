@@ -11,7 +11,6 @@ import {
     moveConversationApi,
     renameConversationApi,
     saveConversationApi,
-    setConversationPersonaApi,
     setConversationModelApi,
     type ConversationMeta
 } from '@/services';
@@ -27,7 +26,6 @@ interface ConversationInput {
     id: string;
     title: string;
     projectId?: string;
-    personaId?: string;
     createdAt: number;
     updatedAt: number;
     messages: Message[];
@@ -131,8 +129,6 @@ interface ChatState {
     compactingById: Record<string, boolean>;
     /** 各会话首输出前的自动重试状态（运行时态，瞬态；用于聊天区展示「正在重试」） */
     retryingById: Record<string, RetryNotice | undefined>;
-    /** 草稿会话的风格选择；只在首条消息落库前使用 */
-    draftPersonaById: Record<string, string | undefined>;
 }
 
 /** 不将草稿或附件写入持久存储。退出、刷新时检查全部会话，避免遗漏切走的编辑。 */
@@ -192,10 +188,6 @@ interface ChatActions {
     moveConversation: (convId: string, projectId: string | null) => Promise<boolean>;
     /** 已建档的会话立即保存模型引用，null 表示跟随全局默认。 */
     setConversationModel: (id: string, ref: string | null) => Promise<boolean>;
-    /** 设置/清除已落库会话的风格覆盖（后端成功后同步内存） */
-    setConversationPersona: (convId: string, personaId: string | null) => Promise<boolean>;
-    /** 设置/清除草稿会话的风格覆盖；首条消息落库后写入会话 */
-    setDraftPersona: (convId: string, personaId: string | null) => void;
     deleteConversation: (convId: string) => Promise<boolean>;
     /** 清空所有会话 */
     clearAll: () => Promise<boolean>;
@@ -224,7 +216,7 @@ export async function waitForModelSelection(id: string) {
 }
 function updateMetadata(
     id: string,
-    field: 'title' | 'projectId' | 'personaId' | 'modelRef',
+    field: 'title' | 'projectId' | 'modelRef',
     send: (row: ConversationMeta) => ReturnType<typeof moveConversationApi>
 ): Promise<boolean> {
     const { removal } = useChatStore.getState();
@@ -353,7 +345,6 @@ export const useChatStore = create<ChatState & ChatActions>((set, get) => ({
     setApproval: (id, selection) => {
         set((state) => ({ approvalById: { ...state.approvalById, [id]: selection } }));
     },
-    draftPersonaById: {},
 
     hydrate: () => (hydratePromise ??= get().refreshList()),
 
@@ -510,15 +501,13 @@ export const useChatStore = create<ChatState & ChatActions>((set, get) => ({
             id: conv.id,
             title: conv.title,
             projectId: conv.projectId,
-            personaId: conv.personaId,
             modelRef: useModelStore.getState().byId[conv.id],
             createdAt: conv.createdAt,
             updatedAt: conv.updatedAt
         };
         set((state) => ({
             conversations: [meta, ...state.conversations.filter((c) => c.id !== conv.id)],
-            ...cacheMessages(state, conv.id, conv.messages),
-            draftPersonaById: { ...state.draftPersonaById, [conv.id]: undefined }
+            ...cacheMessages(state, conv.id, conv.messages)
         }));
         useModelStore.getState().choose(conv.id);
         // 建会话写穿后端（后台，hideError：失败由 onFinish 的保存补建，不打扰用户）
@@ -530,7 +519,6 @@ export const useChatStore = create<ChatState & ChatActions>((set, get) => ({
                 {
                     title: conv.title,
                     projectId: conv.projectId,
-                    personaId: conv.personaId,
                     modelRef: meta.modelRef,
                     createdAt: conv.createdAt,
                     baseMessageIds: [],
@@ -567,7 +555,6 @@ export const useChatStore = create<ChatState & ChatActions>((set, get) => ({
             saveConversationApi(convId, {
                 title: meta.title,
                 projectId: meta.projectId,
-                personaId: meta.personaId,
                 modelRef: meta.modelRef,
                 createdAt: meta.createdAt,
                 baseMessageIds,
@@ -621,16 +608,6 @@ export const useChatStore = create<ChatState & ChatActions>((set, get) => ({
 
     setConversationModel: (id, ref) =>
         updateMetadata(id, 'modelRef', (row) => setConversationModelApi(id, ref, row.modelRef ?? null)),
-    setConversationPersona: (convId, personaId) =>
-        updateMetadata(convId, 'personaId', (row) =>
-            setConversationPersonaApi(convId, personaId, row.personaId ?? null)
-        ),
-
-    setDraftPersona: (convId, personaId) => {
-        set((state) => ({
-            draftPersonaById: { ...state.draftPersonaById, [convId]: personaId ?? undefined }
-        }));
-    },
 
     removal: null,
     deleteConversation: async (convId) => {
@@ -665,9 +642,6 @@ export const useChatStore = create<ChatState & ChatActions>((set, get) => ({
                     questionDraftsByConversation: Object.fromEntries(
                         Object.entries(state.questionDraftsByConversation).filter(([id]) => id !== convId)
                     ),
-                    draftPersonaById: Object.fromEntries(
-                        Object.entries(state.draftPersonaById).filter(([id]) => id !== convId)
-                    ),
                     currentConversationId: state.currentConversationId === convId ? null : state.currentConversationId
                 };
             });
@@ -701,7 +675,6 @@ export const useChatStore = create<ChatState & ChatActions>((set, get) => ({
                 attentionById: new Map(),
                 retryingById: {},
                 compactingById: {},
-                draftPersonaById: {},
                 questionDraftsByConversation: {},
                 currentConversationId: null
             });

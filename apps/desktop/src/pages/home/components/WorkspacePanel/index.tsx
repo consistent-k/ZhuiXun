@@ -1,6 +1,5 @@
 import type { WorkspaceFileReference, WorkspaceSummary } from '@zhuixun/shared';
-import { Alert, Button, Dropdown, Tabs } from 'antd';
-import { EllipsisVertical, X } from 'lucide-react';
+import { Alert, Button } from 'antd';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
 import { useMediaQuery } from '@/hooks/useMediaQuery';
@@ -11,8 +10,8 @@ import { endFileOpen } from './file-opening';
 import { FileTurnContext } from './file-reference';
 import { FilePreview } from './FilePreview';
 import { FileReference } from './FileReference';
+import PreviewHeader from './PreviewHeader';
 import useStyles from './styles';
-import { closeTabs, moveTab } from './tab-actions';
 
 /** 与 ChatSession 的流式 Context 分离，只订阅工作区结构化状态。 */
 export function ChatWorkspace({ children }: { children: ReactNode }) {
@@ -80,13 +79,17 @@ export function ChatWorkspace({ children }: { children: ReactNode }) {
         endFileOpen(id);
         useWorkspacePanelStore.getState().change(id, (p) => ({ ...p, open: false }));
     };
-    const panelContent = <PanelContents id={id} />;
+    // 全屏属于整个预览面板，切换文件时保留；关闭最后一个标签或切换会话时重置。
+    const [expandedId, setExpandedId] = useState<string>();
+    const expanded = previewOpen && expandedId === id;
+    if (expandedId && !expanded) setExpandedId(undefined);
     return (
         <div
             className={cx(
                 'chat-workspace',
                 {
                     'chat-workspace-preview-open': previewOpen,
+                    'chat-workspace-expanded': expanded,
                     'chat-workspace-summary-visible': showSummary,
                     'chat-workspace-compact': compact
                 },
@@ -108,10 +111,11 @@ export function ChatWorkspace({ children }: { children: ReactNode }) {
                     return;
                 event.preventDefault();
                 event.stopPropagation();
-                close();
+                if (expanded) setExpandedId(undefined);
+                else close();
             }}
         >
-            <div className="chat-workspace-chat" inert={compact && previewOpen}>
+            <div className="chat-workspace-chat" inert={(compact && previewOpen) || expanded}>
                 {identityError && (
                     <Alert
                         type="warning"
@@ -153,13 +157,16 @@ export function ChatWorkspace({ children }: { children: ReactNode }) {
                             const controller = new AbortController();
                             drag.current = controller;
                             const { signal } = controller;
-                            const { pointerId, clientX } = event;
+                            const { pointerId, clientX, currentTarget: divider } = event;
+                            // HTML 预览是独立框架，指针越过分隔条后仍需由当前窗口接收移动和释放。
+                            divider.setPointerCapture(pointerId);
                             // 宽度在持久化 store 中，逐个 pointermove 写入会同步序列化所有会话标签。
                             let pending = actualWidth;
                             let frame: number | undefined;
                             signal.addEventListener(
                                 'abort',
                                 () => {
+                                    if (divider.hasPointerCapture(pointerId)) divider.releasePointerCapture(pointerId);
                                     if (frame !== undefined) cancelAnimationFrame(frame);
                                     if (pending !== actualWidth) useWorkspacePanelStore.getState().setWidth(pending);
                                     setDragWidth(undefined);
@@ -185,21 +192,21 @@ export function ChatWorkspace({ children }: { children: ReactNode }) {
                                 },
                                 { signal }
                             );
+                            divider.addEventListener('lostpointercapture', end, { signal });
                             window.addEventListener('pointerup', end, { signal });
                             window.addEventListener('pointercancel', end, { signal });
                             window.addEventListener('blur', () => controller.abort(), { signal });
                         }}
                     />
                     <aside className="workspace-panel" style={{ width: actualWidth }} aria-label="文件预览">
-                        <Button
-                            ref={closeButton}
-                            className="workspace-close"
-                            type="text"
-                            icon={<X />}
-                            aria-label="收起文件预览"
-                            onClick={close}
+                        <PreviewHeader
+                            id={id}
+                            expanded={expanded}
+                            closeRef={closeButton}
+                            onClose={close}
+                            onExpand={() => setExpandedId(expanded ? undefined : id)}
                         />
-                        {panelContent}
+                        <PanelContents id={id} />
                     </aside>
                 </>
             )}
@@ -231,88 +238,16 @@ function PanelContents({ id }: { id: string }) {
                   )
                   .join('|')
             : '';
-    const dragged = useRef('');
     return (
-        <>
-            <Tabs
-                type="editable-card"
-                hideAdd
-                tabBarExtraContent={
-                    panel.tabs.length > 1 && (
-                        <Dropdown
-                            trigger={['click']}
-                            placement="bottomRight"
-                            menu={{
-                                items: [
-                                    { key: 'others', label: '关闭其他标签' },
-                                    { key: 'all', label: '关闭全部标签' }
-                                ],
-                                onClick: ({ key }) => {
-                                    if (key !== 'others' && key !== 'all') return;
-                                    endFileOpen(id);
-                                    useWorkspacePanelStore.getState().change(id, (p) => closeTabs(p, key));
-                                }
-                            }}
-                        >
-                            <Button type="text" aria-label="管理预览标签" icon={<EllipsisVertical />} />
-                        </Dropdown>
-                    )
-                }
-                activeKey={panel.active}
-                onChange={(key) => {
-                    // 标签操作比尚在解析的文件链接更新，旧请求返回时不能抢走当前标签。
-                    endFileOpen(id);
-                    useWorkspacePanelStore.getState().change(id, (p) => ({ ...p, active: key }));
-                }}
-                onEdit={(key, action) => {
-                    if (action === 'remove' && typeof key === 'string') {
-                        endFileOpen(id);
-                        useWorkspacePanelStore.getState().closeFile(id, key);
-                    }
-                }}
-                items={[
-                    ...panel.tabs.map((tab) => ({
-                        key: tab.id,
-                        label: (
-                            <span
-                                className="workspace-tab-label"
-                                title={tab.reference.kind === 'workspace' ? tab.reference.path : tab.reference.name}
-                                draggable
-                                onDragStart={() => {
-                                    dragged.current = tab.id;
-                                }}
-                                onDragEnd={() => {
-                                    dragged.current = '';
-                                }}
-                                onDragOver={(event) => {
-                                    if (dragged.current) event.preventDefault();
-                                }}
-                                onDrop={(event) => {
-                                    // 取消拖动后不让外部文件拖入复用上一次的来源。
-                                    const source = dragged.current;
-                                    if (!source) return;
-                                    event.preventDefault();
-                                    dragged.current = '';
-                                    useWorkspacePanelStore.getState().change(id, (p) => moveTab(p, source, tab.id));
-                                }}
-                            >
-                                {tab.reference.name}
-                            </span>
-                        ),
-                        closable: true
-                    }))
-                ]}
-            />
-            <div className="workspace-active-content">
-                {active ? (
-                    <Alert.ErrorBoundary key={previewKey}>
-                        <FileTurnContext.Provider value={active.reference.turnId}>
-                            <FilePreview id={id} tab={active} changed={changed} />
-                        </FileTurnContext.Provider>
-                    </Alert.ErrorBoundary>
-                ) : null}
-            </div>
-        </>
+        <div className="workspace-active-content">
+            {active ? (
+                <Alert.ErrorBoundary key={previewKey}>
+                    <FileTurnContext.Provider value={active.reference.turnId}>
+                        <FilePreview id={id} tab={active} changed={changed} />
+                    </FileTurnContext.Provider>
+                </Alert.ErrorBoundary>
+            ) : null}
+        </div>
     );
 }
 function fileKey(file: WorkspaceFileReference): string {

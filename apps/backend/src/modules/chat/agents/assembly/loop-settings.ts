@@ -9,6 +9,7 @@ import { markLastMessageForCache, toInstructions, usesExplicitPromptCache } from
 import type { ToolAssembly } from '@/agent/tools/core/assembly';
 import { submissions } from '@/agent/tools/core/submission';
 import { delegationNotice } from '@/agent/tools/delegation/threads';
+import { reasoningSettings } from '@/config/reasoning';
 import { getAppSettings } from '@/config/settings-store';
 import type { ResolvedModel } from '@/config/types';
 import type { AgentRuntimeOptions, TurnFlags } from '@/modules/chat/agents/types';
@@ -23,7 +24,7 @@ const log = createLogger('Agent');
  */
 export async function buildChatInstructions(
     base: string,
-    opts: { projectId?: string; sessionId?: string; latestUserText?: string; personaId?: string }
+    opts: { projectId?: string; sessionId?: string; latestUserText?: string }
 ): Promise<InstructionParts> {
     return buildInstructionParts(base, createChatSections(), opts, (section, error) => {
         log.error('上下文段注入失败，本轮跳过', { section: section.id, err: error });
@@ -126,6 +127,8 @@ export function loopSettings(
         automationLock
     ) as unknown as PrepareStepFunction<ToolSet>;
     return {
+        // 会话模型或默认模型可能已在别处切换，始终按本轮实际端点复核。
+        ...reasoningSettings(modelConfig, runtime?.reasoning),
         instructions: toInstructions(parts, modelConfig.kind, prefs.promptCaching),
         stopWhen: goal ? [goal.stop, ...guard.stopWhen] : guard.stopWhen,
         prepareStep,

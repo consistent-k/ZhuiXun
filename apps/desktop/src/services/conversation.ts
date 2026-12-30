@@ -22,7 +22,6 @@ export interface ConversationUpsertInput {
     baseMessageIds?: string[];
     title: string;
     projectId?: string;
-    personaId?: string;
     /** 仅记录手动选择的提供方/模型，缺省时随全局默认变化。 */
     modelRef?: string;
     createdAt: number;
@@ -88,15 +87,6 @@ export function setConversationModelApi(
     expected: string | null
 ): Promise<BaseResponse<ConversationMeta>> {
     return request.patch('/api/conversations/' + id + '/model', { data: { modelRef, expected } });
-}
-
-/** 设置/清除会话级风格覆盖；personaId 为 null 表示跟随全局默认 */
-export function setConversationPersonaApi(
-    id: string,
-    personaId: string | null,
-    expected?: string | null
-): Promise<BaseResponse<ConversationMeta>> {
-    return request.patch(`/api/conversations/${id}/persona`, { data: { personaId, expected } });
 }
 
 /** 清空全部会话 */

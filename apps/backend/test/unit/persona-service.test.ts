@@ -74,13 +74,12 @@ describe('persona service', () => {
         expect(() => createPersona({ name: '第 21 个', instruction: 'x' })).toThrow('最多 20 个');
     });
 
-    it('resolves known ids and falls back to the current default for unknown ids', () => {
-        expect(resolvePersona('evidence').name).toBe('循证严谨');
-        expect(resolvePersona('missing').id).toBe('default');
+    it('resolves the latest global selection', () => {
+        setDefaultPersona('evidence');
+        expect(resolvePersona().name).toBe('循证严谨');
         const created = createPersona({ name: '我的', description: '', instruction: '平实回答' });
         const id = created.items.find((item) => item.kind === 'custom')!.id;
         setDefaultPersona(id);
         expect(resolvePersona()).toMatchObject({ id, name: '我的' });
-        expect(resolvePersona('missing').id).toBe(id);
     });
 });

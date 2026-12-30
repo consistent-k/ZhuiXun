@@ -79,7 +79,6 @@ const useStyles = createStyles(({ css }) => {
                 color: colors.body
             },
 
-            // 右侧操作区：风格 + 归属靠右排列
             '& .chat-find-btn': {
                 WebkitAppRegion: 'no-drag',
                 color: colors.muted,
@@ -95,7 +94,7 @@ const useStyles = createStyles(({ css }) => {
                 '&:empty': { display: 'none' }
             },
 
-            '& .chat-area-persona, & .chat-area-project': {
+            '& .chat-area-project': {
                 display: 'flex',
                 alignItems: 'center',
                 paddingInlineStart: 10,

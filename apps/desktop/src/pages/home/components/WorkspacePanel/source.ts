@@ -1,3 +1,5 @@
+import type { SyntaxRange } from './syntax';
+
 /** 搜索只记录命中行，避免常见字符导致数十万高亮节点。目录截取声明，不执行源文件。 */
 export function sourceIndex(text: string, query: string, markdown: boolean) {
     const matches: number[] = [];
@@ -32,20 +34,23 @@ export function sourceIndex(text: string, query: string, markdown: boolean) {
     return { matches, outline };
 }
 
-/** 有界词法着色，保留原始字符，不向 DOM 注入标记。 */
-export function codeTokens(body: string) {
-    const pattern =
-        /\/\/[^\n]*|"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|\b(?:if|else|try|catch|finally|while|for|of|from|import|export|default|var|let|const|return|async|await|function|class|type|interface|def|fn|func|true|false|null|undefined|new|throw|public|private|static|void|int|struct|enum|\d+)\b/g;
-    const tokens: { offset: number; value: string; kind?: string }[] = [];
-    let offset = 0;
-    for (const match of body.matchAll(pattern)) {
-        if (match.index > offset) tokens.push({ offset, value: body.slice(offset, match.index) });
-        const value = match[0];
-        const kind = value.startsWith('//') ? 'comment' : /^["']/.test(value) ? 'string' : 'keyword';
-        tokens.push({ offset: match.index, value, kind });
-        offset = match.index + value.length;
-        if (tokens.length >= 3000) break;
-    }
-    if (offset < body.length) tokens.push({ offset, value: body.slice(offset) });
-    return tokens;
+/** 大文件的搜索命中行会动态拆块，按归一化字符位置裁剪跨块的颜色范围。 */
+export function splitSyntax(blocks: { body: string }[], ranges: SyntaxRange[]) {
+    let start = 0,
+        index = 0;
+    return blocks.map(({ body }) => {
+        const end = start + body.length;
+        const parts: SyntaxRange[] = [];
+        while (index < ranges.length && ranges[index].end <= start) index++;
+        for (let i = index; i < ranges.length && ranges[i].start < end; i++) {
+            const r = ranges[i];
+            parts.push({
+                start: Math.max(0, r.start - start),
+                end: Math.min(body.length, r.end - start),
+                kind: r.kind
+            });
+        }
+        start = end + 1;
+        return parts;
+    });
 }

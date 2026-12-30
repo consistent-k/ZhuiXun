@@ -1,6 +1,6 @@
 import { Button, Select } from 'antd';
-import { Folder, LoaderCircle, Search, SlidersHorizontal } from 'lucide-react';
-import { useMemo, useState, useEffect } from 'react';
+import { Folder, LoaderCircle, Search } from 'lucide-react';
+import { useState, useEffect } from 'react';
 
 import PageHeader, { PageTitle } from '@/components/PageHeader';
 import { shortcut } from '@/components/Shortcut/keys';
@@ -19,7 +19,6 @@ import useStyles from './styles';
 
 /** 归属下拉里「未分组」的固定值（不与真实项目 uuid 冲突） */
 const UNGROUPED = '__ungrouped__';
-const DEFAULT_PERSONA_VALUE = '__default__';
 
 interface ChatAreaProps {
     disabled?: boolean;
@@ -35,16 +34,6 @@ interface ChatAreaProps {
     projectId?: string | null;
     /** 改归属回调：草稿改默认目标，已落库会话触发移动 */
     onChangeProject?: (projectId: string | null) => void;
-    /** 可选风格列表（内置 + 自定义） */
-    personaOptions?: { id: string; name: string; kind: 'builtin' | 'custom' }[];
-    /** 全局默认风格 id */
-    defaultPersonaId?: string;
-    /** 当前会话覆盖值；undefined 表示跟随默认 */
-    personaId?: string;
-    /** 是否展示风格下拉（渠道会话隐藏） */
-    showPersonaSelect?: boolean;
-    /** 切换风格；null 表示跟随默认 */
-    onChangePersona?: (personaId: string | null) => void;
 }
 
 /**
@@ -60,12 +49,7 @@ export function ChatArea({
     showProjectSelect,
     projectOptions = [],
     projectId,
-    onChangeProject,
-    personaOptions = [],
-    defaultPersonaId = 'default',
-    personaId,
-    showPersonaSelect,
-    onChangePersona
+    onChangeProject
 }: ChatAreaProps) {
     const { styles, cx } = useStyles();
     const [findIn, setFindIn] = useState<string | null>(null);
@@ -104,29 +88,9 @@ export function ChatArea({
         !!disabled || loading || pendingInteractionCount > 0
     );
 
-    const defaultPersonaName = personaOptions.find((persona) => persona.id === defaultPersonaId)?.name;
-    const personaGroups = useMemo(
-        () =>
-            [
-                {
-                    label: '内置',
-                    options: personaOptions
-                        .filter((persona) => persona.kind === 'builtin')
-                        .map((persona) => ({ value: persona.id, label: persona.name }))
-                },
-                {
-                    label: '我的风格',
-                    options: personaOptions
-                        .filter((persona) => persona.kind === 'custom')
-                        .map((persona) => ({ value: persona.id, label: persona.name }))
-                }
-            ].filter((group) => group.options.length > 0),
-        [personaOptions]
-    );
-
     return (
         <div className={cx('chat-area', styles.toString())}>
-            <PageHeader className="chat-area-header">
+            <PageHeader className="chat-area-header" paddingBlock={5} style={{ minHeight: 48 }}>
                 <div className="chat-area-heading">
                     <PageTitle className="chat-area-title">{title ?? '新对话'}</PageTitle>
                     {backgroundStreamCount > 0 && (
@@ -152,26 +116,6 @@ export function ChatArea({
                         icon={<Search />}
                         onClick={() => (searching ? dismissSearch() : setFindIn(conversationKey ?? 'draft'))}
                     />
-                    {showPersonaSelect && (
-                        <div className="chat-area-persona">
-                            <SlidersHorizontal aria-hidden />
-                            <Select
-                                aria-label="回复风格"
-                                variant="borderless"
-                                size="small"
-                                value={personaId ?? DEFAULT_PERSONA_VALUE}
-                                onChange={(value) => onChangePersona?.(value === DEFAULT_PERSONA_VALUE ? null : value)}
-                                popupMatchSelectWidth={false}
-                                options={[
-                                    {
-                                        value: DEFAULT_PERSONA_VALUE,
-                                        label: defaultPersonaName ? `跟随默认 · ${defaultPersonaName}` : '跟随默认'
-                                    },
-                                    ...personaGroups
-                                ]}
-                            />
-                        </div>
-                    )}
                     {showProjectSelect && projectOptions.length > 0 && (
                         <div className="chat-area-project">
                             <Folder aria-hidden />

@@ -30,7 +30,7 @@ export function PersonaPanel() {
             const res = await setDefaultPersonaApi(nextId);
             if (res.code === SUCCESS_CODE && res.data) {
                 applyConfig(res.data);
-                message.success('默认风格已更新');
+                message.success('全局风格已更新，所有会话从下一条消息起生效');
             }
         },
         { manual: true }
@@ -59,7 +59,10 @@ export function PersonaPanel() {
     const handleDelete = (persona: PersonaView) => {
         modal.confirm({
             title: `删除「${persona.name}」？`,
-            content: '引用该风格的会话会回落到默认风格，不会影响已经生成的回答。',
+            content:
+                persona.id === defaultId
+                    ? '删除后全局风格将恢复为「标准」，已生成的回答不受影响。'
+                    : '删除后无法恢复，已生成的回答不受影响。',
             okText: '删除',
             okButtonProps: { danger: true },
             cancelText: '取消',
@@ -100,8 +103,9 @@ export function PersonaPanel() {
             </div>
 
             <div className="persona-panel-default">
-                <span className="persona-panel-default-label">默认风格</span>
+                <span className="persona-panel-default-label">全局风格</span>
                 <Select
+                    aria-label="全局风格"
                     className="persona-panel-default-select"
                     value={defaultId}
                     loading={savingDefault}
@@ -121,7 +125,7 @@ export function PersonaPanel() {
                                 <span className="persona-panel-card-name">{persona.name}</span>
                                 <Space size={4}>
                                     {persona.kind === 'custom' && <Tag>自定义</Tag>}
-                                    {persona.id === defaultId && <Tag color="gold">默认</Tag>}
+                                    {persona.id === defaultId && <Tag color="gold">使用中</Tag>}
                                 </Space>
                             </div>
                             {persona.instruction &&
@@ -138,7 +142,7 @@ export function PersonaPanel() {
                             <Space wrap size={4} className="persona-panel-card-actions">
                                 {persona.id !== defaultId && (
                                     <Button type="link" size="small" onClick={() => saveDefault(persona.id)}>
-                                        设为默认
+                                        全局使用
                                     </Button>
                                 )}
                                 {persona.kind === 'custom' && (

@@ -80,7 +80,7 @@ export type {
     SkillHubSecurityReport,
     SkillHubSecurityStatus
 } from './skillhub';
-export type { ModelMeta, ModelConfigView, ProviderKind, ProviderView } from './model';
+export type { ModelMeta, ModelConfigView, ReasoningEffort, ProviderKind, ProviderView } from './model';
 export type { AgentMode, AppSettingsView, AppSettingsPatch } from './app';
 export type { PersonaConfigView, PersonaCreateInput, PersonaKind, PersonaUpdateInput, PersonaView } from './persona';
 export type {

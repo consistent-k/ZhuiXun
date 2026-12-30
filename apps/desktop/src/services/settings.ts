@@ -6,6 +6,7 @@ import type {
     AppSettingsView,
     AppSettingsPatch,
     ModelConfigView,
+    ReasoningEffort,
     ModelMeta,
     ProviderKind,
     ProviderView,
@@ -54,6 +55,14 @@ export interface SettingsPayload {
 /** 获取全部 provider + 激活模型（真源在后端 settings.json；apiKey 不下发，仅返回 configured 标记） */
 export function fetchModelConfigApi(): Promise<BaseResponse<ModelConfigView>> {
     return request.get('/api/settings/model');
+}
+
+export function editModelApi(
+    name: string,
+    model: string,
+    change: { meta: ModelMeta } | { effort: ReasoningEffort | null }
+): Promise<BaseResponse<ModelConfigView>> {
+    return request.put(`/api/settings/providers/${encodeURIComponent(name)}/model`, { data: { model, ...change } });
 }
 
 /** 新增 provider（落盘 settings.json） */

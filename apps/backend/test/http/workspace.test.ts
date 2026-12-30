@@ -220,7 +220,21 @@ it.each(['docx', 'xlsx'])('识别 Office 格式 %s 并拒绝伪装文件、超�
     expect((await content(large)).status).toBe(413);
 });
 
-it('HTML 只以普通文本送达静态预览器', async () => {
+it.each([
+    ['.html', '.txt'],
+    ['.txt', '.html'],
+    ['.html', '.svg']
+])('预览别名 %s 时使用真实文件后缀 %s', async (alias, ext) => {
+    const file = path.join(root, 'source' + ext);
+    await fs.writeFile(file, '<b>test</b>');
+    await fs.symlink(file, path.join(root, 'alias' + alias));
+    const { body } = await resolve('alias' + alias);
+    expect(body.data.textExtension).toBe(ext);
+    expect(body.data.name).toBe('alias' + alias);
+    expect(JSON.stringify(body.data)).not.toContain(file);
+});
+
+it('HTML 只以普通文本送达隔离预览器', async () => {
     await fs.writeFile(path.join(root, 'report.html'), '<b>safe</b>');
     const file = (await resolve('report.html')).body.data;
     expect(file.preview).toBe('text');

@@ -4,7 +4,7 @@ import { useParams } from 'react-router';
 
 import { LoadFailure, LoadingState } from '@/components/ContentState';
 import PageHeader, { PageTitle } from '@/components/PageHeader';
-import { useChatStore, usePersonaStore, useProjectStore } from '@/stores';
+import { useChatStore, useProjectStore } from '@/stores';
 import { useComposerDraftStore } from '@/stores/composerDraftStore';
 
 import { ChatArea } from './components/ChatArea';
@@ -39,15 +39,12 @@ const HomePage = () => {
     const { styles, cx } = useStyles();
 
     const { message } = App.useApp();
-    const { conversations, currentConversationId, draftPersonaById, setConversationPersona, setDraftPersona } =
-        useChatStore();
+    const { conversations, currentConversationId } = useChatStore();
     const listLoaded = useChatStore((s) => s.listLoaded);
     const messagesById = useChatStore((s) => s.messagesById);
     const moveConversation = useChatStore((s) => s.moveConversation);
     const projects = useProjectStore((s) => s.projects);
     const currentProjectId = useProjectStore((s) => s.currentProjectId);
-    const personaItems = usePersonaStore((s) => s.items);
-    const defaultPersonaId = usePersonaStore((s) => s.defaultId);
 
     const { conversationId } = useParams();
 
@@ -78,15 +75,6 @@ const HomePage = () => {
     const currentConv = conversations.find((c) => c.id === currentConversationId);
     const isChannelConv = currentConv?.origin?.kind === 'channel';
     const headerProjectId = currentConv ? (currentConv.projectId ?? null) : currentProjectId;
-    const knownPersonaId =
-        currentConv?.personaId && personaItems.some((item) => item.id === currentConv.personaId)
-            ? currentConv.personaId
-            : undefined;
-    const headerPersonaId = currentConv
-        ? knownPersonaId
-        : currentConversationId
-          ? draftPersonaById[currentConversationId]
-          : undefined;
 
     // 改归属：草稿只改默认落点（运行时态）；已落库会话触发移动并提示落点
     const handleChangeProject = useCallback(
@@ -107,25 +95,8 @@ const HomePage = () => {
         [currentConv, currentConversationId, moveConversation, projects, message]
     );
 
-    const handleChangePersona = useCallback(
-        async (personaId: string | null) => {
-            const name = personaId ? personaItems.find((item) => item.id === personaId)?.name : undefined;
-            if (currentConv) {
-                if (!(await setConversationPersona(currentConv.id, personaId))) return;
-            } else if (currentConversationId) {
-                setDraftPersona(currentConversationId, personaId);
-            }
-            message.success(personaId ? `已切换为「${name ?? '自定义风格'}」，从下一条消息起生效` : '已跟随默认风格');
-        },
-        [currentConv, currentConversationId, personaItems, setConversationPersona, setDraftPersona, message]
-    );
-
     // 下拉选项数组按引用缓存：ChatArea 的 Select 只要 options 引用不变就不会重建
     const projectOptions = useMemo(() => projects.map((p) => ({ id: p.id, name: p.name })), [projects]);
-    const personaOptions = useMemo(
-        () => personaItems.map((item) => ({ id: item.id, name: item.name, kind: item.kind })),
-        [personaItems]
-    );
 
     // 窄窗默认收起侧栏，首屏必须保留导航和直接重试入口。
     const listStatus = useChatStore((s) => s.listStatus);
@@ -165,11 +136,6 @@ const HomePage = () => {
                         projectOptions={projectOptions}
                         projectId={headerProjectId}
                         onChangeProject={handleChangeProject}
-                        personaOptions={personaOptions}
-                        defaultPersonaId={defaultPersonaId}
-                        personaId={headerPersonaId}
-                        showPersonaSelect={!isChannelConv}
-                        onChangePersona={handleChangePersona}
                     />
                 </ChatWorkspace>
             </ChatSession>

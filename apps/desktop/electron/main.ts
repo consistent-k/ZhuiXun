@@ -23,9 +23,12 @@ import {
 
 import { approvalPreferences } from './approval-preferences.ts';
 import { desktopPreferences } from './desktop-preferences.ts';
+import { autoplayPolicy, previewHeaders } from './preview-policy.ts';
 import { startWithInstanceRetry } from './start-backend.ts';
 import { initUpdater } from './updater.ts';
 import {
+    PREVIEW_HOST,
+    previewNavigation,
     mainSender,
     internalPage,
     externalPage,
@@ -252,7 +255,20 @@ function registerAppProtocol(): void {
     // CSP 的 connect-src 需放行后端真实端口：端口被占用会自动顺延，故用启动后得到的实际端口而非写死。
     const csp = buildCsp(backend?.port ?? DEFAULT_BACKEND_PORT);
     protocol.handle(APP_SCHEME, async (request) => {
-        const { pathname } = new URL(request.url);
+        // 独立来源只服务固定容器，不能通过 SPA 回退访问应用脚本或其他打包文件。
+        if (request.url === PREVIEW_HOST) {
+            const host = await net.fetch(pathToFileURL(path.join(rendererDist, 'preview-host.html')).href);
+            return new Response(host.body, {
+                status: host.status,
+                headers: {
+                    'Content-Type': 'text/html; charset=utf-8',
+                    'Content-Security-Policy': 'sandbox allow-scripts; frame-ancestors app://local',
+                    ...previewHeaders
+                }
+            });
+        }
+        const { pathname, host } = new URL(request.url);
+        if (host !== 'local') return new Response(null, { status: 404 });
         // hash 路由下任何非资源路径都回退到 index.html（冷启动直达深链）。
         const rel = pathname === '/' || pathname === '' ? 'index.html' : decodeURIComponent(pathname.slice(1));
         let filePath = path.join(rendererDist, rel);
@@ -293,6 +309,7 @@ function createWindow(): void {
             // 安全基线：渲染进程只经 HTTP 与后端通信，不需要 Node 能力下放。
             contextIsolation: true,
             nodeIntegration: false,
+            autoplayPolicy,
             sandbox: true
         }
     });
@@ -309,6 +326,12 @@ function createWindow(): void {
                 });
         }
     );
+
+    // 限制子框架自身的导航，包括页面脚本和 meta refresh，不能借预览打开任意地址。
+    mainWindow.webContents.on('will-frame-navigate', (event) => {
+        if (!event.isMainFrame && !previewNavigation(event.url, isDev ? DEV_SERVER_URL : undefined))
+            event.preventDefault();
+    });
 
     // 外链不在应用内打开，交给系统浏览器。
     mainWindow.webContents.setWindowOpenHandler(({ url }) => {

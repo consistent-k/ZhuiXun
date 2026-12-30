@@ -17,7 +17,6 @@ import {
 } from '@/modules/conversations';
 import { cleanupRuns } from '@/modules/delegation';
 import { forgetSessionGoals } from '@/modules/goal';
-import { listPersonas } from '@/modules/persona';
 import { getTaskStore } from '@/modules/tasks';
 import { discardWorkspaceTurns, revokeWorkspaceAccess } from '@/modules/workspace';
 import { getLogger } from '@/platform/logging/index';
@@ -54,13 +53,11 @@ function parseUpsert(body: unknown): ConversationUpsert | null {
     // 不在路由中补当前时间，否则省略字段的更新会覆盖已存创建时间。
     const createdAt = typeof b.createdAt === 'number' ? b.createdAt : undefined;
     const projectId = typeof b.projectId === 'string' && b.projectId ? b.projectId : undefined;
-    const personaId = typeof b.personaId === 'string' && b.personaId ? b.personaId : undefined;
     const base = b.baseMessageIds;
     if (base !== undefined && (!Array.isArray(base) || !base.every((key) => typeof key === 'string'))) return null;
     return {
         title: b.title,
         projectId,
-        personaId,
         modelRef: typeof b.modelRef === 'string' && validModel(b.modelRef) ? b.modelRef : undefined,
         createdAt,
         messages,
@@ -200,28 +197,6 @@ export function createConversationsRouter() {
         if (expected !== undefined && expected !== null && typeof expected !== 'string')
             return fail(c, 400, '原值格式错误');
         const data = await getConversationStore().updateModelRef(id, body.modelRef, expected);
-        if (!data) return fail(c, 404, '会话不存在');
-        return ok(c, data);
-    });
-
-    // 设置/清除会话级表达风格覆盖。personaId=null 表示回到跟随全局默认。
-    router.patch('/api/conversations/:id/persona', async (c) => {
-        const id = c.req.param('id');
-        if (!isValidConversationId(id)) {
-            return fail(c, 400, '非法会话 id');
-        }
-        const body = (await c.req.json().catch(() => null)) as { personaId?: unknown; expected?: unknown } | null;
-        if (!body || (body.personaId !== null && typeof body.personaId !== 'string')) {
-            return fail(c, 400, '请求参数不合法');
-        }
-        const personaId = typeof body.personaId === 'string' && body.personaId ? body.personaId : null;
-        if (personaId && !listPersonas().items.some((item) => item.id === personaId)) {
-            return fail(c, 400, '风格不存在');
-        }
-        const expected = body.expected;
-        if (expected !== undefined && expected !== null && typeof expected !== 'string')
-            return fail(c, 400, '原值格式错误');
-        const data = await getConversationStore().updatePersonaId(id, personaId, expected);
         if (!data) return fail(c, 404, '会话不存在');
         return ok(c, data);
     });

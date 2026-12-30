@@ -77,10 +77,10 @@ describe('createChatSections', () => {
         expect(another[0]).not.toBe(sections[0]);
     });
 
-    it('delegates the persona section with the context id and supports the default null result', async () => {
+    it('delegates the persona section to global settings and supports the default null result', async () => {
         boundaries.buildPersonaSection.mockReturnValueOnce('persona section').mockReturnValueOnce(null);
-        await expect(buildSection('persona', { personaId: 'teaching' })).resolves.toBe('persona section');
-        expect(boundaries.buildPersonaSection).toHaveBeenCalledExactlyOnceWith('teaching');
+        await expect(buildSection('persona', {})).resolves.toBe('persona section');
+        expect(boundaries.buildPersonaSection).toHaveBeenCalledExactlyOnceWith();
         expect(await buildSection('persona', {})).toBeNull();
     });
 

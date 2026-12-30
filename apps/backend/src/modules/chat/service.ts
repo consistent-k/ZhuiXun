@@ -97,7 +97,6 @@ export async function runChatTurn(
             expandedMessages,
             latestUserText,
             sourceRoots,
-            personaId,
             workspace
         } = await prepareTurn(input, store);
         const uiMessages = messages;
@@ -149,7 +148,7 @@ export async function runChatTurn(
                 store,
                 chatId,
                 uiMessages,
-                { projectId, roots: sourceRoots, personaId, modelRef, approvalTurn },
+                { projectId, roots: sourceRoots, modelRef, approvalTurn },
                 origin !== 'user' || continuing || !!guard,
                 guard
             );
@@ -272,6 +271,7 @@ export async function runChatTurn(
                     // ---------- streaming ----------
                     machine.to('streaming');
                     const runtime = {
+                        reasoning: input.reasoning,
                         continuing,
                         goalExecutionId: origin === 'goal' ? input.goalExecutionId : undefined,
                         onAgentProgress: (data: AgentProgressEvent) =>
@@ -301,7 +301,6 @@ export async function runChatTurn(
                                   messages as HistoryMessage[],
                                   latestUserText,
                                   turnId,
-                                  personaId,
                                   runtime
                               )
                             : await createRoutedAgent(
@@ -314,7 +313,6 @@ export async function runChatTurn(
                                   workspace,
                                   latestUserText,
                                   turnId,
-                                  personaId,
                                   runtime
                               );
 
@@ -436,7 +434,6 @@ export async function runChatTurn(
                                           settings: {
                                               projectId,
                                               roots: sourceRoots,
-                                              personaId,
                                               modelRef,
                                               approvalTurn: approvalTurn
                                                   ? { ...approvalTurn, planAction: turnFlags.planAction }

@@ -1,11 +1,10 @@
 import { Sender, Suggestion, type SuggestionProps } from '@ant-design/x';
 import { useRequest } from 'ahooks';
 import { App, Button, Image, Tooltip, Dropdown, Tag } from 'antd';
-import { ArrowUp, FileText, LoaderCircle, Paperclip, Square, X } from 'lucide-react';
+import { ArrowUp, FileText, LoaderCircle, Plus, Square, X } from 'lucide-react';
 import { useEffect, useRef, useState, type ClipboardEvent, type DragEvent } from 'react';
 
 import { formatFileSize } from '@/chat/file-size';
-import Shortcut from '@/components/Shortcut';
 import ProjectFiles from '@/components/WorkspaceFiles/ProjectFiles';
 import { prepareDraft } from '@/components/WorkspaceFiles/reuse';
 import { SUCCESS_CODE } from '@/constant/code';
@@ -361,7 +360,7 @@ export function InputBox({ expanding, onSend, onStop, disabled, loading, blocked
                 type="text"
                 aria-label="添加附件"
                 title="添加附件或引用已有文件"
-                icon={<Paperclip />}
+                icon={<Plus />}
                 disabled={!attachEnabled}
             />
         </Dropdown>
@@ -507,7 +506,9 @@ export function InputBox({ expanding, onSend, onStop, disabled, loading, blocked
                             content: 'input-box-editor',
                             footer: 'input-box-footer'
                         }}
-                        placeholder={blocked ? '处理待确认操作后可以继续发送' : '输入问题或描述任务…'}
+                        placeholder={
+                            blocked ? '处理待确认操作后可以继续发送' : '输入任务，/ 使用命令，Shift + Enter 换行'
+                        }
                         value={value}
                         onChange={(next) => {
                             // 仅在输入命令名阶段（`/` 开头、尚无空白）弹出联想
@@ -532,17 +533,17 @@ export function InputBox({ expanding, onSend, onStop, disabled, loading, blocked
                             <div className="input-box-toolbar">
                                 <div className="input-box-toolbar-leading">
                                     {attachButton}
-                                    <ModelPicker disabled={disabled || loading || blocked || expanding} />
                                     <ApprovalModePicker
                                         disabled={disabled || loading || blocked}
                                         dangerMode={dangerMode}
                                     />
                                 </div>
                                 <div className="input-box-primary-actions">
-                                    <span className="input-box-shortcuts">
-                                        <Shortcut action="newline" /> 换行 <span aria-hidden>·</span>{' '}
-                                        <Shortcut action="command" /> 命令
-                                    </span>
+                                    <TokenUsageIndicator />
+                                    <ModelPicker
+                                        key={currentConversationId}
+                                        disabled={disabled || loading || blocked || expanding}
+                                    />
                                     {/* 默认发送图标没有名称，停止提示默认为英文，真实流式验收时统一补齐。 */}
                                     {loading ? (
                                         <LoadingButton
@@ -575,11 +576,6 @@ export function InputBox({ expanding, onSend, onStop, disabled, loading, blocked
                     />
                 )}
             </Suggestion>
-            <div className="input-box-hint">
-                <span className="input-box-hint-usage">
-                    <TokenUsageIndicator />
-                </span>
-            </div>
         </div>
     );
 }

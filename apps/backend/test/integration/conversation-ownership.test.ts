@@ -51,7 +51,7 @@ describe('conversation cache ownership', () => {
         });
     }
 
-    it.each(['upsert', 'append', 'project', 'persona', 'title', 'truncate'] as const)(
+    it.each(['upsert', 'append', 'project', 'model', 'title', 'truncate'] as const)(
         'isolates the %s metadata result from later index persistence',
         async (operation) => {
             await store.upsert('s', input());
@@ -59,7 +59,7 @@ describe('conversation cache ownership', () => {
                 upsert: () => store.upsert('s', input()),
                 append: () => store.appendMessages('s', []),
                 project: () => store.updateProjectId('s', 'project'),
-                persona: () => store.updatePersonaId('s', 'style'),
+                model: () => store.updateModelRef('s', 'provider/model'),
                 title: () => store.updateTitle('s', 'Original'),
                 truncate: () => store.truncateFrom('s', 'u1')
             };

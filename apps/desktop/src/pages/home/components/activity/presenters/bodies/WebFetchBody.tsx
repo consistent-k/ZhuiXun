@@ -1,5 +1,5 @@
 import { StreamingMarkdown } from '../../../StreamingMarkdown';
-import { readOutputRecord, readString, type ToolItem } from '../../model';
+import { readInput, readOutputRecord, readString, type ToolItem } from '../../model';
 import useStyles from '../styles';
 
 export function WebFetchBody({ item }: { item: ToolItem }) {
@@ -83,7 +83,10 @@ export function WebFetchBody({ item }: { item: ToolItem }) {
                     {answer ? (
                         <blockquote style={{ whiteSpace: 'pre-wrap' }}>{content}</blockquote>
                     ) : (
-                        <StreamingMarkdown text={content} />
+                        <StreamingMarkdown
+                            text={content}
+                            webBase={readString(output, ['finalUrl', 'url']) || readString(readInput(item), ['url'])}
+                        />
                     )}
                 </div>
             )}

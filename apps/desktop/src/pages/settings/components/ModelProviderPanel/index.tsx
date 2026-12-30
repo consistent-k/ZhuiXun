@@ -4,6 +4,7 @@ import { Search, EllipsisVertical, Plus } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 
 import { LoadFailure, LoadingState } from '@/components/ContentState';
+import { BrandIcon } from '@/components/ModelConnection/BrandIcon';
 import { SUCCESS_CODE } from '@/constant/code';
 import {
     createProviderApi,
@@ -15,6 +16,7 @@ import {
 } from '@/services';
 import { useChatStore } from '@/stores/chatStore';
 import { modelOptions, useModelStore } from '@/stores/modelStore';
+import { saveModelChange } from '@/stores/reasoningStore';
 import { localEndpoint } from '@/utils/provider-endpoint';
 
 import { ProviderForm } from '../ProviderForm';
@@ -42,11 +44,14 @@ export function ModelProviderPanel() {
         },
         []
     );
-    const { data, loading, error, refresh, refreshAsync } = useRequest(async () => {
-        const res = await fetchModelConfigApi();
-        if (res.code !== SUCCESS_CODE || !res.data) throw new Error('模型配置加载失败');
-        return res.data;
-    });
+    const { data, loading, error, refresh, refreshAsync } = useRequest(
+        async () => {
+            const res = await fetchModelConfigApi();
+            if (res.code !== SUCCESS_CODE || !res.data) throw new Error('模型配置加载失败');
+            return res.data;
+        },
+        { refreshOnWindowFocus: true }
+    );
     if (error) return <LoadFailure title="模型配置加载失败" loading={loading} retry={refresh} />;
     if (!data) return <LoadingState title="正在加载模型配置" />;
     const { providers, activeModel } = data;
@@ -65,8 +70,10 @@ export function ModelProviderPanel() {
         rename?: { from: string; to: string }
     ) {
         setSaving(true);
+        let saved = false;
         try {
             if ((await action).code !== SUCCESS_CODE) return;
+            saved = true;
             close();
             select(name);
             const latest = await refreshAsync();
@@ -85,7 +92,7 @@ export function ModelProviderPanel() {
             if (thenAdd) show({ type: 'add' });
             message.success('已保存');
         } catch {
-            message.error('配置刷新失败，请重新加载');
+            message.error(saved ? '配置刷新失败，请重新加载' : '配置保存失败，请重试');
         } finally {
             setSaving(false);
         }
@@ -163,7 +170,10 @@ export function ModelProviderPanel() {
                                 disabled={saving || batch}
                                 onClick={() => select(v.name)}
                             >
-                                <Typography.Text ellipsis>{v.name}</Typography.Text>
+                                <BrandIcon provider={v} />
+                                <Typography.Text ellipsis className="provider-label">
+                                    {v.name}
+                                </Typography.Text>
                                 <span className="model-caption">{v.models.length}</span>
                             </Button>
                         ))}
@@ -175,7 +185,12 @@ export function ModelProviderPanel() {
                         disabled={saving || batch}
                         onChange={select}
                         options={providers.map((v) => ({
-                            label: v.name + ' (' + v.models.length + ')',
+                            label: (
+                                <Flex gap={9} align="center">
+                                    <BrandIcon provider={v} size={16} />
+                                    {v.name} ({v.models.length})
+                                </Flex>
+                            ),
                             value: v.name
                         }))}
                     />
@@ -183,6 +198,7 @@ export function ModelProviderPanel() {
                         <Flex vertical className="model-connection" gap={6}>
                             <Flex justify="space-between" wrap align="center" gap={6}>
                                 <Flex align="center" wrap gap={8}>
+                                    <BrandIcon provider={p} />
                                     <strong>{p.name}</strong>
                                     <Tag>
                                         {p.configured
@@ -264,6 +280,7 @@ export function ModelProviderPanel() {
                                 >
                                     <Flex vertical gap={4} style={{ minWidth: 0 }}>
                                         <Flex align="center" wrap gap={6}>
+                                            <BrandIcon model={id} size={16} />
                                             <strong>{id}</strong>
                                             {activeModel === ref && <Tag color="processing">默认</Tag>}
                                         </Flex>
@@ -379,9 +396,8 @@ export function ModelProviderPanel() {
                     {...common}
                     id={dialog.id}
                     meta={p.modelMeta?.[dialog.id]}
-                    save={(meta) =>
-                        commit(updateProviderApi(p.name, { modelMeta: { ...p.modelMeta, [dialog.id]: meta } }))
-                    }
+                    detected={p.detectedReasoningEfforts?.[dialog.id] ?? p.reasoningEfforts?.[dialog.id] ?? []}
+                    save={(meta) => commit(saveModelChange(p.name, dialog.id, { meta }))}
                 />
             )}
             {dialog?.type === 'remove' && (

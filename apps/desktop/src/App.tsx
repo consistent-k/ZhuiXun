@@ -4,7 +4,7 @@ import { RouterProvider } from 'react-router';
 import UpdateNotifier from '@/components/UpdateNotifier';
 import { useReducedMotion } from '@/hooks/useReducedMotion';
 import router from '@/routes';
-import { useAppConfigStore, usePersonaStore, useSettingsStore } from '@/stores';
+import { useAppConfigStore, useSettingsStore } from '@/stores';
 import { chatRegistry } from '@/stores/chatRegistry';
 import { hasUnsavedChatWork, useChatStore } from '@/stores/chatStore';
 import { useSessionRuntimeStore } from '@/stores/sessionRuntimeStore';
@@ -38,7 +38,6 @@ const App = () => {
     // 启动时拉取一次应用级偏好（默认对话模式等），供 chat 请求读取
     useEffect(() => {
         void useAppConfigStore.getState().hydrate();
-        void usePersonaStore.getState().hydrate();
     }, []);
 
     return (

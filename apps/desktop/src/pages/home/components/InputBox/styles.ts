@@ -11,7 +11,7 @@ const useStyles = createStyles(({ css }) => {
             flexDirection: 'column',
             gap: spacing.xxs,
             width: '100%',
-            // 文件分栏会压缩输入区，按实际可用宽度隐藏提示，避免快捷键折成多行。
+            // 文件分栏会压缩输入区，按实际可用宽度收起次要标签，保留发送入口。
             containerType: 'inline-size',
             maxWidth: 'calc(var(--chat-column-width) + 2 * var(--chat-gutter))',
             marginInline: 'auto',
@@ -69,7 +69,7 @@ const useStyles = createStyles(({ css }) => {
             '& .input-box-composer': {
                 background: colors['surface-elevated'],
                 border: `1px solid ${colors.hairline}`,
-                borderRadius: 20,
+                borderRadius: 18,
                 boxShadow: shadows.subtle,
                 transition:
                     'border-color var(--motion-fast) var(--motion-ease), box-shadow var(--motion-fast) var(--motion-ease)',
@@ -80,7 +80,7 @@ const useStyles = createStyles(({ css }) => {
             },
 
             '& .input-box-composer .input-box-editor': {
-                padding: '8px 17px 6px',
+                padding: '12px 16px 10px',
                 '& textarea': {
                     fontSize: 15,
                     caretColor: colors.primary,
@@ -99,7 +99,7 @@ const useStyles = createStyles(({ css }) => {
 
                 '& .input-box-toolbar-leading': {
                     minWidth: 0,
-                    flexWrap: 'wrap',
+                    flexShrink: 0,
                     display: 'flex',
                     alignItems: 'center',
                     gap: spacing.xxs,
@@ -124,9 +124,10 @@ const useStyles = createStyles(({ css }) => {
                 '& .input-box-primary-actions': {
                     display: 'flex',
                     alignItems: 'center',
-                    gap: spacing.sm,
+                    gap: 5,
+                    minWidth: 0,
                     marginInlineStart: 'auto',
-                    '& button': {
+                    '& > button:last-child': {
                         width: primaryActionSize,
                         minWidth: primaryActionSize,
                         height: primaryActionSize,
@@ -142,19 +143,37 @@ const useStyles = createStyles(({ css }) => {
                 }
             },
 
-            '& .input-box-shortcuts': {
+            '& .input-box-model': {
+                minWidth: 0,
+                maxWidth: 'min(49cqi, 302px)',
+                height: 32,
                 display: 'inline-flex',
                 alignItems: 'center',
                 gap: 5,
-                whiteSpace: 'nowrap',
-                color: colors.muted,
-                fontSize: 12
+                padding: '0 8px',
+                border: 0,
+                borderRadius: 10,
+                color: colors.body,
+                background: 'transparent',
+                fontSize: 13,
+                fontWeight: 500,
+                cursor: 'pointer',
+                '&:enabled:hover, &[aria-expanded=true]': { background: colors['surface-soft'] },
+                '&:disabled': { opacity: 0.6, cursor: 'default' },
+                '& .model-name': { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+                '& .effort-label, & svg': { whiteSpace: 'nowrap', color: colors.muted, flexShrink: 0 }
+            },
+            '@container (max-width: 490px)': {
+                '& .input-box-toolbar-leading button:not(.zhuixun-btn-dangerous) .approval-label, & .input-box-toolbar-leading .lucide-chevron-down':
+                    { display: 'none' },
+                '& .input-box-composer .input-box-editor textarea::placeholder': { fontSize: 13 }
+            },
+            '@container (max-width: 385px)': {
+                '& .input-box-model .effort-label': { display: 'none' },
+                '& .input-box-toolbar-leading .zhuixun-btn-dangerous .approval-label': { display: 'inline' },
+                '& .input-box-primary-actions': { gap: 2 }
             },
 
-            '& .input-box-model': { width: 'clamp(90px,28cqi,190px)', minWidth: 0, fontSize: 13 },
-            '@container (max-width: 655px)': { '& .input-box-shortcuts': { display: 'none' } },
-
-            // 拖拽文件悬停：整条输入区描边高亮
             '&.is-dragover': {
                 outline: `2px dashed ${colors.primary}`,
                 outlineOffset: -4
@@ -222,22 +241,6 @@ const useStyles = createStyles(({ css }) => {
                     '&:hover': {
                         color: colors.body
                     }
-                }
-            },
-
-            '& .input-box-hint': {
-                display: 'flex',
-                alignItems: 'center',
-                // 用量在首轮回复后才出现，始终预留一行，避免输入框随用量显示上移。
-                blockSize: 20,
-                fontSize: 12,
-                color: colors.muted,
-                fontFamily: typography.caption.fontFamily,
-
-                '& .input-box-hint-usage': {
-                    marginLeft: 'auto',
-                    display: 'inline-flex',
-                    alignItems: 'center'
                 }
             }
         }

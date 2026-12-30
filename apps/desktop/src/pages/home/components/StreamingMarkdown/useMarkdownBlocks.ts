@@ -1,5 +1,5 @@
 import { Lexer } from 'marked';
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 
 /** 一个可独立渲染的 Markdown 顶层块 */
 export interface MarkdownBlock {
@@ -42,6 +42,12 @@ export function splitMarkdownBlocks(text: string): MarkdownBlock[] {
  * 这里每次都对全文做一遍 lex：marked 的 lexer 是纯扫描，实测远低于渲染成本（毫秒级），
  * 换来的是无缓存、无渲染副作用；真正的大头（DOM 解析与高亮）由块的 memo 挡住。
  */
-export function useMarkdownBlocks(text: string): MarkdownBlock[] {
-    return useMemo(() => splitMarkdownBlocks(text), [text]);
+export function useMarkdownBlocks(text: string, streaming = false): MarkdownBlock[] {
+    // 历史消息一次解析整段，避免每个段落都创建解析器和清洗器。流式结束时保留原块，防止代码块和选区重挂载。
+    const [split, setSplit] = useState(streaming);
+    if (streaming && !split) setSplit(true);
+    return useMemo(
+        () => (split ? splitMarkdownBlocks(text) : text.trim() ? [{ key: 0, raw: text }] : []),
+        [text, split]
+    );
 }

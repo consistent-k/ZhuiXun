@@ -3,11 +3,8 @@ import { randomUUID } from 'node:crypto';
 import type { PersonaConfigView, PersonaCreateInput, PersonaUpdateInput, PersonaView } from '@zhuixun/shared';
 
 import { getPersonaSettings, setPersonaSettings, type PersonaRecord } from '@/config/settings-store';
-import { createLogger } from '@/platform/logging/index';
 
 import { BUILTIN_PERSONAS, DEFAULT_PERSONA_ID } from './presets';
-
-const log = createLogger('Persona');
 
 /** 自定义风格数量与单段指令上限；用于控制配置复杂度与提示词体积。 */
 export const PERSONA_LIMITS = {
@@ -29,7 +26,6 @@ export class PersonaError extends Error {
 }
 
 const RESERVED_DELIMITER_RE = /<\/?zhuixun-persona-style>/gi;
-const warnedMissingIds = new Set<string>();
 
 function stripControlChars(value: string): string {
     return [...value]
@@ -128,19 +124,9 @@ export function getDefaultPersonaId(): string {
     return listPersonas().defaultId;
 }
 
-/**
- * 按 id 解析风格；未知 id 回落到默认并只告警一次，避免失效会话每轮刷日志。
- * @param id 会话/请求指定的风格 id；缺省表示跟随默认
- */
-export function resolvePersona(id?: string): PersonaView {
+/** 每轮读取当前全局风格，已有会话也立即跟随设置。 */
+export function resolvePersona(): PersonaView {
     const config = listPersonas();
-    const requested = typeof id === 'string' && id.trim() ? id.trim() : '';
-    const found = requested ? config.items.find((item) => item.id === requested) : undefined;
-    if (found) return found;
-    if (requested && !warnedMissingIds.has(requested) && warnedMissingIds.size < 50) {
-        warnedMissingIds.add(requested);
-        log.warn('风格不存在，已回落到默认风格', { requested });
-    }
     return config.items.find((item) => item.id === config.defaultId) ?? BUILTIN_PERSONAS[0];
 }
 

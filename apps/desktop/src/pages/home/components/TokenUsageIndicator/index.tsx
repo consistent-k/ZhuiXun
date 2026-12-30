@@ -1,4 +1,5 @@
 import { Popover, Progress } from 'antd';
+import { CircleHelp, Gauge } from 'lucide-react';
 
 import { useTokenUsage } from '@/hooks';
 import { formatPercent, formatTokenCount } from '@/utils/formatTokens';
@@ -12,7 +13,7 @@ import { summarizeUsage, summarizeCosts, delegatedUsage } from './summary';
  * 会话 token 用量 / 剩余上下文指示器。
  *
  * 纯派生展示组件：消费 useTokenUsage(messages)，按 加载 / 占位 / 降级 / 正常 / 溢出 分支渲染
- * 「已用 token + 剩余上下文进度条/百分比」，hover 展开 input/output/cached 明细。无本地状态。
+ * 上下文用量环，hover 展开 input/output/cached 明细。无本地状态。
  *
  * messages 取自 ChatMessagesContext：流式中会重渲染，但只是几个数字与 Progress，
  * 取数（pickLatestUsage）已改为倒序提前退出，成本不随会话长度增长。
@@ -31,23 +32,15 @@ export function TokenUsageIndicator() {
         contextWindow,
         remaining,
         remainingPercent,
-        hasUsage,
-        loading
+        hasUsage
     } = useTokenUsage(messages);
 
-    if (usageMissing && !hasUsage)
-        return (
-            <div className={cx('token-usage-indicator', styles.toString())}>
-                <span className="token-usage-indicator-text">本轮用量未知</span>
-            </div>
-        );
-    if (!hasUsage) {
-        return loading ? (
-            <div className={cx('token-usage-indicator', 'is-loading', styles.toString())}>
-                <span className="token-usage-indicator-text">用量加载中…</span>
-            </div>
+    if (!hasUsage)
+        return usageMissing ? (
+            <span title="本轮用量未知">
+                <CircleHelp size={16} aria-label="本轮用量未知" />
+            </span>
         ) : null;
-    }
 
     const hasWindow = contextWindow !== undefined;
     // 进度条表示已占用比例（100 − 剩余%）；溢出时剩余为 0 → 满格 exception
@@ -149,38 +142,33 @@ export function TokenUsageIndicator() {
                     <span className="token-usage-indicator-detail-label">上下文占用</span>
                     <span className="token-usage-indicator-detail-value">{formatTokenCount(usedTokens)}</span>
                 </div>
+                <div className="token-usage-indicator-detail-label">{remainingLabel}</div>
             </div>
         );
     };
 
-    // 降级态：有用量但上限未知（未配置 contextWindow / 取数失败 / 未知模型）→ 仅显已用，隐藏进度
-    const modifier = !hasWindow ? 'is-degraded' : '';
-
+    const remainingLabel = hasWindow
+        ? '剩余 ' + formatTokenCount(remaining) + ' · ' + formatPercent(remainingPercent)
+        : '上限未知';
     return (
-        <Popover content={detail} trigger={['hover', 'focus']} placement="bottomRight">
+        <Popover content={detail} trigger={['hover', 'focus']} placement="topRight">
             <div
                 tabIndex={0}
                 role="group"
-                aria-label="查看 Token 用量"
-                className={cx('token-usage-indicator', modifier, styles.toString())}
+                aria-label={`查看 Token 用量，已用 ${formatTokenCount(usedTokens)}，${remainingLabel}`}
+                className={cx('token-usage-indicator', styles.toString())}
             >
-                <span className="token-usage-indicator-text">已用 {formatTokenCount(usedTokens)}</span>
                 {hasWindow ? (
-                    <>
-                        <span className="token-usage-indicator-progress">
-                            <Progress
-                                percent={usedPercent}
-                                showInfo={false}
-                                size="small"
-                                status={isOverflow ? 'exception' : 'normal'}
-                            />
-                        </span>
-                        <span className="token-usage-indicator-percent">
-                            剩余 {formatTokenCount(remaining)} · {formatPercent(remainingPercent)}
-                        </span>
-                    </>
+                    <Progress
+                        type="circle"
+                        percent={usedPercent}
+                        showInfo={false}
+                        size={17}
+                        strokeWidth={15}
+                        status={isOverflow ? 'exception' : 'normal'}
+                    />
                 ) : (
-                    <span className="token-usage-indicator-text">· 上限未知</span>
+                    <Gauge size={17} />
                 )}
             </div>
         </Popover>

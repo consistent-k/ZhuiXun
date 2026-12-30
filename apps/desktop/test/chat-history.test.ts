@@ -3,7 +3,6 @@ import { beforeEach, expect, it, vi } from 'vitest';
 const api = vi.hoisted(() => ({
     fetchConversationsApi: vi.fn(),
     moveConversationApi: vi.fn(),
-    setConversationPersonaApi: vi.fn(),
     setConversationModelApi: vi.fn(),
     renameConversationApi: vi.fn(),
     fetchConversationApi: vi.fn(),
@@ -261,9 +260,9 @@ it.each(['evicted', 'active', 'reopened', 'failed', 'changed'])(
     }
 );
 
-it('旧列表保留新建、移动、风格清空，同时接受其他会话和未改动的字段', async () => {
+it('旧列表保留新建、移动、模型清空，同时接受其他会话和未改动的字段', async () => {
     const { useChatStore: store } = await import('@/stores/chatStore');
-    const row = { id: 'a', title: '原名', personaId: 'old', createdAt: 1, updatedAt: 2 };
+    const row = { id: 'a', title: '原名', modelRef: 'old', createdAt: 1, updatedAt: 2 };
     store.setState({ conversations: [row] });
     let finish!: (v: unknown) => void;
     api.fetchConversationsApi.mockReturnValueOnce(
@@ -276,12 +275,12 @@ it('旧列表保留新建、移动、风格清空，同时接受其他会话和�
     api.saveConversationApi.mockResolvedValueOnce({ code: 0, data: { id: 'b' } });
     actions.addConversation({ ...row, id: 'b', messages: [] });
     api.moveConversationApi.mockResolvedValueOnce({ code: 0, data: { ...row, projectId: 'p', updatedAt: 5 } });
-    api.setConversationPersonaApi.mockResolvedValueOnce({
+    api.setConversationModelApi.mockResolvedValueOnce({
         code: 0,
-        data: { ...row, personaId: undefined, updatedAt: 6 }
+        data: { ...row, modelRef: undefined, updatedAt: 6 }
     });
     await actions.moveConversation('a', 'p');
-    await actions.setConversationPersona('a', null);
+    await actions.setConversationModel('a', null);
     finish({
         code: 0,
         data: [
@@ -292,7 +291,7 @@ it('旧列表保留新建、移动、风格清空，同时接受其他会话和�
     await refresh;
     expect(store.getState().conversations).toMatchObject([
         { id: 'b' },
-        { id: 'a', projectId: 'p', title: '新标题', personaId: undefined, updatedAt: 6 },
+        { id: 'a', projectId: 'p', title: '新标题', modelRef: undefined, updatedAt: 6 },
         { id: 'c' }
     ]);
 });
@@ -302,27 +301,27 @@ it('同会话按序修改，失败不阻塞下一次，其他会话可以并行�
     const row = { id: 'a', title: '原名', createdAt: 1, updatedAt: 2 };
     store.setState({ conversations: [row, { ...row, id: 'b' }] });
     let finish!: (v: unknown) => void;
-    api.setConversationPersonaApi
+    api.setConversationModelApi
         .mockReturnValueOnce(
             new Promise((r) => {
                 finish = r;
             })
         )
-        .mockResolvedValueOnce({ code: 0, data: { ...row, personaId: 'second' } });
+        .mockResolvedValueOnce({ code: 0, data: { ...row, modelRef: 'second' } });
     api.renameConversationApi.mockResolvedValueOnce({
         code: 0,
         data: { ...row, id: 'b', title: '用户命名', titleAuto: true }
     });
     const actions = store.getState();
-    const first = actions.setConversationPersona('a', 'first');
-    const second = actions.setConversationPersona('a', 'second');
+    const first = actions.setConversationModel('a', 'first');
+    const second = actions.setConversationModel('a', 'second');
     expect(await actions.renameConversation('b', '用户命名')).toBe(true);
     actions.applyGeneratedTitle('b', '迟到标题');
-    expect(api.setConversationPersonaApi).toHaveBeenCalledTimes(1);
+    expect(api.setConversationModelApi).toHaveBeenCalledTimes(1);
     expect(hasUnsavedChatWork()).toBe(true);
     finish({ code: 500 });
     expect(await Promise.all([first, second])).toEqual([false, true]);
-    expect(store.getState().conversations).toMatchObject([{ personaId: 'second' }, { title: '用户命名' }]);
+    expect(store.getState().conversations).toMatchObject([{ modelRef: 'second' }, { title: '用户命名' }]);
     expect(hasUnsavedChatWork()).toBe(false);
 });
 

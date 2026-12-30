@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { ChatTranscript } from '@/pages/home/components/ChatTranscript';
 import { SearchBar } from '@/pages/home/components/ChatTranscript/SearchBar';
+import { useMarkdownBlocks } from '@/pages/home/components/StreamingMarkdown/useMarkdownBlocks';
 
 const run = { loading: true, pendingInteractionCount: 0, isCompacting: false, retrying: false };
 const messages = [{ id: 'a', role: 'assistant' as const, parts: [{ type: 'text' as const, text: '开场' }] }];
@@ -101,4 +102,20 @@ it.each([
     render();
     expect(host.textContent).toContain('0:00');
     expect(host.textContent).not.toContain('停止生成');
+});
+
+it('历史正文整段渲染，进入流式后保留分块和已结束段落的节点', () => {
+    function Body({ streaming }: { streaming: boolean }) {
+        const blocks = useMarkdownBlocks('第一段\n\n第二段', streaming);
+        return blocks.map(({ key, raw }) => createElement('article', { key }, raw));
+    }
+    const render = (streaming: boolean) => act(() => root.render(createElement(Body, { streaming })));
+    render(false);
+    expect(host.children).toHaveLength(1);
+    expect(host.textContent).toBe('第一段\n\n第二段');
+    render(true);
+    expect(host.children).toHaveLength(2);
+    const tail = host.lastElementChild;
+    render(false);
+    expect(host.lastElementChild).toBe(tail);
 });
