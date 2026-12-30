@@ -45,8 +45,17 @@ const aliases: Record<string, string> = {
 
 export type SyntaxRange = { start: number; end: number; kind: string };
 
+const maxRanges = 10000;
+const maxLineLength = 16384;
+
 /** 必须整篇分词，否则 HTML 内嵌脚本、样式和跨行注释会丢失语法上下文。只传颜色区间，显示始终取原文。 */
 export function syntaxRanges(text: string, filename: string): SyntaxRange[] {
+    // 压缩产物的超长行会一次生成数万 DOM 节点，直接展示原文。
+    for (let start = 0; start + maxLineLength < text.length;) {
+        const end = text.indexOf('\n', start);
+        if (end < 0 || end - start > maxLineLength) return [];
+        start = end + 1;
+    }
     const ext = filename.split('.').pop()?.toLowerCase() ?? '';
     const language = Object.hasOwn(aliases, ext) ? aliases[ext] : ext;
     if (!Object.hasOwn(Prism.languages, language)) return [];
@@ -61,11 +70,11 @@ export function syntaxRanges(text: string, filename: string): SyntaxRange[] {
             offset = end;
         } else if (Array.isArray(token)) {
             for (const item of token) {
-                if (ranges.length >= 50000) break;
+                if (ranges.length >= maxRanges) break;
                 visit(item, kind);
             }
         } else visit(token.content, token.type);
     }
     visit(Prism.tokenize(text, grammar));
-    return ranges;
+    return ranges.length >= maxRanges ? [] : ranges;
 }

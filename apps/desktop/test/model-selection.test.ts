@@ -99,3 +99,34 @@ it('切换会话连续保存档位时按顺序写入，失败不阻塞后续选�
         edit.mockRestore();
     }
 });
+
+it('模型编辑器与输入框按提交顺序写入，发送等待最后一次编辑', async () => {
+    const services = await import('@/services');
+    const { saveModelChange, saveReasoning, waitForReasoning } = await import('@/stores/reasoningStore');
+    const response = { code: 0, data: { providers: [], activeModel: '' } };
+    let finish!: () => void;
+    const edit = vi
+        .spyOn(services, 'editModelApi')
+        .mockImplementationOnce(
+            () =>
+                new Promise((resolve) => {
+                    finish = () => resolve(response);
+                })
+        )
+        .mockResolvedValueOnce(response);
+    try {
+        const first = saveReasoning('demo/org/m', 'high');
+        await Promise.resolve();
+        const meta = { contextWindow: 8192 };
+        const last = saveModelChange('demo', 'org/m', { meta });
+        const count = edit.mock.calls.length;
+        const pending = waitForReasoning('demo/org/m');
+        finish();
+        await Promise.all([first, last]);
+        expect(count).toBe(1);
+        expect(pending).toBe(last);
+        expect(edit).toHaveBeenLastCalledWith('demo', 'org/m', { meta });
+    } finally {
+        edit.mockRestore();
+    }
+});

@@ -41,7 +41,15 @@ export function initialHistory(
             const from = Math.max(start, earlierStart(messages, anchor + 1));
             // 锚点靠近长回复末尾时，必须同时恢复视口下方已露出的消息，否则浏览器会钳制滚动位置。
             const last = saved.lastVisibleId ? messages.findIndex((m) => m.id === saved.lastVisibleId) : -1;
-            const until = Math.min(end > anchor ? end : messages.length, laterEnd(messages, Math.max(anchor, last)));
+            // 视口只露出下一轮提问时不预挂其长回复。若已露出回复，保留同轮后续审批。
+            let required = last + 1;
+            if (last > anchor && messages[last].role !== 'user') {
+                while (required < messages.length && messages[required].role !== 'user') required++;
+            }
+            const until = Math.min(
+                end > anchor ? end : messages.length,
+                Math.max(laterEnd(messages, anchor), required)
+            );
             return { start: from, saved, end: until < messages.length ? until : undefined };
         }
     }

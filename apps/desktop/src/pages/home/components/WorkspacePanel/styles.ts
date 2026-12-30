@@ -205,6 +205,14 @@ export default createStyles(({ css, token, prefixCls }) =>
                 gap: 2,
                 padding: '6px 10px',
                 borderBottom: '1px solid ' + token.colorBorderSecondary,
+                '& .workspace-real-type': {
+                    flexShrink: 0,
+                    color: token.colorPrimary,
+                    background: token.colorPrimaryBg,
+                    fontSize: 11,
+                    padding: '2px 5px',
+                    borderRadius: 4
+                },
                 '& .workspace-info': {
                     flex: 1,
                     minWidth: 0,

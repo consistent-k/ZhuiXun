@@ -6,6 +6,7 @@ import { expect, it, vi } from 'vitest';
 import { sandboxWarning } from '@/pages/home/components/InputBox/sandbox-warning';
 import { safeMarkdown, webMarkdown } from '@/utils/safe-markdown';
 
+import { previewHeaders, autoplayPolicy } from '../electron/preview-policy';
 import {
     previewNavigation,
     mainSender,
@@ -94,6 +95,8 @@ it('预览只放行固定容器与内部空白文档，拒绝外部和应用内�
 });
 
 it('HTML 预览容器限制资源来源并隔离内层文档', () => {
+    expect(previewHeaders['Connection-Allowlist']).toBe('()');
+    expect(autoplayPolicy).toBe('document-user-activation-required');
     const host = readFileSync(new URL('../public/preview-host.html', import.meta.url), 'utf8');
     const policy = host.match(/http-equiv="Content-Security-Policy"\s+content="([^"]+)"/)?.[1].split('; ');
     expect(policy).toEqual(
@@ -139,4 +142,20 @@ it('无来源网页不猜路径，禁止文件、脚本及带凭据的链接', (
         expect(html).not.toMatch(/file:|javascript:|u:p/);
         if (!base) expect(html).not.toContain('href=');
     }
+});
+
+function parsePage(base: string, markdown: string) {
+    return new Parser({ markedConfig: webMarkdown(base), openLinksInNewTab: true }).parse(markdown);
+}
+it('非法来源保留绝对链接和图片，合法来源不继承凭据', () => {
+    const html = parsePage('example.com/page', '[A](https://example.org/a) ![B](https://example.org/b) [C](/c)');
+    expect(html).toContain('href="https://example.org/a"');
+    expect(html).toContain('href="https://example.org/b"');
+    expect(html).not.toContain('/c"');
+    const relative = parsePage('https://u:p@example.org/page', '[C](/c)');
+    expect(relative).toContain('href="https://example.org/c"');
+    expect(relative).not.toContain('u:p');
+});
+it('网页链接保留并转义悬停说明', () => {
+    expect(parsePage('https://example.org', `[C](/c 'A & "B"')`)).toContain('title="A &amp; &quot;B&quot;"');
 });

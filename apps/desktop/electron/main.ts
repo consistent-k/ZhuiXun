@@ -23,6 +23,7 @@ import {
 
 import { approvalPreferences } from './approval-preferences.ts';
 import { desktopPreferences } from './desktop-preferences.ts';
+import { autoplayPolicy, previewHeaders } from './preview-policy.ts';
 import { startWithInstanceRetry } from './start-backend.ts';
 import { initUpdater } from './updater.ts';
 import {
@@ -262,8 +263,7 @@ function registerAppProtocol(): void {
                 headers: {
                     'Content-Type': 'text/html; charset=utf-8',
                     'Content-Security-Policy': 'sandbox allow-scripts; frame-ancestors app://local',
-                    'Referrer-Policy': 'no-referrer',
-                    'X-DNS-Prefetch-Control': 'off'
+                    ...previewHeaders
                 }
             });
         }
@@ -309,6 +309,7 @@ function createWindow(): void {
             // 安全基线：渲染进程只经 HTTP 与后端通信，不需要 Node 能力下放。
             contextIsolation: true,
             nodeIntegration: false,
+            autoplayPolicy,
             sandbox: true
         }
     });

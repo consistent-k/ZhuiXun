@@ -31,7 +31,14 @@
                 frame.title = 'HTML 内容';
                 frame.sandbox = 'allow-scripts';
                 frame.referrerPolicy = 'no-referrer';
-                frame.srcdoc = event.data;
+                // 禁止连接后 Electron 45 仍可能为 ICE 请求 mDNS 接口并终止渲染进程。
+                // 在正文前关闭两个构造器，网络隔离另由容器响应头执行。
+                const guard = `<!doctype html><script>
+                    for (const key of ['RTCPeerConnection', 'webkitRTCPeerConnection']) {
+                        Object.defineProperty(globalThis, key, { value: undefined, configurable: false, writable: false });
+                    }
+                <\/script>`;
+                frame.srcdoc = guard + event.data;
                 document.body.append(frame);
             }
             window.addEventListener('message', receive);

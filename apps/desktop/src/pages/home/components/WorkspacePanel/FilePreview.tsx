@@ -22,7 +22,7 @@ import { previewAlternative } from './structured-data';
 import { StructuredPreview } from './StructuredPreview';
 import { useFileDownload } from './useFileDownload';
 import { useMediaScroll } from './useMediaScroll';
-import { SvgPreview, WebPreview } from './WebPreview';
+import { PreviewType, SvgPreview, WebPreview } from './WebPreview';
 
 // 同一个标签切回时恢复阅读位置，只有显式点击文件链接产生的新引用才重新定位。
 const located = new WeakSet<object>();
@@ -234,6 +234,7 @@ export function FilePreview({ id, tab, changed }: { id: string; tab: FileTab; ch
                         }}
                     />
                 )}
+                <PreviewType name={tab.reference.name} extension={extension} />
                 <span
                     className="workspace-info"
                     title={tab.reference.kind === 'workspace' ? tab.reference.path : tab.reference.name}

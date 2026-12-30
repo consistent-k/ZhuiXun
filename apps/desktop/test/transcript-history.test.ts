@@ -136,3 +136,23 @@ it('恢复阅读位置时保留视口末尾跨轮露出的内容，避免重挂�
     expect(restored.saved).toEqual(saved);
     savePosition('resume');
 });
+
+it('长推理也消耗历史分页预算', () => {
+    const rows = heavy.map((row) => ({
+        ...row,
+        parts: row.parts.map((part) => ({ ...part, type: 'reasoning' as const }))
+    }));
+    expect(earlierStart(rows)).toBe(10);
+    expect(laterEnd(rows, 0)).toBe(2);
+});
+it('恢复末行只露出下一条提问时延迟挂载长回复，继续翻页保留轮次关联', () => {
+    savePosition('edge', { firstId: '0', anchorId: '3', lastVisibleId: '4', offset: -2000 });
+    const rows = heavy.map((row, i) =>
+        i === 5 ? { ...row, parts: [{ type: 'text' as const, text: 'x'.repeat(10000) }] } : row
+    );
+    const { start, end } = initialHistory('edge', rows);
+    savePosition('edge');
+    expect(end).toBe(5);
+    expect(laterEnd(rows, end!)).toBe(6);
+    expect(visibleRows(rows, start, 6).at(-1)?.turnId).toBe('4');
+});

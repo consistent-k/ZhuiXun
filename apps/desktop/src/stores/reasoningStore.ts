@@ -33,18 +33,25 @@ export function reasoningSelection(config: ModelConfigView | undefined, ref?: st
 
 // 切换会话会重新挂载模型菜单。保存接口返回完整配置，跨会话的写入也须按点击顺序应用。
 // 发送时只等待目标模型最后一次写入，失败仍要通知对应的发送方。
-let tail = Promise.resolve();
-const pending = new Map<string, Promise<void>>();
+let tail: Promise<unknown> = Promise.resolve();
+const pending = new Map<string, ReturnType<typeof editModelApi>>();
 export function waitForReasoning(ref?: string) {
     return ref ? pending.get(ref) : undefined;
 }
 export function saveReasoning(ref: string, effort?: ReasoningEffort) {
     const split = ref.indexOf('/');
+    return saveModelChange(ref.slice(0, split), ref.slice(split + 1), { effort: effort ?? null });
+}
+
+// 编辑器提交的完整元数据也含默认强度，必须与输入框共用写入顺序。
+export function saveModelChange(name: string, model: string, change: Parameters<typeof editModelApi>[2]) {
+    const ref = name + '/' + model;
     const job = tail
-        .then(() => editModelApi(ref.slice(0, split), ref.slice(split + 1), { effort: effort ?? null }))
+        .then(() => editModelApi(name, model, change))
         .then((result) => {
             if (result.code !== SUCCESS_CODE || !result.data) throw new Error('推理强度保存失败');
             useModelStore.getState().sync(result.data);
+            return result;
         })
         .finally(() => {
             if (pending.get(ref) === job) pending.delete(ref);

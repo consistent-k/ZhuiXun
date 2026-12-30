@@ -9,7 +9,6 @@ import { SUCCESS_CODE } from '@/constant/code';
 import {
     createProviderApi,
     deleteProviderApi,
-    editModelApi,
     fetchModelConfigApi,
     setActiveModelApi,
     testProviderApi,
@@ -17,6 +16,7 @@ import {
 } from '@/services';
 import { useChatStore } from '@/stores/chatStore';
 import { modelOptions, useModelStore } from '@/stores/modelStore';
+import { saveModelChange } from '@/stores/reasoningStore';
 import { localEndpoint } from '@/utils/provider-endpoint';
 
 import { ProviderForm } from '../ProviderForm';
@@ -70,8 +70,10 @@ export function ModelProviderPanel() {
         rename?: { from: string; to: string }
     ) {
         setSaving(true);
+        let saved = false;
         try {
             if ((await action).code !== SUCCESS_CODE) return;
+            saved = true;
             close();
             select(name);
             const latest = await refreshAsync();
@@ -90,7 +92,7 @@ export function ModelProviderPanel() {
             if (thenAdd) show({ type: 'add' });
             message.success('已保存');
         } catch {
-            message.error('配置刷新失败，请重新加载');
+            message.error(saved ? '配置刷新失败，请重新加载' : '配置保存失败，请重试');
         } finally {
             setSaving(false);
         }
@@ -395,7 +397,7 @@ export function ModelProviderPanel() {
                     id={dialog.id}
                     meta={p.modelMeta?.[dialog.id]}
                     detected={p.detectedReasoningEfforts?.[dialog.id] ?? p.reasoningEfforts?.[dialog.id] ?? []}
-                    save={(meta) => commit(editModelApi(p.name, dialog.id, { meta }))}
+                    save={(meta) => commit(saveModelChange(p.name, dialog.id, { meta }))}
                 />
             )}
             {dialog?.type === 'remove' && (

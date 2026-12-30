@@ -18,7 +18,8 @@ function pageBoundary(messages: readonly HistoryRow[], edge: number, direction: 
             const row = messages[direction < 0 ? cursor - 1 : cursor];
             if (row.parts) {
                 parts += row.parts.length;
-                for (const part of row.parts) if (part.type === 'text') chars += part.text.length;
+                for (const part of row.parts)
+                    if (part.type === 'text' || part.type === 'reasoning') chars += part.text.length;
             }
             cursor += direction;
         } while (cursor > 0 && cursor < messages.length && messages[cursor].role !== 'user');

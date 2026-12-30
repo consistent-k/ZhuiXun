@@ -8,7 +8,7 @@ import { columnName, parseOffice } from '@/pages/home/components/WorkspacePanel/
 import { normalizedOffset } from '@/pages/home/components/WorkspacePanel/selection';
 import { sourceIndex, splitSyntax } from '@/pages/home/components/WorkspacePanel/source';
 import { syntaxRanges } from '@/pages/home/components/WorkspacePanel/syntax';
-import { WebPreview } from '@/pages/home/components/WorkspacePanel/WebPreview';
+import { PreviewType, WebPreview } from '@/pages/home/components/WorkspacePanel/WebPreview';
 
 describe('静态文档预览', () => {
     it('HTML 正文仅在隔离容器加载后交付，主文档不含原始标签或脚本', () => {
@@ -18,6 +18,7 @@ describe('静态文档预览', () => {
             const output = renderToStaticMarkup(createElement(WebPreview, { text }));
             expect(output).toContain('app://preview/preview-host.html');
             expect(output).toContain('sandbox="allow-scripts"');
+            expect(output).toContain('autoplay &#x27;none&#x27;');
             expect(output).not.toMatch(/secret|example.invalid|allow-same-origin|allow-popups|srcDoc/i);
         } finally {
             vi.unstubAllGlobals();
@@ -127,4 +128,18 @@ it('跨行注释拆块保留位置，普通文本不猜测语言', () => {
         [{ kind: 'comment', start: 0, end: 4 }]
     ]);
     expect(syntaxRanges(text, 'demo.txt')).toEqual([]);
+});
+
+it('压缩脚本不产生大量高亮节点', () => {
+    expect(syntaxRanges('const x=1;'.repeat(10000), 'bundle.js').length).toBe(0);
+    expect(syntaxRanges('const x=1;\n'.repeat(4000), 'large.js')).toHaveLength(0);
+});
+
+it('工具栏标识别名掩盖的网页和矢量图类型', () => {
+    const badge = (name: string, extension: string) =>
+        renderToStaticMarkup(createElement(PreviewType, { name, extension }));
+    expect(badge('alias.txt', '.html')).toContain('>HTML<');
+    expect(badge('alias.png', '.svg')).toContain('>SVG<');
+    expect(badge('index.HTML', '.htm')).toBe('');
+    expect(badge('alias.html', '.txt')).toBe('');
 });

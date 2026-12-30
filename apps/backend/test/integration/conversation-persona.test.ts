@@ -41,3 +41,10 @@ describe('legacy conversation styles', () => {
         expect(saved).toMatchObject({ projectId: 'p', messages: [message, { id: 'm2' }] });
     });
 });
+
+it('null 会话读取为缺失', async () => {
+    const store = createConversationStore(temp.sessions);
+    await store.upsert('empty', { title: 'empty', createdAt: 1, messages: [] });
+    await writeFile(path.join(temp.sessions, 'empty.json'), 'null');
+    expect(await store.get('empty')).toBeNull();
+});

@@ -611,3 +611,29 @@ it('自动识别可被显式禁用，恢复自动后按原模型能力生效', a
     await edit({ effort: null });
     expect(settingsStore.getProvider('demo')?.modelMeta).toBeUndefined();
 });
+
+const withDefault = { ...provider, models: ['gpt-5.4'], modelMeta: { 'gpt-5.4': { reasoning: { default: 'high' } } } };
+it('同名导入不能借前一条的元数据写入不支持的默认档位', async () => {
+    await request(
+        'import',
+        'POST',
+        { model: { providers: [withDefault, { ...provider, models: withDefault.models, kind: 'openai-compatible' }] } },
+        400
+    );
+    expect(settingsStore.listProviders()).toHaveLength(0);
+});
+it('省略模型列表的导入按空列表校验和裁剪', async () => {
+    await request('providers', 'POST', withDefault);
+    await request('import', 'POST', {
+        model: { providers: [{ ...provider, kind: 'openai-compatible', models: undefined }] }
+    });
+    const saved = settingsStore.getProvider(provider.name);
+    expect(saved?.models).toEqual([]);
+    expect(saved?.modelMeta?.['gpt-5.4']).toBeUndefined();
+});
+it('切换协议拒绝不支持的默认档位时指出模型和处理入口', async () => {
+    await request('providers', 'POST', withDefault);
+    const result = await request('providers/demo', 'PUT', { kind: 'openai-compatible' }, 400);
+    expect(result.message).toMatch(/gpt-5\.4.*模型设置/);
+    expect(settingsStore.getProvider('demo')?.kind).toBe('openai');
+});

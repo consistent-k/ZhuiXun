@@ -182,6 +182,8 @@ export class ConversationStore {
         try {
             const raw = await fs.readFile(this.conversationPath(id), 'utf8');
             const conversation = JSON.parse(raw) as SavedConversation & { personaId?: unknown };
+            // 合法 JSON 也可能是 null，不能对无效会话执行字段清理。
+            if (!conversation || typeof conversation !== 'object' || Array.isArray(conversation)) return null;
             // 旧版会话可能带有单独的风格，读取时去掉，避免导出或再次保存时继续携带。
             delete conversation.personaId;
             return conversation;

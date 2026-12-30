@@ -1,7 +1,7 @@
 import { useRequest } from 'ahooks';
-import { Button, Input, Popover, Segmented } from 'antd';
+import { Button, Input, type InputRef, Popover, Segmented } from 'antd';
 import { Check, Layers, ChevronDown, LoaderCircle, Search, Settings2 } from 'lucide-react';
-import { useState } from 'react';
+import { useRef, useState, useLayoutEffect } from 'react';
 import { useNavigate } from 'react-router';
 
 import { BrandIcon } from '@/components/ModelConnection/BrandIcon';
@@ -38,6 +38,21 @@ export function ModelPicker({ disabled }: { disabled?: boolean }) {
     const conv = useChatStore((s) => s.conversations.find((row) => row.id === id));
     const [saving, setSaving] = useState(false);
     const [open, setOpen] = useState(false);
+    const trigger = useRef<HTMLButtonElement>(null);
+    const search = useRef<InputRef>(null);
+    const restore = useRef(false);
+    // 只在选择或键盘取消时归还焦点，避免抢走外部点击目标的焦点。
+    useLayoutEffect(() => {
+        if (open) search.current?.focus();
+        else if (restore.current) {
+            restore.current = false;
+            trigger.current?.focus();
+        }
+    }, [open]);
+    const close = () => {
+        restore.current = true;
+        setOpen(false);
+    };
     const [query, setQuery] = useState('');
     const ref = conv ? conv.modelRef : id ? byId[id] : undefined;
     const { current, model, options: levels, effort } = reasoningSelection(config, ref);
@@ -65,7 +80,7 @@ export function ModelPicker({ disabled }: { disabled?: boolean }) {
                 setSaving(false);
             }
         } else choose(id, value);
-        setOpen(false);
+        close();
     };
     const term = query.trim().toLowerCase();
     const filtered = options.filter(
@@ -89,10 +104,12 @@ export function ModelPicker({ disabled }: { disabled?: boolean }) {
             className={styles.toString()}
             onKeyDown={(event) => {
                 event.stopPropagation();
-                if (event.key === 'Escape') setOpen(false);
+                if (event.key === 'Escape' && !event.nativeEvent.isComposing) close();
             }}
         >
             <Input
+                ref={search}
+                autoFocus
                 prefix={<Search size={15} />}
                 placeholder="搜索模型或服务商"
                 aria-label="搜索模型"
@@ -187,7 +204,7 @@ export function ModelPicker({ disabled }: { disabled?: boolean }) {
                     />
                 </div>
             )}
-            <button type="button" className="model-manage" onClick={manage}>
+            <button type="button" disabled={saving} className="model-manage" onClick={manage}>
                 <Settings2 />
                 管理模型
             </button>
@@ -211,6 +228,7 @@ export function ModelPicker({ disabled }: { disabled?: boolean }) {
         >
             <button
                 type="button"
+                ref={trigger}
                 className="input-box-model"
                 aria-label="当前会话模型"
                 aria-expanded={open}

@@ -6,6 +6,7 @@ import { sourceIndex, splitSyntax } from './source';
 import type { SyntaxRange } from './syntax';
 import { textBlocks } from './text-blocks';
 
+const emptyRanges: SyntaxRange[] = [];
 function highlight(body: string, ranges: SyntaxRange[]) {
     if (!ranges.length) return body;
     const parts: ReactNode[] = [];
@@ -38,16 +39,34 @@ export default function SourcePreview({
     line?: number;
     markdown: boolean;
 }) {
-    const [ranges, setRanges] = useState<SyntaxRange[]>([]);
+    const [highlighted, setHighlighted] = useState<{ text: string; filename: string; ranges: SyntaxRange[] }>();
+    // 异步结果只用于对应正文，切换时首帧立即显示纯文本。
+    const ranges = highlighted?.text === text && highlighted.filename === filename ? highlighted.ranges : emptyRanges;
     useEffect(() => {
-        const worker = new Worker(new URL('./syntax.worker.ts', import.meta.url), { type: 'module' });
-        worker.onmessage = ({ data }: MessageEvent<SyntaxRange[]>) => {
-            setRanges(data);
+        let worker: Worker | undefined;
+        let timer: number;
+        const stop = () => {
+            window.clearTimeout(timer);
+            if (!worker) return;
+            worker.onmessage = null;
+            worker.onerror = null;
             worker.terminate();
+            worker = undefined;
         };
-        worker.onerror = () => worker.terminate();
-        worker.postMessage({ text, filename });
-        return () => worker.terminate();
+        try {
+            worker = new Worker(new URL('./syntax.worker.ts', import.meta.url), { type: 'module' });
+            worker.onmessage = ({ data }: MessageEvent<SyntaxRange[]>) => {
+                setHighlighted({ text, filename, ranges: data });
+                stop();
+            };
+            worker.onerror = stop;
+            // 正则分词可能长期占用 CPU。限制单次计算时间，源码和搜索不依赖分词。
+            timer = window.setTimeout(stop, 2000);
+            worker.postMessage({ text, filename });
+        } catch {
+            stop();
+        }
+        return stop;
     }, [text, filename]);
     const [keyword, setQuery] = useState('');
     const query = searching ? keyword : '';
