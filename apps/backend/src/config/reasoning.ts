@@ -3,8 +3,6 @@ import { googleModelCapabilities } from '@ai-sdk/google';
 import { openaiModelCapabilities } from '@ai-sdk/openai';
 import type { ProviderView, ReasoningEffort, ModelMeta } from '@zhuixun/shared';
 
-import { localEndpoint } from './model-auth';
-
 export const efforts = [
     'none',
     'minimal',
@@ -15,25 +13,11 @@ export const efforts = [
     'max'
 ] as const satisfies readonly ReasoningEffort[];
 
-type Endpoint = Pick<ProviderView, 'kind' | 'baseURL'>;
+type Endpoint = Pick<ProviderView, 'kind'>;
 
-// 兼容服务按端点与完整模型 ID 匹配，不把某家网关的参数推断应用到同名模型。
-const catalog: Record<string, Record<string, ReasoningEffort[]>> = {
-    'integrate.api.nvidia.com': { 'z-ai/glm-5.3-flash': ['low', 'high', 'max'] },
-    local: Object.fromEntries(
-        ['gpt-oss-20b', 'gpt-oss-120b', 'openai/gpt-oss-20b', 'openai/gpt-oss-120b'].map((id) => [
-            id,
-            ['low', 'medium', 'high']
-        ])
-    )
-};
-
-function detect({ kind, baseURL }: Endpoint, id: string): ReasoningEffort[] {
-    if (kind === 'openai-compatible') {
-        const host = localEndpoint(kind, baseURL) ? 'local' : URL.parse(baseURL)?.hostname;
-        const levels = host && catalog[host]?.[id];
-        return Array.isArray(levels) ? levels : [];
-    }
+function detect({ kind }: Endpoint, id: string): ReasoningEffort[] {
+    // 兼容接口没有统一的档位声明，同名模型在不同服务商上也可能不同，仅使用用户显式配置。
+    if (kind === 'openai-compatible') return [];
     const supported: readonly string[] | undefined =
         kind === 'openai'
             ? openaiModelCapabilities(id)?.endpoints.responses?.capabilities.reasoning?.efforts

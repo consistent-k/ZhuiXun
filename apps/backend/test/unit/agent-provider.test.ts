@@ -389,7 +389,7 @@ it.each(['low', 'high', 'max', undefined] as const)(
         vi.stubGlobal('fetch', fetchMock);
         const model = createModel({
             ...configured('openai-compatible'),
-            modelName: 'z-ai/glm-5.3-flash'
+            modelName: 'org/test-model'
         }) as LanguageModelV4;
         await model.doGenerate({ prompt, reasoning });
         const body = JSON.parse(String(fetchMock.mock.calls[0][1]?.body));

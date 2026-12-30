@@ -1188,13 +1188,13 @@ it.each(['create', 'unlinked'] as const)('同一步 %s 先到时拦截冲突操�
 
 it.each(['routed', 'progressive'] as const)('%s 复核主模型支持的推理档位', async (mode) => {
     const f = fixture();
-    const glm = { ...config, modelName: 'z-ai/glm-5.3-flash', baseURL: 'https://integrate.api.nvidia.com/v1' };
+    const customModel: ResolvedModel = { ...config, reasoning: { efforts: ['low', 'high'] } };
     for (const reasoning of ['high', 'medium', undefined] as const) {
         const runtime = { reasoning };
         if (mode === 'routed')
             await createRoutedAgent(
                 f.registryPort,
-                glm,
+                customModel,
                 undefined,
                 's',
                 undefined,
@@ -1207,7 +1207,7 @@ it.each(['routed', 'progressive'] as const)('%s 复核主模型支持的推理�
         else
             await createProgressiveAgent(
                 f.registryPort,
-                glm,
+                customModel,
                 f.adapterPort,
                 f.discoveryPort,
                 's',

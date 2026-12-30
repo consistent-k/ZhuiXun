@@ -527,6 +527,14 @@ it('国际化域名保存为 ASCII，端口规则明确拒绝', async () => {
     await request('web', 'PUT', { blockedHosts: ['example.com:443'] }, 400);
 });
 
+it('兼容接口不会继承同名原生模型的推理档位', async () => {
+    const model = 'gpt-5.4';
+    await request('providers', 'POST', { ...provider, kind: 'openai-compatible', models: [model] });
+    const { data } = await request('model');
+    expect(data).not.toHaveProperty('providers.0.reasoningEfforts');
+    await request('providers/demo/model', 'PUT', { model, effort: 'high' }, 400);
+});
+
 it('自定义档位与默认强度保存在单模型元数据中，导入导出、清空和禁用不会影响其他模型', async () => {
     const model = 'org/model';
     const path = 'providers/demo/model';

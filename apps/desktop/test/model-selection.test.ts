@@ -64,11 +64,11 @@ it('按提供方与完整模型名分别记忆强度，默认或不支持时不�
 
 it('模型显示名称仅精简已知命名空间，品牌按实际模型选择', async () => {
     const { modelLabel, modelBrand } = await import('@/components/ModelConnection/modelBrand');
-    expect(modelLabel('z-ai/glm-5.3-flash')).toBe('GLM-5.3-Flash');
-    expect(modelBrand('z-ai/glm-5.3-flash')).toBe('zhipu');
+    expect(modelLabel('z-ai/glm-test-flash')).toBe('GLM-test-Flash');
+    expect(modelBrand('z-ai/glm-test-flash')).toBe('zhipu');
     expect(modelLabel('moonshotai/kimi-k3.1-pro')).toBe('Kimi-K3.1-Pro');
     expect(modelBrand('openrouter/free')).toBe('openrouter');
-    expect(modelLabel('team/gpt-oss-20b')).toBe('team/gpt-oss-20b');
+    expect(modelLabel('team/gpt-test')).toBe('team/gpt-test');
     expect(modelLabel('a/b/model')).toBe('a/b/model');
     expect(modelBrand('custom-v1')).toBe('');
 });
