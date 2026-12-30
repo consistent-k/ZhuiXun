@@ -109,6 +109,17 @@ const providerUpdateSchema = z.object({
     models: z.array(z.string().min(1)).optional(),
     modelMeta: modelMetaSchema
 });
+// 新增、更新与导入也会写入单模型设置，缺省档位时必须按实际协议复核默认值。
+function supportsDefaults({ kind, modelMeta, models }: z.infer<typeof providerUpdateSchema>) {
+    if (!kind || !modelMeta) return true;
+    return (
+        models?.every((id) => {
+            const reasoning = modelMeta[id]?.reasoning;
+            return !reasoning?.default || reasoningLevels({ kind }, id, reasoning).includes(reasoning.default);
+        }) ?? true
+    );
+}
+
 const activeModelSchema = z.object({ activeModel: z.string().min(1) });
 
 /** 把 ProviderError 映射为 HTTP 响应；非 ProviderError 交给上层 500。 */
@@ -160,6 +171,7 @@ settings.post('/api/settings/providers', async (c) => {
     const parsed = providerCreateSchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return badRequest(c, parsed.error);
     try {
+        if (!supportsDefaults(parsed.data)) return fail(c, 400, '当前模型不支持此推理强度');
         return ok(c, addProvider({ ...parsed.data, apiKey: parsed.data.apiKey ?? '' }));
     } catch (error) {
         return providerErrorResponse(c, error) ?? serverError(c, '新增 provider 失败', error);
@@ -171,6 +183,9 @@ settings.put('/api/settings/providers/:name', async (c) => {
     if (!parsed.success) return badRequest(c, parsed.error);
     try {
         const name = c.req.param('name');
+        const current = getProvider(name);
+        if (current && !supportsDefaults({ ...current, ...parsed.data }))
+            return fail(c, 400, '当前模型不支持此推理强度');
         const provider = updateProvider(name, parsed.data, c.req.query('replacement'));
         if (provider.name !== name || parsed.data.models) await getConversationStore().reconcileModels(name, provider);
         return ok(c, provider);
@@ -331,7 +346,7 @@ const importSchema = z.object({
                         modelMeta: modelMetaSchema
                     })
                 )
-                .optional(),
+                .default([]),
             activeModel: z.string().optional()
         })
         .optional(),
@@ -370,6 +385,9 @@ settings.post('/api/settings/import', async (c) => {
     const parsed = importSchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return badRequest(c, parsed.error);
     try {
+        for (const p of parsed.data.model?.providers ?? []) {
+            if (!supportsDefaults({ ...getProvider(p.name), ...p })) return fail(c, 400, '当前模型不支持此推理强度');
+        }
         importSettings(parsed.data as unknown as AppSettings);
         // env 注入只在启动时生效：导入的 env 段需重启后端才应用（model / app 立即生效）
         return ok(c, { imported: true, envNeedsRestart: !!parsed.data.env });

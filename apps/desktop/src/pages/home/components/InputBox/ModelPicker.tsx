@@ -21,11 +21,18 @@ export function ModelPicker({ disabled }: { disabled?: boolean }) {
     const { styles } = usePickerStyles();
     const { loading, error, refresh } = useRequest(
         async () => {
+            const baseline = useModelStore.getState().config;
             const result = await fetchModelConfigApi();
             if (result.code !== SUCCESS_CODE || !result.data) throw new Error('模型配置加载失败');
-            sync(result.data);
+            return { baseline, data: result.data };
         },
-        { refreshOnWindowFocus: true }
+        {
+            refreshOnWindowFocus: true,
+            onSuccess: ({ baseline, data }) => {
+                // 切回窗口时的旧读取不能覆盖期间刚保存的强度或模型设置。
+                if (useModelStore.getState().config === baseline) sync(data);
+            }
+        }
     );
     const options = modelOptions(config);
     const conv = useChatStore((s) => s.conversations.find((row) => row.id === id));

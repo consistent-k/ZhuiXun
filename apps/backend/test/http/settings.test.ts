@@ -527,6 +527,18 @@ it('国际化域名保存为 ASCII，端口规则明确拒绝', async () => {
     await request('web', 'PUT', { blockedHosts: ['example.com:443'] }, 400);
 });
 
+it('新增、更新和导入均按实际协议校验默认强度，失败不改动已保存配置', async () => {
+    const invalid = { m: { reasoning: { default: 'high' } } };
+    const compatible = { ...provider, kind: 'openai-compatible' };
+    await request('providers', 'POST', { ...compatible, modelMeta: invalid }, 400);
+    await request('providers', 'POST', compatible);
+    await request('providers/demo', 'PUT', { modelMeta: invalid }, 400);
+    await request('import', 'POST', { model: { providers: [{ ...compatible, modelMeta: invalid }] } }, 400);
+    expect(settingsStore.getProvider('demo')?.modelMeta).toBeUndefined();
+    await request('providers/demo', 'PUT', { modelMeta: { m: { reasoning: { efforts: ['high'], default: 'high' } } } });
+    expect(settingsStore.resolveModelRef('demo/m')?.reasoning?.default).toBe('high');
+});
+
 it('兼容接口不会继承同名原生模型的推理档位', async () => {
     const model = 'gpt-5.4';
     await request('providers', 'POST', { ...provider, kind: 'openai-compatible', models: [model] });

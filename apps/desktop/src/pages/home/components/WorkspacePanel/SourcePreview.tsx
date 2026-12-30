@@ -26,6 +26,7 @@ function highlight(body: string, ranges: SyntaxRange[]) {
 export default function SourcePreview({
     text,
     filename,
+    reference,
     line,
     markdown,
     searching
@@ -33,6 +34,7 @@ export default function SourcePreview({
     searching: boolean;
     text: string;
     filename: string;
+    reference: object;
     line?: number;
     markdown: boolean;
 }) {
@@ -51,6 +53,14 @@ export default function SourcePreview({
     const query = searching ? keyword : '';
     const [index, setIndex] = useState(0);
     const [jump, setJump] = useState<number>();
+    // 复用同一文件的读取授权和高亮结果，但新链接必须优先于此前的目录或搜索定位。
+    const [previous, setPrevious] = useState(reference);
+    if (previous !== reference) {
+        setPrevious(reference);
+        setJump(undefined);
+        setQuery('');
+        setIndex(0);
+    }
     const content = useRef<HTMLPreElement>(null);
     const { matches, outline } = useMemo(() => sourceIndex(text, query, markdown), [text, query, markdown]);
     const active = query.trim() ? matches[index] : (jump ?? line);

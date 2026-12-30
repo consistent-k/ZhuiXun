@@ -47,6 +47,8 @@ export default createStyles(({ css, token, prefixCls }) =>
                 '& .workspace-divider': { display: 'none' }
             },
             '& .workspace-divider': {
+                // 首次移动就跨进 iframe 时，浏览器可能尚未完成指针捕获。
+                '&:active + .workspace-panel iframe': { pointerEvents: 'none' },
                 touchAction: 'none',
                 width: 5,
                 cursor: 'col-resize',

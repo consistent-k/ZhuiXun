@@ -121,6 +121,7 @@ export async function inspectFile(id: string, ref: WorkspaceFileReference) {
               : 20 * 1024 ** 2;
     return {
         real,
+        ext,
         stat,
         name: path.basename(name || real),
         preview,
@@ -182,6 +183,8 @@ export async function resolveFile(id: string, reference: WorkspaceFileReference)
         version: info.version,
         mediaType: info.mediaType,
         preview: info.preview,
+        // 工作区引用可能是符号链接，只传实际文本扩展名，不能由别名决定是否运行 HTML。
+        textExtension: info.preview === 'text' || info.preview === 'markdown' ? info.ext : undefined,
         limit: info.limit,
         tooLarge: info.stat.size > info.limit,
         approvalRequired: info.approvalRequired

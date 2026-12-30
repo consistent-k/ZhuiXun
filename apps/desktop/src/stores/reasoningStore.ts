@@ -31,14 +31,17 @@ export function reasoningSelection(config: ModelConfigView | undefined, ref?: st
     return { current, model, options, effort: choice && options.includes(choice) ? choice : undefined };
 }
 
-// 发送紧随滑杆操作时等设置保存完成，避免后端仍按上一档建轮。
+// 切换会话会重新挂载模型菜单。保存接口返回完整配置，跨会话的写入也须按点击顺序应用。
+// 发送时只等待目标模型最后一次写入，失败仍要通知对应的发送方。
+let tail = Promise.resolve();
 const pending = new Map<string, Promise<void>>();
 export function waitForReasoning(ref?: string) {
     return ref ? pending.get(ref) : undefined;
 }
 export function saveReasoning(ref: string, effort?: ReasoningEffort) {
     const split = ref.indexOf('/');
-    const job = editModelApi(ref.slice(0, split), ref.slice(split + 1), { effort: effort ?? null })
+    const job = tail
+        .then(() => editModelApi(ref.slice(0, split), ref.slice(split + 1), { effort: effort ?? null }))
         .then((result) => {
             if (result.code !== SUCCESS_CODE || !result.data) throw new Error('推理强度保存失败');
             useModelStore.getState().sync(result.data);
@@ -46,6 +49,7 @@ export function saveReasoning(ref: string, effort?: ReasoningEffort) {
         .finally(() => {
             if (pending.get(ref) === job) pending.delete(ref);
         });
+    tail = job.catch(() => undefined);
     pending.set(ref, job);
     return job;
 }

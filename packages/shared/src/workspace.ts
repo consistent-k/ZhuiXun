@@ -26,6 +26,8 @@ export interface WorkspaceFileView {
     size: number;
     version: string;
     mediaType: string;
+    /** 由后端解析的文本扩展名（含点），不包含真实路径。 */
+    textExtension?: string;
     preview: 'text' | 'markdown' | 'image' | 'pdf' | 'docx' | 'xlsx' | 'unsupported';
     limit: number;
     tooLarge: boolean;

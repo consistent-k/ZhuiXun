@@ -19,9 +19,9 @@ export interface ModelMeta {
 /** provider 脱敏视图（GET /api/settings/model 返回；无 apiKey，带 configured 标记）。 */
 export interface ProviderView {
     /** 按模型 ID 返回当前端点支持的推理档位，缺省不显示选择器。 */
+    reasoningEfforts?: Record<string, ReasoningEffort[]>;
     /** 手动覆盖的模型仍返回自动检测结果，便于编辑时恢复自动。 */
     detectedReasoningEfforts?: Record<string, ReasoningEffort[]>;
-    reasoningEfforts?: Record<string, ReasoningEffort[]>;
     name: string;
     kind: ProviderKind;
     baseURL: string;

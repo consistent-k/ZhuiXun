@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 
 import { useModelStore, modelOptions } from '@/stores/modelStore';
 import { resolveContextWindow } from '@/utils/resolveContextWindow';
@@ -71,4 +71,31 @@ it('模型显示名称仅精简已知命名空间，品牌按实际模型选择'
     expect(modelLabel('team/gpt-test')).toBe('team/gpt-test');
     expect(modelLabel('a/b/model')).toBe('a/b/model');
     expect(modelBrand('custom-v1')).toBe('');
+});
+
+it('切换会话连续保存档位时按顺序写入，失败不阻塞后续选择', async () => {
+    const services = await import('@/services');
+    const { saveReasoning, waitForReasoning } = await import('@/stores/reasoningStore');
+    let rejectFirst!: (error: Error) => void;
+    const first = new Promise<never>((_, reject) => {
+        rejectFirst = reject;
+    });
+    const edit = vi
+        .spyOn(services, 'editModelApi')
+        .mockReturnValueOnce(first)
+        .mockResolvedValueOnce({ code: 0, data: { providers: [], activeModel: '' } });
+    try {
+        const failed = saveReasoning('a/org/model', 'low');
+        const latest = saveReasoning('a/org/model', 'high');
+        await Promise.resolve();
+        expect(edit).toHaveBeenCalledTimes(1);
+        expect(waitForReasoning('a/org/model')).toBe(latest);
+        rejectFirst(new Error('保存失败'));
+        await expect(failed).rejects.toThrow('保存失败');
+        await latest;
+        expect(edit).toHaveBeenLastCalledWith('a', 'org/model', { effort: 'high' });
+        expect(waitForReasoning('a/org/model')).toBeUndefined();
+    } finally {
+        edit.mockRestore();
+    }
 });

@@ -32,6 +32,15 @@ export function reasoningLevels(endpoint: Endpoint, id: string, reasoning?: Mode
     return Array.isArray(custom) ? efforts.filter((level) => custom.includes(level)) : detect(endpoint, id);
 }
 
+// 原生 OpenAI SDK 会忽略未知模型的强度，或将档位映射到内置列表。仅在手动声明时按原值传递。
+export function reasoningSettings(model: Endpoint & ModelMeta & { modelName: string }, requested?: ReasoningEffort) {
+    const reasoning = requested ?? model.reasoning?.default;
+    if (!reasoning || !reasoningLevels(model, model.modelName, model.reasoning).includes(reasoning)) return {};
+    if (model.kind === 'openai' && model.reasoning?.efforts)
+        return { reasoning, providerOptions: { openai: { forceReasoning: true, reasoningEffort: reasoning } } };
+    return { reasoning };
+}
+
 export function withReasoningLevels(provider: ProviderView): ProviderView {
     const levels: [string, ReasoningEffort[]][] = [];
     const detected: [string, ReasoningEffort[]][] = [];

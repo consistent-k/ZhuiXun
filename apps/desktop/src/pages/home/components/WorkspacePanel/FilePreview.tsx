@@ -162,10 +162,10 @@ export function FilePreview({ id, tab, changed }: { id: string; tab: FileTab; ch
         if (image.current) image.current.src = objectUrl;
         return () => URL.revokeObjectURL(objectUrl);
     }, [blob, view?.preview]);
-    const filename = view?.reference.kind === 'workspace' ? view.reference.path : (view?.name ?? '');
+    const extension = view?.textExtension ?? '';
     const alternative = useMemo(
-        () => previewAlternative(filename, text, view?.preview === 'markdown', tab.line),
-        [filename, text, view?.preview, tab.line]
+        () => previewAlternative(extension, text, view?.preview === 'markdown', tab.line),
+        [extension, text, view?.preview, tab.line]
     );
     const source = !alternative || (mode ? mode === 'source' : alternative.kind === 'tree');
     const visual = !source && alternative?.kind === 'document' && view?.preview === 'text';
@@ -376,7 +376,7 @@ export function FilePreview({ id, tab, changed }: { id: string; tab: FileTab; ch
             {blob && (view?.preview === 'text' || view?.preview === 'markdown') && (
                 <div className="workspace-preview-content" tabIndex={-1} ref={content}>
                     {visual &&
-                        (/\.svg$/i.test(filename) ? (
+                        (extension === '.svg' ? (
                             <SvgPreview text={text} name={view.name} />
                         ) : (
                             <WebPreview text={text} />
@@ -393,7 +393,8 @@ export function FilePreview({ id, tab, changed }: { id: string; tab: FileTab; ch
                     )}
                     {text && source && (
                         <SourcePreview
-                            filename={filename}
+                            filename={extension}
+                            reference={tab.reference}
                             text={text}
                             line={tab.line}
                             markdown={view.preview === 'markdown'}

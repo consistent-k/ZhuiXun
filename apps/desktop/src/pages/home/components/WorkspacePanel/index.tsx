@@ -157,13 +157,16 @@ export function ChatWorkspace({ children }: { children: ReactNode }) {
                             const controller = new AbortController();
                             drag.current = controller;
                             const { signal } = controller;
-                            const { pointerId, clientX } = event;
+                            const { pointerId, clientX, currentTarget: divider } = event;
+                            // HTML 预览是独立框架，指针越过分隔条后仍需由当前窗口接收移动和释放。
+                            divider.setPointerCapture(pointerId);
                             // 宽度在持久化 store 中，逐个 pointermove 写入会同步序列化所有会话标签。
                             let pending = actualWidth;
                             let frame: number | undefined;
                             signal.addEventListener(
                                 'abort',
                                 () => {
+                                    if (divider.hasPointerCapture(pointerId)) divider.releasePointerCapture(pointerId);
                                     if (frame !== undefined) cancelAnimationFrame(frame);
                                     if (pending !== actualWidth) useWorkspacePanelStore.getState().setWidth(pending);
                                     setDragWidth(undefined);
@@ -189,6 +192,7 @@ export function ChatWorkspace({ children }: { children: ReactNode }) {
                                 },
                                 { signal }
                             );
+                            divider.addEventListener('lostpointercapture', end, { signal });
                             window.addEventListener('pointerup', end, { signal });
                             window.addEventListener('pointercancel', end, { signal });
                             window.addEventListener('blur', () => controller.abort(), { signal });

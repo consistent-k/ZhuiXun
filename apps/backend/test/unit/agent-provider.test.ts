@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { compatibleFetch, createModel } from '@/agent/model/provider';
 import { RESPONSE_TIMEOUT_MS } from '@/config/model';
+import { reasoningSettings } from '@/config/reasoning';
 import type { ResolvedModel } from '@/config/types';
 
 const prompt: LanguageModelV4CallOptions['prompt'] = [{ role: 'user', content: [{ type: 'text', text: 'hello' }] }];
@@ -23,6 +24,27 @@ const compatibleBody = (content = 'answer') => ({
 afterEach(() => {
     vi.useRealTimers();
     vi.unstubAllGlobals();
+});
+
+it.each(['test-model', 'gpt-5.4'])('OpenAI 自定义档位按原值发送，模型 %s', async (modelName) => {
+    const fakeFetch = vi.fn<typeof fetch>().mockResolvedValue(
+        Response.json({
+            id: 'response-1',
+            output: [],
+            usage: { input_tokens: 1, output_tokens: 0 }
+        })
+    );
+    vi.stubGlobal('fetch', fakeFetch);
+    const config: ResolvedModel = {
+        ...configured('openai'),
+        modelName,
+        reasoning: { efforts: ['max'], default: 'max' }
+    };
+    const model = createModel(config) as LanguageModelV4;
+    await model.doGenerate({ prompt, ...reasoningSettings(config) });
+    expect(JSON.parse(String(fakeFetch.mock.calls[0][1]?.body)).reasoning.effort).toBe('max');
+    expect(reasoningSettings(config, 'medium')).toEqual({});
+    expect(reasoningSettings({ ...config, reasoning: { efforts: ['max'] } })).toEqual({});
 });
 
 describe('agent model provider SDK boundaries', () => {
