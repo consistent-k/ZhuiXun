@@ -1,11 +1,14 @@
 import type { UIMessage } from 'ai';
 
-import { around } from './search';
+import { around, earlierStart, laterEnd, type HistoryRow } from './window';
 
-type Row = Pick<UIMessage, 'id' | 'role'>;
+export { earlierStart } from './window';
+
+type Row = Pick<UIMessage, 'id'> & HistoryRow;
 interface Position {
     firstId: string;
     endId?: string;
+    lastVisibleId?: string;
     anchorId: string;
     offset: number;
 }
@@ -17,13 +20,6 @@ export function savePosition(key: string, position?: Position) {
     positions.delete(key);
     if (position) positions.set(key, position);
     if (positions.size > 50) positions.delete(positions.keys().next().value!);
-}
-
-/** 每批约 40 条，向前找到本轮用户请求，不能把问题、审批或文件引用和原始请求拆开。 */
-export function earlierStart(messages: readonly Row[], end = messages.length) {
-    let start = Math.max(0, end - 40);
-    while (start > 0 && messages[start].role !== 'user') start--;
-    return start;
 }
 
 export function initialHistory(
@@ -38,9 +34,15 @@ export function initialHistory(
     if (saved) {
         const start = messages.findIndex((m) => m.id === saved.firstId);
         // 回滚后原阅读行可能已经消失，此时直接展示最新历史。
-        if (start >= 0 && messages.some((m, i) => i >= start && m.id === saved.anchorId)) {
+        const anchor = messages.findIndex((m) => m.id === saved.anchorId);
+        if (start >= 0 && anchor >= start) {
             const end = saved.endId ? messages.findIndex((m) => m.id === saved.endId) : -1;
-            return { start, saved, end: end > start ? end : undefined };
+            // 曾经翻开多页时只恢复锚点附近的内容，避免切回来时又同步渲染整份历史。
+            const from = Math.max(start, earlierStart(messages, anchor + 1));
+            // 锚点靠近长回复末尾时，必须同时恢复视口下方已露出的消息，否则浏览器会钳制滚动位置。
+            const last = saved.lastVisibleId ? messages.findIndex((m) => m.id === saved.lastVisibleId) : -1;
+            const until = Math.min(end > anchor ? end : messages.length, laterEnd(messages, Math.max(anchor, last)));
+            return { start: from, saved, end: until < messages.length ? until : undefined };
         }
     }
     return { start: earlierStart(messages), saved: undefined };

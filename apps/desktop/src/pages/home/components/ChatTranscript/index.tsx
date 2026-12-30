@@ -12,9 +12,9 @@ import { ChatScrollContext, type ChatScrollControl } from '../chat-scroll-contex
 import { MessageList } from '../MessageList';
 
 import { earlierStart, historyStart, initialHistory, savePosition, generationPhase } from './history';
-import { around } from './search';
 import { SearchBar } from './SearchBar';
 import useStyles from './styles';
+import { around, laterEnd, liveStart } from './window';
 
 // 仅让状态行每秒更新，避免定时刷新整段聊天。计时从本次观察到生成开始，不推测后台运行时长。
 function GenerationProgress({ visible, phase, onStop }: { visible: boolean; phase: string; onStop: () => void }) {
@@ -193,24 +193,34 @@ export function ChatTranscript({
                 savePosition(conversationKey);
                 return;
             }
-            const top = viewport.getBoundingClientRect().top;
+            const { top, bottom } = viewport.getBoundingClientRect();
             const rows = viewport.querySelectorAll<HTMLElement>('[data-message-id]');
-            const visible = Array.from(rows).find((row) => row.getBoundingClientRect().bottom > top);
+            let visible: HTMLElement | undefined;
+            let lastVisibleId: string | undefined;
+            for (const row of rows) {
+                const rect = row.getBoundingClientRect();
+                if (rect.top >= bottom) break;
+                if (rect.bottom <= top) continue;
+                visible ??= row;
+                lastVisibleId = row.dataset.messageId;
+            }
             const firstId = rows[0]?.dataset.messageId;
             const anchorId = visible?.dataset.messageId;
             if (firstId && visible && anchorId)
                 savePosition(conversationKey, {
                     firstId,
                     anchorId,
+                    lastVisibleId,
                     endId: viewport.querySelector<HTMLElement>('.chat-history-newer')?.dataset.endId,
                     offset: visible.getBoundingClientRect().top - top
                 });
         };
     }, [conversationKey, initial, scrollRef, scrollToBottom, stopScroll]);
 
+    const previousTop = useRef(0);
     const showEarlier = () => {
         const element = scrollRef.current?.querySelector<HTMLElement>('[data-message-id]');
-        if (!element || !start) return;
+        if (!element || !start || prepend.current) return;
         stopScroll();
         prepend.current = { element, top: element.getBoundingClientRect().top };
         setFirst(earlierStart(messages, start));
@@ -246,11 +256,11 @@ export function ChatTranscript({
         if (lastMessage?.role === 'user' && lastMessage.id !== previousLast.current) {
             setLimit(undefined);
             setLocation(null);
-            setFirst(earlierStart(messages));
+            setFirst((current) => (end ? earlierStart(messages) : Math.max(current, liveStart(messages))));
             void scrollToBottom('instant');
         }
         previousLast.current = lastMessage?.id;
-    }, [lastMessage?.id, lastMessage?.role, scrollToBottom, messages]);
+    }, [lastMessage?.id, lastMessage?.role, scrollToBottom, messages, end]);
 
     const scrollControl = useMemo<ChatScrollControl>(() => ({ stopScroll }), [stopScroll]);
 
@@ -283,7 +293,20 @@ export function ChatTranscript({
                     </span>
                 </div>
             )}
-            <div className="chat-transcript-scroll" ref={scrollRef} role="region" aria-label="对话记录" tabIndex={0}>
+            <div
+                className="chat-transcript-scroll"
+                ref={scrollRef}
+                onScroll={({ currentTarget }) => {
+                    // 仅向上阅读且接近顶部时追加一页，首屏贴底、位置恢复和补偿滚动不触发预加载。
+                    const top = currentTarget.scrollTop;
+                    const upward = top < previousTop.current;
+                    previousTop.current = top;
+                    if (upward && top < 160 && !searching) showEarlier();
+                }}
+                role="region"
+                aria-label="对话记录"
+                tabIndex={0}
+            >
                 <div className="chat-transcript-inner" ref={contentRef}>
                     <ChatScrollContext.Provider value={scrollControl}>
                         {start > 0 && (
@@ -296,13 +319,7 @@ export function ChatTranscript({
                         <MessageList start={start} end={end} location={searching && location ? location : undefined} />
                         {end !== undefined && (
                             <div className="chat-history-newer" data-end-id={messages[end]?.id}>
-                                <Button
-                                    size="small"
-                                    type="link"
-                                    onClick={() =>
-                                        setLimit(around(messages, Math.min(end + 19, messages.length - 1)).end)
-                                    }
-                                >
+                                <Button size="small" type="link" onClick={() => setLimit(laterEnd(messages, end))}>
                                     查看后续消息（还有 {messages.length - end} 条）
                                 </Button>
                             </div>

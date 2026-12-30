@@ -99,7 +99,7 @@ export const StreamingMarkdown = memo(function StreamingMarkdown({
     safeFile
 }: StreamingMarkdownProps) {
     const { styles, cx } = useStyles();
-    const blocks = useMarkdownBlocks(text);
+    const blocks = useMarkdownBlocks(text, streaming);
     const config = useMemo(() => (webBase === undefined ? LINK_MARKDOWN : webMarkdown(webBase)), [webBase]);
 
     if (blocks.length === 0) return null;
