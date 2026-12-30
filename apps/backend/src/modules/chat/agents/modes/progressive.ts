@@ -42,7 +42,6 @@ export async function createProgressiveAgent(
     priorMessages?: HistoryMessage[],
     latestUserText?: string,
     turnId?: string,
-    personaId?: string,
     runtime?: AgentRuntimeOptions
 ): Promise<ToolLoopAgent> {
     const model = createModel(modelConfig);
@@ -191,12 +190,12 @@ export async function createProgressiveAgent(
         workspace,
         isolated
     });
-    const parts = await buildChatInstructions(instructions, { projectId, sessionId, latestUserText, personaId });
+    const parts = await buildChatInstructions(instructions, { projectId, sessionId, latestUserText });
     const settings = loopSettings(modelConfig, parts, effectiveRuntime, liveTools, assembly);
 
     return new ToolLoopAgent({
         model,
-        instructions: settings.instructions,
+        ...settings,
         // 全程复用 liveTools 这个可变引用：load_skill 会向其中 in-place 加入技能工具，streamText 每步都读
         // 同一引用，本轮内即时可见。prepareCall 每轮返回的仍是同一个 liveTools，不再返回新快照
         // （返回新对象会让本轮加载的工具直到下一轮才生效）。MCP 工具则以 deferLoading 常驻其中，
@@ -206,9 +205,6 @@ export async function createProgressiveAgent(
         prepareCall: ({ options: _options, ...rest }) => ({ ...rest, tools: liveTools }),
         // prepareStep 与 prepareCall 并存，职责不同——prepareCall 每轮换 tools，prepareStep 每步做
         // 轮内压缩（超阈时裁历史推理/较早工具产出）、缓存断点与护栏纠偏提示。
-        prepareStep: settings.prepareStep,
-        stopWhen: settings.stopWhen,
-        maxRetries: settings.maxRetries,
         // 声明式策略 → hooks → broker（Bash/Write/Edit 记忆与信任项目；危险模式下仅 deny 规则仍生效）
         toolApproval: asToolApproval(
             buildToolApproval(sessionId, workspace, {

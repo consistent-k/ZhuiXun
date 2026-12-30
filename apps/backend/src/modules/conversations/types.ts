@@ -55,8 +55,6 @@ export interface SavedConversation {
     approvalTurn?: ApprovalTurn;
     /** 归属项目 id；缺省（undefined）表示「未分组」。移动会话只改此字段，不搬文件。 */
     projectId?: string;
-    /** 会话级表达风格覆盖；缺省表示跟随全局默认。 */
-    personaId?: string;
     /** 仅记录手动选择的提供方/模型，缺省时随全局默认变化。 */
     modelRef?: string;
     /** 会话来源；缺省表示桌面端普通会话，渠道会话带 origin。 */
@@ -83,9 +81,8 @@ export interface ConversationUpsert {
     title: string;
     /** 自动标题标记；缺省时 upsert 沿用已存值，不会把已置位的标记清掉。 */
     titleAuto?: boolean;
-    /** 初始项目和表达风格仅在建档时写入，后续通过各自的元数据接口更新。 */
+    /** 初始项目仅在建档时写入，后续通过项目归属接口更新。 */
     projectId?: string;
-    personaId?: string;
     /** 仅记录手动选择的提供方/模型，缺省时随全局默认变化。 */
     modelRef?: string;
     origin?: ConversationOrigin;
@@ -107,7 +104,7 @@ export interface ApprovalTurn {
 
 export interface TurnMeta {
     historyGuard?: { baseMessageIds?: string[]; expectedReplyId?: string; finishing?: boolean };
-    /** 对话轮次携带的是启动时的快照，仅建档时采用，避免迟到的结果还原已清空的归属或风格。 */
+    /** 对话轮次携带的是启动时的快照，仅建档时采用，避免迟到的结果还原已清空的归属。 */
     initialSettingsOnly?: boolean;
     /** 后台任务结果仅能追加到仍有原始触发消息的会话。 */
     replyToUserId?: string;
@@ -117,8 +114,6 @@ export interface TurnMeta {
     /** 非 AI 命名（titleAuto 未置位）时可用于更新标题。 */
     title?: string;
     projectId?: string;
-    /** 会话级表达风格覆盖；缺省时沿用已存值。 */
-    personaId?: string;
     /** 仅记录手动选择的提供方/模型，缺省时随全局默认变化。 */
     modelRef?: string;
     /** 工作目录快照；仅首轮（尚无快照）写入。 */
@@ -144,7 +139,6 @@ export interface IConversationService {
     updateProjectId(id: string, projectId: string | null, expected?: string | null): Promise<ConversationMeta | null>;
     updateModelRef(id: string, modelRef: string | null, expected?: string | null): Promise<ConversationMeta | null>;
     reconcileModels(name: string, next?: { name: string; models: string[] }): Promise<void>;
-    updatePersonaId(id: string, personaId: string | null, expected?: string | null): Promise<ConversationMeta | null>;
     updateTitle(
         id: string,
         title: string,

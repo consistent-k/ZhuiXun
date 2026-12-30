@@ -40,3 +40,35 @@ it('无密钥的远程选项禁用，本机兼容服务可用', () => {
         )
     ).toEqual([true, false]);
 });
+
+it('按提供方与完整模型名分别记忆强度，默认或不支持时不发参数', async () => {
+    const { reasoningSelection } = await import('@/stores/reasoningStore');
+    const config = {
+        providers: ['a', 'b'].map((name) => ({
+            name,
+            kind: 'openai-compatible' as const,
+            baseURL: 'http://localhost',
+            models: ['org/model', 'unknown'],
+            configured: true,
+            modelMeta: { 'org/model': { reasoning: { default: name === 'a' ? ('high' as const) : ('low' as const) } } },
+            reasoningEfforts: { 'org/model': ['low' as const, 'high' as const] }
+        })),
+        activeModel: 'a/org/model'
+    };
+    expect(reasoningSelection(config).effort).toBe('high');
+    expect(reasoningSelection(config, 'b/org/model').effort).toBe('low');
+    expect(reasoningSelection(config, 'a/unknown').effort).toBeUndefined();
+    config.providers[0].reasoningEfforts['org/model'] = ['low'];
+    expect(reasoningSelection(config).effort).toBeUndefined();
+});
+
+it('模型显示名称仅精简已知命名空间，品牌按实际模型选择', async () => {
+    const { modelLabel, modelBrand } = await import('@/components/ModelConnection/modelBrand');
+    expect(modelLabel('z-ai/glm-5.3-flash')).toBe('GLM-5.3-Flash');
+    expect(modelBrand('z-ai/glm-5.3-flash')).toBe('zhipu');
+    expect(modelLabel('moonshotai/kimi-k3.1-pro')).toBe('Kimi-K3.1-Pro');
+    expect(modelBrand('openrouter/free')).toBe('openrouter');
+    expect(modelLabel('team/gpt-oss-20b')).toBe('team/gpt-oss-20b');
+    expect(modelLabel('a/b/model')).toBe('a/b/model');
+    expect(modelBrand('custom-v1')).toBe('');
+});

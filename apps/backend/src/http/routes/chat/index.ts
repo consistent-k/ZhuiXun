@@ -2,6 +2,7 @@ import { createUIMessageStreamResponse, UI_MESSAGE_STREAM_HEADERS } from 'ai';
 import { Hono } from 'hono';
 import { z } from 'zod';
 
+import { efforts } from '@/config/reasoning';
 import { errorPayload } from '@/http/middleware/error-handler';
 import { fail, notReady, ok } from '@/http/respond';
 import {
@@ -34,8 +35,8 @@ const chatRequestSchema = z.object({
     // 单次覆盖：指定 `providerName/modelName`，服务端按已存 provider 解析出密钥；缺省用激活模型。
     // 不再从请求体接收整份 modelConfig（含明文 apiKey），密钥始终留在后端。
     model: z.string().optional(),
+    reasoning: z.enum(efforts).optional(),
     agentMode: z.enum(['routed', 'progressive']).optional(),
-    personaId: z.string().max(80).optional(),
     approvalMode: z.enum(['ask', 'auto-review', 'full-access']).optional(),
     approvalGrant: z
         .string()

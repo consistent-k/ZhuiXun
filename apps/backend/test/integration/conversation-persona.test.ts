@@ -1,3 +1,6 @@
+import { readFile, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { createConversationStore } from '@/modules/conversations';
@@ -16,40 +19,25 @@ afterEach(async () => {
     await temp.cleanup();
 });
 
-describe('ConversationStore persona override', () => {
-    it('persists, clears and preserves personaId across messages, index and export/import', async () => {
+describe('legacy conversation styles', () => {
+    it('drops only the old style on read, export, import and subsequent saves', async () => {
         const store = createConversationStore(temp.sessions);
-        const meta = await store.upsert('conv', {
-            title: '会话',
-            createdAt: 1,
-            personaId: 'teaching',
-            messages: [message]
-        });
-        expect(meta.personaId).toBe('teaching');
-        expect((await store.get('conv'))?.personaId).toBe('teaching');
-        expect((await store.list())[0].personaId).toBe('teaching');
-
-        await store.appendMessages('conv', [{ ...message, id: 'm2', content: 'next' }]);
-        expect((await store.get('conv'))?.personaId).toBe('teaching');
-
-        expect((await store.updatePersonaId('conv', 'concise'))?.personaId).toBe('concise');
-        expect((await store.updatePersonaId('conv', null))?.personaId).toBeUndefined();
-        expect((await store.get('conv'))?.personaId).toBeUndefined();
-
-        await store.updatePersonaId('conv', 'teaching');
-        const exported = await store.exportOne('conv');
-        expect(exported?.personaId).toBe('teaching');
-
-        const importedStore = createConversationStore(temp.sessions);
-        const result = await importedStore.importMany([{ ...exported, id: 'imported' }]);
+        await store.upsert('conv', { title: '会话', createdAt: 1, messages: [message], projectId: 'p' });
+        const file = path.join(temp.sessions, 'conv.json');
+        const legacy = { ...JSON.parse(await readFile(file, 'utf8')), personaId: 'concise' };
+        await writeFile(file, JSON.stringify(legacy));
+        const reopened = createConversationStore(temp.sessions);
+        expect(await reopened.get('conv')).not.toHaveProperty('personaId');
+        expect((await reopened.list())[0]).not.toHaveProperty('personaId');
+        expect(await reopened.exportOne('conv')).not.toHaveProperty('personaId');
+        const result = await reopened.importMany([{ ...legacy, id: 'imported' }]);
         expect(result.imported).toBe(1);
-        const importedId = result.remapped.imported ?? 'imported';
-        expect((await importedStore.get(importedId))?.personaId).toBe('teaching');
-    });
-
-    it('returns null for missing or invalid sessions', async () => {
-        const store = createConversationStore(temp.sessions);
-        await expect(store.updatePersonaId('missing', 'teaching')).resolves.toBeNull();
-        await expect(store.updatePersonaId('../escape', 'teaching')).resolves.toBeNull();
+        const imported = await reopened.get(result.remapped.imported ?? 'imported');
+        expect(imported).not.toHaveProperty('personaId');
+        expect(imported?.messages).toMatchObject([message]);
+        await reopened.appendMessages('conv', [{ ...message, id: 'm2', content: 'next' }]);
+        const saved = JSON.parse(await readFile(file, 'utf8'));
+        expect(saved).not.toHaveProperty('personaId');
+        expect(saved).toMatchObject({ projectId: 'p', messages: [message, { id: 'm2' }] });
     });
 });

@@ -22,8 +22,8 @@ export function createChatSections(): ContextSection[] {
         {
             id: 'persona',
             order: SECTION_ORDER.persona,
-            async build(ctx: AgentContext) {
-                return buildPersonaSection(ctx.personaId);
+            async build() {
+                return buildPersonaSection();
             }
         },
         {

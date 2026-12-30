@@ -180,7 +180,6 @@ export async function prepareTurn(input: ChatTurnInput, store: IConversationServ
     const expandedMessages = await expandCommandParts(messages);
     const latestUserText = extractLatestUserText(expandedMessages);
     const sourceRoots = sessionConv?.roots ?? project?.roots;
-    const personaId = input.personaId ?? sessionConv?.personaId;
     const resolvedRoots = await resolveEffectiveRoots(sourceRoots);
     const scratchDir = path.join(
         WORKSPACE_DIR,
@@ -217,7 +216,6 @@ export async function prepareTurn(input: ChatTurnInput, store: IConversationServ
         expandedMessages,
         latestUserText,
         sourceRoots,
-        personaId,
         workspace
     };
 }

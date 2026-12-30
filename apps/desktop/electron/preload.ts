@@ -25,7 +25,7 @@ function readBackendPort(): number | undefined {
     return Number.isInteger(parsed) && parsed > 0 ? parsed : undefined;
 }
 
-contextBridge.exposeInMainWorld('zhuixun', {
+const desktopBridge = {
     /** 平台标识，便于前端做极少量差异化（如 win/mac 更新文案）。 */
     platform: process.platform,
     desktopPreferences: {
@@ -70,4 +70,7 @@ contextBridge.exposeInMainWorld('zhuixun', {
             return () => ipcRenderer.removeListener('updater:event', listener);
         }
     }
-});
+};
+
+// 预览子框架无需也不应获得任何桌面能力。
+if (process.isMainFrame) contextBridge.exposeInMainWorld('zhuixun', desktopBridge);

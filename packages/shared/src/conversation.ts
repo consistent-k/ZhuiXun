@@ -14,8 +14,6 @@ export interface ConversationMeta {
     titleAuto?: boolean;
     /** 归属项目 id，缺省表示未分组。 */
     projectId?: string;
-    /** 会话级表达风格覆盖；缺省表示跟随全局默认。 */
-    personaId?: string;
     /** 仅记录手动选择的提供方/模型，缺省时随全局默认变化。 */
     modelRef?: string;
     origin?: ConversationOrigin;

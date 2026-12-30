@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="zh-CN">
+    <head>
+        <meta charset="utf-8" />
+        <meta http-equiv="x-dns-prefetch-control" content="off" />
+        <!-- srcdoc 继承容器策略。禁止加载其他框架地址，避免文档通过自身导航发出请求。 -->
+        <meta
+            http-equiv="Content-Security-Policy"
+            content="default-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'; connect-src 'none'; object-src 'none'; worker-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:"
+        />
+        <style>
+            html,
+            body,
+            iframe {
+                margin: 0;
+                width: 100%;
+                height: 100%;
+                border: 0;
+                display: block;
+                background: white;
+            }
+        </style>
+    </head>
+    <body>
+        <script>
+            // 外层仅接收上级窗口交付的一份正文。内层为独立的 opaque origin，不能访问此页或应用。
+            function receive(event) {
+                if (parent === window || event.source !== parent || typeof event.data !== 'string') return;
+                window.removeEventListener('message', receive);
+                const frame = document.createElement('iframe');
+                frame.title = 'HTML 内容';
+                frame.sandbox = 'allow-scripts';
+                frame.referrerPolicy = 'no-referrer';
+                frame.srcdoc = event.data;
+                document.body.append(frame);
+            }
+            window.addEventListener('message', receive);
+        </script>
+    </body>
+</html>

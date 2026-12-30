@@ -381,3 +381,19 @@ it.each(['format', 'usage-first', 'format-first', 'both'])('网关选项按模�
     expect(upstream).toHaveBeenCalledTimes(count + 1);
     expect(JSON.parse(String(upstream.mock.calls[count][1]?.body))).toEqual({ model: key, stream: true });
 });
+
+it.each(['low', 'high', 'max', undefined] as const)(
+    '兼容端点按选择发送 reasoning_effort=%s，默认省略',
+    async (reasoning) => {
+        const fetchMock = vi.fn(async (_url: unknown, _init?: RequestInit) => Response.json(compatibleBody()));
+        vi.stubGlobal('fetch', fetchMock);
+        const model = createModel({
+            ...configured('openai-compatible'),
+            modelName: 'z-ai/glm-5.3-flash'
+        }) as LanguageModelV4;
+        await model.doGenerate({ prompt, reasoning });
+        const body = JSON.parse(String(fetchMock.mock.calls[0][1]?.body));
+        if (reasoning) expect(body.reasoning_effort).toBe(reasoning);
+        else expect(body).not.toHaveProperty('reasoning_effort');
+    }
+);

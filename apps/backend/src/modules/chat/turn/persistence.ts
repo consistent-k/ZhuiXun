@@ -22,7 +22,6 @@ export async function persistTurn(
     ctx: {
         projectId?: string;
         roots?: ProjectRoot[];
-        personaId?: string;
         modelRef?: string;
         approvalTurn?: ApprovalTurn;
     },
@@ -38,7 +37,6 @@ export async function persistTurn(
             historyGuard: guard,
             projectId: ctx.projectId,
             roots: ctx.roots,
-            personaId: ctx.personaId,
             modelRef: ctx.modelRef,
             approvalTurn: ctx.approvalTurn
         });

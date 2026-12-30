@@ -10,7 +10,6 @@ export function toMeta(conv: SavedConversation): ConversationMeta {
         title: conv.title,
         titleAuto: conv.titleAuto,
         projectId: conv.projectId,
-        personaId: conv.personaId,
         modelRef: conv.modelRef,
         origin: conv.origin,
         createdAt: conv.createdAt,

@@ -120,9 +120,3 @@ a,
 .motion-disclosure-content {
     display: flow-root;
 }
-
-@media (max-width: 760px) {
-    html[data-platform='darwin'] .workspace-panel {
-        padding-top: 32px;
-    }
-}

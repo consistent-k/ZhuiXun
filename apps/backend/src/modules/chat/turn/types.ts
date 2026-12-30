@@ -1,17 +1,16 @@
-import type { AgentMode, ApprovalMode, SessionEventSource, SessionTurnOutcome } from '@zhuixun/shared';
+import type { ReasoningEffort, AgentMode, ApprovalMode, SessionEventSource, SessionTurnOutcome } from '@zhuixun/shared';
 import { type UIMessage } from 'ai';
 import type { createUIMessageStream } from 'ai';
 
 /** 一轮对话的输入（已完成 HTTP 层 zod 校验）。 */
 export interface ChatTurnInput {
+    reasoning?: ReasoningEffort;
     baseMessageIds?: string[];
     expectedReplyId?: string;
     messages: UIMessage[];
     /** 单次覆盖：`providerName/modelName`；缺省用激活模型。 */
     model?: string;
     agentMode?: AgentMode;
-    /** 单次风格覆盖；缺省时会话已存 id，再缺省跟随全局默认。 */
-    personaId?: string;
     approvalMode?: ApprovalMode;
     approvalGrant?: string;
     sessionId?: string;

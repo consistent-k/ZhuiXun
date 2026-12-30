@@ -638,7 +638,6 @@ describe('chat runner / approval and step callbacks', () => {
                 undefined,
                 undefined,
                 undefined,
-                undefined,
                 { hooks }
             );
         } else {
@@ -648,7 +647,6 @@ describe('chat runner / approval and step callbacks', () => {
                 f.adapterPort,
                 f.discoveryPort,
                 's',
-                undefined,
                 undefined,
                 undefined,
                 undefined,
@@ -1186,4 +1184,41 @@ it.each(['create', 'unlinked'] as const)('同一步 %s 先到时拦截冲突操�
     expect(claimPlanStep(flags, first)).toBeUndefined();
     expect(claimPlanStep(flags, first === 'create' ? 'unlinked' : 'create')).toContain('taskId');
     expect(claimPlanStep(flags, first)).toBeUndefined();
+});
+
+it.each(['routed', 'progressive'] as const)('%s 复核主模型支持的推理档位', async (mode) => {
+    const f = fixture();
+    const glm = { ...config, modelName: 'z-ai/glm-5.3-flash', baseURL: 'https://integrate.api.nvidia.com/v1' };
+    for (const reasoning of ['high', 'medium', undefined] as const) {
+        const runtime = { reasoning };
+        if (mode === 'routed')
+            await createRoutedAgent(
+                f.registryPort,
+                glm,
+                undefined,
+                's',
+                undefined,
+                undefined,
+                undefined,
+                undefined,
+                undefined,
+                runtime
+            );
+        else
+            await createProgressiveAgent(
+                f.registryPort,
+                glm,
+                f.adapterPort,
+                f.discoveryPort,
+                's',
+                undefined,
+                undefined,
+                undefined,
+                undefined,
+                undefined,
+                runtime
+            );
+        if (reasoning === 'high') expect(lastAgent()).toHaveProperty('reasoning', 'high');
+        else expect(lastAgent()).not.toHaveProperty('reasoning');
+    }
 });

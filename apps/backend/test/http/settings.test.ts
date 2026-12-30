@@ -526,3 +526,68 @@ it('国际化域名保存为 ASCII，端口规则明确拒绝', async () => {
     expect(out.data).toMatchObject({ blockedHosts: [new URL('https://例子.测试').hostname] });
     await request('web', 'PUT', { blockedHosts: ['example.com:443'] }, 400);
 });
+
+it('自定义档位与默认强度保存在单模型元数据中，导入导出、清空和禁用不会影响其他模型', async () => {
+    const model = 'org/model';
+    const path = 'providers/demo/model';
+    await request('providers', 'POST', {
+        ...provider,
+        kind: 'openai-compatible',
+        models: [model, 'm'],
+        modelMeta: { m: { contextWindow: 8192 } }
+    });
+    await request(path, 'PUT', { model, effort: 'high' }, 400);
+    await request(path, 'PUT', { model: 'missing', effort: null }, 404);
+    const reasoning = { efforts: ['low', 'high'], default: 'high' };
+    const { data } = await request(path, 'PUT', { model, meta: { reasoning } });
+    expect(data).toMatchObject({
+        providers: [
+            {
+                reasoningEfforts: { [model]: ['low', 'high'] },
+                modelMeta: { [model]: { reasoning }, m: { contextWindow: 8192 } }
+            }
+        ]
+    });
+    expect(JSON.stringify(data)).not.toContain(provider.apiKey);
+    await request(path, 'PUT', { model, effort: 'medium' }, 400);
+    await request(path, 'PUT', { model, effort: 'low' });
+    expect(settingsStore.resolveModelRef('demo/' + model)?.reasoning?.default).toBe('low');
+    const exported = await request('export');
+    await request(path, 'PUT', { model, effort: null });
+    expect(settingsStore.resolveModelRef('demo/' + model)?.reasoning?.default).toBeUndefined();
+    await request(path, 'PUT', { model, meta: { reasoning: { efforts: [] } } });
+    await request(path, 'PUT', { model, effort: 'low' }, 400);
+    await request('import', 'POST', exported.data);
+    expect(settingsStore.resolveModelRef('demo/' + model)?.reasoning).toEqual({ ...reasoning, default: 'low' });
+    for (const invalid of [
+        { efforts: ['bad'] },
+        { efforts: ['high', 'high'] },
+        { efforts: ['low'], default: 'high' }
+    ]) {
+        await request(path, 'PUT', { model, meta: { reasoning: invalid } }, 400);
+        await request(
+            'import',
+            'POST',
+            { model: { providers: [{ ...provider, modelMeta: { m: { reasoning: invalid } } }] } },
+            400
+        );
+    }
+});
+
+it('自动识别可被显式禁用，恢复自动后按原模型能力生效', async () => {
+    const model = 'gpt-5.4';
+    await request('providers', 'POST', { ...provider, models: [model] });
+    const edit = (change: object) => request('providers/demo/model', 'PUT', { model, ...change });
+    expect((await edit({ effort: 'high' })).data).toMatchObject({
+        providers: [{ reasoningEfforts: { [model]: expect.arrayContaining(['high']) } }]
+    });
+    const disabled = await edit({ meta: { reasoning: { efforts: [] } } });
+    expect(disabled.data).toMatchObject({
+        providers: [{ detectedReasoningEfforts: { [model]: expect.arrayContaining(['high']) } }]
+    });
+    await request('providers/demo/model', 'PUT', { model, effort: 'high' }, 400);
+    await edit({ meta: {} });
+    await edit({ effort: 'low' });
+    await edit({ effort: null });
+    expect(settingsStore.getProvider('demo')?.modelMeta).toBeUndefined();
+});

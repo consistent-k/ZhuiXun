@@ -1,8 +1,8 @@
 import type { ComponentProps, XMarkdownProps } from '@ant-design/x-markdown';
 import { XMarkdown } from '@ant-design/x-markdown';
-import { memo } from 'react';
+import { memo, useMemo } from 'react';
 
-import { safeRenderer } from '@/utils/safe-markdown';
+import { safeRenderer, webMarkdown } from '@/utils/safe-markdown';
 
 import { CodeBlock, CodePre } from '../CodeBlock';
 import { parseFileReference } from '../WorkspacePanel/file-reference';
@@ -24,7 +24,9 @@ function MarkdownTable({ children }: ComponentProps) {
     );
 }
 
-const MD_COMPONENTS = { table: MarkdownTable, pre: CodePre, code: CodeBlock, a: FileLink };
+// 网页链接不能再经 FileLink 二次解析，否则站内路径会被当成本地文件或会话附件。
+const WEB_COMPONENTS = { table: MarkdownTable, pre: CodePre, code: CodeBlock };
+const MD_COMPONENTS = { ...WEB_COMPONENTS, a: FileLink };
 const CHAT_COMPONENTS = {
     ...MD_COMPONENTS,
     code: (props: ComponentProps) => <CodeBlock {...props} chat />
@@ -49,23 +51,24 @@ const STREAMING_OPTION: XMarkdownProps['streaming'] = { hasNextChunk: true };
 
 interface MarkdownBlockProps {
     raw: string;
+    config: XMarkdownProps['config'];
     /** 该块是否仍在增长（只有末尾块为 true） */
     streaming: boolean;
-    safeFile?: boolean;
+    components: XMarkdownProps['components'];
 }
 
 /**
  * 单个 Markdown 块。`raw` 不变即命中 memo，不再重新解析、不再重建 DOM——
  * 这是流式期间「只重算末尾一块」的关键。
  */
-const MarkdownBlock = memo(function MarkdownBlock({ raw, streaming, safeFile }: MarkdownBlockProps) {
+const MarkdownBlock = memo(function MarkdownBlock({ raw, streaming, components, config }: MarkdownBlockProps) {
     return (
         <XMarkdown
             className="x-markdown-light"
             content={raw}
-            config={LINK_MARKDOWN}
+            config={config}
             openLinksInNewTab
-            components={safeFile ? MD_COMPONENTS : CHAT_COMPONENTS}
+            components={components}
             streaming={streaming ? STREAMING_OPTION : undefined}
         />
     );
@@ -73,6 +76,8 @@ const MarkdownBlock = memo(function MarkdownBlock({ raw, streaming, safeFile }: 
 
 interface StreamingMarkdownProps {
     text: string;
+    /** 网页正文使用最终 URL 解析相对链接，空串表示历史记录中没有可用地址。 */
+    webBase?: string;
     /** 该段文本是否仍在流式增长 */
     streaming?: boolean;
     /** 文件预览不渲染原始 HTML。 */
@@ -89,11 +94,13 @@ interface StreamingMarkdownProps {
  */
 export const StreamingMarkdown = memo(function StreamingMarkdown({
     text,
+    webBase,
     streaming,
     safeFile
 }: StreamingMarkdownProps) {
     const { styles, cx } = useStyles();
     const blocks = useMarkdownBlocks(text);
+    const config = useMemo(() => (webBase === undefined ? LINK_MARKDOWN : webMarkdown(webBase)), [webBase]);
 
     if (blocks.length === 0) return null;
 
@@ -103,7 +110,8 @@ export const StreamingMarkdown = memo(function StreamingMarkdown({
                 <MarkdownBlock
                     key={block.key}
                     raw={block.raw}
-                    safeFile={safeFile}
+                    config={config}
+                    components={webBase !== undefined ? WEB_COMPONENTS : safeFile ? MD_COMPONENTS : CHAT_COMPONENTS}
                     streaming={Boolean(streaming) && index === blocks.length - 1}
                 />
             ))}

@@ -1,72 +1,65 @@
-import { Button, Empty, Flex, Input, Table, Tree } from 'antd';
-import { CircleX } from 'lucide-react';
-import { useMemo, useState, type ReactNode } from 'react';
+import { ConfigProvider, Empty, Input, Table, Tree } from 'antd';
+import { ChevronRight, Search } from 'lucide-react';
+import { useMemo, useState } from 'react';
 
-import { csvRows, jsonTree, matchingTree } from './structured-data';
+import { matchingTree, type previewAlternative, type JsonNode } from './structured-data';
 
 const collator = new Intl.Collator('zh-CN', { numeric: true });
 
-/** 仅格式化已获准读取的正文。保留源码视图以核对数值精度和原始排版。 */
+function treeTitle(node: JsonNode) {
+    return (
+        <span className="workspace-tree-label">
+            {node.title}
+            {node.sample && <small>{node.sample}</small>}
+        </span>
+    );
+}
+
 export function StructuredPreview({
-    filename,
-    text,
-    children
+    data,
+    searching
 }: {
-    filename: string;
-    text: string;
-    children: ReactNode;
+    data: Extract<ReturnType<typeof previewAlternative>, { kind: 'table' | 'tree' }>;
+    searching: boolean;
 }) {
-    const [source, setSource] = useState(false);
     const [keyword, setKeyword] = useState('');
-    const query = keyword.trim().toLowerCase();
-    const data = useMemo(() => {
-        try {
-            const body = text.replace(/^\uFEFF/, '');
-            if (/\.json$/i.test(filename)) return { tree: jsonTree(body) };
-            return { table: csvRows(body) };
-        } catch {
-            return null;
-        }
-    }, [filename, text]);
+    const query = searching ? keyword.trim().toLowerCase() : '';
     const rows = useMemo(
-        () => data?.table?.rows.filter((row) => row.values.some((value) => value.toLowerCase().includes(query))),
+        () => data.table?.rows.filter((row) => row.values.some((value) => value.toLowerCase().includes(query))),
         [data, query]
     );
-    const tree = useMemo(() => data?.tree && matchingTree(data.tree, query), [data, query]);
-    if (!data)
-        return (
-            <>
-                <p role="status">格式异常或数据过多，已切换到源码。</p>
-                {children}
-            </>
-        );
+    const tree = useMemo(() => data.tree && matchingTree(data.tree, query), [data, query]);
+    const placeholder = tree ? '搜索键名或值' : '筛选表格内容';
     return (
         <>
-            <Flex gap="small">
-                {!source && (
+            {searching && (
+                <div className="workspace-source-controls">
                     <Input
-                        size="small"
-                        allowClear={{ clearIcon: <CircleX /> }}
-                        placeholder={tree ? '搜索键名或值' : '筛选表格内容'}
+                        autoFocus
+                        allowClear
+                        prefix={<Search size={14} />}
+                        aria-label={placeholder}
+                        placeholder={placeholder}
                         value={keyword}
                         onChange={(event) => setKeyword(event.target.value)}
                     />
-                )}
-                <Button size="small" onClick={() => setSource((value) => !value)}>
-                    {source ? (tree ? '查看树形' : '查看表格') : '查看源码'}
-                </Button>
-            </Flex>
-            {source ? (
-                children
-            ) : tree ? (
+                </div>
+            )}
+            {tree ? (
                 tree.length ? (
-                    <Tree
-                        key={query}
-                        selectable={false}
-                        defaultExpandedKeys={query ? undefined : ['1']}
-                        defaultExpandAll={!!query}
-                        treeData={tree}
-                    />
+                    <ConfigProvider theme={{ components: { Tree: { titleHeight: 24, indentSize: 18 } } }}>
+                        <Tree<JsonNode>
+                            key={query}
+                            selectable={false}
+                            defaultExpandedKeys={query ? undefined : ['1']}
+                            defaultExpandAll={!!query}
+                            treeData={tree}
+                            titleRender={treeTitle}
+                            blockNode
+                            expandAction="click"
+                            switcherIcon={<ChevronRight size={14} />}
+                        />
+                    </ConfigProvider>
                 ) : (
                     <Empty description="未找到匹配项" />
                 )

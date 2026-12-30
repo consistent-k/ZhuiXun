@@ -1,4 +1,4 @@
-import type { AgentProgressEvent, ApprovalMode } from '@zhuixun/shared';
+import type { ReasoningEffort, AgentProgressEvent, ApprovalMode } from '@zhuixun/shared';
 
 import { type LoopGuard } from '@/agent/loop/guard';
 import type { RunTrace } from '@/agent/runtime/trace';
@@ -40,6 +40,7 @@ export interface TurnFlags {
 
 /** 单轮运行期选项：由 chat service 创建并持有，以便流结束后读取停止原因。 */
 export interface AgentRuntimeOptions {
+    reasoning?: ReasoningEffort;
     continuing?: boolean;
     goalExecutionId?: string;
     onAgentProgress?: (event: AgentProgressEvent) => void;

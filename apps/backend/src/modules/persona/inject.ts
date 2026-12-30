@@ -2,10 +2,10 @@ import { resolvePersona } from './service';
 
 /**
  * 构建风格提示词段。
- * 默认风格或空指令返回 null；段落内显式声明它只影响表达，避免覆盖身份、安全、项目与记忆。
+ * 标准风格或空指令返回 null；段落内显式声明它只影响表达，避免覆盖身份、安全、项目与记忆。
  */
-export function buildPersonaSection(id?: string): string | null {
-    const persona = resolvePersona(id);
+export function buildPersonaSection(): string | null {
+    const persona = resolvePersona();
     const instruction = persona.instruction.trim();
     if (!instruction) return null;
     return [

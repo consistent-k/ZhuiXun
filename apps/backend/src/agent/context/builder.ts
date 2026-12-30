@@ -13,8 +13,6 @@ export interface AgentContext {
     sessionId?: string;
     /** 最新一条用户消息的纯文本，供记忆按相关性召回。 */
     latestUserText?: string;
-    /** 会话/请求解析出的表达风格 id；缺省表示跟随默认。 */
-    personaId?: string;
 }
 
 export interface ContextSection {

@@ -439,7 +439,6 @@ describe('runChatTurn real UI stream orchestration', () => {
             },
             '最新问题',
             'blank',
-            undefined,
             {
                 continuing: false,
                 onAgentProgress: expect.any(Function),
@@ -493,7 +492,6 @@ describe('runChatTurn real UI stream orchestration', () => {
             messages,
             '问题',
             'user',
-            undefined,
             {
                 continuing: false,
                 onAgentProgress: expect.any(Function),
@@ -507,9 +505,9 @@ describe('runChatTurn real UI stream orchestration', () => {
         expect(f.routed).not.toHaveBeenCalled();
     });
 
-    it('prefers request persona over conversation persona and persists the override', async () => {
+    it('ignores obsolete style metadata and never persists it', async () => {
         f.get.mockResolvedValue({ personaId: 'evidence' });
-        await consume({ messages: [user()], sessionId: 'session', personaId: 'teaching' });
+        await consume({ messages: [user()], sessionId: 'session' });
         expect(f.routed).toHaveBeenCalledWith(
             registry,
             model,
@@ -520,7 +518,6 @@ describe('runChatTurn real UI stream orchestration', () => {
             expect.any(Object),
             '问题',
             'user',
-            'teaching',
             {
                 continuing: false,
                 onAgentProgress: expect.any(Function),
@@ -534,11 +531,11 @@ describe('runChatTurn real UI stream orchestration', () => {
         expect(f.append).toHaveBeenCalledWith(
             'session',
             expect.any(Array),
-            expect.objectContaining({ personaId: 'teaching' })
+            expect.not.objectContaining({ personaId: expect.anything() })
         );
     });
 
-    it('uses the conversation persona when the request does not override it', async () => {
+    it('preserves the conversation model while ignoring legacy style', async () => {
         f.get.mockResolvedValue({ personaId: 'concise', modelRef: 'saved/org/model' });
         await consume({ messages: [user()], sessionId: 'session' });
         expect(f.modelByRef).toHaveBeenCalledWith('saved/org/model');
@@ -552,7 +549,6 @@ describe('runChatTurn real UI stream orchestration', () => {
             expect.any(Object),
             '问题',
             'user',
-            'concise',
             {
                 continuing: false,
                 onAgentProgress: expect.any(Function),

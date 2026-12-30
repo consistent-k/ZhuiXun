@@ -81,7 +81,7 @@
 - **循环护栏与重试**：`loopSettings` 显式设置 `stopWhen`（`agent/loop/guard.ts`：步数上限 + 同错/同调用熔断，阈值前一步注入纠偏提示）与 `maxRetries`，`prepareStep` 经 `composePrepareStep` 合并轮内压缩 → Anthropic 缓存断点 → 纠偏提示。**坑**：不设 `stopWhen` 时 AI SDK 默认 20 步静默截停。首输出前的流式错误由 `withPreOutputRecovery` 处理（超窗压缩 handler、可重试错误 handler），已有输出后不重试。finish metadata 带 `stopReason`/`steps`。
 - **slash 命令**（`modules/commands`）：`~/.zhuixun/commands/<name>.md`；前端发送前调 `/api/commands/expand`，用户消息带 `data-command` part（展开快照），`modules/chat/commands.ts` 的 `expandCommandParts` 只在喂模型的副本里替换文本，落库保留原文。内置 `/new` `/help` `/compact` 由前端处理；`/compact` → `POST /api/conversations/:id/compact`（`forceCompactContext`，标记写 `metadata.manualCompaction`，与自动压缩的 `compaction` 分键）。
 - **记忆工具**（`read_memory` / `write_memory` / `delete_memory`）只在记忆开关开启时挂载；`modules/chat/context.ts` 的 memory 段恒推两层 `MEMORY.md` 索引、并按最新用户问题跨层召回 ≤5 条相关记忆正文确定性拼进 systemPrompt。
-- **智能体风格**（`modules/persona`）：内置 + 自定义表达风格，默认「标准」零注入；请求体 `personaId` > 会话已存 `personaId` > `settings.persona.defaultId`。风格段只影响语气/结构/详略，显式声明不覆盖项目要求、记忆事实与工具审批；渠道 Agent 用默认风格，子 Agent 不注入。
+- **智能体风格**（`modules/persona`）：内置 + 自定义表达风格，默认「标准」零注入；所有会话每轮统一使用全局 `settings.persona.defaultId`。风格段只影响语气/结构/详略，显式声明不覆盖项目要求、记忆事实与工具审批；渠道 Agent 用默认风格，子 Agent 不注入。
 - **提示词与能力**：`agent/context/prompts/` 按 core、modes、capabilities 划分，runner 在工具合并和历史预挂载后调用 `capabilitiesOf`。不要根据模式硬编码工具存在性。渐进模式基础工具的声明、绑定和提示共用 `agent/tools/core/tool-names.ts`。技能目录是逐行 JSON 数据，`declaredTools` 仅供发现，加载结果从实际工具集取快照。新增能力时覆盖有工具、无工具和受限环境的测试。
 - **systemPrompt 拼装**：`agent/context/builder.ts` 按 `order` 拼 `base → persona → project → memory → runtime → tasks`；各段由 `modules/chat/context.ts` 提供，agent 层不认识具体模块。
 

@@ -9,6 +9,7 @@ import { createModel } from '@/agent/model/provider';
 import { runProvider } from '@/agent/tools/builtin/search-providers';
 import { hasModelAuth } from '@/config/model-auth';
 import { normalizeHostPattern } from '@/config/public-url';
+import { efforts, reasoningLevels, withReasoningLevels } from '@/config/reasoning';
 import {
     addProvider,
     APP_PREFS_DEFAULTS,
@@ -68,22 +69,30 @@ const providerNameRule = z
 
 // apiKey 可选：留空/缺省表示保留后端已存密钥（避免「只改配置却清空 key」）。
 // 每模型元信息映射（key=modelName），零单价表示免费，未提供单价不估算。
-const modelMetaSchema = z
-    .record(
-        z.string(),
-        z.object({
-            contextWindow: z.number().int().positive().optional(),
-            attachmentMode: z.enum(['text', 'image']).optional(),
-            pricing: z
-                .object({
-                    currency: z.enum(['CNY', 'USD']),
-                    input: z.number().nonnegative().max(1e9),
-                    output: z.number().nonnegative().max(1e9)
-                })
-                .optional()
+const reasoningSchema = z
+    .object({
+        efforts: z
+            .array(z.enum(efforts))
+            .max(efforts.length)
+            .refine((v) => new Set(v).size === v.length, '档位不能重复')
+            .optional(),
+        default: z.enum(efforts).optional()
+    })
+    .strict()
+    .refine((v) => !v.default || !v.efforts || v.efforts.includes(v.default), '默认强度必须在支持的档位内');
+const singleMetaSchema = z.object({
+    reasoning: reasoningSchema.optional(),
+    contextWindow: z.number().int().positive().optional(),
+    attachmentMode: z.enum(['text', 'image']).optional(),
+    pricing: z
+        .object({
+            currency: z.enum(['CNY', 'USD']),
+            input: z.number().nonnegative().max(1e9),
+            output: z.number().nonnegative().max(1e9)
         })
-    )
-    .optional();
+        .optional()
+});
+const modelMetaSchema = z.record(z.string(), singleMetaSchema).optional();
 const providerCreateSchema = z.object({
     name: providerNameRule,
     kind: providerKindEnum,
@@ -117,7 +126,34 @@ function providerErrorResponse(c: Context, error: unknown): Response | null {
 // 全部 provider（脱敏，无 apiKey）+ 当前激活模型
 settings.get('/api/settings/model', (c) => {
     const { activeModel } = getModelSettings();
-    return ok<ModelConfigView>(c, { providers: listProviders(), activeModel });
+    return ok<ModelConfigView>(c, { providers: listProviders().map(withReasoningLevels), activeModel });
+});
+
+// 只提交目标模型的改动，避免另一个窗口的旧快照覆盖同一服务商下其他模型。
+const modelEditSchema = z.union([
+    z.object({ model: z.string().min(1), meta: singleMetaSchema }).strict(),
+    z.object({ model: z.string().min(1), effort: z.enum(efforts).nullable() }).strict()
+]);
+settings.put('/api/settings/providers/:name/model', async (c) => {
+    const parsed = modelEditSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return badRequest(c, parsed.error);
+    const provider = getProvider(c.req.param('name'));
+    const { model } = parsed.data;
+    if (!provider?.models.includes(model)) return fail(c, 404, '模型不存在');
+    const meta = { ...provider.modelMeta?.[model] };
+    if ('effort' in parsed.data) {
+        const { effort } = parsed.data;
+        const levels = meta.reasoning?.efforts;
+        meta.reasoning = levels || effort ? { efforts: levels, default: effort ?? undefined } : undefined;
+    }
+    const next = 'meta' in parsed.data ? parsed.data.meta : meta;
+    if (next.reasoning?.default && !reasoningLevels(provider, model, next.reasoning).includes(next.reasoning.default))
+        return fail(c, 400, '当前模型不支持此推理强度');
+    updateProvider(provider.name, { modelMeta: { ...provider.modelMeta, [model]: next } });
+    return ok<ModelConfigView>(c, {
+        providers: listProviders().map(withReasoningLevels),
+        activeModel: getModelSettings().activeModel
+    });
 });
 
 settings.post('/api/settings/providers', async (c) => {

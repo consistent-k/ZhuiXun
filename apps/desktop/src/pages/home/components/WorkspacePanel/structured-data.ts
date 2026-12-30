@@ -9,6 +9,7 @@ export interface JsonNode {
     key: string;
     title: string;
     children?: JsonNode[];
+    sample?: string;
 }
 
 /** 限制结构化视图节点数量，过大或异常的文档仍可按原文阅读。 */
@@ -20,11 +21,15 @@ export function jsonTree(text: string): JsonNode[] {
         if (value instanceof NumericLiteral) return { key, title: label + ' · ' + value.source };
         if (value === null || typeof value !== 'object') return { key, title: label + ' · ' + JSON.stringify(value) };
         const entries = Object.entries(value);
+        const sample = entries.find(([, item]) => typeof item === 'string' && item.length)?.[1];
         const size = Array.isArray(value) ? '[' + entries.length + ']' : '{' + entries.length + '}';
         return {
             key,
             title: label + ' ' + size,
-            children: entries.map(([name, item]) => visit(JSON.stringify(name), item, depth + 1))
+            sample: typeof sample === 'string' ? sample.slice(0, 120) : undefined,
+            children: entries.map(([name, item]) =>
+                visit(Array.isArray(value) ? '[' + name + ']' : JSON.stringify(name), item, depth + 1)
+            )
         };
     }
     // 长整数 ID 和高精度小数必须保留源字面量，避免预览出现错误数值。
@@ -87,4 +92,20 @@ export function csvRows(text: string) {
     const [header = [], ...rows] = records;
     if (rows.some((item) => item.length !== header.length)) throw new Error('列数不一致');
     return { header, rows: rows.map((values, key) => ({ key, values })) };
+}
+
+/** 只有多层 JSON 才需要折叠导航。行链接始终指向原文，解析失败不影响查看源码。 */
+export function previewAlternative(filename: string, text: string, markdown: boolean, line?: number) {
+    if (!text || line) return;
+    if (markdown || /\.(html?|svg)$/i.test(filename)) return { kind: 'document' as const };
+    const body = text.replace(/^\uFEFF/, '');
+    try {
+        if (/\.csv$/i.test(filename)) return { kind: 'table' as const, table: csvRows(body) };
+        if (/\.json$/i.test(filename)) {
+            const tree = jsonTree(body);
+            if (tree[0].children?.some((node) => node.children?.length)) return { kind: 'tree' as const, tree };
+        }
+    } catch {
+        return;
+    }
 }

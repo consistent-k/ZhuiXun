@@ -1,29 +1,27 @@
 import { strToU8, zipSync } from 'fflate';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 
 import { originalRange } from '@/components/WorkspaceFiles/version-text';
 import { columnName, parseOffice } from '@/pages/home/components/WorkspacePanel/office';
 import { normalizedOffset } from '@/pages/home/components/WorkspacePanel/selection';
-import { codeTokens, sourceIndex } from '@/pages/home/components/WorkspacePanel/source';
-import StaticHtml from '@/pages/home/components/WorkspacePanel/StaticHtml';
+import { sourceIndex, splitSyntax } from '@/pages/home/components/WorkspacePanel/source';
+import { syntaxRanges } from '@/pages/home/components/WorkspacePanel/syntax';
+import { WebPreview } from '@/pages/home/components/WorkspacePanel/WebPreview';
 
 describe('静态文档预览', () => {
-    it('HTML 保留排版，不能携带原始属性、脚本或任何资源加载元素', () => {
-        const text = [
-            '<head><style>hidden</style><base href="file:///"></head>',
-            '<section style="color:red" onclick="hidden"><b>正文</b>&lt;em&gt;',
-            '<a href="https://example.invalid">链接</a><script>hidden</script>',
-            '<iframe srcdoc="hidden"></iframe><img src="file:///example"><svg><text>hidden</text></svg></section>'
-        ].join('');
-        const output = renderToStaticMarkup(createElement(StaticHtml, { text }));
-        expect(output).toContain('<section><b>正文</b>&lt;em&gt;链接</section>');
-        expect(output).not.toMatch(/hidden|onclick|https:|file:|<script|<svg|<iframe|<img|style=/);
-    });
-
-    it('HTML 超过层级限制时只返回提示', () => {
-        expect(renderToStaticMarkup(createElement(StaticHtml, { text: '<div>'.repeat(65) }))).toContain('文档过于复杂');
+    it('HTML 正文仅在隔离容器加载后交付，主文档不含原始标签或脚本', () => {
+        const text = '<script>secret()</script><img src="https://example.invalid">';
+        vi.stubGlobal('location', { protocol: 'app:' });
+        try {
+            const output = renderToStaticMarkup(createElement(WebPreview, { text }));
+            expect(output).toContain('app://preview/preview-host.html');
+            expect(output).toContain('sandbox="allow-scripts"');
+            expect(output).not.toMatch(/secret|example.invalid|allow-same-origin|allow-popups|srcDoc/i);
+        } finally {
+            vi.unstubAllGlobals();
+        }
     });
 
     it('DOCX 只处理文档正文，保留标题、换行、加粗和斜体', () => {
@@ -82,11 +80,9 @@ describe('静态文档预览', () => {
 
     it('源码着色不修改正文，目录和搜索行号保留原始行号', () => {
         const raw = 'export function demo(){\r\n  return "demo"; // DEMO\n}';
-        expect(
-            codeTokens(raw)
-                .map((t) => t.value)
-                .join('')
-        ).toBe(raw);
+        const ranges = syntaxRanges(raw, 'demo.ts');
+        expect(ranges.find((r) => r.kind === 'function')).toMatchObject({ start: 16, end: 20 });
+        expect(ranges.map((r) => raw.slice(r.start, r.end))).toContain('// DEMO');
         expect(sourceIndex(raw, 'demo', false)).toEqual({
             matches: [1, 2],
             outline: [{ value: 1, label: '1 · export function demo(){' }]
@@ -108,4 +104,27 @@ it('跨块混合换行选区定位重复文字，仅指向第二次出现的原�
     const range = originalRange(text, start, start + 4);
     expect(range.start).toBe(text.lastIndexOf('相同文本'));
     expect(text.slice(range.start, range.end)).toBe('相同文本');
+});
+
+it('HTML 标签、属性及内部样式和脚本按各自语法着色', () => {
+    const text = '<style>body { color: red; }</style>\n<p id="test">标题</p>\n<script>const x = 42;</script>';
+    const ranges = syntaxRanges(text, 'page.HTML');
+    const tags = ranges.map((r) => [r.kind, text.slice(r.start, r.end)]);
+    expect(tags).toEqual(
+        expect.arrayContaining([
+            ['tag', 'p'],
+            ['attr-name', 'id'],
+            ['property', 'color'],
+            ['keyword', 'const'],
+            ['number', '42']
+        ])
+    );
+});
+it('跨行注释拆块保留位置，普通文本不猜测语言', () => {
+    const text = '/* a\nb */';
+    expect(splitSyntax([{ body: '/* a' }, { body: 'b */' }], syntaxRanges(text, 'demo.ts'))).toEqual([
+        [{ kind: 'comment', start: 0, end: 4 }],
+        [{ kind: 'comment', start: 0, end: 4 }]
+    ]);
+    expect(syntaxRanges(text, 'demo.txt')).toEqual([]);
 });

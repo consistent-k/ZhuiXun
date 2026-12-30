@@ -1,82 +1,128 @@
 import { Button, Input, Select } from 'antd';
-import { CircleX } from 'lucide-react';
-import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { ChevronDown, ChevronUp, Search } from 'lucide-react';
+import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 
-import { codeTokens, sourceIndex } from './source';
+import { sourceIndex, splitSyntax } from './source';
+import type { SyntaxRange } from './syntax';
 import { textBlocks } from './text-blocks';
 
-const Highlight = memo(function Highlight({ body }: { body: string }) {
-    return codeTokens(body).map((t) =>
-        t.kind ? (
-            <span key={t.offset} className={'syntax-' + t.kind}>
-                {t.value}
+function highlight(body: string, ranges: SyntaxRange[]) {
+    if (!ranges.length) return body;
+    const parts: ReactNode[] = [];
+    let offset = 0;
+    for (const { start, end, kind } of ranges) {
+        if (start > offset) parts.push(body.slice(offset, start));
+        parts.push(
+            <span key={start} className={'syntax-' + kind}>
+                {body.slice(start, end)}
             </span>
-        ) : (
-            t.value
-        )
-    );
-});
+        );
+        offset = end;
+    }
+    parts.push(body.slice(offset));
+    return parts;
+}
 
-export default function SourcePreview({ text, line, markdown }: { text: string; line?: number; markdown: boolean }) {
-    const [query, setQuery] = useState('');
+export default function SourcePreview({
+    text,
+    filename,
+    line,
+    markdown,
+    searching
+}: {
+    searching: boolean;
+    text: string;
+    filename: string;
+    line?: number;
+    markdown: boolean;
+}) {
+    const [ranges, setRanges] = useState<SyntaxRange[]>([]);
+    useEffect(() => {
+        const worker = new Worker(new URL('./syntax.worker.ts', import.meta.url), { type: 'module' });
+        worker.onmessage = ({ data }: MessageEvent<SyntaxRange[]>) => {
+            setRanges(data);
+            worker.terminate();
+        };
+        worker.onerror = () => worker.terminate();
+        worker.postMessage({ text, filename });
+        return () => worker.terminate();
+    }, [text, filename]);
+    const [keyword, setQuery] = useState('');
+    const query = searching ? keyword : '';
     const [index, setIndex] = useState(0);
     const [jump, setJump] = useState<number>();
     const content = useRef<HTMLPreElement>(null);
     const { matches, outline } = useMemo(() => sourceIndex(text, query, markdown), [text, query, markdown]);
     const active = query.trim() ? matches[index] : (jump ?? line);
     const blocks = useMemo(() => textBlocks(text, active), [text, active]);
+    const colors = useMemo(() => splitSyntax(blocks, ranges), [blocks, ranges]);
     useEffect(() => {
         if (active && (query.trim() || jump))
             content.current?.querySelector('.workspace-code-selected')?.scrollIntoView({ block: 'center' });
     }, [active, query, jump]);
-    const next = () => setIndex((index + 1) % Math.max(1, matches.length));
+    const next = (delta: number) => setIndex((index + delta + matches.length) % Math.max(1, matches.length));
     return (
         <>
-            <div className="workspace-source-controls">
-                {outline.length > 0 && (
-                    <Select
+            {searching && (
+                <div className="workspace-source-controls">
+                    {outline.length > 0 && (
+                        <Select
+                            size="small"
+                            aria-label="目录"
+                            placeholder="目录"
+                            value={undefined}
+                            popupMatchSelectWidth={false}
+                            options={outline}
+                            onChange={(n: number) => {
+                                setQuery('');
+                                setJump(n);
+                            }}
+                        />
+                    )}
+                    <Input
                         size="small"
-                        aria-label="目录"
-                        placeholder="目录"
-                        value={undefined}
-                        popupMatchSelectWidth={false}
-                        options={outline}
-                        onChange={(n: number) => {
-                            setQuery('');
-                            setJump(n);
+                        autoFocus
+                        allowClear
+                        prefix={<Search size={14} />}
+                        aria-label="搜索内容"
+                        placeholder="搜索内容"
+                        value={query}
+                        onChange={(event) => {
+                            setQuery(event.target.value);
+                            setIndex(0);
                         }}
+                        onPressEnter={(event) => next(event.shiftKey ? -1 : 1)}
                     />
-                )}
-                <Input
-                    size="small"
-                    allowClear={{ clearIcon: <CircleX /> }}
-                    aria-label="搜索内容"
-                    placeholder="搜索内容"
-                    value={query}
-                    onChange={(event) => {
-                        setQuery(event.target.value);
-                        setIndex(0);
-                    }}
-                    onPressEnter={next}
-                />
-                {query.trim() && (
-                    <>
-                        <small>
-                            {matches.length ? index + 1 : 0}/{matches.length} 行
-                        </small>
-                        <Button size="small" disabled={matches.length < 2} onClick={next}>
-                            下一处
-                        </Button>
-                    </>
-                )}
-            </div>
-            <pre ref={content} className="workspace-code">
-                {blocks.map(({ line: n, numbers, body }) => (
+                    {query.trim() && (
+                        <>
+                            <small>
+                                {matches.length ? index + 1 : 0}/{matches.length} 行
+                            </small>
+                            {[-1, 1].map((delta) => (
+                                <Button
+                                    key={delta}
+                                    type="text"
+                                    size="small"
+                                    aria-label={delta === 1 ? '下一处' : '上一处'}
+                                    icon={delta === 1 ? <ChevronDown size={15} /> : <ChevronUp size={15} />}
+                                    disabled={matches.length < 2}
+                                    onClick={() => next(delta)}
+                                />
+                            ))}
+                        </>
+                    )}
+                </div>
+            )}
+            <pre
+                ref={content}
+                className={blocks.every((b) => !b.numbers.includes('\n')) ? 'workspace-code wrap' : 'workspace-code'}
+            >
+                {blocks.map(({ line: n, numbers, body }, i) => (
                     <div key={n} data-line={n} className={active === n ? 'workspace-code-selected' : undefined}>
                         <span aria-hidden="true" className="workspace-line-number">
                             {numbers}
                         </span>
-                        <span>{text.length <= 100000 ? <Highlight body={body} /> : body}</span>
+                        <span>{highlight(body, colors[i])}</span>
                     </div>
                 ))}
             </pre>

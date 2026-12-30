@@ -181,7 +181,10 @@ export class ConversationStore {
         if (!isValidConversationId(id)) return null;
         try {
             const raw = await fs.readFile(this.conversationPath(id), 'utf8');
-            return JSON.parse(raw) as SavedConversation;
+            const conversation = JSON.parse(raw) as SavedConversation & { personaId?: unknown };
+            // 旧版会话可能带有单独的风格，读取时去掉，避免导出或再次保存时继续携带。
+            delete conversation.personaId;
+            return conversation;
         } catch (err) {
             if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null;
             throw err;
@@ -266,9 +269,8 @@ export class ConversationStore {
                 id,
                 title: titleLocked && existing ? existing.title : input.title,
                 titleAuto: input.titleAuto ?? existing?.titleAuto,
-                // 移动与风格切换通过独立 PATCH 写入。整单消息可能在操作前生成，排队后须尊重最新值，包括显式清空。
+                // 移动会话通过独立 PATCH 写入。整单消息可能在操作前生成，排队后须尊重最新值，包括显式清空。
                 projectId: existingConv ? existingConv.projectId : input.projectId,
-                personaId: existingConv ? existingConv.personaId : input.personaId,
                 modelRef: existingConv ? existingConv.modelRef : input.modelRef,
                 origin: input.origin ?? existing?.origin,
                 createdAt: input.createdAt || existingConv?.createdAt || existing?.createdAt || now,
@@ -321,7 +323,6 @@ export class ConversationStore {
                 id,
                 title: meta.title ?? deriveTitleFromMessages(incoming),
                 projectId: meta.projectId,
-                personaId: meta.personaId,
                 modelRef: meta.modelRef,
                 createdAt: now,
                 updatedAt: now,
@@ -336,7 +337,6 @@ export class ConversationStore {
                 // 标题锁：AI 已命名（titleAuto）则任何追加都不覆盖；否则允许用 meta.title 更新。
                 title: base.titleAuto ? base.title : (meta.title ?? base.title),
                 projectId: meta.initialSettingsOnly ? base.projectId : (base.projectId ?? meta.projectId),
-                personaId: meta.initialSettingsOnly ? base.personaId : (base.personaId ?? meta.personaId),
                 // 目录快照只写一次（首轮），后续不覆盖。
                 roots: base.roots ?? meta.roots,
                 approvalTurn: meta.approvalTurn ?? base.approvalTurn,
@@ -364,9 +364,9 @@ export class ConversationStore {
     /** 元信息编辑在同一队列内读最新记录，并在文件写入成功后发布索引。 */
     private async updateMetadata(
         id: string,
-        patch: Partial<Pick<SavedConversation, 'projectId' | 'personaId' | 'modelRef' | 'title' | 'titleAuto'>>,
+        patch: Partial<Pick<SavedConversation, 'projectId' | 'modelRef' | 'title' | 'titleAuto'>>,
         onlyIfUnlocked = false,
-        guard?: { field: 'title' | 'projectId' | 'personaId' | 'modelRef'; expected?: string | null }
+        guard?: { field: 'title' | 'projectId' | 'modelRef'; expected?: string | null }
     ): Promise<ConversationMeta | null> {
         if (!isValidConversationId(id)) return null;
         return this.queue.run(async () => {
@@ -421,15 +421,6 @@ export class ConversationStore {
         expected?: string | null
     ): Promise<ConversationMeta | null> {
         return this.updateMetadata(id, { projectId: projectId || undefined }, false, { field: 'projectId', expected });
-    }
-
-    /** 设置会话级风格覆盖，传 null 表示跟随全局默认。 */
-    async updatePersonaId(
-        id: string,
-        personaId: string | null,
-        expected?: string | null
-    ): Promise<ConversationMeta | null> {
-        return this.updateMetadata(id, { personaId: personaId || undefined }, false, { field: 'personaId', expected });
     }
 
     /** 改名并可启用标题锁。会话不存在或标题为空时返回 null。 */
@@ -731,7 +722,6 @@ function normalizeImported(raw: unknown): SavedConversation | null {
         title: o.title,
         titleAuto: typeof o.titleAuto === 'boolean' ? o.titleAuto : undefined,
         projectId: typeof o.projectId === 'string' ? o.projectId : undefined,
-        personaId: typeof o.personaId === 'string' && o.personaId ? o.personaId : undefined,
         modelRef: typeof o.modelRef === 'string' && o.modelRef.includes('/') ? o.modelRef : undefined,
         origin: o.origin,
         createdAt: typeof o.createdAt === 'number' ? o.createdAt : Date.now(),

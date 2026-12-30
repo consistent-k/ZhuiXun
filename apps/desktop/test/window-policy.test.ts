@@ -1,10 +1,13 @@
+import { readFileSync } from 'node:fs';
+
 import Parser from '@ant-design/x-markdown/es/XMarkdown/core/Parser';
 import { expect, it, vi } from 'vitest';
 
 import { sandboxWarning } from '@/pages/home/components/InputBox/sandbox-warning';
-import { safeMarkdown } from '@/utils/safe-markdown';
+import { safeMarkdown, webMarkdown } from '@/utils/safe-markdown';
 
 import {
+    previewNavigation,
     mainSender,
     internalPage,
     externalPage,
@@ -71,4 +74,69 @@ it('沙盒能力拉取失败或缺失时不沿用已确认的安全状态', () =
     expect(sandboxWarning({ available: true }, new Error('offline'), false)).toContain('无法确认');
     expect(sandboxWarning({ available: true }, undefined, false)).toBeUndefined();
     expect(sandboxWarning({ available: false }, undefined, false)).toContain('不可用');
+});
+
+it('预览只放行固定容器与内部空白文档，拒绝外部和应用内其他导航', () => {
+    expect(buildCsp(31001).split('; ')).toContain('frame-src app://preview/preview-host.html');
+    expect(previewNavigation('app://preview/preview-host.html')).toBe(true);
+    expect(previewNavigation('about:srcdoc')).toBe(true);
+    expect(previewNavigation('http://localhost:8080/preview-host.html', 'http://localhost:8080')).toBe(true);
+    for (const url of [
+        'app://local/index.html',
+        'app://preview/preview-host.html?other',
+        'http://localhost:8080/preview-host.html',
+        'https://example.org',
+        'file:///file',
+        'data:text/html,text'
+    ]) {
+        expect(previewNavigation(url)).toBe(false);
+    }
+});
+
+it('HTML 预览容器限制资源来源并隔离内层文档', () => {
+    const host = readFileSync(new URL('../public/preview-host.html', import.meta.url), 'utf8');
+    const policy = host.match(/http-equiv="Content-Security-Policy"\s+content="([^"]+)"/)?.[1].split('; ');
+    expect(policy).toEqual(
+        expect.arrayContaining([
+            "default-src 'none'",
+            "frame-src 'none'",
+            "connect-src 'none'",
+            "form-action 'none'",
+            "base-uri 'none'",
+            "script-src 'unsafe-inline'",
+            "style-src 'unsafe-inline'",
+            'img-src data: blob:'
+        ])
+    );
+    expect(host).toContain("frame.sandbox = 'allow-scripts'");
+    expect(host).toContain('event.source !== parent');
+    expect(host).not.toContain('allow-same-origin');
+});
+
+it('网页正文以最终页面为基准解析站内链接，图片不自动加载', () => {
+    const parser = new Parser({ markedConfig: webMarkdown('https://example.org/zh/page'), openLinksInNewTab: true });
+    const html = parser.parse(
+        '[群](/alert/qq) [邮件](alerts#email) [记录](?kind=global&n=1#log) [锚点](#top) [站外](https://other.example/a) ![图](./cover.png)'
+    );
+    for (const url of [
+        'https://example.org/alert/qq',
+        'https://example.org/zh/alerts#email',
+        'https://example.org/zh/page?kind=global&amp;n=1#log',
+        'https://example.org/zh/page#top',
+        'https://other.example/a',
+        'https://example.org/zh/cover.png'
+    ])
+        expect(html).toContain('href="' + url + '"');
+    expect(html).toContain('target="_blank"');
+    expect(html).not.toMatch(/<img|__zhuixun_file_reference__/);
+});
+it('无来源网页不猜路径，禁止文件、脚本及带凭据的链接', () => {
+    for (const base of ['', 'https://example.org/zh']) {
+        const parser = new Parser({ markedConfig: webMarkdown(base), openLinksInNewTab: true });
+        const html = parser.parse(
+            '[文件](file:///report.txt) [脚本](javascript:alert) [凭据](https://u:p@example.org/) [站内](/alert/qq)'
+        );
+        expect(html).not.toMatch(/file:|javascript:|u:p/);
+        if (!base) expect(html).not.toContain('href=');
+    }
 });

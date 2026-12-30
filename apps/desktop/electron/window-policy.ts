@@ -61,12 +61,22 @@ export async function confirmForeground(win: BrowserWindow, prompt: () => Promis
     }
 }
 
+export const PREVIEW_HOST = 'app://preview/preview-host.html';
+
+export function previewNavigation(url: string, devURL?: string) {
+    return (
+        url === 'about:srcdoc' ||
+        url === 'about:blank' ||
+        url === (devURL ? new URL('/preview-host.html', devURL).href : PREVIEW_HOST)
+    );
+}
+
 /** 生产环境 CSP：self + app://local，connect-src 放行后端 127.0.0.1:<实际端口>。 */
 export function buildCsp(backendPort: number): string {
     return [
         "object-src 'none'",
         "base-uri 'none'",
-        "frame-src 'none'",
+        `frame-src ${PREVIEW_HOST}`,
         "default-src 'self' app://local",
         "script-src 'self' app://local",
         "style-src 'self' 'unsafe-inline' app://local",

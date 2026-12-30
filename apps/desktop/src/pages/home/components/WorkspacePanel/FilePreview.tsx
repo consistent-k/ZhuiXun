@@ -1,6 +1,7 @@
 import type { WorkspaceFileView, ArtifactEntry } from '@zhuixun/shared';
-import { Alert, App, Button, Dropdown } from 'antd';
-import { useContext, lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { Alert, App, Button, Dropdown, Segmented, Tooltip } from 'antd';
+import { Copy, Download, Ellipsis, Maximize, Minimize, Search, TextQuote } from 'lucide-react';
+import { useMemo, useContext, lazy, Suspense, useEffect, useRef, useState } from 'react';
 
 import { readSourceText } from '@/chat/file-citation';
 import { formatFileSize } from '@/chat/file-size';
@@ -17,15 +18,16 @@ import { StandalonePreview, FileTurnContext } from './file-reference';
 import { readingPosition, rememberPosition } from './reading-state';
 import { selectedText } from './selection';
 import SourcePreview from './SourcePreview';
+import { previewAlternative } from './structured-data';
 import { StructuredPreview } from './StructuredPreview';
 import { useFileDownload } from './useFileDownload';
 import { useMediaScroll } from './useMediaScroll';
+import { SvgPreview, WebPreview } from './WebPreview';
 
 // 同一个标签切回时恢复阅读位置，只有显式点击文件链接产生的新引用才重新定位。
 const located = new WeakSet<object>();
 
 const OfficePreview = lazy(() => import('./OfficePreview'));
-const StaticHtml = lazy(() => import('./StaticHtml'));
 const PdfPreview = lazy(() => import('./PdfPreview'));
 
 /** 单个活动文件的独立加载周期，卸载即取消；正文不进入全局持久状态。 */
@@ -43,7 +45,8 @@ export function FilePreview({ id, tab, changed }: { id: string; tab: FileTab; ch
     const [refresh, setRefresh] = useState(0);
     const [readVersion, setReadVersion] = useState(changed);
     const content = useRef<HTMLDivElement>(null);
-    const [source, setSource] = useState(false);
+    const [mode, setMode] = useState<'source' | 'preview'>();
+    const [searching, setSearching] = useState(false);
     const [expanded, setExpanded] = useState(false);
     const [external, setExternal] = useState('');
     const [quoting, setQuoting] = useState(false);
@@ -160,14 +163,39 @@ export function FilePreview({ id, tab, changed }: { id: string; tab: FileTab; ch
         return () => URL.revokeObjectURL(objectUrl);
     }, [blob, view?.preview]);
     const filename = view?.reference.kind === 'workspace' ? view.reference.path : (view?.name ?? '');
-    const structured = !tab.line && /\.(csv|json)$/i.test(filename);
-    const html = /\.html?$/i.test(filename);
-    const rich = view?.preview === 'markdown' || html;
-    const code = <SourcePreview text={text} line={tab.line} markdown={view?.preview === 'markdown'} />;
+    const alternative = useMemo(
+        () => previewAlternative(filename, text, view?.preview === 'markdown', tab.line),
+        [filename, text, view?.preview, tab.line]
+    );
+    const source = !alternative || (mode ? mode === 'source' : alternative.kind === 'tree');
+    const visual = !source && alternative?.kind === 'document' && view?.preview === 'text';
+    const canLocate = view?.reference.kind === 'workspace' && (!view.approvalRequired || !!blob);
+    const refreshLabel = declined ? '重新读取' : error ? '重试' : '刷新';
+    const fullscreen = expanded ? '退出全屏' : '全屏';
+    const toggleSearch = () => {
+        if (!source && alternative?.kind === 'document') {
+            setMode('source');
+            setSearching(true);
+        } else setSearching(!searching);
+    };
     return (
         <div
             className={expanded ? 'workspace-file-preview is-expanded' : 'workspace-file-preview'}
             onKeyDown={(event) => {
+                // 下拉菜单通过 Portal 渲染，Esc 应先由菜单处理。
+                if (!(event.target instanceof Element) || !event.currentTarget.contains(event.target)) return;
+                if (text && (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'f' && !searching) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    toggleSearch();
+                    return;
+                }
+                if (searching && event.key === 'Escape' && !event.nativeEvent.isComposing) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    setSearching(false);
+                    return;
+                }
                 if (
                     expanded &&
                     event.key === 'Escape' &&
@@ -181,97 +209,142 @@ export function FilePreview({ id, tab, changed }: { id: string; tab: FileTab; ch
                 }
             }}
         >
-            <div className="workspace-preview-actions">
-                <span title={tab.reference.kind === 'workspace' ? tab.reference.path : view?.name}>
-                    {view?.name ?? tab.reference.name}
-                    {view && <small className="workspace-file-size"> · {formatFileSize(view.size)}</small>}
-                </span>
-                {tab.reference.kind === 'workspace' && (
-                    <Button
+            <div className="workspace-file-tools">
+                {alternative && (
+                    <Segmented<'source' | 'preview'>
                         size="small"
-                        onClick={() =>
-                            void findEntry(id, tab.reference)
-                                .then(setHistory)
-                                .catch((e) => message.error(e.message))
-                        }
-                    >
-                        历史版本
-                    </Button>
+                        aria-label="显示方式"
+                        value={source ? 'source' : 'preview'}
+                        options={[
+                            {
+                                label:
+                                    alternative.kind === 'tree'
+                                        ? '树形'
+                                        : alternative.kind === 'table'
+                                          ? '表格'
+                                          : '预览',
+                                value: 'preview'
+                            },
+                            { label: '源码', value: 'source' }
+                        ]}
+                        onChange={(value) => {
+                            setMode(value);
+                            setSearching(false);
+                            content.current?.scrollTo(0, 0);
+                        }}
+                    />
                 )}
-                {view?.reference.kind === 'workspace' && (!view.approvalRequired || blob) && (
-                    <Dropdown
-                        trigger={['click']}
-                        menu={{
-                            items: [
-                                { key: 'copy', label: '复制文件路径' },
-                                ...(window.zhuixun?.revealFile ? [{ key: 'reveal', label: '在文件夹中显示' }] : [])
-                            ],
-                            onClick: async ({ key }) => {
-                                try {
-                                    if (key === 'copy' && view.reference.kind === 'workspace') {
+                <span
+                    className="workspace-info"
+                    title={tab.reference.kind === 'workspace' ? tab.reference.path : tab.reference.name}
+                >
+                    {(standalone || expanded) && (view?.name ?? tab.reference.name)}
+                    {view && <span className="workspace-file-size">{formatFileSize(view.size)}</span>}
+                </span>
+                {text && (
+                    <>
+                        <Tooltip title={!source && alternative?.kind === 'document' ? '搜索源码' : '搜索'}>
+                            <Button
+                                type="text"
+                                aria-label="搜索"
+                                aria-pressed={searching}
+                                icon={<Search />}
+                                onClick={toggleSearch}
+                            />
+                        </Tooltip>
+                        {!visual && !standalone && tab.reference.kind === 'workspace' && (
+                            <Tooltip title="引用选区">
+                                <Button
+                                    type="text"
+                                    aria-label="引用选区"
+                                    loading={quoting}
+                                    icon={<TextQuote />}
+                                    onMouseDown={(event) => event.preventDefault()}
+                                    onClick={() => void quote()}
+                                />
+                            </Tooltip>
+                        )}
+                        <Tooltip title="复制全文">
+                            <Button
+                                type="text"
+                                aria-label="复制全文"
+                                icon={<Copy />}
+                                onClick={() =>
+                                    void navigator.clipboard
+                                        .writeText(text)
+                                        .then(() => message.success('已复制'))
+                                        .catch(() => message.error('复制失败'))
+                                }
+                            />
+                        </Tooltip>
+                    </>
+                )}
+                {view && (
+                    <Tooltip title="下载">
+                        <Button
+                            type="text"
+                            aria-label="下载"
+                            icon={<Download />}
+                            loading={downloading}
+                            disabled={loading}
+                            onClick={() => void download()}
+                        />
+                    </Tooltip>
+                )}
+                <Dropdown
+                    autoFocus
+                    trigger={['click']}
+                    placement="bottomRight"
+                    menu={{
+                        items: [
+                            { key: 'refresh', label: refreshLabel, disabled: loading || downloading },
+                            ...(tab.reference.kind === 'workspace' ? [{ key: 'history', label: '历史版本' }] : []),
+                            ...(canLocate
+                                ? [
+                                      { key: 'copy', label: '复制文件路径' },
+                                      ...(window.zhuixun?.revealFile
+                                          ? [{ key: 'reveal', label: '在文件夹中显示' }]
+                                          : [])
+                                  ]
+                                : [])
+                        ],
+                        onClick: async ({ key }) => {
+                            try {
+                                if (key === 'refresh') setRefresh((v) => v + 1);
+                                else if (key === 'history') setHistory(await findEntry(id, tab.reference));
+                                else if (view?.reference.kind === 'workspace' && canLocate) {
+                                    if (key === 'copy') {
                                         await navigator.clipboard.writeText(view.reference.path);
                                         message.success('已复制文件路径');
                                     } else if (!(await window.zhuixun?.revealFile?.(id, view.fileId)))
                                         message.error('无法定位，请刷新后重试');
-                                } catch {
-                                    message.error('文件操作失败');
                                 }
+                            } catch (e) {
+                                message.error(e instanceof Error ? e.message : '文件操作失败');
                             }
-                        }}
-                    >
-                        <Button size="small">更多</Button>
-                    </Dropdown>
-                )}
-                {history && (
-                    <Versions
-                        entry={history}
-                        onClose={() => setHistory(undefined)}
-                        onSaved={() => setRefresh((v) => v + 1)}
-                    />
-                )}
-                <Button size="small" aria-pressed={expanded} onClick={() => setExpanded(!expanded)}>
-                    {expanded ? '退出全屏' : '全屏'}
-                </Button>
-                <Button size="small" disabled={loading || downloading} onClick={() => setRefresh((value) => value + 1)}>
-                    {declined ? '重新读取' : error ? '重试' : '刷新'}
-                </Button>
-                {view && (
-                    <Button size="small" loading={downloading} disabled={loading} onClick={() => void download()}>
-                        下载
-                    </Button>
-                )}
-                {text && (
-                    <Button
-                        size="small"
-                        onClick={() =>
-                            void navigator.clipboard
-                                .writeText(text)
-                                .then(() => message.success('已复制'))
-                                .catch(() => message.error('复制失败'))
                         }
-                    >
-                        复制
-                    </Button>
+                    }}
+                >
+                    <Button type="text" aria-label="更多" icon={<Ellipsis />} />
+                </Dropdown>
+                {standalone && (
+                    <Tooltip title={fullscreen}>
+                        <Button
+                            type="text"
+                            aria-label={fullscreen}
+                            aria-pressed={expanded}
+                            icon={expanded ? <Minimize /> : <Maximize />}
+                            onClick={() => setExpanded(!expanded)}
+                        />
+                    </Tooltip>
                 )}
             </div>
-            {text && (
-                <div className="workspace-source-controls">
-                    {rich && !tab.line && (
-                        <Button size="small" onClick={() => setSource(!source)}>
-                            {source ? '查看排版' : '源码与搜索'}
-                        </Button>
-                    )}
-                    {!standalone && tab.reference.kind === 'workspace' && (
-                        <Button
-                            size="small"
-                            loading={quoting}
-                            onMouseDown={(event) => event.preventDefault()}
-                            onClick={() => void quote()}
-                        >
-                            引用选区
-                        </Button>
-                    )}
-                </div>
+            {history && (
+                <Versions
+                    entry={history}
+                    onClose={() => setHistory(undefined)}
+                    onSaved={() => setRefresh((v) => v + 1)}
+                />
             )}
             {(external || changed !== readVersion) && (
                 <Alert type="info" title={external || '文件已更新，请刷新预览'} />
@@ -301,12 +374,13 @@ export function FilePreview({ id, tab, changed }: { id: string; tab: FileTab; ch
                 </Suspense>
             )}
             {blob && (view?.preview === 'text' || view?.preview === 'markdown') && (
-                <div className="workspace-preview-content" ref={content}>
-                    {text && html && !source && !tab.line && (
-                        <Suspense fallback={<LoadingState title="正在准备静态阅读" />}>
-                            <StaticHtml text={text} />
-                        </Suspense>
-                    )}
+                <div className="workspace-preview-content" tabIndex={-1} ref={content}>
+                    {visual &&
+                        (/\.svg$/i.test(filename) ? (
+                            <SvgPreview text={text} name={view.name} />
+                        ) : (
+                            <WebPreview text={text} />
+                        ))}
                     {text && !source && !tab.line && view?.preview === 'markdown' && (
                         <FileTurnContext.Provider value={tab.reference.turnId}>
                             <StreamingMarkdown text={text} safeFile />
@@ -317,15 +391,18 @@ export function FilePreview({ id, tab, changed }: { id: string; tab: FileTab; ch
                             文件内容为空
                         </p>
                     )}
-                    {!!text &&
-                        (!rich || source || !!tab.line) &&
-                        (structured ? (
-                            <StructuredPreview filename={filename} text={text}>
-                                {code}
-                            </StructuredPreview>
-                        ) : (
-                            code
-                        ))}
+                    {text && source && (
+                        <SourcePreview
+                            filename={filename}
+                            text={text}
+                            line={tab.line}
+                            markdown={view.preview === 'markdown'}
+                            searching={searching}
+                        />
+                    )}
+                    {!source && alternative && alternative.kind !== 'document' && (
+                        <StructuredPreview data={alternative} searching={searching} />
+                    )}
                 </div>
             )}
         </div>

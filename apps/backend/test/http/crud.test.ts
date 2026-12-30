@@ -26,7 +26,6 @@ const fakes = vi.hoisted(() => ({
         exportOne: vi.fn(),
         upsert: vi.fn(),
         updateProjectId: vi.fn(),
-        updatePersonaId: vi.fn(),
         updateModelRef: vi.fn(),
         updateTitle: vi.fn(),
         truncateFrom: vi.fn(),
@@ -113,10 +112,6 @@ beforeEach(async () => {
     fakes.conversations.get.mockResolvedValue(null);
     fakes.conversations.upsert.mockImplementation(async (id, input) => ({ id, ...input }));
     fakes.conversations.updateProjectId.mockImplementation(async (id, projectId) => ({ id, projectId }));
-    fakes.conversations.updatePersonaId.mockImplementation(async (id, personaId) => ({
-        id,
-        personaId: personaId ?? undefined
-    }));
     fakes.conversations.updateTitle.mockImplementation(async (id, title) => ({ id, title }));
     fakes.conversations.truncateFrom.mockImplementation(async (id, turn, restore) => {
         await restore([turn, 'u2']);
@@ -216,7 +211,6 @@ describe('conversation HTTP boundary', () => {
             title: 'Title',
             createdAt: 123,
             projectId: 'proj',
-            personaId: 'teaching',
             messages: [
                 {
                     id: 'u1',
@@ -228,7 +222,10 @@ describe('conversation HTTP boundary', () => {
                 }
             ]
         };
-        expect(await req('conversations/conv', 'PUT', body)).toEqual({ id: 'conv', ...body });
+        expect(await req('conversations/conv', 'PUT', { ...body, personaId: 'concise' })).toEqual({
+            id: 'conv',
+            ...body
+        });
         expect(fakes.conversations.upsert).toHaveBeenLastCalledWith('conv', body);
         for (const baseMessageIds of [null, 1, ['ok', false]])
             await req('conversations/conv', 'PUT', { ...body, baseMessageIds }, 400);
@@ -266,7 +263,6 @@ describe('conversation HTTP boundary', () => {
         });
         await req('conversations/conv/title', 'PATCH', { title: '标题', expected: null }, 400);
         await req('conversations/conv/project', 'PATCH', { projectId: null, expected: 42 }, 400);
-        await req('conversations/conv/persona', 'PATCH', { personaId: null, expected: {} }, 400);
     });
 
     it('gets and exports missing/existing conversations and supports lightweight title/project patches', async () => {
@@ -297,15 +293,6 @@ describe('conversation HTTP boundary', () => {
         expect(fakes.conversations.updateTitle).toHaveBeenLastCalledWith('conv', 'New title', { auto: true });
         await req('conversations/conv/title', 'PATCH', { title: 1 }, 400);
         await badJson('conversations/conv/title', 'PATCH');
-        expect(await req('conversations/conv/persona', 'PATCH', { personaId: 'default' })).toEqual({
-            id: 'conv',
-            personaId: 'default'
-        });
-        expect(await req('conversations/conv/persona', 'PATCH', { personaId: null })).toEqual({ id: 'conv' });
-        expect(fakes.conversations.updatePersonaId).toHaveBeenLastCalledWith('conv', null, undefined);
-        await req('conversations/conv/persona', 'PATCH', { personaId: 'missing' }, 400);
-        await req('conversations/conv/persona', 'PATCH', {}, 400);
-        await badJson('conversations/conv/persona', 'PATCH');
         await req('conversations/conv/model', 'PATCH', { modelRef: 'missing/x' }, 400);
         fakes.conversations.updateModelRef.mockResolvedValueOnce({ id: 'conv' });
         expect(await req('conversations/conv/model', 'PATCH', { modelRef: null, expected: 'one/org/a' })).toEqual({
@@ -313,13 +300,10 @@ describe('conversation HTTP boundary', () => {
         });
         expect(fakes.conversations.updateModelRef).toHaveBeenCalledWith('conv', null, 'one/org/a');
         fakes.conversations.updateProjectId.mockResolvedValueOnce(null);
-        fakes.conversations.updatePersonaId.mockResolvedValueOnce(null);
         fakes.conversations.updateTitle.mockResolvedValueOnce(null);
         await req('conversations/conv/project', 'PATCH', { projectId: null }, 404);
-        await req('conversations/conv/persona', 'PATCH', { personaId: null }, 404);
         await req('conversations/conv/title', 'PATCH', { title: 'x' }, 404);
-        for (const field of ['project', 'persona', 'title'])
-            await req(`conversations/bad%21/${field}`, 'PATCH', {}, 400);
+        for (const field of ['project', 'model', 'title']) await req(`conversations/bad%21/${field}`, 'PATCH', {}, 400);
     });
 
     it('rewinds files before truncating messages; handles missing targets and delete/clear envelopes', async () => {

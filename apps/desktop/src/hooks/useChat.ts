@@ -58,7 +58,6 @@ export function useChat() {
                     title: title.slice(0, 20) + (title.length > 20 ? '...' : ''),
                     messages: [],
                     projectId: useProjectStore.getState().currentProjectId ?? undefined,
-                    personaId: store.draftPersonaById[convId],
                     createdAt: Date.now(),
                     updatedAt: Date.now()
                 });

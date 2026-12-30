@@ -128,29 +128,29 @@ describe('ConversationStore persistence', () => {
     });
 
     it.each([
-        ['next', 'concise'],
+        ['next', 'provider/next'],
         [null, null]
-    ] as const)('late saves preserve project %s and persona %s after restart', async (project, persona) => {
-        const initial = { title: '测试', projectId: 'old', personaId: 'teaching', messages: [message('one')] };
+    ] as const)('late saves preserve project %s and model %s after restart', async (project, model) => {
+        const initial = { title: '测试', projectId: 'old', modelRef: 'provider/old', messages: [message('one')] };
         await store.upsert('s', initial);
         await Promise.all([
             store.updateProjectId('s', project),
-            store.updatePersonaId('s', persona),
+            store.updateModelRef('s', model),
             store.upsert('s', { ...initial, messages: [message('one'), message('two')] }),
             store.appendMessages('s', [message('three')], {
                 initialSettingsOnly: true,
                 projectId: 'old',
-                personaId: 'teaching'
+                modelRef: 'provider/old'
             })
         ]);
         const reopened = createConversationStore(temp.sessions);
         const saved = await reopened.get('s');
         expect(saved?.messages.map((m) => m.id)).toEqual(['one', 'two', 'three']);
         expect(saved?.projectId).toBe(project ?? undefined);
-        expect(saved?.personaId).toBe(persona ?? undefined);
+        expect(saved?.modelRef).toBe(model ?? undefined);
         const list = await reopened.list(project);
         expect(list.map((m) => m.id)).toEqual(['s']);
-        expect(list[0]?.personaId).toBe(persona ?? undefined);
+        expect(list[0]?.modelRef).toBe(model ?? undefined);
         expect(await reopened.list('old')).toEqual([]);
     });
 
@@ -172,19 +172,19 @@ describe('ConversationStore persistence', () => {
         const results = await Promise.allSettled([
             store.updateProjectId('s', 'one', null),
             store.updateProjectId('s', 'two', null),
-            store.updatePersonaId('s', 'concise', null),
+            store.updateModelRef('s', 'provider/next', null),
             store.updateTitle('s', '新标题', { auto: true, expected: 's' })
         ]);
         expect(results.map((r) => r.status)).toEqual(['fulfilled', 'rejected', 'fulfilled', 'fulfilled']);
         await expect(store.updateProjectId('s', 'one', null)).resolves.toMatchObject({ projectId: 'one' });
-        await expect(store.updatePersonaId('s', null, 'old')).rejects.toBeInstanceOf(ConversationConflictError);
+        await expect(store.updateModelRef('s', null, 'old')).rejects.toBeInstanceOf(ConversationConflictError);
         await expect(store.updateTitle('s', '覆盖', { auto: true, expected: 's' })).rejects.toBeInstanceOf(
             ConversationConflictError
         );
         expect((await createConversationStore(temp.sessions).list())[0]).toMatchObject({
             title: '新标题',
             projectId: 'one',
-            personaId: 'concise'
+            modelRef: 'provider/next'
         });
     });
 
@@ -316,10 +316,10 @@ describe('ConversationStore persistence', () => {
         const before = (await store.get('s'))!;
         await Promise.all([
             store.updateProjectId('s', 'moved'),
-            store.updatePersonaId('s', 'concise'),
+            store.updateModelRef('s', 'provider/next'),
             store.updateTitle('s', ' Renamed ', { auto: true })
         ]);
-        const expected = { id: 's', projectId: 'moved', personaId: 'concise', title: 'Renamed', titleAuto: true };
+        const expected = { id: 's', projectId: 'moved', modelRef: 'provider/next', title: 'Renamed', titleAuto: true };
         await expect(store.get('s')).resolves.toMatchObject({ ...expected, messages: before.messages });
         await expect(store.list('moved')).resolves.toMatchObject([expected]);
     });

@@ -29,6 +29,7 @@ import { useAppConfigStore } from './appConfigStore';
 import { confirmedMessageIds, useChatStore, waitForModelSelection } from './chatStore';
 import { useModelStore } from './modelStore';
 import { useProjectStore } from './projectStore';
+import { waitForReasoning } from './reasoningStore';
 import { restoreApproval } from './restoreApproval';
 import { useWorkspacePanelStore } from './workspacePanelStore';
 
@@ -194,7 +195,9 @@ function buildTransport(
             await waitForModelSelection(convId);
             const chat = useChatStore.getState();
             const conv = chat.conversations.find((c) => c.id === convId);
-            const personaId = conv?.personaId ?? chat.draftPersonaById[convId];
+            const models = useModelStore.getState();
+            const model = conv ? conv.modelRef : models.byId[convId];
+            await waitForReasoning(model || models.config?.activeModel);
             const approval = chat.approvalById[convId];
             const requestId = crypto.randomUUID();
             onRequest(requestId, messages);
@@ -207,11 +210,10 @@ function buildTransport(
                     messageId,
                     requestId,
                     baseMessageIds: confirmedMessageIds(chat.messagesById[convId]),
-                    model: conv ? conv.modelRef : useModelStore.getState().byId[convId],
+                    model,
                     sessionId: convId,
                     // 已落库会话取其项目；草稿取当前选中项目，让首轮就注入项目上下文
                     projectId: conv ? conv.projectId : (useProjectStore.getState().currentProjectId ?? undefined),
-                    personaId,
                     approvalMode: approval?.mode,
                     approvalGrant:
                         approval?.mode === 'full-access' && desktopApprovalBridge() ? approval.grant : undefined,
