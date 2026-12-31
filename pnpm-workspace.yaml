@@ -15,7 +15,7 @@ overrides:
     # 上游仍限定在存在审计告警的旧版本。只覆盖受影响的依赖范围。
     'exceljs>unzipper': '^0.12.5'
     'exceljs>uuid': '^11.1.1'
-    'domutils@3': '^4.1.0'
+    'domutils@3': '^4.1.2'
     'css-what@6': '^8.1.0'
     'semver@>=7.0.0 <7.8.6': '^7.8.6'
     'tar@7': '^8.0.2'
