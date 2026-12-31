@@ -9,6 +9,8 @@ export default defineConfig({
     description:
         '追寻是一款可接入多种模型的桌面 AI 助理。用项目管理资料，让多个智能体分工协作，在对话中预览和修改文件。',
     head: [
+        // 部分图标抓取服务只识别传统 ICO，路径必须包含 GitHub Pages 的项目目录。
+        ['link', { rel: 'icon', type: 'image/x-icon', href: base + 'favicon.ico' }],
         ['link', { rel: 'icon', type: 'image/png', href: base + 'icon.png' }],
         ['link', { rel: 'icon', type: 'image/svg+xml', href: base + 'favicon.svg' }],
         ['link', { rel: 'apple-touch-icon', href: base + 'icon.png' }],
