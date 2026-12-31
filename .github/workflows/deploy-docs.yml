@@ -9,6 +9,7 @@ on:
             - 'docs/images/*.png'
             - 'apps/desktop/public/favicon.svg'
             - 'apps/desktop/build/icon.png'
+            - 'apps/desktop/build/icon.ico'
             - 'pnpm-lock.yaml'
             - 'pnpm-workspace.yaml'
             - 'package.json'
