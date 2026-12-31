@@ -8,6 +8,7 @@ import { discoverModels, modelFailure } from '@/agent/model/discovery';
 import { createModel } from '@/agent/model/provider';
 import { runProvider } from '@/agent/tools/builtin/search-providers';
 import { hasModelAuth } from '@/config/model-auth';
+import { ModelHeaderError } from '@/config/model-headers';
 import { normalizeHostPattern } from '@/config/public-url';
 import { efforts, reasoningLevels, withReasoningLevels } from '@/config/reasoning';
 import {
@@ -98,6 +99,7 @@ const providerCreateSchema = z.object({
     kind: providerKindEnum,
     baseURL: z.string().trim().min(1).refine(validModelEndpoint, '模型地址不能包含凭据、查询参数或锚点'),
     apiKey: z.string().optional(),
+    headers: z.record(z.string(), z.string()).optional(),
     models: z.array(z.string().min(1)).default([]),
     modelMeta: modelMetaSchema
 });
@@ -106,6 +108,7 @@ const providerUpdateSchema = z.object({
     kind: providerKindEnum.optional(),
     baseURL: z.string().trim().min(1).refine(validModelEndpoint, '模型地址不能包含凭据、查询参数或锚点').optional(),
     apiKey: z.string().optional(),
+    headers: z.record(z.string(), z.string()).optional(),
     models: z.array(z.string().min(1)).optional(),
     modelMeta: modelMetaSchema
 });
@@ -124,6 +127,7 @@ const activeModelSchema = z.object({ activeModel: z.string().min(1) });
 
 /** 把 ProviderError 映射为 HTTP 响应；非 ProviderError 交给上层 500。 */
 function providerErrorResponse(c: Context, error: unknown): Response | null {
+    if (error instanceof ModelHeaderError) return fail(c, 400, error.message);
     if (!(error instanceof ProviderError)) return null;
     const map: Record<string, { code: number; message: string }> = {
         DUPLICATE_PROVIDER: { code: 409, message: 'provider 名称已存在' },
@@ -236,7 +240,13 @@ settings.post('/api/settings/providers/:name/test', async (c) => {
     if (!provider.models.includes(modelName)) return ok(c, { ok: false, error: '未配置此模型' });
 
     try {
-        const model = createModel({ kind: provider.kind, baseURL: provider.baseURL, apiKey, modelName });
+        const model = createModel({
+            kind: provider.kind,
+            baseURL: provider.baseURL,
+            apiKey,
+            headers: provider.headers,
+            modelName
+        });
         await generateText({
             model,
             prompt: 'ping',
@@ -386,6 +396,7 @@ settings.post('/api/settings/import', async (c) => {
         // env 注入只在启动时生效：导入的 env 段需重启后端才应用（model / app 立即生效）
         return ok(c, { imported: true, envNeedsRestart: !!parsed.data.env });
     } catch (error) {
+        if (error instanceof ModelHeaderError) return fail(c, 400, error.message);
         getLogger('Settings').error('导入配置失败', { err: error });
         return fail(c, 500, '导入配置失败，请查看后端日志');
     }

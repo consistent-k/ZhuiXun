@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-本文件指导 Claude Code（claude.ai/code）在本仓库工作。追寻 是通用桌面 AI 智能体：Electron 桌面壳 + React 19 渲染进程 + Node.js(Hono) 后端（由 Electron 主进程在**进程内**直接起，非子进程），基于 Vercel AI SDK 7。README.md（中文）与 AGENTS.md（英文）是详尽说明，本文件只补充跨文件才能理解的架构与易踩的坑。
+本文件是追寻仓库的开发约定，`AGENTS.md` 链接到本文件。追寻是通用桌面 AI 智能体，由 Electron 桌面壳、React 19 渲染进程和 Node.js (Hono) 后端组成。Electron 主进程直接启动后端，模型调用基于 Vercel AI SDK 7。
 
 ## 核心原则
 
@@ -13,9 +13,17 @@
 - 保留与任务无关的本地改动，不自行恢复已移除的模块或内部依赖（注意：现 `packages/shared` 是重建的「契约 DTO 包」，与早期被删的那个 shared 定位不同，见「仓库结构」）。
 - 修 bug 用中文注释说明原因与依据；发现设计缺陷先与用户对齐，不靠不断堆兜底分支或超时掩盖同步问题。
 
+## 开发与审查流程
+
+- **动手前**读 [编码清单](docs/engineering/coding-checklist.md)，按改动选取 [历史回归案例](docs/engineering/regression-patterns.md)。明确成功条件和失败时必须保留的状态。复杂行为先写规格，标出每项状态的唯一所有者。涉及并发、跨进程或恢复的复杂流程先画 Mermaid 时序图。
+- **实现时**按 [测试指南](docs/engineering/testing-guidelines.md) 验证可观察结果。修缺陷先复现，查找同类入口，补回归测试。纯文档改动核对引用、命令与实际配置。
+- **交付前**按 [审查清单](docs/engineering/review-checklist.md) 审查完整改动。跨模块、权限、凭据、并发或持久化变更优先安排独立审查，委派须有用户授权。未独立审查时单独做一轮反向自审并如实说明。修复后复查最终版本。
+- **专项检查**：修改 React 组件或 Hooks 后按测试指南复核依赖和清理行为。提交修复 PR 时按审查清单逐项列出根因证据与回归结果。
+- **收到评审意见**逐条核实，按证据决定是否修改。汇总成立与否、改动、验证结果及未覆盖的风险。可复用的新缺陷模式经验证后连同测试入口补入案例，已有同类则更新原条目。
+
 ## 命令与环境
 
-需 pnpm >= 12、Node >= 24（以 `package.json` engines 为准）。以下命令从仓库根执行：
+需 pnpm >= 12、Node >= 26.15.1（以 `package.json` engines 为准）。以下命令从仓库根执行：
 
 | 用途 | 命令 |
 | --- | --- |

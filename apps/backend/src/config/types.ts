@@ -28,6 +28,7 @@ export interface ProviderConfig {
     kind: ProviderKind;
     baseURL: string;
     apiKey: string;
+    headers?: Record<string, string>;
     /** 该 provider 下可选模型名列表。 */
     models: string[];
     /** 每模型元信息映射，key 须等于 models[] 中的 modelName；缺省 undefined。含可选窗口、单价与附件限制。 */
@@ -46,6 +47,7 @@ export interface ResolvedModel extends ModelMeta {
     kind: ProviderKind;
     baseURL: string;
     apiKey: string;
+    headers?: Record<string, string>;
     modelName: string;
     /** 解析自 provider.modelMeta[modelName]?.contextWindow，供运行层 / 展示层读取上下文窗口上限。 */
     contextWindow?: number;

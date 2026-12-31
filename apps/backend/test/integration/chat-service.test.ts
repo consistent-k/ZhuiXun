@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 
 import { microcompactMessages, CLEARED_TOOL_OUTPUT } from '@/agent/compaction/microcompact';
+import { modelHeaders } from '@/config/model-headers';
 import { WORKSPACE_DIR } from '@/config/shell';
 import type { ResolvedModel } from '@/config/types';
 import { desktopApprovalGrants } from '@/modules/chat/approval-grants';
@@ -669,6 +670,13 @@ describe('runChatTurn real UI stream orchestration', () => {
         agent.stream.mockResolvedValue({ stream: streamOf(responseParts(usage(undefined, 8, 77))) });
         const second = await consume({ messages: [user()] });
         expect(finishMetadata(second.chunks)).toMatchObject({ usage: { totalTokens: 77 } });
+    });
+
+    it('模型装配遇到非法请求头时，流式错误明确标识请求头且不回显值', async () => {
+        f.routed.mockImplementationOnce(() => modelHeaders(model.baseURL, { 'X-Test': 'bad\nsecret' }));
+        const { chunks } = await consume({ messages: [user()] });
+        expect(chunks).toContainEqual({ type: 'error', errorText: expect.stringContaining('请求头') });
+        expect(JSON.stringify(chunks)).not.toContain('secret');
     });
 
     it('reports preparation and agent construction failures using actual stream error callback', async () => {

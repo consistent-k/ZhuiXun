@@ -637,3 +637,59 @@ it('切换协议拒绝不支持的默认档位时指出模型和处理入口', a
     expect(result.message).toMatch(/gpt-5\.4.*模型设置/);
     expect(settingsStore.getProvider('demo')?.kind).toBe('openai');
 });
+
+it('自定义头仅返回名称，测试和发现使用已保存的值，改址不继承凭据', async () => {
+    const baseURL = 'https://openrouter.ai/api/v1';
+    const headers = { 'X-Custom': 'test-only-header-secret' };
+    const created = await request('providers', 'POST', { ...provider, baseURL, headers });
+    expect(created.data).toMatchObject({ headerNames: ['x-custom'] });
+    const exported = await request('export');
+    for (const result of [created, exported, await request('model')]) {
+        expect(JSON.stringify(result)).not.toContain(headers['X-Custom']);
+        expect(JSON.stringify(result)).not.toContain('X-OpenRouter-Title');
+    }
+    await request('import', 'POST', exported.data);
+    await request('providers/demo', 'PUT', { headers: { 'X-CUSTOM': '' } });
+    expect(settingsStore.resolveModelRef('demo/m')?.headers).toEqual({ 'x-custom': headers['X-Custom'] });
+    expect(settingsStore.configuredSecrets()).toContain(headers['X-Custom']);
+    await request('providers/demo/test', 'POST', { model: 'm' });
+    expect(external.model).toHaveBeenCalledWith(
+        expect.objectContaining({ headers: { 'x-custom': headers['X-Custom'] } })
+    );
+    const mock = vi
+        .spyOn(globalThis, 'fetch')
+        .mockResolvedValue(Response.json({ data: [{ id: 'ok' }, { id: headers['X-Custom'] }] }));
+    expect((await request('providers/demo/discover', 'POST')).data).toEqual({ models: ['ok'] });
+    const sent = new Headers(mock.mock.calls[0][1]?.headers);
+    expect(sent.get('x-custom')).toBe(headers['X-Custom']);
+    expect(sent.has('X-OpenRouter-Title')).toBe(true);
+    await request('providers/demo', 'PUT', { headers: {} });
+    expect(settingsStore.getProvider('demo')?.headers).toBeUndefined();
+    await request('providers/demo', 'PUT', { headers });
+    await request('providers/demo', 'PUT', { baseURL: provider.baseURL, apiKey: 'replacement' });
+    expect(settingsStore.getProvider('demo')?.headers).toBeUndefined();
+});
+
+it('拒绝归属覆盖、重复键、非法头和认证覆盖，普通网关允许自定义 X-Title', async () => {
+    await request('providers', 'POST', { ...provider, headers: { 'X-Title': 'ok' } });
+    const baseURL = 'https://openrouter.ai/api/v1';
+    for (const headers of [
+        { 'X-TITLE': 'x' },
+        { 'HTTP-Referer': 'x' },
+        { 'x-openrouter-title': 'x' },
+        { Host: 'x' },
+        { Authorization: 'x' },
+        { 'X-Test': 'x', 'x-test': 'y' },
+        { 'X Bad': 'x' },
+        { 'X-Test': 'x\r\nInjected: x' }
+    ]) {
+        await request('providers/demo', 'PUT', { baseURL, headers }, 400);
+    }
+    await request(
+        'import',
+        'POST',
+        { model: { providers: [{ ...provider, baseURL, headers: { 'X-Title': 'x' } }] } },
+        400
+    );
+    expect(settingsStore.getProvider('demo')?.headers).toEqual({ 'x-title': 'ok' });
+});

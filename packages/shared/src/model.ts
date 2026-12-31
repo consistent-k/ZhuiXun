@@ -31,6 +31,8 @@ export interface ProviderView {
     modelMeta?: Record<string, ModelMeta>;
     /** 后端是否已配置该 provider 的密钥（密钥本身不下发）。 */
     configured: boolean;
+    /** 仅返回用户配置的请求头名称，值留在后端。 */
+    headerNames?: string[];
 }
 
 /** GET /api/settings/model：provider 脱敏视图与激活引用，不包含密钥。 */
