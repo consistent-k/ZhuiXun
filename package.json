@@ -5,6 +5,9 @@
     "type": "module",
     "scripts": {
         "dev": "pnpm start",
+        "docs:dev": "pnpm --filter @zhuixun/docs dev",
+        "docs:build": "pnpm --filter @zhuixun/docs build",
+        "docs:preview": "pnpm --filter @zhuixun/docs preview",
         "dev:backend": "pnpm --filter @zhuixun/backend dev",
         "dev:desktop": "pnpm --filter @zhuixun/desktop dev",
         "dev:web": "pnpm --filter @zhuixun/desktop dev:web",

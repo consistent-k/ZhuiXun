@@ -16,6 +16,7 @@
 </p>
 
 <p align="center">
+  <a href="https://consistent-k.github.io/ZhuiXun/">官网</a> ·
   <a href="https://github.com/consistent-k/ZhuiXun/releases"><strong>下载桌面版</strong></a> ·
   <a href="docs/getting-started.md">配置模型</a> ·
   <a href="#从源码运行">从源码运行</a> ·
