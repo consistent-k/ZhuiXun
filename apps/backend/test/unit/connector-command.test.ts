@@ -64,3 +64,14 @@ describe('连接器进程执行边界', () => {
         expect(await result3).toMatchObject({ code: -1, stdout: '' });
     });
 });
+
+it('连接器独立解码 stdout 与 stderr 的跨块中文和表情', async () => {
+    const proc = child();
+    const result = runConnectorCommand('node', []);
+    for (const b of Buffer.from('追寻😀')) {
+        proc.stdout.emit('data', Buffer.from([b]));
+        proc.stderr.emit('data', Buffer.from([b]));
+    }
+    proc.emit('close', 0);
+    expect(await result).toEqual({ code: 0, stdout: '追寻😀', stderr: '追寻😀' });
+});

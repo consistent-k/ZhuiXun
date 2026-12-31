@@ -147,3 +147,9 @@ export type { AgentProfile, AgentRun, AgentProgressEvent } from './delegation';
 export type { ExecutionUsage } from './execution';
 export type { SandboxStatus } from './sandbox';
 export type { DeliveryDecision, DeliveryRequest, DeliveryCheck } from './delivery';
+
+/** 仅回传环境变量名与空占位状态。 */
+export interface EnvKeysView {
+    keys: string[];
+    pendingKeys: string[];
+}

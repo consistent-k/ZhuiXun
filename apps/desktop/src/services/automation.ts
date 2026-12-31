@@ -58,7 +58,8 @@ export function fetchAutomationRunsApi(
  */
 export function subscribeAutomationEvents(
     onEvent: (event: AutomationEvent) => void,
-    onError?: (err: unknown) => void
+    onError?: (err: unknown) => void,
+    ready?: () => void
 ): () => void {
-    return subscribeJsonEvents('automation', onEvent, onError);
+    return subscribeJsonEvents('automation', onEvent, onError, ready);
 }

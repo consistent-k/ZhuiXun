@@ -1,4 +1,5 @@
 import type {
+    EnvKeysView,
     SearchSettingsView,
     SearchSettingsInput,
     SandboxStatus,
@@ -118,11 +119,6 @@ export function importSettingsApi(
     data: SettingsPayload
 ): Promise<BaseResponse<{ imported: boolean; envNeedsRestart: boolean }>> {
     return request.post('/api/settings/import', { data });
-}
-
-/** 环境变量列表（后端只回键名，值不下发） */
-export interface EnvKeysView {
-    keys: string[];
 }
 
 /** 列出已配置的环境变量键名（settings.json env 段） */

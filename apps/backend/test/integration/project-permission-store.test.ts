@@ -402,15 +402,16 @@ describe('ProjectStore', () => {
         await expect(createProjectStore(temp.projects).get('blocked')).resolves.toMatchObject({ name: 'Recovered' });
     });
 
-    it('does not publish a failed index write to cache, then recovers after the real FS obstruction is removed', async () => {
+    it('keeps a committed rename visible when the derived index cannot be written', async () => {
         const store = createProjectStore(temp.projects);
         await store.upsert('demo', { name: 'Before' });
-        const before = await store.list();
         const indexFile = path.join(temp.projects, 'index.json');
         await fs.rm(indexFile);
         await fs.mkdir(indexFile);
-        await expect(store.upsert('demo', { name: 'Unindexed' })).rejects.toThrow();
-        await expect(store.list()).resolves.toEqual(before);
+        await expect(store.upsert('demo', { name: 'Unindexed' })).resolves.toMatchObject({ name: 'Unindexed' });
+        for (const view of [store, createProjectStore(temp.projects)]) {
+            await expect(view.list()).resolves.toMatchObject([{ id: 'demo', name: 'Unindexed' }]);
+        }
         expect((await fs.readdir(temp.projects)).filter((name) => name.endsWith('.tmp'))).toEqual([]);
         await fs.rm(indexFile, { recursive: true });
         await store.upsert('demo', { name: 'Recovered' });

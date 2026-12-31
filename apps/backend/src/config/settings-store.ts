@@ -10,7 +10,7 @@
  */
 import fs from 'node:fs';
 
-import type { AgentMode, AppSettingsView, ChannelsSettings } from '@zhuixun/shared';
+import type { AgentMode, AppSettingsView, ChannelsSettings, EnvKeysView } from '@zhuixun/shared';
 
 import { writeJsonAtomicSync } from '@/config/atomic-json';
 import type {
@@ -553,6 +553,12 @@ export function isValidUserEnvKey(key: string): boolean {
 }
 
 /** 列出 settings.json env 段已配置的键名（排序；只回键名，不回值，对齐 apiKey 的 configured 约定）。 */
+export function envKeysView(): EnvKeysView {
+    const env = readSettings().env ?? {};
+    const keys = Object.keys(env).sort();
+    // 脱敏导出留下的空占位不能标为已配置。
+    return { keys, pendingKeys: keys.filter((key) => env[key] === '') };
+}
 export function listEnvKeys(): string[] {
     return Object.keys(readSettings().env ?? {}).sort();
 }
@@ -847,6 +853,7 @@ function filterSensitiveEnv(env: Record<string, string>): Record<string, string>
             console.warn(`[Settings] 导入时忽略敏感键：${key}`);
             continue;
         }
+        if (!ENV_KEY_RULE.test(key)) throw new Error('环境变量名无效');
         out[key] = value;
     }
     return out;

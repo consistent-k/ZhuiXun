@@ -2,6 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 
 const api = vi.hoisted(() => ({
     fetchActiveStreamsApi: vi.fn(),
+    fetchConversationsApi: vi.fn(),
     saveConversationApi: vi.fn(),
     fetchConversationApi: vi.fn(),
     release: vi.fn()
@@ -426,4 +427,60 @@ it.each([true, false])('子智能体复用聊天流，审批暂停=%s 时保留�
     expect(useAgentProgressStore.getState().sessions.has('progress')).toBe(paused);
     expect(JSON.stringify(chat.messages)).not.toContain('data-agent-progress');
     expect(fetch).toHaveBeenCalledTimes(1);
+});
+
+it.each([true, false])('非当前会话后台更新后切回重新加载详情，列表已返回 %s', async (listed) => {
+    const { useChatStore: S } = await import('@/stores/chatStore');
+    const { chatRegistry: R } = await import('@/stores/chatRegistry');
+    const a = S.getState();
+    const advance = (t: number) =>
+        api.fetchConversationsApi.mockResolvedValue({
+            code: 0,
+            data: [
+                { id: 'a', updatedAt: t, title: 'a' },
+                { id: 'b', updatedAt: t, title: 'b' }
+            ]
+        });
+    const saved = [{ id: 'm1', role: 'user', content: 'question' }];
+    api.fetchActiveStreamsApi.mockResolvedValue({ code: 0, data: { ids: [] } });
+    api.fetchConversationApi.mockImplementation(async (id: string) => ({
+        code: 0,
+        data: { id, messages: id === 'a' ? [...saved] : [] }
+    }));
+    async function visit(id: string) {
+        a.setCurrentConversation(id);
+        if (!S.getState().messagesById[id]) await a.loadMessages(id);
+        return R.acquire(id);
+    }
+    advance(1);
+    await a.refreshList();
+    await visit('a');
+    await visit('b');
+    saved.push({ id: 'm2', role: 'assistant', content: 'answer' });
+    advance(2);
+    if (listed) await a.refreshList();
+    else R.invalidateBackgroundHistory('a');
+    await R.resumeActive();
+    const current = await visit('a');
+    expect(current.messages).toHaveLength(2);
+});
+
+it('同一会话结束后可恢复另一轮流', async () => {
+    const { useChatStore: store } = await import('@/stores/chatStore');
+    const { chatRegistry } = await import('@/stores/chatRegistry');
+    store.setState({ conversations: [{ id: 'history', title: 'a', createdAt: 1, updatedAt: 1 }] });
+    const active = { code: 0, data: { ids: ['history'] } };
+    api.fetchActiveStreamsApi
+        .mockResolvedValueOnce(active)
+        .mockResolvedValueOnce({ code: 0, data: { ids: [] } })
+        .mockResolvedValueOnce(active);
+    api.fetchConversationApi.mockResolvedValue({ code: 0, data: { id: 'history', messages: [] } });
+    const f = vi.fn(async () => new Response(null, { status: 204 }));
+    vi.stubGlobal('fetch', f);
+    await chatRegistry.resumeActive();
+    await vi.waitFor(() => expect(api.fetchConversationApi).toHaveBeenCalledTimes(2));
+    await chatRegistry.resumeActive();
+    await chatRegistry.resumeActive();
+    await new Promise((r) => setImmediate(r));
+    expect(f).toHaveBeenCalledTimes(2);
 });

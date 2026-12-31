@@ -1,3 +1,5 @@
+import { createHmac, randomBytes } from 'node:crypto';
+
 import { createAnthropic } from '@ai-sdk/anthropic';
 import { createGoogleGenerativeAI } from '@ai-sdk/google';
 import { createOpenAI } from '@ai-sdk/openai';
@@ -107,12 +109,19 @@ async function gatewayError(response: Response) {
     }
 }
 
-// 按网关和模型记住明确拒绝的参数。每次重试至少移除一个选项，最多两次。
+// 按连接和模型记住明确拒绝的参数。每次重试至少移除一个选项，最多两次。
 type UnsupportedOptions = { usage?: boolean; format?: boolean };
-const unsupported = new Map<string, UnsupportedOptions>();
+const salt = randomBytes(32);
+const unsupported = new Map<string, UnsupportedOptions & { expires: number }>();
+function cachedOptions(key: string) {
+    const entry = unsupported.get(key);
+    if (entry && entry.expires > Date.now()) return entry;
+    unsupported.delete(key);
+    return undefined;
+}
 function rememberUnsupported(key: string, removed: UnsupportedOptions) {
     if (!unsupported.has(key) && unsupported.size >= 128) unsupported.delete(unsupported.keys().next().value!);
-    unsupported.set(key, { ...unsupported.get(key), ...removed });
+    unsupported.set(key, { ...cachedOptions(key), ...removed, expires: Date.now() + 3600000 });
 }
 
 export function compatibleFetch(key: string): typeof fetch {
@@ -152,7 +161,7 @@ export function compatibleFetch(key: string): typeof fetch {
             options = { ...init, body: JSON.stringify(request) };
             return removed;
         };
-        const cached = unsupported.get(key);
+        const cached = cachedOptions(key);
         if (cached) omit(cached);
         while (true) {
             const response = await timeoutFetch(input, options);
@@ -217,10 +226,20 @@ export function createModel(model: ResolvedModel): LanguageModel {
             // 任意 OpenAI 兼容端点（DeepSeek / 千帆 / 通义 / one-api 网关 / 本地 Ollama 等）。
             // 用 createOpenAICompatible 而非 createOpenAI：后者假定严格 OpenAI 语义，
             // 对兼容网关容易出现不兼容；前者只按通用 chat/completions 协议对接。
-            const key = JSON.stringify([model.baseURL, model.modelName]);
+            // 同一网关不同租户可支持不同参数，缓存只保留本进程的配置摘要。
+            const key = createHmac('sha256', salt)
+                .update(
+                    JSON.stringify([
+                        model.baseURL,
+                        model.modelName,
+                        model.apiKey,
+                        Object.entries(headers ?? {}).sort(([a], [b]) => a.localeCompare(b))
+                    ])
+                )
+                .digest('hex');
             const compatible = createOpenAICompatible({
                 name: 'openai-compatible',
-                includeUsage: !unsupported.get(key)?.usage,
+                includeUsage: !cachedOptions(key)?.usage,
                 baseURL: model.baseURL,
                 apiKey: model.apiKey,
                 headers,

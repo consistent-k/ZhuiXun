@@ -396,3 +396,35 @@ it('系统异常保留会话，写入失败不会再次投递；AI 自报未完�
     });
     expect(deps.notify).toHaveBeenCalledTimes(2);
 });
+
+it('认领未派发可再次认领，已运行的周期任务恢复后跳过当前触发点，重复恢复幂等', async () => {
+    const r = await store.create({ title: '周期', prompt: 'p', schedule: every(60) });
+    await store.requestRunNow(r.id);
+    const at = (await store.get(r.id))!.nextRunAt!;
+    await store.claim(r.id, 'a', at);
+    await store.recoverInterrupted();
+    expect(await store.listRuns(r.id)).toEqual([]);
+    expect(await store.claim(r.id, 'a', at)).not.toBeNull();
+    await store.markRunning(r.id, 'a');
+    await store.recoverInterrupted();
+    const saved = await store.get(r.id);
+    expect(saved?.nextRunAt).toBeGreaterThan(at);
+    expect(saved?.lastError).toContain('未知');
+    await store.recoverInterrupted();
+    expect(await store.get(r.id)).toEqual(saved);
+});
+
+it('编辑保留退避，恢复保留执行期间的新计划', async () => {
+    const r = await store.create({ title: '原', prompt: 'p', schedule: after(60) });
+    await store.claim(r.id, 'a', r.nextRunAt!);
+    await store.markRunning(r.id, 'a');
+    const retry = await store.settle(r.id, 'a', { outcome: 'failed' });
+    const edit = await store.update(r.id, { title: '改', schedule: after(60), enabled: true });
+    expect(edit.retryAt).toBeDefined();
+    expect(edit.retryAt).toBe(retry?.retryAt);
+    await store.claim(r.id, 'b', edit.retryAt!);
+    await store.markRunning(r.id, 'b');
+    const next = await store.update(r.id, { schedule: after(120) });
+    await store.recoverInterrupted();
+    expect((await store.get(r.id))?.nextRunAt).toBe(next.nextRunAt);
+});

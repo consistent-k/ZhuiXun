@@ -28,6 +28,7 @@ import {
     saveSearchSettings,
     searchConfig,
     listEnvKeys,
+    envKeysView,
     listProviders,
     ProviderError,
     removeEnvVar,
@@ -339,6 +340,11 @@ const webWriteSchema = z.object({
     maxChars: z.number().int().min(1000).max(100_000).optional()
 });
 
+const envKeyRule = z
+    .string()
+    .min(1)
+    .max(64)
+    .regex(/^[A-Z][A-Z0-9_]*$/, '仅支持大写字母、数字、下划线，且以字母开头');
 const importSchema = z.object({
     model: z
         .object({
@@ -353,7 +359,7 @@ const importSchema = z.object({
             activeModel: z.string().optional()
         })
         .optional(),
-    env: z.record(z.string(), z.string()).optional(),
+    env: z.record(envKeyRule, z.string()).optional(),
     // 更新与导入是同一可写契约；不要让范围/字段在两个入口独立漂移。
     app: appWriteSchema.optional(),
     persona: z
@@ -393,6 +399,17 @@ settings.post('/api/settings/import', async (c) => {
             if (error) return fail(c, 400, error);
         }
         importSettings(parsed.data as unknown as AppSettings);
+        // 导入同样会替换模型列表，须和逐个编辑一样清理失效绑定。
+        try {
+            await Promise.all(
+                (parsed.data.model?.providers ?? []).map(({ name }) =>
+                    getConversationStore().reconcileModels(name, getProvider(name))
+                )
+            );
+        } catch (err) {
+            getLogger('Settings').error('清理会话模型引用失败', { err });
+            return fail(c, 500, '配置已导入，会话模型引用同步失败，请重新导入');
+        }
         // env 注入只在启动时生效：导入的 env 段需重启后端才应用（model / app 立即生效）
         return ok(c, { imported: true, envNeedsRestart: !!parsed.data.env });
     } catch (error) {
@@ -404,16 +421,11 @@ settings.post('/api/settings/import', async (c) => {
 
 // ---------- 环境变量（settings.json env 段，注入 process.env 供技能/脚本/MCP 读取）----------
 
-const envKeyRule = z
-    .string()
-    .min(1)
-    .max(64)
-    .regex(/^[A-Z][A-Z0-9_]*$/, '仅支持大写字母、数字、下划线，且以字母开头');
 const envSetSchema = z.object({ key: envKeyRule, value: z.string() });
 
 // 只回键名，不下发值（对齐 provider apiKey 的 configured 约定；env 段可能含 token 等敏感值）。
 settings.get('/api/settings/env', (c) => {
-    return ok(c, { keys: listEnvKeys() });
+    return ok(c, envKeysView());
 });
 
 settings.post('/api/settings/env', async (c) => {

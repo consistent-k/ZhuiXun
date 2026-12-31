@@ -127,10 +127,14 @@ export const useAutomationStore = create<AutomationState & AutomationActions>((s
         clearUnseen: () => set({ unseenSettles: 0 }),
 
         subscribe: () => {
-            return subscribeAutomationEvents(() => {
-                // dispatch / settle / changed 都可能改变行状态或列表构成，统一重拉保证与后端一致
-                void refreshMirror();
-            });
+            return subscribeAutomationEvents(
+                () => {
+                    // dispatch / settle / changed 都可能改变行状态或列表构成，统一重拉保证与后端一致
+                    void refreshMirror();
+                },
+                undefined,
+                () => void refreshMirror()
+            );
         }
     };
 });

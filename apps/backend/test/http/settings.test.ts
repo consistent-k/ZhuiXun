@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import * as settingsStore from '@/config/settings-store';
 import settings from '@/http/routes/settings';
+import { getConversationStore } from '@/modules/conversations';
 import { WebAccessError } from '@/platform/web';
 import type * as webModule from '@/platform/web';
 
@@ -692,4 +693,24 @@ it('拒绝归属覆盖、重复键、非法头和认证覆盖，普通网关允�
         400
     );
     expect(settingsStore.getProvider('demo')?.headers).toEqual({ 'x-title': 'ok' });
+});
+
+it('导入模型列表清理失效绑定，保留仍有效的会话模型', async () => {
+    const store = getConversationStore();
+    await request('providers', 'POST', { ...provider, models: ['old', 'm'] });
+    for (const model of ['old', 'm'])
+        await store.upsert('import-' + model, { title: 'fixture', messages: [], modelRef: 'demo/' + model });
+    await request('import', 'POST', { model: { providers: [provider], activeModel: 'demo/m' } });
+    expect((await store.get('import-old'))?.modelRef).toBeUndefined();
+    expect((await store.get('import-m'))?.modelRef).toBe('demo/m');
+});
+it('导入拒绝不可编辑的环境变量，空占位与已配置状态分开', async () => {
+    await request('import', 'POST', { env: { bad: 'x', NO_PARTIAL: 'x' } }, 400);
+    expect(settingsStore.listEnvKeys()).not.toContain('NO_PARTIAL');
+    await request('import', 'POST', { env: { PLACEHOLDER: '', LOCAL_VALUE: 'filled' } });
+    await request('import', 'POST', { env: { LOCAL_VALUE: '' } });
+    const { data } = await request('env');
+    expect(data).toMatchObject({ pendingKeys: expect.arrayContaining(['PLACEHOLDER']) });
+    expect(JSON.stringify(data)).not.toContain('filled');
+    expect((data as { pendingKeys: string[] }).pendingKeys).not.toContain('LOCAL_VALUE');
 });

@@ -24,9 +24,11 @@ import { useLocation, useNavigate } from 'react-router';
 
 import PageHeader, { PageTitle } from '@/components/PageHeader';
 import { SUCCESS_CODE } from '@/constant/code';
-import { exportSettingsApi, importSettingsApi, updateAppSettingsApi } from '@/services';
+import { fetchModelConfigApi, exportSettingsApi, importSettingsApi, updateAppSettingsApi } from '@/services';
 import type { AgentMode, SettingsPayload } from '@/services';
 import { useAppConfigStore, usePersonaStore, useSettingsStore } from '@/stores';
+import { useChatStore } from '@/stores/chatStore';
+import { useModelStore } from '@/stores/modelStore';
 
 import { AgentGuardPanel } from './components/AgentGuardPanel';
 import { AppUpdatePanel } from './components/AppUpdatePanel';
@@ -170,6 +172,10 @@ export function SettingsPage() {
             const res = await importSettingsApi(payload);
             if (res.code !== SUCCESS_CODE) return;
             message.success(res.data?.envNeedsRestart ? '配置已导入（env 段需重启后端才生效）' : '配置已导入');
+            // 导入可能移除会话绑定的模型，刷新两份镜像后再沿用选择。
+            const models = await fetchModelConfigApi();
+            if (models.code === SUCCESS_CODE && models.data) useModelStore.getState().sync(models.data);
+            await useChatStore.getState().refreshList();
             await useAppConfigStore.getState().refresh();
             void usePersonaStore.getState().refresh();
         },

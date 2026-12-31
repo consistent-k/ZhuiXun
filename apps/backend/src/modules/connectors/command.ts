@@ -1,4 +1,5 @@
 import { execFile, spawn } from 'node:child_process';
+import { StringDecoder } from 'node:string_decoder';
 
 import { buildStdioEnv, resolveStdioLaunch } from '@/platform/child-runtime';
 
@@ -51,13 +52,19 @@ export const runConnectorCommand: CommandRunner = (command, args, options = {}) 
         timer.unref();
         options.signal?.addEventListener('abort', stop, { once: true });
         if (options.signal?.aborted) stop();
+        // 两条管道的 UTF-8 字符可分别跨块，按原始字节限流后再解码。
+        const out = new StringDecoder();
+        const err = new StringDecoder();
+        let finished = false;
         const receive = (chunk: Buffer, error: boolean) => {
+            if (finished) return;
             size += chunk.length;
             if (size > 256 * 1024) {
                 stop();
                 return;
             }
-            const text = chunk.toString('utf8');
+            const text = (error ? err : out).write(chunk);
+            if (!text) return;
             if (error) stderr += text;
             else stdout += text;
             options.onOutput?.(stdout + '\n' + stderr);
@@ -65,6 +72,10 @@ export const runConnectorCommand: CommandRunner = (command, args, options = {}) 
         child.stdout.on('data', (chunk: Buffer) => receive(chunk, false));
         child.stderr.on('data', (chunk: Buffer) => receive(chunk, true));
         const finish = (code: number) => {
+            if (finished) return;
+            finished = true;
+            stdout += out.end();
+            stderr += err.end();
             clearTimeout(timer);
             options.signal?.removeEventListener('abort', stop);
             resolve({ code: stopped ? -1 : code, stdout, stderr });
