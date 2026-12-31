@@ -23,6 +23,7 @@ import type {
 } from '@/config/types';
 
 import { hasModelAuth } from './model-auth';
+import { customHeaders } from './model-headers';
 import { paths } from './paths';
 import { normalizeHostPattern } from './public-url';
 import { normalizeSearch, searchView, type SearchConfig } from './search';
@@ -259,6 +260,7 @@ export function configuredSecrets(): string[] {
         .flatMap((p) => {
             const values = [p?.apiKey];
             if (p && 'baseURL' in p) {
+                values.push(...Object.values(p.headers ?? {}));
                 const url = URL.parse(p.baseURL);
                 if (url) {
                     for (const v of [url.username, url.password, ...url.searchParams.values()]) {
@@ -368,6 +370,7 @@ function toView(p: ProviderConfig): ProviderView {
         baseURL: publicModelEndpoint(p.baseURL),
         models: p.models,
         modelMeta: p.modelMeta,
+        ...(p.headers && { headerNames: Object.keys(p.headers) }),
         configured: !!p.apiKey
     });
 }
@@ -384,6 +387,7 @@ function resolveRef(settings: ModelSettings, ref: string): ResolvedModel | null 
         kind: p.kind,
         baseURL: p.baseURL,
         apiKey: p.apiKey,
+        ...(p.headers && { headers: { ...p.headers } }),
         modelName,
         reasoning: p.modelMeta?.[modelName]?.reasoning,
         contextWindow: p.modelMeta?.[modelName]?.contextWindow,
@@ -447,6 +451,7 @@ export function addProvider(input: ProviderConfig): ProviderView {
         kind: input.kind,
         baseURL: input.baseURL,
         apiKey: input.apiKey ?? '',
+        headers: customHeaders(input.baseURL, input.headers),
         models: input.models ?? [],
         modelMeta: pruneModelMeta(input.models ?? [], input.modelMeta)
     };
@@ -483,6 +488,7 @@ export function updateProvider(name: string, patch: Partial<ProviderConfig>, rep
         baseURL,
         // 更换接收地址或协议时，不能把旧服务的密钥发给新服务。
         apiKey: patch.apiKey || (sameKind && baseURL === cur.baseURL ? cur.apiKey : ''),
+        headers: customHeaders(baseURL, patch.headers, sameKind && baseURL === cur.baseURL ? cur.headers : undefined),
         models: nextModels,
         modelMeta: pruneModelMeta(nextModels, patch.modelMeta ?? cur.modelMeta)
     };
@@ -859,7 +865,12 @@ export function exportSettings(): AppSettings {
     const { proxyUrl: _proxyUrl, ...web } = settings.web ?? {};
     return structuredClone({
         model: {
-            providers: providers.map((p) => ({ ...p, baseURL: publicModelEndpoint(p.baseURL), apiKey: '' })),
+            providers: providers.map((p) => ({
+                ...p,
+                baseURL: publicModelEndpoint(p.baseURL),
+                apiKey: '',
+                headers: undefined
+            })),
             activeModel
         },
         env: Object.fromEntries(Object.keys(settings.env ?? {}).map((key) => [key, ''])),
@@ -895,6 +906,7 @@ export function importSettings(incoming: AppSettings): void {
             kind: p.kind,
             baseURL: preserve ? existing.baseURL : p.baseURL,
             apiKey: p.apiKey || (preserve ? existing.apiKey : ''),
+            headers: customHeaders(p.baseURL, p.headers, preserve ? existing.headers : undefined),
             models: p.models ?? [],
             modelMeta: pruneModelMeta(p.models ?? [], p.modelMeta ?? existing?.modelMeta)
         });

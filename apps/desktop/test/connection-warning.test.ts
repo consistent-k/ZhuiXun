@@ -7,6 +7,7 @@ import { it, expect, vi } from 'vitest';
 
 import { ModelConnection } from '@/components/ModelConnection';
 import { Removal } from '@/pages/settings/components/ModelProviderPanel/Removal';
+import { ProviderForm } from '@/pages/settings/components/ProviderForm';
 import { SearchEditor } from '@/pages/settings/components/WebAccessPanel/SearchEditor';
 
 vi.mock('@/components/Modal', () => ({
@@ -155,3 +156,30 @@ it.each(['http://remote.example', 'http://localhost:8000', 'https://remote.examp
         }
     }
 );
+
+it('编辑连接仅展示自定义头，留空保留，删除最后一行提交空映射', async () => {
+    const save = vi.fn();
+    const provider = {
+        name: 'demo',
+        kind: 'openai-compatible' as const,
+        baseURL: 'https://openrouter.ai/api/v1',
+        configured: true,
+        models: [],
+        headerNames: ['x-project']
+    };
+    const { host, dispose } = await mount(h(ProviderForm, { names: [], provider, save, close: vi.fn(), busy: false }));
+    try {
+        expect(host.querySelectorAll('[aria-label="请求头名称"]')).toHaveLength(1);
+        expect(host.querySelector<HTMLInputElement>('[aria-label="请求头名称"]')!.value).toBe('x-project');
+        const submit = async () => act(async () => host.querySelector<HTMLButtonElement>('[data-confirm]')!.click());
+        await submit();
+        await vi.waitFor(() =>
+            expect(save).toHaveBeenCalledWith(expect.objectContaining({ headers: { 'x-project': '' } }))
+        );
+        await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="删除请求头"]')!.click());
+        await submit();
+        await vi.waitFor(() => expect(save).toHaveBeenLastCalledWith(expect.objectContaining({ headers: {} })));
+    } finally {
+        dispose();
+    }
+});

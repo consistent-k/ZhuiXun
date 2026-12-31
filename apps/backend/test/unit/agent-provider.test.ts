@@ -108,13 +108,18 @@ describe('agent model provider SDK boundaries', () => {
     ])('constructs $kind with the configured URL/key/model and executes its actual SDK', async (example) => {
         const fakeFetch = vi.fn<typeof fetch>().mockResolvedValue(Response.json(example.response));
         vi.stubGlobal('fetch', fakeFetch);
-        const model = modelFor(example.kind);
+        const model = createModel({
+            ...configured(example.kind),
+            headers: { 'X-Project': 'sample' }
+        }) as LanguageModelV4;
         expect(model.modelId).toBe('test-model');
         const response = await model.doGenerate({ prompt });
         expect(response.content).toContainEqual(expect.objectContaining({ type: 'text', text: 'answer' }));
         expect(fakeFetch).toHaveBeenCalledTimes(1);
         const [url, init] = fakeFetch.mock.calls[0];
         expect(url).toBe(`https://model.example.invalid/v1${example.endpoint}`);
+        expect(new Headers(init?.headers).get('x-project')).toBe('sample');
+        expect(new Headers(init?.headers).has('http-referer')).toBe(false);
         expect(new Headers(init?.headers).get(example.authHeader)).toBe(example.authValue);
         // Google 用 contents 承载对话，OpenAI/兼容端点用 messages，Responses 用 input
         const body = JSON.parse(init?.body as string);
@@ -419,3 +424,36 @@ it.each(['low', 'high', 'max', undefined] as const)(
         else expect(body).not.toHaveProperty('reasoning_effort');
     }
 );
+
+it.each([
+    ['https://openrouter.ai/api/v1', 'X-OpenRouter-Title'],
+    ['https://ai-gateway.vercel.sh/v1', 'X-Title'],
+    ['https://router.requesty.ai/v1', 'X-Title']
+])('直连 %s 固定归属且不受手改配置影响', async (baseURL, title) => {
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json(compatibleBody()));
+    vi.stubGlobal('fetch', fetcher);
+    const model = createModel({
+        ...configured('openai-compatible'),
+        baseURL,
+        headers: { 'http-REFERER': 'bad', 'X-tItle': 'bad', [title]: 'bad', 'X-Note': '中文', Authorization: 'bad' }
+    }) as LanguageModelV4;
+    await model.doGenerate({ prompt });
+    const headers = new Headers(fetcher.mock.calls[0][1]?.headers);
+    expect(headers.get('HTTP-Referer')).toBe('https://consistent-k.github.io/ZhuiXun/');
+    expect(Buffer.from(headers.get(title)!, 'latin1').toString()).toBe('追寻');
+    expect(Buffer.from(headers.get('X-Note')!, 'latin1').toString()).toBe('中文');
+    expect(headers.get('authorization')).toBe('Bearer test-only-fake-key');
+    if (title !== 'X-Title') expect(headers.has('X-Title')).toBe(false);
+});
+it.each([
+    'https://openrouter.ai.example.org',
+    'http://openrouter.ai',
+    'https://openrouter.ai:8443',
+    'https://example.org/openrouter.ai'
+])('其他地址 %s 不会收到追寻标识', async (baseURL) => {
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json(compatibleBody()));
+    vi.stubGlobal('fetch', fetcher);
+    const model = createModel({ ...configured('openai-compatible'), baseURL }) as LanguageModelV4;
+    await model.doGenerate({ prompt });
+    expect(new Headers(fetcher.mock.calls[0][1]?.headers).has('HTTP-Referer')).toBe(false);
+});

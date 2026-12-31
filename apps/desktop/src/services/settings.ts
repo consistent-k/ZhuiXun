@@ -36,6 +36,7 @@ export interface ProviderConfig {
     kind: ProviderKind;
     baseURL: string;
     apiKey?: string;
+    headers?: Record<string, string>;
     models: string[];
     /** 每模型元信息映射，key 须等于 models 中的模型名；可填写上下文窗口、附件限制与单价 */
     modelMeta?: Record<string, ModelMeta>;

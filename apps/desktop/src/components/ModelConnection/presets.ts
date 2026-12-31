@@ -177,6 +177,24 @@ export const presets: Preset[] = [
         docs: 'https://learn.openrouter.ai/courses/first-request/make-a-request'
     },
     {
+        name: 'Vercel',
+        label: 'Vercel AI Gateway',
+        group: '海外',
+        kind: 'openai-compatible',
+        baseURL: 'https://ai-gateway.vercel.sh/v1',
+        portal: 'https://vercel.com/d?to=/[team]/ai-gateway/api-keys',
+        docs: 'https://vercel.com/docs/ai-gateway'
+    },
+    {
+        name: 'Requesty',
+        label: 'Requesty',
+        group: '海外',
+        kind: 'openai-compatible',
+        baseURL: 'https://router.requesty.ai/v1',
+        portal: 'https://app.requesty.ai',
+        docs: 'https://docs.requesty.ai/quickstart'
+    },
+    {
         name: 'xAI',
         label: 'xAI · Grok',
         group: '海外',

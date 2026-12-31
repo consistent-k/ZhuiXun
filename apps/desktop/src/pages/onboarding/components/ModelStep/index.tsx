@@ -3,6 +3,7 @@ import { Alert, App, Button, Form, Input, Select, Spin } from 'antd';
 import { useRef, useState } from 'react';
 
 import { ModelConnection } from '@/components/ModelConnection';
+import { headerValues, type HeaderRow } from '@/components/ModelConnection/headers';
 import { presetName } from '@/components/ModelConnection/presets';
 import { SUCCESS_CODE } from '@/constant/code';
 import { createProviderApi, fetchModelConfigApi, setActiveModelApi, testProviderApi } from '@/services';
@@ -21,6 +22,7 @@ interface ModelFormValues {
     kind: ProviderKind;
     baseURL: string;
     apiKey: string;
+    headerRows?: HeaderRow[];
     model: string;
 }
 
@@ -96,6 +98,7 @@ export function ModelStep({ onState, onSaving }: ModelStepProps) {
                     kind: values.kind,
                     baseURL: values.baseURL.trim(),
                     apiKey: values.apiKey?.trim(),
+                    headers: headerValues(values.headerRows),
                     models: [model]
                 });
                 if (res.code !== SUCCESS_CODE || !res.data) return;

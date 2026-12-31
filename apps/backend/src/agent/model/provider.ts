@@ -12,6 +12,7 @@ import {
 } from 'ai';
 
 import { RESPONSE_TIMEOUT_MS } from '@/config/model';
+import { modelHeaders } from '@/config/model-headers';
 import type { ResolvedModel } from '@/config/types';
 import { createLogger } from '@/platform/logging/index';
 
@@ -177,11 +178,13 @@ export function compatibleFetch(key: string): typeof fetch {
 }
 
 export function createModel(model: ResolvedModel): LanguageModel {
+    const headers = modelHeaders(model.baseURL, model.headers);
     switch (model.kind) {
         case 'openai': {
             const openai = createOpenAI({
                 baseURL: model.baseURL,
                 apiKey: model.apiKey,
+                headers,
                 fetch: timeoutFetch
             });
             return openai(model.modelName);
@@ -191,6 +194,7 @@ export function createModel(model: ResolvedModel): LanguageModel {
             const anthropic = createAnthropic({
                 baseURL: model.baseURL,
                 apiKey: model.apiKey,
+                headers,
                 fetch: timeoutFetch
             });
             return anthropic(model.modelName);
@@ -203,6 +207,7 @@ export function createModel(model: ResolvedModel): LanguageModel {
             const google = createGoogleGenerativeAI({
                 baseURL: model.baseURL,
                 apiKey: model.apiKey,
+                headers,
                 fetch: timeoutFetch
             });
             return google(model.modelName);
@@ -218,6 +223,7 @@ export function createModel(model: ResolvedModel): LanguageModel {
                 includeUsage: !unsupported.get(key)?.usage,
                 baseURL: model.baseURL,
                 apiKey: model.apiKey,
+                headers,
                 fetch: compatibleFetch(key)
             });
             return wrapLanguageModel({

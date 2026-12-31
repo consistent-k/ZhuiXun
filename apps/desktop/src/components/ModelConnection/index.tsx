@@ -4,6 +4,7 @@ import { useState } from 'react';
 
 import { endpointRules, localEndpoint, providerEndpoints } from '@/utils/provider-endpoint';
 
+import { HeaderFields } from './HeaderFields';
 import { groups, presetName, presets, workspaceURL } from './presets';
 
 const kinds: Record<ProviderKind, string> = {
@@ -59,11 +60,16 @@ export function ModelConnection({
             <Form.Item name="kind" label="接入协议">
                 <Select
                     options={Object.entries(kinds).map(([value, label]) => ({ value, label }))}
-                    onChange={(k: ProviderKind) => form.setFieldsValue({ baseURL: providerEndpoints[k], apiKey: '' })}
+                    onChange={(k: ProviderKind) =>
+                        form.setFieldsValue({ baseURL: providerEndpoints[k], headerRows: [], apiKey: '' })
+                    }
                 />
             </Form.Item>
             <Form.Item name="baseURL" label="API 地址" rules={endpointRules}>
-                <Input placeholder="https://example.com/v1" onChange={() => form.setFieldValue('apiKey', '')} />
+                <Input
+                    placeholder="https://example.com/v1"
+                    onChange={() => form.setFieldsValue({ apiKey: '', headerRows: [] })}
+                />
             </Form.Item>
         </>
     );
@@ -111,6 +117,7 @@ export function ModelConnection({
                                 name: presetName(value, names),
                                 kind: next.kind,
                                 baseURL: next.baseURL,
+                                headerRows: [],
                                 apiKey: '',
                                 workspace: ''
                             });
@@ -136,7 +143,9 @@ export function ModelConnection({
                 >
                     <Input
                         placeholder="输入 ID 自动填写 API 地址"
-                        onChange={(e) => form.setFieldsValue({ baseURL: workspaceURL(e.target.value), apiKey: '' })}
+                        onChange={(e) =>
+                            form.setFieldsValue({ baseURL: workspaceURL(e.target.value), headerRows: [], apiKey: '' })
+                        }
                     />
                 </Form.Item>
             )}
@@ -160,7 +169,7 @@ export function ModelConnection({
                         )}
                         {provider?.configured && !keep ? (
                             <Typography.Text type="warning">
-                                地址或协议已更改，保存将移除原密钥。如需鉴权请重新输入。
+                                地址或协议已更改，保存将移除原密钥和自定义请求头。如需使用请重新填写。
                             </Typography.Text>
                         ) : !manual && url && (url.trim() !== expected || kind !== preset.kind) ? (
                             <Typography.Text type="warning">
@@ -177,6 +186,9 @@ export function ModelConnection({
                     placeholder={keep ? '留空保留已保存的密钥' : local ? '可选' : '输入服务商提供的密钥'}
                 />
             </Form.Item>
+            <HeaderFields
+                saved={provider?.kind === kind && provider.baseURL === url.trim() ? provider.headerNames : undefined}
+            />
             {!manual && (
                 <Collapse
                     ghost
