@@ -107,7 +107,7 @@ const useStyles = createStyles(({ css }) => {
                 background: colors['surface-soft'],
                 WebkitAppRegion: 'no-drag',
                 '&:hover': { background: colors['surface-card'] },
-                '&:focus-within': { boxShadow: `0 0 0 1px ${colors.primary}` },
+                '&:focus-within': { boxShadow: `0 0 0 1px ${colors.muted}` },
                 '& .zhuixun-select': { minWidth: 0, maxWidth: 144, fontSize: 12, color: colors.body },
                 '@media (max-width: 560px)': {
                     '& .zhuixun-select': { maxWidth: 120 }

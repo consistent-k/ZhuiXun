@@ -14,6 +14,8 @@ export const usePickerStyles = createStyles(({ css }) =>
             gap: 5,
             borderRadius: 0,
             borderBottom: '1px solid ' + colors.hairline,
+            // Ant Design 的无边框输入框会在外层绘制焦点轮廓，改用已有的分隔线提示焦点。
+            '&:focus-within': { outline: 'none', borderBottomColor: colors.muted },
             '& input': { fontSize: 14, color: colors.ink }
         },
         '& .model-list': {
@@ -52,6 +54,11 @@ export const usePickerStyles = createStyles(({ css }) =>
             fontWeight: 450,
             '& svg': { width: 17, height: 17, flexShrink: 0 },
             '&[aria-pressed=true]': { background: colors['surface-soft'], fontWeight: 550 },
+            '&:enabled:focus-visible': {
+                background: colors['surface-soft'],
+                outline: '1px solid ' + colors.muted,
+                outlineOffset: -1
+            },
             '&:enabled:hover': { background: colors['surface-soft'] },
             '&:disabled': { opacity: 0.5, cursor: 'not-allowed' }
         },

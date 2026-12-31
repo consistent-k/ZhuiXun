@@ -215,10 +215,7 @@ const useStyles = createStyles(({ css }) => {
                 paddingInline: 10,
                 borderRadius: rounded.lg,
                 background: colors['surface-elevated'],
-                '&:focus-within': {
-                    borderColor: `color-mix(in srgb, ${colors.primary} 34%, ${colors.hairline})`,
-                    boxShadow: `0 0 0 3px color-mix(in srgb, ${colors.primary} 6%, transparent)`
-                },
+                '&:focus-within': { borderColor: colors.muted },
                 '& input': { fontSize: 13 },
                 '& .lucide-search': { color: colors.muted, marginRight: 4 }
             },
