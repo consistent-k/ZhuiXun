@@ -2,10 +2,12 @@ import type { ProviderKind } from '@zhuixun/shared';
 import { z } from 'zod';
 
 import { hasModelAuth } from '@/config/model-auth';
-import { modelHeaders } from '@/config/model-headers';
+import { headerSecrets, ModelHeaderError, modelHeaders } from '@/config/model-headers';
 
 // 供应商错误可能包含请求头或密钥，只向界面返回固定文案。
 export function modelFailure(error: unknown): string {
+    // 仅本地校验异常可以安全说明原因；不能因静默丢弃租户或路由头而把请求发到错误的目标。
+    if (error instanceof ModelHeaderError) return `请检查模型配置中的自定义请求头：${error.message}`;
     const status = (error as { statusCode?: number } | null)?.statusCode;
     switch (status) {
         case 401:
@@ -60,7 +62,7 @@ export async function discoverModels({
         Object.assign(headers, modelHeaders(baseURL, custom));
         // 短标签（如版本号 1）可能是正常模型名的一部分，只排除完整回显。
         const values = Object.values(custom ?? {});
-        const secrets = [apiKey, ...values.filter((value) => value.length >= 8)].filter(Boolean);
+        const secrets = [apiKey, ...headerSecrets(custom)].filter(Boolean);
         const url = new URL(baseURL);
         if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password)
             return { models: [], error: '接口地址无效' };

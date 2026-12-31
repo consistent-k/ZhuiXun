@@ -20,7 +20,16 @@ vi.mock('antd', async (importOriginal) => ({
     Select: ({ onChange, value }: { onChange: (s: string) => void; value: string }) =>
         h(
             'button',
-            { type: 'button', 'data-select': value, onClick: () => onChange(value === 'OpenAI' ? 'Bailian' : 'none') },
+            {
+                type: 'button',
+                'data-select': value,
+                onClick: () =>
+                    onChange(
+                        ({ OpenAI: 'Bailian', openai: 'anthropic', anthropic: 'openai' } as Record<string, string>)[
+                            value
+                        ] ?? 'none'
+                    )
+            },
             value
         )
 }));
@@ -179,6 +188,67 @@ it('编辑连接仅展示自定义头，留空保留，删除最后一行提交�
         await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="删除请求头"]')!.click());
         await submit();
         await vi.waitFor(() => expect(save).toHaveBeenLastCalledWith(expect.objectContaining({ headers: {} })));
+    } finally {
+        dispose();
+    }
+});
+
+async function changeAddress(host: HTMLElement, value: string) {
+    const input = host.querySelector<HTMLInputElement>('#baseURL')!;
+    await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+}
+
+it.each([true, false])('改址再改回时只恢复原连接的请求头，已保存密钥=%s', async (configured) => {
+    const save = vi.fn();
+    const provider = {
+        name: 'demo',
+        kind: 'openai-compatible' as const,
+        baseURL: local,
+        configured,
+        models: [],
+        headerNames: ['x-project']
+    };
+    const { host, dispose } = await mount(h(ProviderForm, { names: [], provider, save, close: vi.fn(), busy: false }));
+    try {
+        await changeAddress(host, local + '2');
+        expect(host.querySelector('[aria-label="请求头名称"]')).toBeNull();
+        expect(host.textContent).toContain('地址或协议已更改');
+        await changeAddress(host, local);
+        expect(host.textContent).not.toContain('地址或协议已更改');
+        await act(async () => host.querySelector<HTMLButtonElement>('[data-confirm]')!.click());
+        expect(save).toHaveBeenCalledWith(expect.objectContaining({ headers: { 'x-project': '' } }));
+    } finally {
+        dispose();
+    }
+});
+
+it('切回原协议和地址时保留用户的编辑与删除，不把草稿带到其他连接', async () => {
+    const save = vi.fn();
+    const provider = {
+        name: 'demo',
+        kind: 'openai' as const,
+        baseURL: 'https://api.openai.com/v1',
+        configured: true,
+        models: [],
+        headerNames: ['x-remove', 'x-keep']
+    };
+    const { host, dispose } = await mount(h(ProviderForm, { names: [], provider, save, close: vi.fn(), busy: false }));
+    try {
+        await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="删除请求头"]')!.click());
+        const value = host.querySelector<HTMLInputElement>('[aria-label="请求头值"]')!;
+        await act(async () => {
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(value, 'updated');
+            value.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+        await act(async () => host.querySelector<HTMLButtonElement>('[data-select="openai"]')!.click());
+        await changeAddress(host, provider.baseURL);
+        expect(host.querySelector('[aria-label="请求头名称"]')).toBeNull();
+        await act(async () => host.querySelector<HTMLButtonElement>('[data-select="anthropic"]')!.click());
+        await act(async () => host.querySelector<HTMLButtonElement>('[data-confirm]')!.click());
+        expect(save).toHaveBeenCalledWith(expect.objectContaining({ headers: { 'x-keep': 'updated' } }));
     } finally {
         dispose();
     }

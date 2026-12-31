@@ -23,7 +23,7 @@ import type {
 } from '@/config/types';
 
 import { hasModelAuth } from './model-auth';
-import { customHeaders } from './model-headers';
+import { customHeaders, headerSecrets } from './model-headers';
 import { paths } from './paths';
 import { normalizeHostPattern } from './public-url';
 import { normalizeSearch, searchView, type SearchConfig } from './search';
@@ -260,7 +260,7 @@ export function configuredSecrets(): string[] {
         .flatMap((p) => {
             const values = [p?.apiKey];
             if (p && 'baseURL' in p) {
-                values.push(...Object.values(p.headers ?? {}));
+                values.push(...headerSecrets(p.headers));
                 const url = URL.parse(p.baseURL);
                 if (url) {
                     for (const v of [url.username, url.password, ...url.searchParams.values()]) {
