@@ -3,6 +3,7 @@ import { isDeepStrictEqual } from 'node:util';
 
 import type {
     ExecutionUsage,
+    AutomationSchedule,
     AutomationCreateRequest,
     AutomationRunOutcome,
     AutomationRunView,
@@ -18,6 +19,31 @@ import { checkedSequence } from '@/platform/fs/sequence';
 import { createLogger } from '@/platform/logging/index';
 
 import { computeNextRunAt, isOneShot, validateSchedule } from './cron';
+
+// 比较口径与 cron.ts 一致。表单回传的星期顺序、空白和可选字段不能清除退避。
+// 只归一化比较副本，保持已存日程和输入校验不变。
+function comparableSchedule(schedule: AutomationSchedule) {
+    switch (schedule.kind) {
+        case 'weekly':
+        case 'daily': {
+            const time = schedule.time.trim().padStart(5, '0');
+            return {
+                kind: schedule.kind,
+                time,
+                timeZone: schedule.timeZone,
+                weekdays: schedule.kind === 'weekly' ? [...new Set(schedule.weekdays)].sort((a, b) => a - b) : undefined
+            };
+        }
+        case 'cron':
+            return {
+                kind: schedule.kind,
+                expression: schedule.expression.trim().split(/\s+/),
+                timeZone: schedule.timeZone
+            };
+        default:
+            return schedule;
+    }
+}
 
 const log = createLogger('Automation');
 // 新版本文件不能由旧客户端当作损坏数据重置，也无需按瞬时 I/O 错误重试。
@@ -324,7 +350,8 @@ export class AutomationStore {
             validateAutomationContent(r);
             // 全量表单可能原样回传 schedule 和 enabled，内容编辑不得复活终态或清除退避。
             const reschedule =
-                (patch.schedule !== undefined && !isDeepStrictEqual(patch.schedule, r.schedule)) ||
+                (patch.schedule !== undefined &&
+                    !isDeepStrictEqual(comparableSchedule(patch.schedule), comparableSchedule(r.schedule))) ||
                 (patch.enabled !== undefined && patch.enabled !== r.enabled);
             if (reschedule) {
                 if (patch.schedule) r.schedule = patch.schedule;

@@ -34,7 +34,8 @@ function isTerminal(status: JobView['status']): boolean {
 }
 
 // 打开会话时的旧 GET 不得覆盖停止响应或随后收到的 SSE。只保留在途请求标识。
-let jobRead: Set<string> | undefined;
+// 按发起顺序保留在途读取。只有较新的成功结果可以淘汰旧读取，失败不取消其他快照。
+const jobReads = new Set<Set<string>>();
 const goalReads = new Map<string, symbol>();
 export const useSessionRuntimeStore = create<SessionRuntimeState & SessionRuntimeActions>((set, get) => ({
     goals: {},
@@ -77,25 +78,29 @@ export const useSessionRuntimeStore = create<SessionRuntimeState & SessionRuntim
     // 首次订阅、重连均补拉全量快照；查询期间到达的新事件（包括终态）优先。
     refreshJobs: async () => {
         const changed = new Set<string>();
-        jobRead = changed;
+        jobReads.add(changed);
         try {
             const res = await fetchJobsApi();
-            if (jobRead !== changed || res.code !== SUCCESS_CODE || !Array.isArray(res.data)) return;
+            if (!jobReads.has(changed) || res.code !== SUCCESS_CODE || !Array.isArray(res.data)) return;
             const next: Record<string, JobView> = {};
             for (const job of res.data) if (!changed.has(job.id) && !isTerminal(job.status)) next[job.id] = job;
             for (const id of changed) {
                 const live = get().runningJobs[id];
                 if (live) next[id] = live;
             }
+            for (const read of jobReads) {
+                jobReads.delete(read);
+                if (read === changed) break;
+            }
             set({ runningJobs: next });
         } catch {
             /* 保留现有镜像，下一次聚焦或重连再试 */
         } finally {
-            if (jobRead === changed) jobRead = undefined;
+            jobReads.delete(changed);
         }
     },
     setJob: (job) => {
-        jobRead?.add(job.id);
+        for (const read of jobReads) read.add(job.id);
         set((state) => {
             const next = { ...state.runningJobs };
             if (isTerminal(job.status)) delete next[job.id];
@@ -108,7 +113,7 @@ export const useSessionRuntimeStore = create<SessionRuntimeState & SessionRuntim
     },
 
     reset: () => {
-        jobRead = undefined;
+        jobReads.clear();
         goalReads.clear();
         set({ goals: {}, runningJobs: {}, lastFinishedJob: undefined });
     }

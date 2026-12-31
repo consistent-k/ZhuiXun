@@ -484,3 +484,36 @@ it('同一会话结束后可恢复另一轮流', async () => {
     await new Promise((r) => setImmediate(r));
     expect(f).toHaveBeenCalledTimes(2);
 });
+
+it.each(['confirmed', 'failed', 'reopened'])('后台更新等待本地保存 %s，确认后只淘汰空闲副本', async (mode) => {
+    const store = await seed();
+    const { chatRegistry: R } = await import('@/stores/chatRegistry');
+    const state = store.getState();
+    state.setCurrentConversation('history');
+    const chat = R.acquire('history');
+    let resolve!: (data: unknown) => void;
+    const write = new Promise<unknown>((done) => {
+        resolve = done;
+    });
+    api.saveConversationApi.mockReturnValueOnce(write);
+    const local = [...state.messagesById.history!];
+    state.replaceMessages('history', local);
+    state.setCurrentConversation('other');
+    R.invalidateBackgroundHistory('history');
+    expect(store.getState().messagesById.history).toBe(local);
+    if (mode === 'reopened') state.setCurrentConversation('history');
+    resolve({ code: mode === 'failed' ? 500 : 0, data: { id: 'history' } });
+    await new Promise((r) => setImmediate(r));
+    if (mode !== 'confirmed') {
+        expect(store.getState().messagesById.history).toBe(local);
+        expect(R.acquire('history')).toBe(chat);
+        return;
+    }
+    expect(store.getState().messagesById.history).toBeUndefined();
+    state.setCurrentConversation('history');
+    api.fetchConversationApi.mockResolvedValueOnce({ code: 0, data: { id: 'history', messages: [original[0]] } });
+    await state.loadMessages('history');
+    const fresh = R.acquire('history');
+    expect(fresh).not.toBe(chat);
+    expect(fresh.messages).toHaveLength(1);
+});

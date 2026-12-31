@@ -27,4 +27,6 @@
 
 - **外部动作与本地确认之间中断**。分别在领取、执行、发送部分分片后模拟中断。检查调用次数、任务状态和实际送达片段，不能用领取结果代替执行成功。见 [调度测试](../../apps/backend/test/unit/automation-scheduler.test.ts) 和 [渠道交付测试](../../apps/backend/test/integration/channel-delivery.test.ts)。
 - **正文已提交但索引写失败**。只让索引替换失败，分别检查当前实例和重启后的列表，再放行延迟的旧读取。见 [冷读测试](../../apps/backend/test/integration/repository-cold-read.test.ts)。
-- **重连漏掉事件**。模拟鉴权连接失败与恢复，分开统计快照补拉和后续增量。让终态事件早于旧快照返回，检查任务不会重新出现。见 [重连测试](../../apps/desktop/test/automation-reconnect.test.ts) 和 [任务镜像测试](../../apps/desktop/test/session-runtime.test.ts)。
+- **重连漏掉事件**。模拟鉴权连接失败与恢复，分开统计快照补拉和后续增量。断线期间写入历史，保持窗口前台并重连，核对当前消息和后台缓存。让后发快照失败、终态事件早于先发快照返回，检查有效结果仍被采用，已结束任务不会重新出现。见 [会话补拉测试](../../apps/desktop/test/session-reconnect.test.ts)、[重连测试](../../apps/desktop/test/automation-reconnect.test.ts) 和 [任务镜像测试](../../apps/desktop/test/session-runtime.test.ts)。
+- **失效事件早于本地保存确认**。让后台更新落在未完成的保存期间。确认后只释放同一空闲版本，保存失败或切回会话时保留副本。见 [会话缓存测试](../../apps/desktop/test/chat-registry.test.ts)。
+- **等价表单输入触发重排**。在退避期间重新排序星期或修改 cron 空白，验证下次执行时间、退避和尝试次数不变，再实际改期验证调度更新。见 [自动化存储测试](../../apps/backend/test/unit/automation-store.test.ts)。

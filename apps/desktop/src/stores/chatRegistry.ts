@@ -124,26 +124,27 @@ function notifyStreamChange(): void {
 
 // 事件到达时立即淘汰空闲副本，否则在列表刷新返回前切回会命中旧历史。列表版本变化也补做一次。
 function invalidateBackgroundHistory(id: string) {
-    const state = useChatStore.getState();
-    if (
-        state.currentConversationId === id ||
-        !state.messagesById[id] ||
-        state.compactingById[id] ||
-        state.rewindingIds.has(id)
-    )
-        return;
     const chat = instances.get(id)?.chat;
-    if (
-        chat &&
-        (replaying.has(chat) ||
-            chat.status === 'submitted' ||
-            chat.status === 'streaming' ||
-            chat.experimental_queuedMessages.length)
-    )
-        return;
-    // 未确认的本地保存仍保有原副本，不能释放对应实例。
-    state.releaseHistory(id, () => false);
-    if (chat && !useChatStore.getState().messagesById[id]) dispose(id);
+    // 保存回执可能晚于切换、重开或下一轮发送。回执到达时核对原实例和最新状态。
+    const canRelease = () => {
+        const state = useChatStore.getState();
+        return (
+            state.currentConversationId !== id &&
+            !!state.messagesById[id] &&
+            !state.compactingById[id] &&
+            !state.rewindingIds.has(id) &&
+            instances.get(id)?.chat === chat &&
+            (!chat ||
+                (!replaying.has(chat) &&
+                    chat.status !== 'submitted' &&
+                    chat.status !== 'streaming' &&
+                    !chat.experimental_queuedMessages.length))
+        );
+    };
+    if (!canRelease()) return;
+    useChatStore.getState().releaseHistory(id, canRelease, () => {
+        if (chat && instances.get(id)?.chat === chat) dispose(id);
+    });
 }
 
 /** 首次使用时订阅会话列表：会话被删除/清空（present→absent）时释放实例并中止其流 */
@@ -161,7 +162,8 @@ function ensureInit(): void {
                 if (instances.has(id)) dispose(id);
                 continue;
             }
-            if (alive.get(id)! > c.updatedAt) invalidateBackgroundHistory(id);
+            if (state.messagesById[id] === prev.messagesById[id] && alive.get(id)! > c.updatedAt)
+                invalidateBackgroundHistory(id);
         }
     });
 }

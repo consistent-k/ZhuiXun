@@ -243,7 +243,9 @@ const BasicLayout = () => {
                 }
             },
             [notifyUser, refreshHistory]
-        )
+        ),
+        refreshConversations,
+        refreshHistory
     );
 
     // 有后台任务在跑时请求主进程阻止系统休眠（浏览器环境无此桥接，静默跳过）。

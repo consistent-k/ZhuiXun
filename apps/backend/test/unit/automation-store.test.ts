@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
+import type { AutomationSchedule } from '@zhuixun/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { AutomationStore } from '@/modules/automation';
@@ -428,3 +429,41 @@ it('编辑保留退避，恢复保留执行期间的新计划', async () => {
     await store.recoverInterrupted();
     expect((await store.get(r.id))?.nextRunAt).toBe(next.nextRunAt);
 });
+
+it.each([
+    [
+        { kind: 'weekly', time: '09:00', weekdays: [1, 3] },
+        { kind: 'weekly', time: '09:00', weekdays: [3, 1, 3] }
+    ],
+    [
+        { kind: 'cron', expression: '0 9 * * *' },
+        { kind: 'cron', expression: ' 0   9 * * * ' }
+    ],
+    [
+        { kind: 'daily', time: '09:00' },
+        { kind: 'daily', time: '09:00', timeZone: undefined }
+    ]
+] satisfies [AutomationSchedule, AutomationSchedule][])(
+    '等价日程 %j 保留退避，真实改期重排',
+    async (before, afterEdit) => {
+        const task = await store.create({
+            title: '旧',
+            prompt: 'p',
+            schedule: before
+        });
+        await store.claim(task.id, 'once', task.nextRunAt!);
+        await store.markRunning(task.id, 'once');
+        const failed = await store.settle(task.id, 'once', { outcome: 'failed' });
+        expect(failed?.retryAt).toBeDefined();
+        const edit = await store.update(task.id, {
+            title: '新',
+            schedule: afterEdit
+        });
+        expect(edit.retryAt).toBe(failed?.retryAt);
+        expect(edit.nextRunAt).toBe(failed?.nextRunAt);
+        expect(edit.dispatchAttempts).toBe(1);
+        const changed = await store.update(task.id, { schedule: { kind: 'daily', time: '12:59' } });
+        expect(changed.retryAt).toBeUndefined();
+        expect(changed.nextRunAt).not.toBe(failed?.nextRunAt);
+    }
+);
