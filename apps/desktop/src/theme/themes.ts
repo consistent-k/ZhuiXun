@@ -51,15 +51,16 @@ export const buildAntdConfig = (palette: Palette, radius: number): ThemeConfig =
         palette['surface-card'] === palette['surface-elevated']
             ? palette['surface-cream-strong']
             : palette['surface-card'];
-    const focusRing = `0 0 0 3px ${palette.primary}14`;
     const popupShadow = `0 0 0 1px ${palette.hairline}, 0 8px 24px rgb(0 0 0 / 10%)`;
     const field = {
         ...control,
         inputFontSize: 14,
         inputFontSizeSM: 13,
         hoverBorderColor: palette['surface-cream-strong'],
-        activeBorderColor: palette.primary,
-        activeShadow: focusRing,
+        // 普通表单以中性边框提示焦点，校验错误和警告仍沿用各自的状态色。
+        colorPrimaryBorder: palette.muted,
+        activeBorderColor: palette.muted,
+        activeShadow: 'none',
         errorActiveShadow: `0 0 0 3px ${palette.error}14`,
         warningActiveShadow: `0 0 0 3px ${palette.warning}14`
     };
@@ -187,7 +188,7 @@ export const buildAntdConfig = (palette: Palette, radius: number): ThemeConfig =
                 optionSelectedFontWeight: 600,
                 activeBorderColor: field.activeBorderColor,
                 hoverBorderColor: field.hoverBorderColor,
-                activeOutlineColor: `${palette.primary}14`
+                activeOutlineColor: 'transparent'
             },
             Input: field,
             InputNumber: field,
@@ -229,6 +230,9 @@ export const buildAntdConfig = (palette: Palette, radius: number): ThemeConfig =
                 itemActiveBg: palette['surface-card']
             },
             Dropdown: {
+                // 菜单项已有活动背景，键盘导航只需细描边区分焦点与选中项。
+                colorPrimaryBorder: palette.muted,
+                lineWidthFocus: 1,
                 fontSize: 14,
                 paddingBlock: 6,
                 borderRadiusLG: rounded.lg,

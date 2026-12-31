@@ -41,3 +41,14 @@ pnpm-debug.log*
 # Local design and debugging notes
 /docs/*
 !/docs/architecture/
+
+# Public guides and screenshots linked from the README
+!/docs/getting-started.md
+!/docs/features.md
+!/docs/skills.md
+!/docs/permissions.md
+!/docs/development.md
+!/docs/troubleshooting.md
+!/docs/images/
+/docs/images/*
+!/docs/images/*.png

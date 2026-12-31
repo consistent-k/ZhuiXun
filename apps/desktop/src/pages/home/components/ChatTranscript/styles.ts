@@ -38,6 +38,11 @@ const useStyles = createStyles(({ css }) => {
             '&:not(:has(.message-list-placeholder))': { paddingTop: 'var(--page-block-inset)' }
         },
 
+        // 搜索框用整行下沿标记输入焦点，保留旁边导航按钮的键盘轮廓。
+        '& .transcript-search:has(input:focus)': {
+            borderBottomColor: colors.muted,
+            '& .zhuixun-input-borderless': { outline: 'none' }
+        },
         '& .transcript-search, & .transcript-progress': {
             display: 'flex',
             alignItems: 'center',

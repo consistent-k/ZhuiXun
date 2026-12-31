@@ -73,10 +73,7 @@ const useStyles = createStyles(({ css }) => {
                 boxShadow: shadows.subtle,
                 transition:
                     'border-color var(--motion-fast) var(--motion-ease), box-shadow var(--motion-fast) var(--motion-ease)',
-                '&:focus-within': {
-                    borderColor: `color-mix(in srgb, ${colors.primary} 34%, ${colors.hairline})`,
-                    boxShadow: `0 0 0 3px color-mix(in srgb, ${colors.primary} 6%, transparent), ${shadows.subtle}`
-                }
+                '&:focus-within': { borderColor: colors.muted }
             },
 
             '& .input-box-composer .input-box-editor': {
