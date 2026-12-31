@@ -20,5 +20,6 @@ for (const image of ['home', 'agents', 'workspace', 'models', 'skills', 'tasks',
 }
 copyFileSync(source + '/apps/desktop/public/favicon.svg', dir + '/public/favicon.svg');
 copyFileSync(source + '/apps/desktop/build/icon.png', dir + '/public/icon.png');
+copyFileSync(source + '/apps/desktop/build/icon.ico', dir + '/public/favicon.ico');
 copyFileSync('index.md', dir + '/index.md');
 writeFileSync(dir + '/public/hills.svg', landscape());
