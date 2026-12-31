@@ -1,0 +1,471 @@
+:root {
+    --vp-c-brand-1: #166454;
+    --vp-c-brand-2: #1d7564;
+    --vp-c-brand-3: #245d52;
+    --vp-c-brand-soft: #2c80641a;
+}
+.dark {
+    --vp-c-brand-1: #82cbbb;
+    --vp-c-brand-2: #9fd6c6;
+}
+.zx {
+    --paper: #faf9f4;
+    --ink: #122f2e;
+    --line: #17373427;
+    --serif: 'Songti SC', 'STSong', 'Noto Serif CJK SC', 'SimSun', serif;
+    position: relative;
+    isolation: isolate;
+    background: var(--paper);
+    color: var(--ink);
+    font-family: 'PingFang SC', 'Microsoft YaHei', sans-serif;
+    line-height: 1.6;
+    color-scheme: light;
+}
+.zx header,
+.zx footer,
+.zx nav,
+.brand,
+.actions,
+.tabs,
+.zx .version,
+.actions a,
+.platforms a {
+    display: flex;
+    align-items: center;
+}
+.zx header,
+.zx footer {
+    width: min(1180px, 90%);
+    margin: auto;
+    height: 84px;
+    justify-content: space-between;
+}
+.zx header {
+    position: relative;
+    z-index: 1;
+}
+.brand {
+    font-weight: 650;
+    font-size: 21px;
+    gap: 8px;
+    letter-spacing: 0.02em;
+}
+.brand img {
+    filter: invert(1);
+    border-radius: 12px;
+}
+.brand span {
+    font-family: Georgia, serif;
+    letter-spacing: -0.03em;
+    font-size: 20px;
+    font-weight: normal;
+}
+.zx nav {
+    gap: 34px;
+    font-size: 15px;
+    font-weight: 500;
+}
+.zx a,
+.zx button {
+    transition:
+        color 0.2s,
+        background 0.2s,
+        transform 0.2s;
+}
+.zx a:hover {
+    color: #b24721;
+}
+.zx a:focus-visible,
+.zx button:focus-visible {
+    outline: 3px solid #c45a2e;
+    outline-offset: 4px;
+}
+.zx .vpi-social-github {
+    display: block;
+    width: 21px;
+    height: 21px;
+}
+.zx .small {
+    padding: 7px 21px;
+    border: 1px solid #17373455;
+    border-radius: 24px;
+}
+.scene {
+    position: absolute;
+    inset: 0 0 auto;
+    height: clamp(820px, 65vw, 1040px);
+    z-index: -1;
+    background:
+        url('/hills.svg') center top/100% 100% no-repeat,
+        radial-gradient(circle at 80.35% 25.22%, #eb7146 3.35vw, transparent calc(3.35vw + 1px)),
+        linear-gradient(#faf9f4, #f9f5ea 32%, #e0ede7 57%, #faf9f4 95%);
+    mask-image: linear-gradient(black 72%, transparent 100%);
+}
+.scene:after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    opacity: 0.16;
+    mix-blend-mode: multiply;
+    background: url("data:image/svg+xml,%3Csvg viewBox='0 0 175 175' xmlns='http://www.w3.org/2000/svg' width='175' height='175'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.79' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Cpath fill='%23000' filter='url(%23n)' d='M0 0h175v175H0z'/%3E%3C/svg%3E");
+}
+.zx section {
+    text-align: center;
+}
+.zx .intro {
+    padding: clamp(36px, 4.6vw, 82px) 16px 0;
+}
+.zx .version {
+    display: inline-flex;
+    gap: 9px;
+    font-size: 13px;
+    font-weight: 500;
+}
+.version i {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: #da6639;
+}
+.version span {
+    border-left: 1px solid var(--line);
+    padding-left: 10px;
+    color: #566760;
+}
+.zx h1,
+.zx h2 {
+    font-family: var(--serif);
+    font-weight: 700;
+    line-height: 1.2;
+    letter-spacing: -0.045em;
+}
+.zx h1 {
+    font-size: clamp(56px, 6.35vw, 106px);
+    margin: 20px 0;
+}
+.zx em {
+    font-family: Georgia, serif;
+    letter-spacing: -0.06em;
+    margin: 0 0.045em;
+    font-weight: 400;
+}
+.zx p,
+.zx figcaption {
+    font-size: clamp(16px, 1.3vw, 20px);
+    color: #425753;
+    line-height: 1.8;
+    text-wrap: balance;
+}
+.actions {
+    margin: 30px auto 0;
+    gap: 15px;
+    justify-content: center;
+}
+.actions a {
+    font-size: 16px;
+    font-weight: 550;
+    gap: 9px;
+    height: 52px;
+    border-radius: 28px;
+    justify-content: center;
+    padding: 0 27px;
+}
+.zx .solid {
+    background: #143d38;
+    color: white;
+    box-shadow: 0 6px 14px #112e2924;
+}
+.zx .guide {
+    background: #fff9;
+    border: 1px solid #1f494035;
+}
+.guide span {
+    font-size: 20px;
+}
+.zx .solid:hover,
+.zx .small:hover,
+.zx .platforms a:hover {
+    background: #225b52;
+    color: white;
+    transform: translateY(-2px);
+}
+#tour {
+    margin: clamp(52px, 5.3vw, 100px) auto 0;
+    width: min(1050px, 78%);
+    scroll-margin-top: 25px;
+}
+.tabs {
+    justify-content: center;
+    gap: 4px;
+    padding: 5px;
+    border-radius: 28px;
+    margin: 0 auto 20px;
+    background: #fdfdf6d9;
+    backdrop-filter: blur(12px);
+    width: fit-content;
+    box-shadow: 0 2px 8px #223f3610;
+}
+.tabs button {
+    font-size: 14px;
+    padding: 8px 19px;
+    border-radius: 22px;
+    white-space: nowrap;
+    color: #36504a;
+}
+.tabs button:hover {
+    background: #dae5db;
+}
+.tabs button[aria-pressed='true'] {
+    background: #1d443f;
+    color: white;
+}
+.zx figure {
+    margin: 0;
+}
+.zx figure a {
+    display: block;
+    border: 6px solid #ffffff80;
+    border-radius: 20px;
+    box-shadow:
+        0 32px 72px -18px #14363040,
+        0 3px 8px #18392d1c;
+    overflow: hidden;
+    cursor: zoom-in;
+    background: #ffffff66;
+}
+.zx figure img {
+    width: 100%;
+    height: auto;
+    border-radius: 14px;
+}
+.zx figcaption {
+    margin: 36px auto 0;
+    font-size: 16px;
+}
+.zx h2 {
+    font-size: clamp(34px, 3.6vw, 54px);
+}
+.zx .learn {
+    width: min(960px, 88%);
+    margin: 128px auto;
+}
+.learn h2 {
+    margin-bottom: 48px;
+}
+.learn a {
+    display: grid;
+    grid-template-columns: 56px 1fr 1.65fr auto;
+    align-items: center;
+    text-align: left;
+    border-top: 1px solid var(--line);
+    padding: 30px 0;
+}
+.learn a:last-child {
+    border-bottom: 1px solid var(--line);
+}
+.learn i {
+    font: italic 19px Georgia;
+    color: #bd5028;
+}
+.learn strong {
+    font-size: 21px;
+    font-weight: 550;
+}
+.learn span {
+    font-size: 15px;
+    color: #50625e;
+}
+.zx b {
+    font-size: 23px;
+    font-weight: 400;
+}
+#download {
+    padding: 88px 5%;
+    background: #e8eee6;
+}
+#download p {
+    margin-top: 15px;
+    font-size: 16px;
+}
+.platforms {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 14px;
+    max-width: 960px;
+    margin: 40px auto 24px;
+}
+.platforms a {
+    padding: 24px;
+    border-radius: 14px;
+    gap: 15px;
+    text-align: left;
+    background: var(--paper);
+    font-size: 20px;
+    font-weight: 600;
+}
+.platforms small {
+    display: block;
+    font-size: 14px;
+    font-weight: 400;
+    opacity: 0.78;
+}
+.platforms b {
+    margin-left: auto;
+}
+#download .note {
+    font-size: 13px;
+}
+.note a {
+    text-decoration: underline;
+    text-underline-offset: 4px;
+}
+.zx footer {
+    font-size: 14px;
+    gap: 24px;
+}
+.zx footer span {
+    margin-right: auto;
+    font-family: var(--serif);
+    font-weight: 700;
+    font-size: 18px;
+}
+@media (max-width: 940px) {
+    .scene {
+        height: 740px;
+    }
+    #tour {
+        width: 88%;
+    }
+    .platforms a {
+        padding: 16px;
+        gap: 9px;
+    }
+    .learn a {
+        grid-template-columns: 46px 1fr auto;
+        row-gap: 6px;
+    }
+    .learn span {
+        grid-column: 2;
+    }
+    .learn b {
+        grid-area: 1/3/3;
+    }
+}
+@media (max-width: 740px) {
+    .zx header {
+        height: 66px;
+    }
+    .zx nav {
+        gap: 18px;
+        font-size: 14px;
+    }
+    .brand {
+        font-size: 19px;
+        gap: 5px;
+    }
+    .brand span,
+    .tour {
+        display: none;
+    }
+    .brand img {
+        width: 35px;
+        height: 35px;
+    }
+    .zx .small {
+        padding: 4px 14px;
+    }
+    .zx .intro {
+        padding-top: 46px;
+    }
+    .zx h1 {
+        font-size: clamp(35px, 10vw, 58px);
+        margin: 22px 0 14px;
+    }
+    .intro p {
+        max-width: 21em;
+        margin: auto;
+        font-size: 15px;
+    }
+    .actions {
+        margin-top: 24px;
+        gap: 10px;
+    }
+    .actions a {
+        height: 46px;
+        padding: 0 19px;
+        font-size: 15px;
+    }
+    .scene {
+        height: 580px;
+        background-size:
+            110% 78%,
+            100% 78%,
+            cover;
+        background-position:
+            center 135px,
+            center 135px,
+            center;
+    }
+    #tour {
+        width: 94%;
+        margin-top: 86px;
+    }
+    .tabs {
+        gap: 0;
+        padding: 3px;
+        margin-bottom: 12px;
+    }
+    .tabs button {
+        padding: 7px 1.65vw;
+        font-size: clamp(11px, 3.15vw, 14px);
+    }
+    .zx figure a {
+        border-width: 3px;
+        border-radius: 10px;
+    }
+    .zx figure img {
+        border-radius: 7px;
+    }
+    .zx figcaption {
+        margin: 24px auto 0;
+        width: 92%;
+        font-size: 14px;
+    }
+    .zx .learn {
+        margin: 80px auto;
+    }
+    .learn h2 {
+        margin-bottom: 30px;
+    }
+    .learn a {
+        padding: 23px 0;
+        grid-template-columns: 35px 1fr auto;
+    }
+    .learn strong {
+        font-size: 17px;
+    }
+    .learn span {
+        font-size: 14px;
+    }
+    #download {
+        padding: 60px 6%;
+    }
+    .platforms {
+        grid-template-columns: 1fr;
+        max-width: 400px;
+        margin: 28px auto 24px;
+    }
+    .platforms a {
+        padding: 15px 24px;
+        gap: 17px;
+    }
+    .zx footer {
+        gap: 14px;
+        justify-content: center;
+        font-size: 13px;
+        height: 74px;
+    }
+    .zx footer span {
+        display: none;
+    }
+}
