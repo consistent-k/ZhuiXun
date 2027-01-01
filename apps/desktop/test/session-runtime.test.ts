@@ -2,7 +2,7 @@ import { beforeEach, expect, it, vi } from 'vitest';
 
 import { useSessionRuntimeStore as store } from '@/stores/sessionRuntimeStore';
 
-const api = vi.hoisted(() => ({ fetchGoalApi: vi.fn(), disarmGoalApi: vi.fn() }));
+const api = vi.hoisted(() => ({ fetchGoalApi: vi.fn(), fetchJobsApi: vi.fn(), disarmGoalApi: vi.fn() }));
 vi.mock('@/services', () => api);
 const active = {
     sessionId: 'a',
@@ -48,4 +48,33 @@ it('后端返回空目标才清除旧状态，SSE 优先于旧查询', async () 
     expect(store.getState().goals.a.roundsStarted).toBe(3);
     await store.getState().loadGoal('a');
     expect(store.getState().goals.a).toBeUndefined();
+});
+
+it('任务重连快照清理漏掉的结束事件，同时保留读取期间的开始和停止', async () => {
+    const job = { id: 'one', title: 't', prompt: 'p', createdAt: 1, status: 'running' as const };
+    const state = store.getState();
+    state.setJob({ ...job, id: 'old' });
+    api.fetchJobsApi.mockResolvedValue({ code: 0, data: [job, { ...job, id: 'restored' }] });
+    const pending = state.refreshJobs();
+    state.setJob({ ...job, status: 'succeeded' });
+    state.setJob({ ...job, id: 'new' });
+    await pending;
+    expect(Object.keys(store.getState().runningJobs).sort()).toEqual(['new', 'restored']);
+});
+
+it.each([503, 0])('并发任务快照按最新成功发布，后发状态 %i', async (code) => {
+    const state = store.getState();
+    const job = { id: 'old', title: 't', prompt: 'p', createdAt: 1, status: 'running' as const };
+    let resolve!: (data: unknown) => void;
+    const slow = new Promise<unknown>((done) => {
+        resolve = done;
+    });
+    api.fetchJobsApi.mockReturnValueOnce(slow).mockResolvedValueOnce({ code, data: [{ ...job, id: 'new' }] });
+    const first = state.refreshJobs();
+    const second = state.refreshJobs();
+    state.setJob({ ...job, id: 'finished', status: 'succeeded' });
+    await second;
+    resolve({ code: 0, data: [job, { ...job, id: 'finished' }] });
+    await first;
+    expect(Object.keys(store.getState().runningJobs)).toEqual([code === 0 ? 'new' : 'old']);
 });

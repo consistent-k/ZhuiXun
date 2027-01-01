@@ -290,3 +290,29 @@ it.each([
     expect(saved?.recentRuns[0].delivery).toBe(delivery);
     expect(saved?.retryAt).toBeUndefined();
 });
+it.each(['restart', 'rename'])('中断或改名不重新派发已运行的一次性任务 %s', async (mode) => {
+    const record = await store.create({
+        title: 'title',
+        prompt: 'send',
+        schedule: { kind: 'at', at: Date.now() - 500 }
+    });
+    const id = record.id;
+    const runId = id + ':' + record.nextRunAt;
+    await store.claim(id, runId, record.nextRunAt!);
+    expect(await store.markRunning(id, runId)).toBe(true);
+    const fake = deps();
+    if (mode === 'rename') {
+        await store.settle(id, runId, { outcome: 'succeeded' });
+        const { AutomationService } = await import('@/modules/automation/service');
+        await new AutomationService(store).update(id, { title: 'rename' });
+        await store.setEnabled(id, true);
+    } else {
+        store = createAutomationStore(path.join(dir, 'index.json'));
+    }
+    scheduler = createScheduler(store, fake.deps);
+    await scheduler.start();
+    expect(await store.findDue(Date.now())).toEqual([]);
+    expect(await store.earliestWake()).toBeUndefined();
+    expect(await store.listRuns(id)).toMatchObject([{ runId, outcome: mode === 'rename' ? 'succeeded' : 'stopped' }]);
+    expect(fake.runAgent).not.toHaveBeenCalled();
+});

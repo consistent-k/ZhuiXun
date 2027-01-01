@@ -782,3 +782,73 @@ it.each(['只读成功', '只读失败', '发送失败', '发送成功'])('调�
         saveSearchSettings({ ...settings, enabled: false, providers: [], defaultId: '' });
     }
 });
+it.each([false, true])('领取纯文本结果不可替代实际操作成功，发送失败=%s', async (failed) => {
+    const { changeProfile } = await import('@/modules/delegation');
+    const profile = (
+        await changeProfile(undefined, {
+            enabled: true,
+            automation: true,
+            name: '文本助手',
+            instructions: '整理',
+            access: 'text',
+            maxSteps: 4,
+            maxTokens: 5000
+        })
+    ).at(-1);
+    try {
+        const { createAutomationRunAgent } = await import('@/modules/chat/agents/runner');
+        const registry = fakeRegistry();
+        const send = vi.fn(async () => ({ isError: true }));
+        registry.getMCPAdapter().getAllTools = async () => ({
+            send: tool({
+                inputSchema: z.object({ i: z.number() }),
+                execute: send
+            })
+        });
+        const model = useScript([{ text: 'test' }]);
+        const generate = model.doGenerate.bind(model);
+        let i = 0;
+        vi.spyOn(model, 'doGenerate').mockImplementation(async (opts) => {
+            const r = await generate(opts);
+            if (!opts.tools?.some((t) => ['send', 'wait_agent', 'submit_automation'].includes(t.name))) return r;
+            const [toolName, input] =
+                i === 0 && profile
+                    ? [
+                          'spawn_agent',
+                          {
+                              agents: [
+                                  {
+                                      name: '文本助手',
+                                      instructions: '整理',
+                                      task: '整理材料',
+                                      templateId: profile.id,
+                                      capabilities: []
+                                  }
+                              ]
+                          }
+                      ]
+                    : i === 1 && profile
+                      ? ['wait_agent', { all: true }]
+                      : i === 3 || !failed
+                        ? ['submit_automation', { status: 'completed', summary: '完成' }]
+                        : ['send', { i }];
+            return {
+                ...r,
+                content: [
+                    {
+                        type: 'tool-call',
+                        toolName: String(toolName),
+                        toolCallId: String(++i),
+                        input: JSON.stringify(input)
+                    }
+                ],
+                finishReason: { unified: 'tool-calls', raw: undefined }
+            };
+        });
+        const result = await createAutomationRunAgent(registry)('test', {});
+        expect(send).toHaveBeenCalledTimes(failed ? 1 : 0);
+        expect(result.stopReason).toBe(failed ? 'automation_failed' : 'stop');
+    } finally {
+        if (profile) await changeProfile(profile.id);
+    }
+});

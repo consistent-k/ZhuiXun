@@ -116,7 +116,8 @@ describe('buildChannelRuntime 真实宿主能力装配', () => {
             { type: 'tool-input-start', toolCallId: 'tool-1', toolName: 'Read' },
             { type: 'text-delta', id: 'answer', delta: '**原始' },
             { type: 'text-delta', id: 'answer', delta: '回复**' },
-            { type: 'text-end', id: 'answer' }
+            { type: 'text-end', id: 'answer' },
+            { type: 'finish', finishReason: 'stop' }
         ];
         const abortController = new AbortController();
         const runAgent = vi.fn<ChannelContext['runAgent']>(async (history, opts) => {
@@ -192,11 +193,8 @@ describe('buildChannelRuntime 真实宿主能力装配', () => {
             );
             expect(await runtime.loadHistory(sessionId)).toEqual([{ role: 'user', content: '保留问题' }]);
             expect(events.map(({ type }) => type)).toEqual(['inbound', 'error']);
-            expect(events[1]).toMatchObject({ text: 'fake model unavailable', sessionId });
-            expect(transport.sendText).toHaveBeenCalledExactlyOnceWith(
-                'failure',
-                '⚠️ 处理失败：fake model unavailable'
-            );
+            expect(events[1]).toMatchObject({ text: '模型回复处理失败', sessionId });
+            expect(transport.sendText).toHaveBeenCalledExactlyOnceWith('failure', '⚠️ 处理失败：模型回复处理失败');
             expect(stopTyping).toHaveBeenCalledTimes(1);
             expect(await readRecording(sessionId)).toBe('');
         } finally {

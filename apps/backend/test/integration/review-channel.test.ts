@@ -49,6 +49,7 @@ it('同一会话的下一条消息等上一条入库', async () => {
                 runAgent: async () => ({
                     toUIMessageStream: async function* () {
                         yield { type: 'text-delta', delta: 'ok' };
+                        yield { type: 'finish' };
                     }
                 })
             } as never

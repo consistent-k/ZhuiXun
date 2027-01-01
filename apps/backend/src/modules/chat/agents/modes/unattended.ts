@@ -79,7 +79,7 @@ function allBusinessCallsFailed(steps: StepResult<ToolSet>[], assembly: ToolAsse
         if (source === 'meta' || source === 'submission') return;
         if (source === 'delegation') {
             if (name === 'spawn_agent' || name === 'resume_agent') return 'dispatch';
-            return name === 'wait_agent' ? 'action' : undefined;
+            return name === 'wait_agent' ? 'receipt' : undefined;
         }
         if (
             (source === 'web' && (name === 'WebSearch' || name === 'WebFetch')) ||
@@ -88,6 +88,9 @@ function allBusinessCallsFailed(steps: StepResult<ToolSet>[], assembly: ToolAsse
             return 'read';
         return 'action';
     };
+    // 无人值守委派只能产出文本，领取结果不能证明发送、写入等操作成功。
+    let delegated = false;
+    let received = false;
     let attemptedAction = false;
     let attemptedRead = false;
     let readSucceeded = false;
@@ -95,7 +98,8 @@ function allBusinessCallsFailed(steps: StepResult<ToolSet>[], assembly: ToolAsse
         for (const call of step.toolCalls) {
             const category = kind(call.toolName);
             if (category === 'read') attemptedRead = true;
-            else if (category) attemptedAction = true;
+            else if (category === 'action') attemptedAction = true;
+            else if (category) delegated = true;
         }
         for (const result of step.toolResults) {
             const category = kind(result.toolName);
@@ -120,11 +124,12 @@ function allBusinessCallsFailed(steps: StepResult<ToolSet>[], assembly: ToolAsse
                 !out.replayed
             ) {
                 if (category === 'action') return false;
-                readSucceeded = true;
+                if (category === 'receipt') received = true;
+                else readSucceeded = true;
             }
         }
     }
-    return attemptedAction || (attemptedRead && !readSucceeded);
+    return attemptedAction || (delegated ? !received : attemptedRead && !readSucceeded);
 }
 
 function unattendedAgent(

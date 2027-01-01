@@ -95,7 +95,10 @@ async function tgCall<T>(
 ): Promise<TgResponse<T>> {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), timeoutMs);
-    if (signal) signal.addEventListener('abort', () => ctrl.abort(), { once: true });
+    // 每次轮询结束时释放本轮的父信号监听。
+    const abort = () => ctrl.abort();
+    if (signal?.aborted) abort();
+    else signal?.addEventListener('abort', abort, { once: true });
     try {
         const resp = await fetch(`${API_BASE}/bot${token}/${method}`, {
             method: 'POST',
@@ -103,8 +106,10 @@ async function tgCall<T>(
             body: JSON.stringify(body ?? {}),
             signal: ctrl.signal
         });
-        return (await resp.json()) as TgResponse<T>;
+        const data = (await resp.json()) as TgResponse<T>;
+        return resp.ok ? data : { ...data, ok: false };
     } finally {
+        signal?.removeEventListener('abort', abort);
         clearTimeout(timer);
     }
 }
@@ -121,27 +126,46 @@ function markdownToTelegramHtml(md: string): string {
         .replace(/\[([^\]]+)\]\(([^)]+)\)/g, '<a href="$2">$1</a>');
 }
 
-async function sendTelegramMessage(token: string, chatId: string, text: string): Promise<void> {
+async function sendTelegramMessage(token: string, chatId: string, text: string, signal: AbortSignal): Promise<void> {
     const html = markdownToTelegramHtml(text);
-    for (let i = 0; i < html.length || i === 0; i += MAX_MESSAGE_LENGTH) {
-        const chunk = html.slice(i, i + MAX_MESSAGE_LENGTH);
-        if (!chunk) break;
-        const resp = await tgCall(token, 'sendMessage', { chat_id: chatId, text: chunk, parse_mode: 'HTML' });
-        if (!resp.ok && resp.description?.includes("can't parse entities")) {
-            await tgCall(token, 'sendMessage', { chat_id: chatId, text: text.slice(i, i + MAX_MESSAGE_LENGTH) });
-        }
+    // 只有完整 HTML 才能安全发送。过长或实体解析失败时按原文切片，不能把转义偏移套回原文。
+    if (html.length <= MAX_MESSAGE_LENGTH) {
+        const resp = await tgCall(
+            token,
+            'sendMessage',
+            { chat_id: chatId, text: html, parse_mode: 'HTML' },
+            undefined,
+            signal
+        );
+        if (resp.ok === true) return;
+        if (!resp.description?.includes("can't parse entities")) throw Error('Telegram 未确认送达');
+    }
+    for (let start = 0; start < text.length;) {
+        signal.throwIfAborted();
+        let end = Math.min(text.length, start + MAX_MESSAGE_LENGTH);
+        if (end < text.length && /[\uD800-\uDBFF]/u.test(text[end - 1])) end--;
+        const resp = await tgCall(
+            token,
+            'sendMessage',
+            { chat_id: chatId, text: text.slice(start, end) },
+            undefined,
+            signal
+        );
+        if (resp.ok !== true) throw Error('Telegram 未确认送达');
+        start = end;
     }
 }
 
-function makeTransport(token: string, log: ChannelLogger): MessageTransport {
+function makeTransport(token: string, log: ChannelLogger, lifetime: AbortSignal): MessageTransport {
     return {
-        sendText: (uid, msg) => sendTelegramMessage(token, uid, msg),
+        sendText: (uid, msg) => sendTelegramMessage(token, uid, msg, lifetime),
         sendNotification: (uid, msg) => {
-            void sendTelegramMessage(token, uid, msg).catch((err) =>
+            void sendTelegramMessage(token, uid, msg, lifetime).catch((err) =>
                 log.error('通知发送失败', { uid, err: String(err) })
             );
         },
         startTyping: (uid, signal) => {
+            if (signal?.aborted) return () => {};
             let active = true;
             const tick = () => {
                 if (active) void tgCall(token, 'sendChatAction', { chat_id: uid, action: 'typing' }).catch(() => {});
@@ -149,10 +173,12 @@ function makeTransport(token: string, log: ChannelLogger): MessageTransport {
             tick();
             const interval = setInterval(tick, TYPING_INTERVAL_MS);
             const stop = () => {
+                signal?.removeEventListener('abort', stop);
                 active = false;
                 clearInterval(interval);
             };
-            signal?.addEventListener('abort', stop, { once: true });
+            if (signal?.aborted) stop();
+            else signal?.addEventListener('abort', stop, { once: true });
             return stop;
         }
     };
@@ -219,7 +245,7 @@ export class TelegramChannel implements Channel {
         const account = loadAccount();
         if (!account?.ownerId) throw new Error('请重新绑定并指定 Telegram 用户 ID');
         const { token } = account;
-        const transport = makeTransport(token, this.log);
+        const transport = makeTransport(token, this.log, opts.abortSignal);
         this.log.info('Telegram 监听启动', { bot: account.botUsername });
 
         let offset = 0;

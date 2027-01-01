@@ -46,33 +46,46 @@ async function processOne(params: ProcessMessageParams, ctx: ChannelContext): Pr
             sseRef.ctl = controller;
         }
     });
-    runtime.recordStream(sessionId, sse);
 
+    let delivering = false;
     try {
-        const result = await runAgent(history, { sessionId, abortSignal });
+        if (abortSignal?.aborted) return;
         let replyText = '';
-        for await (const chunk of result.toUIMessageStream()) {
-            try {
-                sseRef.ctl?.enqueue(`data: ${JSON.stringify(chunk)}\n\n`);
-            } catch {
-                /* 控制器已关闭：忽略 */
-            }
-            const type = (chunk as { type?: string }).type;
-            if (type === 'text-delta') {
-                replyText += (chunk as { delta?: string }).delta ?? '';
-            } else if (type === 'tool-input-start') {
-                const toolName = (chunk as { toolName?: string }).toolName ?? '工具';
-                transport.sendNotification(userId, `正在使用工具：${toolName}`);
-            } else if (type === 'reasoning-start') {
-                transport.sendNotification(userId, '思考中…');
-            }
-        }
+        let finished = false;
         try {
-            sseRef.ctl?.close();
-        } catch {
-            /* 已关闭：忽略 */
+            runtime.recordStream(sessionId, sse);
+            const result = await runAgent(history, { sessionId, abortSignal });
+            for await (const chunk of result.toUIMessageStream()) {
+                try {
+                    sseRef.ctl?.enqueue(`data: ${JSON.stringify(chunk)}\n\n`);
+                } catch {
+                    /* 控制器已关闭：忽略 */
+                }
+                const type = chunk.type;
+                // SDK 将失败与中断也编码为普通流事件；不能让半截内容走成功路径。
+                if (type === 'abort' || abortSignal?.aborted) return;
+                if (type === 'finish') finished = !chunk.finishReason || chunk.finishReason === 'stop';
+                if (type === 'error') {
+                    throw new Error('模型生成失败');
+                }
+                if (type === 'text-delta') {
+                    replyText += (chunk as { delta?: string }).delta ?? '';
+                } else if (type === 'tool-input-start') {
+                    const toolName = (chunk as { toolName?: string }).toolName ?? '工具';
+                    transport.sendNotification(userId, `正在使用工具：${toolName}`);
+                } else if (type === 'reasoning-start') {
+                    transport.sendNotification(userId, '思考中…');
+                }
+            }
+            if (abortSignal?.aborted) return;
+            if (!finished) throw Error('模型回复不完整');
+        } finally {
+            try {
+                sseRef.ctl?.close();
+            } catch {
+                /* 录制已取消 */
+            }
         }
-
         const reply = filterReply ? filterReply(replyText) : replyText;
         await runtime.appendAssistantMessage(sessionId, replyText);
 
@@ -80,23 +93,20 @@ async function processOne(params: ProcessMessageParams, ctx: ChannelContext): Pr
             log.warn('空 AI 回复，跳过发送', { channelId, userId });
             return;
         }
+        if (abortSignal?.aborted) return;
+        delivering = true;
         await transport.sendText(userId, reply);
         runtime.emitEvent({ type: 'reply', channelId, channelName, userId, sessionId, text: reply, ts: Date.now() });
         log.info('渠道回复已发送', { channelId, userId, len: reply.length });
     } catch (err) {
-        try {
-            sseRef.ctl?.close();
-        } catch {
-            /* 已关闭：忽略 */
-        }
-        const errMsg = err instanceof Error ? err.message : String(err);
-        log.error('渠道消息处理失败', { channelId, userId, err: errMsg });
+        if (abortSignal?.aborted) return;
+        const errMsg = delivering ? '渠道未确认完整送达，请核实后再试' : '模型回复处理失败';
+        log.error('渠道消息处理失败', { channelId, userId, err });
         runtime.emitEvent({ type: 'error', channelId, channelName, userId, sessionId, text: errMsg, ts: Date.now() });
+        // 传输已失败时禁止再次调用同一通道，避免部分送达后再发一条误导性的提示。
+        if (delivering) return;
         try {
-            await transport.sendText(
-                userId,
-                `⚠️ 处理失败：${errMsg.length > 200 ? errMsg.slice(0, 200) + '...' : errMsg}`
-            );
+            await transport.sendText(userId, `⚠️ 处理失败：${errMsg}`);
         } catch (sendErr) {
             log.error('发送错误提示失败', { channelId, userId, err: String(sendErr) });
         }
@@ -112,14 +122,15 @@ export function sleep(ms: number, signal?: AbortSignal): Promise<void> {
             reject(new Error('aborted'));
             return;
         }
-        const timer = setTimeout(resolve, ms);
-        signal?.addEventListener(
-            'abort',
-            () => {
-                clearTimeout(timer);
-                reject(new Error('aborted'));
-            },
-            { once: true }
-        );
+        // 长轮询共享同一信号，正常结束也要解除监听。
+        const abort = () => {
+            clearTimeout(timer);
+            reject(new Error('aborted'));
+        };
+        const timer = setTimeout(() => {
+            signal?.removeEventListener('abort', abort);
+            resolve();
+        }, ms);
+        signal?.addEventListener('abort', abort, { once: true });
     });
 }

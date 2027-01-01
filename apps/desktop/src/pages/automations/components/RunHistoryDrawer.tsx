@@ -55,9 +55,13 @@ export default function RunHistoryDrawer({ automation, onClose }: RunHistoryDraw
     useEffect(() => {
         if (!automation) return;
         const id = automation.id;
-        return subscribeAutomationEvents((event) => {
-            if (event.automationId === id) setRefreshTick((n) => n + 1);
-        });
+        return subscribeAutomationEvents(
+            (event) => {
+                if (event.automationId === id) setRefreshTick((n) => n + 1);
+            },
+            undefined,
+            () => setRefreshTick((n) => n + 1)
+        );
     }, [automation]);
 
     useEffect(() => {

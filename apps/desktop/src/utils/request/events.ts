@@ -1,25 +1,42 @@
 import { API_BASE_URL, authHeaders } from './index';
 
-type Listener = { event: string; receive: (value: unknown) => void; error?: (err: unknown) => void };
-type Connection = { listeners: Set<Listener>; close?: () => void };
+type Listener = {
+    ready?: () => void;
+    event: string;
+    receive: (value: unknown) => void;
+    error?: (err: unknown) => void;
+};
+type Connection = {
+    opened?: boolean;
+    retry?: ReturnType<typeof setTimeout>;
+    listeners: Set<Listener>;
+    close?: () => void;
+};
 let active: Connection | undefined;
 
 // 每个页面只占用一条 SSE，避免两个标签页的常驻订阅阻塞历史消息请求。
 export function subscribeJsonEvents<T>(
     expectedEvent: 'automation' | 'channel' | 'session',
     onEvent: (event: T) => void,
-    onError?: (error: unknown) => void
+    onError?: (error: unknown) => void,
+    ready?: () => void
 ): () => void {
-    const listener: Listener = { event: expectedEvent, receive: (value) => onEvent(value as T), error: onError };
+    const listener: Listener = { event: expectedEvent, receive: (value) => onEvent(value as T), error: onError, ready };
     const connection: Connection = active ?? { listeners: new Set() };
     connection.listeners.add(listener);
-    if (!active) {
+    if (!active || connection.retry) {
+        clearTimeout(connection.retry);
+        connection.retry = undefined;
         active = connection;
         connection.close = connect(connection);
+    } else if (connection.opened && expectedEvent === 'session') {
+        // 任务快照由订阅负责首读，自动化页面和抽屉挂载时已自行读取。
+        ready?.();
     }
     return () => {
         if (!connection.listeners.delete(listener) || connection.listeners.size) return;
         if (active === connection) active = undefined;
+        clearTimeout(connection.retry);
         connection.close?.();
     };
 }
@@ -42,6 +59,17 @@ function dispatch({ listeners }: Connection, name: string, data: string) {
 }
 
 function connect(connection: Connection) {
+    const opened = () => {
+        if (active !== connection) return;
+        connection.opened = true;
+        for (const listener of connection.listeners) {
+            try {
+                listener.ready?.();
+            } catch {
+                /* 快照失败不阻断其他订阅者 */
+            }
+        }
+    };
     const url = `${API_BASE_URL}/api/session/events?scope=all`;
     const headers = authHeaders();
     const hasAuthToken = Object.keys(headers).length > 0;
@@ -51,7 +79,10 @@ function connect(connection: Connection) {
         for (const name of ['automation', 'channel', 'session']) {
             es.addEventListener(name, (e) => dispatch(connection, name, (e as MessageEvent).data));
         }
-        es.onerror = () => {};
+        es.onopen = opened;
+        es.onerror = () => {
+            connection.opened = false;
+        };
         return () => es.close();
     }
 
@@ -69,6 +100,7 @@ function connect(connection: Connection) {
                 throw new Error(`Event stream HTTP ${resp.status}`);
             }
             if (!resp.body) throw new Error('Event stream has no body');
+            opened();
             const reader = resp.body.getReader();
             const decoder = new TextDecoder();
             let buffer = '';
@@ -91,10 +123,17 @@ function connect(connection: Connection) {
             }
         } catch (err) {
             if (active !== connection) return;
-            active = undefined;
             controller.abort();
-            const failed = [...connection.listeners];
-            connection.listeners.clear();
+            connection.opened = false;
+            // 显式 onError 的调用方自己重试。其余订阅随共享连接恢复，不能随旧连接消失。
+            const failed = [...connection.listeners].filter((l) => l.error);
+            for (const listener of failed) connection.listeners.delete(listener);
+            if (!connection.listeners.size) active = undefined;
+            else
+                connection.retry = setTimeout(() => {
+                    connection.retry = undefined;
+                    if (active === connection) connection.close = connect(connection);
+                }, 3000);
             for (const listener of failed) {
                 try {
                     listener.error?.(err);

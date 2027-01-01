@@ -68,11 +68,12 @@ const BasicLayout = () => {
     useChannelEvents(
         useCallback(
             (event) => {
-                refreshConversations();
-                const curId = useChatStore.getState().currentConversationId;
-                if (event.sessionId && event.sessionId === curId) {
-                    refreshHistory(event.sessionId);
+                if (event.sessionId) {
+                    if (event.sessionId === useChatStore.getState().currentConversationId)
+                        refreshHistory(event.sessionId);
+                    else chatRegistry.invalidateBackgroundHistory(event.sessionId);
                 }
+                refreshConversations();
             },
             [refreshHistory, refreshConversations]
         )
@@ -130,6 +131,7 @@ const BasicLayout = () => {
             flush();
             if (document.visibilityState !== 'visible') return;
             void useProjectStore.getState().refresh();
+            void useSessionRuntimeStore.getState().refreshJobs();
             const chat = useChatStore.getState();
             if (chat.listLoaded || chat.listStatus === 'error') void chat.refreshList();
             if (chat.listLoaded) void chatRegistry.resumeActive();
@@ -152,11 +154,12 @@ const BasicLayout = () => {
         useCallback(
             (event) => {
                 if (event.type !== 'settle') return;
-                refreshConversations();
-                const curId = useChatStore.getState().currentConversationId;
-                if (event.conversationId && event.conversationId === curId) {
-                    refreshHistory(event.conversationId);
+                if (event.conversationId) {
+                    if (event.conversationId === useChatStore.getState().currentConversationId)
+                        refreshHistory(event.conversationId);
+                    else chatRegistry.invalidateBackgroundHistory(event.conversationId);
                 }
+                refreshConversations();
 
                 // 后台窗口即使停留在管理页也看不到列表更新；只有前台管理页可省略普通完成提示。
                 const foreground = document.visibilityState === 'visible' && document.hasFocus();
@@ -240,7 +243,9 @@ const BasicLayout = () => {
                 }
             },
             [notifyUser, refreshHistory]
-        )
+        ),
+        refreshConversations,
+        refreshHistory
     );
 
     // 有后台任务在跑时请求主进程阻止系统休眠（浏览器环境无此桥接，静默跳过）。

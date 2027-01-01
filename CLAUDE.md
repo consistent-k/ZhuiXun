@@ -62,7 +62,6 @@
     - `config/`：配置与路径唯一读取层（叶子，不得 import 其他 src 模块）。
 - 模块边界靠各模块 `index.ts`（唯一公开面）+ code review 维护；不引入额外的架构检查脚本。
 - `apps/desktop/`：Electron 壳（`electron/` 的 main+preload）+ 渲染进程（`src/`：React Router + Zustand(含 persist) + antd 6 + antd-style + @ant-design/x + AI SDK useChat，`@/` 别名映射 `./src/`，vite dev 端口 8080）。
-- README.md（中文）/ AGENTS.md（英文）：详尽说明，先于本文件。
 
 ## 架构边界
 
@@ -129,14 +128,14 @@
 
 ## 配置与密钥
 
-- **密钥永不经前端往返**：`.env`/`.mcp.json` 已 gitignore，从 `.env.example`/`.mcp.example.json` 拷贝。GET `/api/settings/model` 只透出各 provider 的 `configured` 布尔，apiKey 不明文下发；对话时后端按激活模型（或请求体 `model` 引用 `providerName/modelName`）从已存 provider 解析密钥。
+- **已保存的密钥不回传前端**。GET `/api/settings/model` 用 `configured` 表示密钥状态，用 `headerNames` 列出自定义请求头名，不回传 apiKey 或请求头值；对话时后端按激活模型（或请求体 `model` 引用 `providerName/modelName`）从已存 provider 解析密钥。
 - **模型配置多 provider**：`settings.json` 的 `model` 段为 `{ providers: [{ name, kind: openai|anthropic|google|openai-compatible, baseURL, apiKey, models[] }], activeModel: "name/modelName" }`（真源 `config/settings-store.ts`，实例化 `agent/model/provider.ts`：openai/anthropic/google 走原生 SDK、openai-compatible 走 `@ai-sdk/openai-compatible`）。**settings.json 是唯一来源**——无旧配置迁移、不读 `MODEL_*` 环境变量，全部经前端「设置→模型配置」增删改；`activeModel` 以 provider `name` 引用，重命名联动改写。
 - **时间处理统一用 dayjs**：格式化/解析/时区走 dayjs，前端 `import @/utils/dayjs`；纯 epoch `Date.now()` 不动。
 
 ## 约定与坑
 
 - **端口顺延**：默认 31001（`config/server.ts` 的 `port()`，`PORT` 可覆盖；选 31001 而非常见的 3001 以避开大量 dev server 冲突与各平台临时端口范围）。`startServer()` 监听前用 `net` 探测，被占用从 31001 起逐一 +1、最多 20 个；选定端口写回 `process.env.PORT`（使 `port()`/`oauthCallbackUrl()` 反映真实端口）并随 `RunningBackend.port` 返回，经 preload 注入渲染进程（`window.zhuixun.backendPort`）供前端拼 base URL 与 CSP 放行。连续 20 个都占用才抛错（standalone 报错退出、Electron 弹原生 dialog 退出）。清理残留：`lsof -nP -iTCP:31001 -sTCP:LISTEN`（无独立 node 进程，残留多是没退干净的 Electron 或 standalone tsx）。
-- **流式错误排障**：AI SDK 默认把异常吞成 "An error occurred."。`onError` 钩子 dev 透传真实原因、prod 只给提示（完整堆栈留服务端）。看不到细节先查 `.env` 的 LLM key 与 `/health` 的 mcp 字段。
+- **流式错误排障**：AI SDK 默认把异常吞成 "An error occurred."。`onError` 钩子 dev 透传真实原因、prod 只给提示（完整堆栈留服务端）。先核对会话模型引用、`settings.json` 的提供方和模型配置状态，再查实际端口的 `/health` 与脱敏日志。不要打印凭据。
 - **危险跳过审批模式**：后端带 `--dangerously-skip-permissions` 或 `ZHUIXUN_DANGEROUSLY_SKIP_PERMISSIONS=1` 启动 → 所有需确认的调用放行（含 rm/复合命令、策略 ask、hook ask），但**策略 deny 与 hook deny 仍生效**；旗标解析在 `config/danger-mode.ts`、判定在 `agent/tools/core/approval-pipeline.ts` 与 `modules/permission/broker.ts`、接线在 `modules/chat/agents/runner.ts` 的 `buildToolApproval`。只认服务端启动态（不可从请求/前端开启）、root/uid 0 下拒绝启用并降级、`/health` 透出 `dangerSkipPermissions`、前端输入框常驻红色 Tag。
 - **ESLint 在仓库根**：单一 flat config 分 frontend 块（浏览器全局 + React 插件）与 backend 块（Node 全局，无 React）；启用 `consistent-type-imports`、`unused-imports`、`import-x/order`（`@/**` 内部分组）。两包 TS strict + `verbatimModuleSyntax`，React 仅函数组件；hooks 中含 JSX 的文件用 `.tsx`。
 - **模块解析（前后端一致）**：两包 tsconfig 均 `moduleResolution: bundler` + `noEmit`，相对导入**不带扩展名**。**跨模块用 `@/`（→ `src/*`），同目录用 `./`**，别再手动加 `.js` 后缀（NodeNext 老习惯）。后端 dev 走 `tsx`（standalone），生产走 **tsup**（单文件 `dist/server.js` 导出 `startServer()` 供主进程 import）；`typecheck`/`build` 都是 `tsc --noEmit` 纯类型门禁。

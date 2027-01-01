@@ -154,7 +154,10 @@ async function ilinkPostRaw(
 ): Promise<string> {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), timeoutMs);
-    if (signal) signal.addEventListener('abort', () => ctrl.abort(), { once: true });
+    // 每次轮询结束时释放本轮的父信号监听。
+    const abort = () => ctrl.abort();
+    if (signal?.aborted) abort();
+    else signal?.addEventListener('abort', abort, { once: true });
     try {
         const resp = await fetch(joinUrl(baseUrl, endpoint), {
             redirect: 'error',
@@ -163,8 +166,11 @@ async function ilinkPostRaw(
             body: JSON.stringify({ ...body, base_info: buildBaseInfo() }),
             signal: ctrl.signal
         });
-        return await readResponse(resp);
+        const raw = await readResponse(resp);
+        if (!resp.ok) throw Error('微信请求失败 HTTP ' + resp.status);
+        return raw;
     } finally {
+        signal?.removeEventListener('abort', abort);
         clearTimeout(timer);
     }
 }
@@ -286,19 +292,10 @@ function makeTransport(baseUrl: string, token: string, log: ChannelLogger): Mess
             token,
             15_000
         );
-        try {
-            const parsed = JSON.parse(raw) as { ret?: number; errcode?: number; errmsg?: string };
-            if ((parsed.ret && parsed.ret !== 0) || (parsed.errcode && parsed.errcode !== 0)) {
-                log.error('sendmessage 服务端返回错误', {
-                    to,
-                    ret: parsed.ret,
-                    errcode: parsed.errcode,
-                    errmsg: parsed.errmsg
-                });
-            }
-        } catch {
-            /* 非 JSON 响应忽略 */
-        }
+        // 微信可能在 HTTP 200 中返回业务失败。未取得有效回执时不能向上层报告成功。
+        const parsed = JSON.parse(raw) as { ret?: number; errcode?: number };
+        if ((parsed.ret ?? parsed.errcode) !== 0 || (parsed.errcode !== undefined && parsed.errcode !== 0))
+            throw Error('微信未确认送达');
     };
     return {
         sendText: (uid, msg) => send(uid, msg),

@@ -1,7 +1,9 @@
 import fs from 'node:fs/promises';
+import { isDeepStrictEqual } from 'node:util';
 
 import type {
     ExecutionUsage,
+    AutomationSchedule,
     AutomationCreateRequest,
     AutomationRunOutcome,
     AutomationRunView,
@@ -17,6 +19,31 @@ import { checkedSequence } from '@/platform/fs/sequence';
 import { createLogger } from '@/platform/logging/index';
 
 import { computeNextRunAt, isOneShot, validateSchedule } from './cron';
+
+// 比较口径与 cron.ts 一致。表单回传的星期顺序、空白和可选字段不能清除退避。
+// 只归一化比较副本，保持已存日程和输入校验不变。
+function comparableSchedule(schedule: AutomationSchedule) {
+    switch (schedule.kind) {
+        case 'weekly':
+        case 'daily': {
+            const time = schedule.time.trim().padStart(5, '0');
+            return {
+                kind: schedule.kind,
+                time,
+                timeZone: schedule.timeZone,
+                weekdays: schedule.kind === 'weekly' ? [...new Set(schedule.weekdays)].sort((a, b) => a - b) : undefined
+            };
+        }
+        case 'cron':
+            return {
+                kind: schedule.kind,
+                expression: schedule.expression.trim().split(/\s+/),
+                timeZone: schedule.timeZone
+            };
+        default:
+            return schedule;
+    }
+}
 
 const log = createLogger('Automation');
 // 新版本文件不能由旧客户端当作损坏数据重置，也无需按瞬时 I/O 错误重试。
@@ -321,14 +348,20 @@ export class AutomationStore {
             if (patch.prompt !== undefined) r.prompt = patch.prompt.trim();
             if (patch.reminder !== undefined) r.reminder = patch.reminder;
             validateAutomationContent(r);
-            if (patch.schedule !== undefined) r.schedule = patch.schedule;
-            if (patch.enabled && !patch.schedule) validateSchedule(r.schedule);
-            if (patch.enabled !== undefined) r.enabled = patch.enabled;
-            // 编辑后任务回到可调度态：清退避、重算下次时间（停用则不排）。
-            r.lifecycleStatus = r.enabled ? 'active' : 'paused';
-            r.dispatchAttempts = 0;
-            r.retryAt = undefined;
-            r.nextRunAt = r.enabled ? computeNextRunAt(r.schedule, now) : undefined;
+            // 全量表单可能原样回传 schedule 和 enabled，内容编辑不得复活终态或清除退避。
+            const reschedule =
+                (patch.schedule !== undefined &&
+                    !isDeepStrictEqual(comparableSchedule(patch.schedule), comparableSchedule(r.schedule))) ||
+                (patch.enabled !== undefined && patch.enabled !== r.enabled);
+            if (reschedule) {
+                if (patch.schedule) r.schedule = patch.schedule;
+                if (patch.enabled && !patch.schedule) validateSchedule(r.schedule);
+                r.enabled = patch.enabled ?? r.enabled;
+                r.lifecycleStatus = r.enabled ? 'active' : 'paused';
+                r.dispatchAttempts = 0;
+                r.retryAt = undefined;
+                r.nextRunAt = r.enabled ? computeNextRunAt(r.schedule, now) : undefined;
+            }
             r.updatedAt = now;
             log.info('AutomationUpdate', { id, enabled: r.enabled, nextRunAt: r.nextRunAt });
             return r;
@@ -341,6 +374,7 @@ export class AutomationStore {
             const r = data.automations.find((a) => a.id === id);
             if (!r) throw new Error(`任务 ${id} 不存在`);
             const now = Date.now();
+            if (r.enabled === enabled) return r;
             if (enabled) validateSchedule(r.schedule);
             r.enabled = enabled;
             r.lifecycleStatus = enabled ? 'active' : 'paused';
@@ -564,20 +598,42 @@ export class AutomationStore {
         });
     }
 
-    /** 启动恢复：把上次残留的 claimed/running 安全置回 idle，残留 running 台账标 stopped。 */
+    /** 认领后尚未派发可撤销。已开始的任务可能已产生外部副作用，崩溃后不能重放。 */
     async recoverInterrupted(): Promise<void> {
         await this.enqueue((data) => {
             const now = Date.now();
             for (const r of data.automations) {
-                if (r.dispatchStatus === 'claimed' || r.dispatchStatus === 'running') {
-                    r.dispatchStatus = 'idle';
-                    r.updatedAt = now;
-                    const running = r.recentRuns.find((x) => x.outcome === 'running');
-                    if (running) {
-                        running.outcome = 'stopped';
-                        running.endedAt = now;
+                if (r.dispatchStatus !== 'claimed' && r.dispatchStatus !== 'running') continue;
+                const dispatched = r.dispatchStatus === 'running';
+                r.dispatchStatus = 'idle';
+                r.updatedAt = now;
+                const run = r.recentRuns.find((x) => x.outcome === 'running');
+                if (!dispatched) {
+                    if (run) r.recentRuns.splice(r.recentRuns.indexOf(run), 1);
+                    continue;
+                }
+                const error = '执行中断，结果未知，未自动重试。请核实后再决定是否补跑。';
+                if (run) {
+                    run.outcome = 'stopped';
+                    run.endedAt = now;
+                    run.error = error;
+                }
+                // 执行期间的暂停或改期属于新计划，不应由旧轮次推进。
+                if (!r.enabled || (run && (r.retryAt ?? r.nextRunAt) !== run.scheduledAt)) continue;
+                r.lastError = error;
+                r.dispatchAttempts = 0;
+                r.retryAt = undefined;
+                r.nextRunAt = undefined;
+                if (!isOneShot(r.schedule.kind)) {
+                    // 手改损坏的周期规则不能阻止整批在途任务恢复。
+                    try {
+                        validateSchedule(r.schedule);
+                        r.nextRunAt = computeNextRunAt(r.schedule, now);
+                    } catch {
+                        r.lastError = error + ' 调度规则无效，请重新设置。';
                     }
                 }
+                if (r.nextRunAt === undefined) r.lifecycleStatus = 'failed';
             }
         });
     }

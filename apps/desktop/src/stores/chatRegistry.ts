@@ -99,7 +99,7 @@ const instances = new Map<string, Entry>();
 const lru: string[] = []; // 访问顺序，末尾最新
 const activeIds = new Set<string>(); // 后端 /active 报告的进行中会话（刷新恢复用）
 const retryReplay = new Set<string>();
-const resumedIds = new Set<string>(); // 已触发过 resumeStream 的会话（保证只重连一次）
+const resumedIds = new Set<string>(); // 正在恢复或等待重试的会话，不能跨轮永久去重
 // SSE 回放只恢复显示，不据旧工具结果发起新一轮。重发回放完成后还需核对服务端的问答版本。
 const replaying = new WeakMap<Chat<UIMessage>, 'revision' | 'normal' | 'ended'>();
 let streamingSnapshot: ReadonlySet<string> = new Set();
@@ -122,6 +122,31 @@ function notifyStreamChange(): void {
     });
 }
 
+// 事件到达时立即淘汰空闲副本，否则在列表刷新返回前切回会命中旧历史。列表版本变化也补做一次。
+function invalidateBackgroundHistory(id: string) {
+    const chat = instances.get(id)?.chat;
+    // 保存回执可能晚于切换、重开或下一轮发送。回执到达时核对原实例和最新状态。
+    const canRelease = () => {
+        const state = useChatStore.getState();
+        return (
+            state.currentConversationId !== id &&
+            !!state.messagesById[id] &&
+            !state.compactingById[id] &&
+            !state.rewindingIds.has(id) &&
+            instances.get(id)?.chat === chat &&
+            (!chat ||
+                (!replaying.has(chat) &&
+                    chat.status !== 'submitted' &&
+                    chat.status !== 'streaming' &&
+                    !chat.experimental_queuedMessages.length))
+        );
+    };
+    if (!canRelease()) return;
+    useChatStore.getState().releaseHistory(id, canRelease, () => {
+        if (chat && instances.get(id)?.chat === chat) dispose(id);
+    });
+}
+
 /** 首次使用时订阅会话列表：会话被删除/清空（present→absent）时释放实例并中止其流 */
 function ensureInit(): void {
     if (initialized) return;
@@ -130,9 +155,15 @@ function ensureInit(): void {
         // 手动压缩不改变 SDK 的流状态，结束时也需补做超限回收。
         if (instances.size > MAX_INSTANCES && state.compactingById !== prev.compactingById) notifyStreamChange();
         if (state.conversations === prev.conversations) return;
-        const alive = new Set(state.conversations.map((c) => c.id));
+        const alive = new Map(state.conversations.map((c) => [c.id, c.updatedAt]));
         for (const c of prev.conversations) {
-            if (!alive.has(c.id) && instances.has(c.id)) dispose(c.id);
+            const id = c.id;
+            if (!alive.has(id)) {
+                if (instances.has(id)) dispose(id);
+                continue;
+            }
+            if (state.messagesById[id] === prev.messagesById[id] && alive.get(id)! > c.updatedAt)
+                invalidateBackgroundHistory(id);
         }
     });
 }
@@ -418,6 +449,11 @@ function maybeResume(convId: string): void {
         .finally(() => {
             // 204 或重连失败可能没有 SDK 状态变化。按实例取消保护，旧请求不能解除新实例的回放保护。
             replaying.delete(entry.chat);
+            // 成功或 204 结束本次恢复，下一次 /active 可能指向同一会话的另一轮。
+            if (instances.get(convId) === entry && !retryReplay.has(convId)) {
+                activeIds.delete(convId);
+                resumedIds.delete(convId);
+            }
             if (instances.size > MAX_INSTANCES) notifyStreamChange();
         });
 }
@@ -697,5 +733,6 @@ export const chatRegistry = {
     getStreamingIds,
     subscribe,
     resumeActive,
+    invalidateBackgroundHistory,
     reloadConversation
 };

@@ -20,7 +20,7 @@ interface EnvFormValues {
 
 /**
  * 环境变量通用配置面板：统一管理 settings.json 的 env 段（技能/脚本/MCP 经 process.env 读取）。
- * 出于安全，后端只回键名、不下发值；此处列表显示键名 +「已配置」，修改即覆盖、不回显原值。
+ * 出于安全，后端只回键名、不下发值；此处列表显示键名和填写状态，修改即覆盖、不回显原值。
  */
 export function EnvVarPanel() {
     const { styles, cx } = useStyles();
@@ -91,7 +91,7 @@ export function EnvVarPanel() {
                 </Button>
             </div>
 
-            <div className="env-panel-list-header">已配置的变量（{keys.length}）</div>
+            <div className="env-panel-list-header">环境变量（{keys.length}）</div>
 
             {keys.length === 0 ? (
                 <EmptyState title="暂无环境变量" />
@@ -101,8 +101,11 @@ export function EnvVarPanel() {
                         <div key={key} className="env-panel-item">
                             <div className="env-panel-item-main">
                                 <code className="env-panel-item-key">{key}</code>
-                                <Tag className="env-panel-item-tag" color="success">
-                                    已配置
+                                <Tag
+                                    className="env-panel-item-tag"
+                                    color={data.pendingKeys.includes(key) ? 'warning' : 'success'}
+                                >
+                                    {data.pendingKeys.includes(key) ? '待填写' : '已配置'}
                                 </Tag>
                             </div>
                             <div className="env-panel-item-meta">

@@ -63,6 +63,13 @@ export function confirmedMessageIds(messages?: Message[]): string[] {
 
 // 同一会话的建档和轮末写穿可能同时在途，删除前必须等两者都结束。
 const saving = new Map<string, Set<Promise<void>>>();
+
+// 重连补拉不能覆盖尚未写入或保存失败的本地历史。
+export function hasUnconfirmedHistory(id: string) {
+    const messages = useChatStore.getState().messagesById[id];
+    return saving.has(id) || !!(messages && !confirmed.has(messages));
+}
+
 function confirmSave(
     id: string,
     messages: Message[],
@@ -158,7 +165,7 @@ export function hasUnsavedChatWork(): boolean {
 interface ChatActions {
     setRewinding: (id: string, active: boolean) => void;
     invalidateRewoundHistory: (meta: ConversationMeta) => void;
-    releaseHistory: (id: string, canRelease?: () => boolean) => void;
+    releaseHistory: (id: string, canRelease?: () => boolean, onReleased?: () => void) => void;
     setQuestionDraft: (convId: string, key: string, draft: QuestionDraft) => void;
     clearQuestionDraft: (convId: string, key: string) => void;
     /** 回滚、重生成或恢复后清除已被移除的调用，避免草稿附着到新问题。 */
@@ -414,7 +421,7 @@ export const useChatStore = create<ChatState & ChatActions>((set, get) => ({
             };
         });
     },
-    releaseHistory: (id, canRelease) => {
+    releaseHistory: (id, canRelease, onReleased) => {
         const state = get();
         if (state.currentConversationId === id) return;
         cancelReload(id);
@@ -425,7 +432,7 @@ export const useChatStore = create<ChatState & ChatActions>((set, get) => ({
                 const current = get();
                 if (current.messagesById[id] !== messages || !confirmed.has(messages) || canRelease?.() === false)
                     return;
-                current.releaseHistory(id);
+                current.releaseHistory(id, canRelease, onReleased);
             });
             return;
         }
@@ -433,6 +440,7 @@ export const useChatStore = create<ChatState & ChatActions>((set, get) => ({
             const messagesById = { ...state.messagesById };
             delete messagesById[id];
             set({ messagesById });
+            onReleased?.();
         }
     },
     loadMessages: (convId, signal) => {

@@ -457,3 +457,34 @@ it.each([
     await model.doGenerate({ prompt });
     expect(new Headers(fetcher.mock.calls[0][1]?.headers).has('HTTP-Referer')).toBe(false);
 });
+
+it('同一网关模型的参数降级不污染其他租户或更换后的密钥', async () => {
+    const fetcher = vi
+        .fn<typeof fetch>()
+        .mockResolvedValueOnce(Response.json({ error: 'Unsupported parameter: stream_options' }, { status: 400 }))
+        .mockImplementation(
+            async () => new Response('data: [DONE]\n\n', { headers: { 'Content-Type': 'text/event-stream' } })
+        );
+    vi.stubGlobal('fetch', fetcher);
+    for (const [tenant, key] of [
+        ['A', 'first'],
+        ['A', 'first'],
+        ['B', 'first'],
+        ['A', 'second']
+    ]) {
+        const model = createModel({
+            ...configured('openai-compatible'),
+            modelName: 'isolated',
+            apiKey: key,
+            headers: { 'x-tenant': tenant }
+        }) as LanguageModelV4;
+        await (await model.doStream({ prompt })).stream.cancel();
+    }
+    expect(fetcher.mock.calls.map(([, init]) => !!JSON.parse(String(init?.body)).stream_options)).toEqual([
+        true,
+        false,
+        false,
+        true,
+        true
+    ]);
+});

@@ -48,8 +48,8 @@ const repositories = {
     }
 };
 
-// 会话冷读改用 readdir，下方单独验证重建竞态。
-it.each(Object.entries(repositories).filter(([name]) => name !== 'conversation'))(
+// 会话和项目冷读改用 readdir，下方单独验证重建竞态。
+it.each(Object.entries(repositories).filter(([name]) => name === 'automation'))(
     '%s ignores an old cold read after publishing a newer write',
     async (_name, open) => {
         const store = open();
@@ -90,4 +90,30 @@ it.each(['conversation', 'project'] as const)('%s ignores a late index rebuild a
         release([]);
         await loading;
     }
+});
+
+it('项目正文提交后索引写入失败，当前和重启后的列表都应可见', async () => {
+    const open = repositories.project;
+    const store = open();
+    await store.write('first');
+    const rename = fs.rename;
+    const spy = vi.spyOn(fs, 'rename').mockImplementation(async (a, b) => {
+        if (String(b).endsWith('index.json')) throw Error('index failure');
+        return rename(a, b);
+    });
+    try {
+        await expect(store.write('second')).resolves.toMatchObject({ id: 'second' });
+    } finally {
+        spy.mockRestore();
+    }
+    for (const s of [open(), store]) expect((await s.list()).map((row) => row.id).sort()).toEqual(['first', 'second']);
+});
+
+it('硬删除已提交时旧索引不能复活项目', async () => {
+    const open = () => createProjectStore(path.join(temp.root, 'projects'));
+    const store = open();
+    await store.upsert('first', { name: 'first' });
+    vi.spyOn(fs, 'rename').mockRejectedValueOnce(Error('index failure'));
+    await store.hardDelete('first');
+    for (const view of [store, open()]) await expect(view.list()).resolves.toEqual([]);
 });

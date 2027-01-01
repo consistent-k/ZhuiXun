@@ -19,7 +19,8 @@ export function cancelJobApi(id: string): Promise<BaseResponse<JobView>> {
  */
 export function subscribeSessionEvents(
     onEvent: (event: SessionEvent) => void,
-    onError?: (err: unknown) => void
+    onError?: (err: unknown) => void,
+    ready?: () => void
 ): () => void {
-    return subscribeJsonEvents('session', onEvent, onError);
+    return subscribeJsonEvents('session', onEvent, onError, ready);
 }
