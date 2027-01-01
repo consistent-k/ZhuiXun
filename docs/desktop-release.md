@@ -77,3 +77,5 @@ candidate="替换为已验收的完整提交SHA"
 标签构建会重新打包。下载 [Releases](https://github.com/consistent-k/ZhuiXun/releases) 草稿附件，按本次生成的清单重新验收，勿使用试包的校验和。核对发布说明、平台、文件名和版本后再点击 **Publish release**。不要将 Actions 外层压缩包作为安装包上传。
 
 如果构建因网络等临时问题失败，可对同一提交重新运行失败任务。若需修改已打标签的代码，使用新版本并同步更新说明，避免覆盖已发布标签。
+
+正式 Release 公开发布后，Deploy docs 工作流会自动从 main 重建官网。首页版本号和安装包链接取自 GitHub 最新正式 Release，不需要手动修改；若附件不完整，构建失败并保留当前官网。

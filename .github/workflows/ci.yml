@@ -30,5 +30,8 @@ jobs:
                   cache: pnpm
             - run: pnpm install --frozen-lockfile
             - run: pnpm verify
+            - run: pnpm --filter @zhuixun/docs test
             - run: pnpm build
+              env:
+                  GITHUB_TOKEN: ${{ github.token }}
             - run: pnpm --filter @zhuixun/cli smoke
