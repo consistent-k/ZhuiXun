@@ -37,7 +37,7 @@
         "@types/react-dom": "^19.3.0",
         "@vitejs/plugin-react": "^6.4.0",
         "ahooks": "^3.11.0",
-        "ai": "^7.1.21",
+        "ai": "^7.1.23",
         "antd": "^6.7.5",
         "antd-style": "^4.1.0",
         "axios": "^1.23.0",
