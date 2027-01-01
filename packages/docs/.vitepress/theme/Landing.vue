@@ -1,14 +1,9 @@
 <script setup lang="ts">
 import { ref } from 'vue';
 import { withBase } from 'vitepress';
+import { data as latestRelease } from './latest-release.data';
 const repo = 'https://github.com/consistent-k/ZhuiXun';
-const version = '2.3.0';
-const release = repo + '/releases/download/v' + version + '/';
-const downloads = [
-    ['macOS', 'Apple 芯片 · DMG', 'ZhuiXun-' + version + '-arm64.dmg'],
-    ['Windows', 'x64 安装版 · EXE', 'ZhuiXun-Setup-' + version + '.exe'],
-    ['Windows', 'x64 免安装版 · EXE', 'ZhuiXun-' + version + '-portable.exe']
-];
+const { version, url: releaseUrl, downloads } = latestRelease;
 const views = [
     ['home', '项目对话', '把读书会的问卷和采购清单放在同一个项目里，接着上次的讨论做预算。'],
     ['agents', '多智能体', '让三位助手分别看问卷、排座位、核预算，随时查看各自的进度。'],
@@ -39,9 +34,7 @@ const links = [
         <main>
             <div class="scene" aria-hidden="true"></div>
             <section class="intro">
-                <a class="version" :href="repo + '/releases/tag/v' + version"
-                    ><i /> 追寻 v{{ version }} <span>查看更新 ↗</span></a
-                >
+                <a class="version" :href="releaseUrl"><i /> 追寻 v{{ version }} <span>查看更新 ↗</span></a>
                 <h1>你的桌面 <em>AI</em> 助理</h1>
                 <p>从整理资料到写好一份方案，<wbr />让多个智能体和你一起完成。</p>
                 <div class="actions">
@@ -103,8 +96,14 @@ const links = [
                 <h2>下载追寻</h2>
                 <p>桌面版 v{{ version }} · 安装后需自行接入模型</p>
                 <div class="platforms">
-                    <a v-for="[name, kind, file] in downloads" :key="file" :href="release + file">
-                        <svg v-if="name === 'Windows'" width="27" height="27" viewBox="0 0 24 24" fill="currentColor">
+                    <a v-for="{ platform, kind, url } in downloads" :key="url" :href="url">
+                        <svg
+                            v-if="platform === 'Windows'"
+                            width="27"
+                            height="27"
+                            viewBox="0 0 24 24"
+                            fill="currentColor"
+                        >
                             <path
                                 d="M1 3.5 10 2v9H1zm10.5-1.7L23 0v11H11.5zM1 12.5h9V22l-9-1.5zm10.5 0H23V24l-11.5-1.8z"
                             />
@@ -115,14 +114,12 @@ const links = [
                             />
                         </svg>
                         <span
-                            >{{ name }}<small>{{ kind }}</small></span
+                            >{{ platform }}<small>{{ kind }}</small></span
                         ><b>↓</b>
                     </a>
                 </div>
                 <p class="note">
-                    macOS 版尚未公证，Windows 版未签名。安装前请核对<a :href="repo + '/releases/tag/v' + version"
-                        >发布页的 SHA256 校验值</a
-                    >。
+                    macOS 版尚未公证，Windows 版未签名。安装前请核对<a :href="releaseUrl">发布页的 SHA256 校验值</a>。
                 </p>
             </section>
         </main>

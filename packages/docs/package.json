@@ -4,6 +4,7 @@
     "private": true,
     "type": "module",
     "scripts": {
+        "test": "node --test test/*.test.mjs",
         "dev": "node prepare.mjs && vitepress dev --host 127.0.0.1",
         "build": "node prepare.mjs && vitepress build",
         "preview": "vite preview --outDir .vitepress/dist --base /ZhuiXun/ --host 127.0.0.1"

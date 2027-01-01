@@ -15,17 +15,31 @@ on:
             - 'package.json'
             - '.github/workflows/deploy-docs.yml'
     workflow_dispatch:
+    release:
+        types: [published]
 
 permissions:
     contents: read
 
 concurrency:
-    group: github-pages
+    group: ${{ github.event_name == 'release' && 'github-pages-release' || 'github-pages' }}
     cancel-in-progress: false
 
 jobs:
+    refresh:
+        # Pages 环境仅允许 main 部署；正式 Release 的 ref 是 tag。
+        if: github.event_name == 'release' && !github.event.release.prerelease
+        runs-on: ubuntu-latest
+        permissions:
+            actions: write
+        steps:
+            - name: Refresh the website from main
+              env:
+                  GH_TOKEN: ${{ github.token }}
+              run: gh workflow run deploy-docs.yml --repo "$GITHUB_REPOSITORY" --ref main
+
     build:
-        if: github.ref == 'refs/heads/main'
+        if: github.event_name != 'release' && github.ref == 'refs/heads/main'
         runs-on: ubuntu-latest
         steps:
             - uses: actions/checkout@v7
@@ -37,7 +51,10 @@ jobs:
                   node-version: '26.15.1'
                   cache: pnpm
             - run: pnpm --filter @zhuixun/docs install --frozen-lockfile --ignore-scripts
+            - run: pnpm --filter @zhuixun/docs test
             - run: pnpm docs:build
+              env:
+                  GITHUB_TOKEN: ${{ github.token }}
             - uses: actions/upload-pages-artifact@v5
               with:
                   path: packages/docs/.vitepress/dist
