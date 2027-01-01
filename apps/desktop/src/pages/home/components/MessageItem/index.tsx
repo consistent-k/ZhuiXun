@@ -308,7 +308,6 @@ export const MessageRow = memo(function MessageRow({
                     styles.toString()
                 )}
                 data-message-id={message.id}
-                id={isUser ? `chat-request-${message.id}` : undefined}
             >
                 <div className="message-item-main">
                     <span className={scheduled ? 'message-item-author' : 'message-item-author-hidden'}>

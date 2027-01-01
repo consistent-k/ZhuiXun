@@ -13,7 +13,7 @@ export function SearchBar({
 }: {
     initial?: { query: string; messageId: string };
     messages: UIMessage[];
-    jump: (index: number, query: string) => void;
+    jump: (id: string | undefined, query: string) => void;
     close: () => void;
 }) {
     const [query, setQuery] = useState(initial?.query ?? '');
@@ -24,12 +24,12 @@ export function SearchBar({
             ? hits.findIndex((i) => messages[i].id === initial.messageId)
             : -1;
     const index = hits.length ? Math.min(offset ?? Math.max(0, initialIndex), hits.length - 1) : 0;
-    const target = hits[index];
+    const target = messages[hits[index]]?.id;
     // 空关键词时仅提供问题导航，不改变打开查找之前的阅读位置。
     useLayoutEffect(() => {
         // 未选择问题时不触发定位，避免清空关键词后的 effect 覆盖“跳到开头”。
         if (!query.trim() && offset === null) return;
-        jump(target ?? -1, target == null ? '' : query);
+        jump(target, target == null ? '' : query);
     }, [target, query, jump, offset]);
     const move = (by: number) => {
         if (!hits.length) return;
@@ -40,7 +40,7 @@ export function SearchBar({
                     : hits.length - 1
                 : (index + by + hits.length) % hits.length;
         setOffset(next);
-        if (offset === next) jump(hits[next], query);
+        if (offset === next) jump(messages[hits[next]]?.id, query);
     };
     return (
         <div className="transcript-search" role="search" aria-label="查找当前对话">
@@ -54,7 +54,7 @@ export function SearchBar({
                 allowClear={{ clearIcon: <CircleX /> }}
                 value={query}
                 onChange={(e) => {
-                    if (!e.target.value.trim()) jump(-1, '');
+                    if (!e.target.value.trim()) jump(undefined, '');
                     setQuery(e.target.value);
                     setOffset(null);
                 }}
@@ -90,7 +90,7 @@ export function SearchBar({
                 onClick={() => {
                     setOffset(null);
                     setQuery('');
-                    jump(0, '');
+                    jump(messages[0]?.id, '');
                 }}
             />
             {[-1, 1].map((by) => {

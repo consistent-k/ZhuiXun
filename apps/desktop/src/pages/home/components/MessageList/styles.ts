@@ -4,11 +4,6 @@ import createStyles from '@/utils/createStyles';
 const useStyles = createStyles(({ css }) => {
     return css({
         '&.message-list': {
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 16,
-            '& .message-item--assistant:has(.message-item-actions) + .message-item--user': { marginTop: -10 },
-            '& .message-item--user + .message-item--user': { marginTop: 10 },
             '& .turn-artifacts': {
                 display: 'flex',
                 flexDirection: 'column',

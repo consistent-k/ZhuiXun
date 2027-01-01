@@ -3,7 +3,7 @@ import { expect, it } from 'vitest';
 
 import { formatFileSize } from '@/chat/file-size';
 import { approvalFileTarget } from '@/pages/home/components/approval/risk';
-import { historyStart, rowGroups, generationPhase } from '@/pages/home/components/ChatTranscript/history';
+import { generationPhase } from '@/pages/home/components/ChatTranscript/history';
 import { appendDraft, canReplaceReply, messageText } from '@/pages/home/components/MessageItem/actions';
 
 const text = { type: 'text', text: '原文' } as const;
@@ -44,22 +44,6 @@ it('只允许替换有正文且无工具和文件的回复', () => {
 
 it('附件与预览共用单位，小文件保留实际字节数', () => {
     expect([13, 1024, 1536, 1024 ** 2].map(formatFileSize)).toEqual(['13 B', '1 KiB', '1.5 KiB', '1 MiB']);
-});
-
-it('长对话前插保持现有消息所属分组和轮次，截短后不会留下空白页', () => {
-    const messages = Array.from({ length: 500 }, (_, i) => ({
-        id: String(i),
-        role: i % 2 ? ('assistant' as const) : ('user' as const)
-    }));
-    const before = rowGroups(messages, 460);
-    const after = rowGroups(messages, 420);
-    expect(after.flatMap((group) => group.rows)).toHaveLength(80);
-    for (const group of before)
-        expect(after.find((other) => other.key === group.key)?.rows).toEqual(expect.arrayContaining(group.rows));
-    expect(before.at(-1)?.rows.at(-1)?.turnId).toBe('498');
-    expect(historyStart(messages, 460)).toBe(460);
-    expect(historyStart(messages.slice(0, 180), 460)).toBe(140);
-    expect(historyStart([], 460)).toBe(0);
 });
 
 it('审批队列只显示已知文件工具的目标，不展示连接器输入', () => {

@@ -12,3 +12,11 @@ export function locateQuestion(toolCallId: string): void {
 }
 
 export const REVEAL_PENDING_EVENT = 'zhuixun:reveal-pending';
+export interface PendingTarget {
+    id: string;
+    toolCallId?: string;
+    keyboard?: boolean;
+}
+export function revealPending(detail: PendingTarget) {
+    window.dispatchEvent(new CustomEvent(REVEAL_PENDING_EVENT, { detail }));
+}
