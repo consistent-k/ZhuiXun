@@ -16,7 +16,7 @@
     },
     "dependencies": {
         "@zhuixun/shared": "workspace:*",
-        "ai": "^7.1.21"
+        "ai": "^7.1.23"
     },
     "devDependencies": {
         "@types/node": "^26.6.12",
