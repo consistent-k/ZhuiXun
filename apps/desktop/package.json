@@ -50,7 +50,7 @@
         "jspdf": "^4.2.1",
         "jspdf-autotable": "^5.0.9",
         "lucide-react": "^1.96.0",
-        "marked": "^18.4.4",
+        "marked": "^18.4.5",
         "pdfjs-dist": "^6.5.438",
         "prismjs": "1.30.0",
         "react": "^19.3.1",
