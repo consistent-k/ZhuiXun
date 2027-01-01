@@ -12,6 +12,7 @@ import { MessageList } from '../MessageList';
 
 import { generationPhase } from './history';
 import { MessageNavigator } from './MessageNavigator';
+import { firstMatch } from './search-highlight';
 import { SearchBar } from './SearchBar';
 import useStyles from './styles';
 import { useTranscriptScroll } from './useTranscriptScroll';
@@ -50,36 +51,6 @@ interface ChatTranscriptProps {
     closeSearch: () => void;
 }
 
-function highlightResult(row: HTMLElement, location: { query: string }) {
-    row.classList.add('search-hit');
-    let target: Element = row;
-    // 用文本范围标记命中，不重写 Markdown DOM 或插入 HTML。
-    if (location.query && CSS.highlights) {
-        const walker = document.createTreeWalker(row, NodeFilter.SHOW_TEXT);
-        let node = walker.nextNode();
-        const term = location.query.toLowerCase();
-        const marks = new Highlight();
-        while (node) {
-            // 命中数按消息计，消息内同一文本节点的重复关键词也应全部标出。
-            const value = (node.textContent ?? '').toLowerCase();
-            for (
-                let i = value.indexOf(term);
-                i >= 0 && i + term.length <= (node.textContent?.length ?? 0);
-                i = value.indexOf(term, i + term.length)
-            ) {
-                const range = new Range();
-                range.setStart(node, i);
-                range.setEnd(node, i + term.length);
-                marks.add(range);
-                if (target === row && node.parentElement) target = node.parentElement;
-            }
-            node = walker.nextNode();
-        }
-        CSS.highlights.set('chat-result', marks);
-    }
-    return target;
-}
-
 export function ChatTranscript({
     conversationKey = 'draft',
     searching,
@@ -89,6 +60,10 @@ export function ChatTranscript({
     const { styles, cx } = useStyles();
     const messages = useChatMessages();
     const reducedMotion = useReducedMotion();
+    const motionReduced = useRef(reducedMotion);
+    useLayoutEffect(() => {
+        motionReduced.current = reducedMotion;
+    }, [reducedMotion]);
     const { loading, error, isCompacting, retrying, pendingInteractionCount } = useChatRun();
     const actions = useChatActions();
     const summary = useWorkspacePanelStore((s) => s.summaries[conversationKey]?.at(-1));
@@ -116,19 +91,21 @@ export function ChatTranscript({
         window.addEventListener(REVEAL_PENDING_EVENT, reveal);
         return () => window.removeEventListener(REVEAL_PENDING_EVENT, reveal);
     }, []);
+    const handled = useRef<typeof location>(null);
     useLayoutEffect(() => {
-        if (!ready || !location) return;
+        // 视口重新挂载时恢复阅读位置，避免重放旧的查找或审批跳转。
+        if (!ready || !location || handled.current === location) return;
         if (!latest.current.some((m) => m.id === location.id)) return;
         stopScroll();
         listRef.current?.scrollTo({ key: location.id, align: 'top', offset: 16 });
         // 虚拟行由 Listy 在布局阶段挂载，下一帧再定位行内命中或提问控件。
-        let hit: HTMLElement | undefined;
         let pulse: Animation | undefined;
         const frame = requestAnimationFrame(() => {
             const row = scrollRef.current?.querySelector<HTMLElement>(
                 '[data-row-id="' + CSS.escape(location.id) + '"]'
             );
             if (!row) return;
+            handled.current = location;
             if (location.toolCallId) {
                 const card = row.querySelector<HTMLElement>(
                     '[data-question-anchor="' + CSS.escape(location.toolCallId) + '"]'
@@ -139,10 +116,8 @@ export function ChatTranscript({
                         'input:enabled:not([type="hidden"]),textarea:enabled,button:enabled'
                     )?.focus({ preventScroll: true });
             } else if (location.query !== undefined) {
-                hit = row;
-                const target = highlightResult(row, { query: location.query });
-                if (target !== row) target.scrollIntoView({ block: 'center', inline: 'nearest' });
-            } else if (!reducedMotion) {
+                firstMatch(row)?.scrollIntoView({ block: 'center', inline: 'nearest' });
+            } else if (!motionReduced.current) {
                 const bubble = row.querySelector<HTMLElement>('.message-item-bubble--user');
                 pulse = bubble?.animate(
                     [
@@ -161,10 +136,8 @@ export function ChatTranscript({
         return () => {
             cancelAnimationFrame(frame);
             pulse?.cancel();
-            hit?.classList.remove('search-hit');
-            CSS.highlights?.delete('chat-result');
         };
-    }, [location, ready, latest, scrollRef, listRef, stopScroll, reducedMotion]);
+    }, [location, ready, latest, scrollRef, listRef, stopScroll]);
     const goLatest = () => {
         if (searching) closeSearch();
         setLocation(null);
@@ -191,10 +164,9 @@ export function ChatTranscript({
     useEffect(() => {
         if (lastMessage?.role === 'user' && lastMessage.id !== previousLast.current) {
             setLocation(null);
-
             scrollToBottom();
         }
-        previousLast.current = lastMessage?.id;
+        if (lastMessage?.id) previousLast.current = lastMessage.id;
     }, [lastMessage?.id, lastMessage?.role, scrollToBottom]);
 
     const scrollControl = useMemo<ChatScrollControl>(() => ({ stopScroll }), [stopScroll]);

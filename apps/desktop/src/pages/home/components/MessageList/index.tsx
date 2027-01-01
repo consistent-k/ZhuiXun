@@ -1,13 +1,14 @@
 import type { CompactionMetadata } from '@zhuixun/shared';
 import { Button, Listy, type ListyRef } from 'antd';
 import { FileSearch, ListOrdered, Pencil } from 'lucide-react';
-import { type ReactNode, type Ref } from 'react';
+import { useCallback, type ReactNode, type Ref } from 'react';
 
 import { useChatStore } from '@/stores';
 import { useComposerDraftStore } from '@/stores/composerDraftStore';
 
 import { useChatMessages, useChatRun } from '../chat-context';
 import { messageRow } from '../ChatTranscript/history';
+import { mountHighlight } from '../ChatTranscript/search-highlight';
 import { CompactionDivider } from '../CompactionDivider';
 import { MessageRow } from '../MessageItem';
 
@@ -77,6 +78,11 @@ export function MessageList({
 }) {
     const { styles, cx } = useStyles();
     const messages = useChatMessages();
+    const query = location?.query;
+    const mark = useCallback(
+        (row: HTMLDivElement | null) => (row && query ? mountHighlight(row, query) : undefined),
+        [query]
+    );
     const { loading: isStreaming, error, pendingInteractionCount } = useChatRun();
 
     if (messages.length === 0 && !error) {
@@ -130,7 +136,10 @@ export function MessageList({
                 const manualCompaction = meta?.manualCompaction;
                 return (
                     <div
-                        className="chat-transcript-inner"
+                        ref={location?.id === message.id ? mark : undefined}
+                        className={
+                            location?.id === message.id ? 'chat-transcript-inner search-hit' : 'chat-transcript-inner'
+                        }
                         data-row-id={message.id}
                         data-turn={turns[i]}
                         data-first={i === 0}

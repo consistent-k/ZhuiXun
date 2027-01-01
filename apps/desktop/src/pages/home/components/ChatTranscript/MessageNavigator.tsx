@@ -3,6 +3,74 @@ import { useState } from 'react';
 
 import { markerRanges, preview } from './window';
 
+const pageSize = 10;
+
+// 矮窗口的一格可能包含上千轮。按页挂载，给键盘用户保留直接到首尾的入口。
+function PreviewPage({
+    start,
+    end,
+    prompts,
+    messages,
+    choose
+}: {
+    start: number;
+    end: number;
+    prompts: number[];
+    messages: UIMessage[];
+    choose: (index: number) => void;
+}) {
+    const [page, setPage] = useState(0);
+    // 原生 disabled 会让刚点击的翻页按钮失焦，触发导航栏 onBlur 关闭预览。
+    const last = Math.ceil((end - start) / pageSize) - 1;
+    const offset = start + page * pageSize;
+    return (
+        <>
+            {last > 0 && (
+                <div className="prompt-pages">
+                    <button type="button" aria-label="第一页" aria-disabled={!page} onClick={() => setPage(0)}>
+                        «
+                    </button>
+                    <button
+                        type="button"
+                        aria-label="上一页"
+                        aria-disabled={!page}
+                        onClick={() => setPage(Math.max(0, page - 1))}
+                    >
+                        ‹
+                    </button>
+                    <small aria-live="polite">
+                        {page + 1} / {last + 1}
+                    </small>
+                    <button
+                        type="button"
+                        aria-label="下一页"
+                        aria-disabled={page === last}
+                        onClick={() => setPage(Math.min(last, page + 1))}
+                    >
+                        ›
+                    </button>
+                    <button
+                        type="button"
+                        aria-label="最后一页"
+                        aria-disabled={page === last}
+                        onClick={() => setPage(last)}
+                    >
+                        »
+                    </button>
+                </div>
+            )}
+            <div className="prompt-options" key={page}>
+                {prompts.slice(offset, Math.min(end, offset + pageSize)).map((index, n) => (
+                    <button type="button" key={messages[index].id} onClick={() => choose(offset + n)}>
+                        <small>{offset + n + 1}</small>
+                        <span>{preview(messages[index])}</span>
+                    </button>
+                ))}
+            </div>
+        </>
+    );
+}
+
 export function MessageNavigator({
     height,
     prompts,
@@ -24,7 +92,6 @@ export function MessageNavigator({
         jump(messages[prompts[index]].id);
     };
     const maxHeight = Math.min(280, height - 24);
-    const range = open === undefined ? undefined : ranges[open];
     return (
         <nav
             className="prompt-nav"
@@ -58,7 +125,7 @@ export function MessageNavigator({
                             onFocus={() => setOpen(i)}
                             onClick={() => (single ? choose(start) : setOpen(i))}
                         />
-                        {open === i && range && (
+                        {open === i && (
                             <div
                                 className="prompt-preview"
                                 style={{
@@ -73,12 +140,14 @@ export function MessageNavigator({
                                     transform: 'translateY(-50%)'
                                 }}
                             >
-                                {prompts.slice(start, end).map((index, n) => (
-                                    <button type="button" key={messages[index].id} onClick={() => choose(start + n)}>
-                                        <small>{start + n + 1}</small>
-                                        <span>{preview(messages[index])}</span>
-                                    </button>
-                                ))}
+                                <PreviewPage
+                                    key={start + '-' + end}
+                                    start={start}
+                                    end={end}
+                                    prompts={prompts}
+                                    messages={messages}
+                                    choose={choose}
+                                />
                             </div>
                         )}
                     </div>
