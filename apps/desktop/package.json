@@ -28,7 +28,7 @@
         "electron-updater": "^6.8.11"
     },
     "devDependencies": {
-        "@ai-sdk/react": "^4.0.217",
+        "@ai-sdk/react": "^4.0.219",
         "@ant-design/x": "^2.10.0",
         "@ant-design/x-markdown": "^2.10.0",
         "@types/node": "^26.6.12",
