@@ -1,14 +1,14 @@
 import type { CompactionMetadata } from '@zhuixun/shared';
-import type { UIMessage } from 'ai';
-import { Button } from 'antd';
+import { Button, Listy, type ListyRef } from 'antd';
 import { FileSearch, ListOrdered, Pencil } from 'lucide-react';
-import { Fragment, memo } from 'react';
+import { useCallback, type ReactNode, type Ref } from 'react';
 
 import { useChatStore } from '@/stores';
 import { useComposerDraftStore } from '@/stores/composerDraftStore';
 
 import { useChatMessages, useChatRun } from '../chat-context';
-import { rowGroups, type visibleRows } from '../ChatTranscript/history';
+import { messageRow } from '../ChatTranscript/history';
+import { mountHighlight } from '../ChatTranscript/search-highlight';
 import { CompactionDivider } from '../CompactionDivider';
 import { MessageRow } from '../MessageItem';
 
@@ -61,75 +61,28 @@ function ConversationStarters() {
     );
 }
 
-interface GroupProps {
-    location?: { id: string; query: string };
-    rows: ReturnType<typeof visibleRows<UIMessage>>;
-    isStreaming: boolean;
-    error: Error | null;
-    pendingInteractionCount: number;
-}
-
-// 已加载的历史只比较消息引用。流式更新只需重建尾组的行元素，避免每个 token 重新协调全部历史。
-const MessageGroup = memo(
-    function MessageGroup({ location, rows, isStreaming, error, pendingInteractionCount }: GroupProps) {
-        return rows.map(({ message, turnId, endsTurn, isLast, request, lastReply }) => {
-            const streaming = isStreaming && isLast && message.role === 'assistant';
-            // 本轮若触发过上下文压缩，metadata.compaction 存在：在该消息前渲染「上下文已压缩」分隔条
-            const meta = message.metadata as CompactionMetadata | undefined;
-            const compaction = meta?.compaction;
-            // /compact 手动压缩：标记挂在压缩时最后一条回复上，分隔条渲染在其之后
-            const manualCompaction = meta?.manualCompaction;
-            return (
-                <Fragment key={message.id}>
-                    {compaction && <CompactionDivider marker={compaction} />}
-                    <MessageRow
-                        message={message}
-                        endsTurn={endsTurn}
-                        searchTerm={location?.id === message.id ? location.query : undefined}
-                        turnId={turnId}
-                        request={request}
-                        lastReply={lastReply}
-                        streaming={streaming}
-                        isLast={isLast}
-                        error={isLast && !isStreaming ? (error ?? undefined) : undefined}
-                        // 停止提示的按钮只在最后一条上出现，其余行固定 false，避免 status 变化让历史行重渲染
-                        busy={isLast && (isStreaming || pendingInteractionCount > 0)}
-                    />
-                    {manualCompaction && <CompactionDivider marker={manualCompaction} manual />}
-                </Fragment>
-            );
-        });
-    },
-    (before, after) =>
-        before.location === after.location &&
-        before.isStreaming === after.isStreaming &&
-        before.error === after.error &&
-        before.pendingInteractionCount === after.pendingInteractionCount &&
-        before.rows.length === after.rows.length &&
-        before.rows.every((row, i) => {
-            const next = after.rows[i];
-            return (
-                row.message === next.message &&
-                row.request === next.request &&
-                row.lastReply === next.lastReply &&
-                row.endsTurn === next.endsTurn &&
-                row.turnId === next.turnId &&
-                row.isLast === next.isLast
-            );
-        })
-);
-
 export function MessageList({
-    start,
-    end,
-    location
+    height,
+    listRef,
+    location,
+    prompts,
+    turns,
+    children
 }: {
-    start: number;
-    end?: number;
-    location?: GroupProps['location'];
+    height: number;
+    listRef: Ref<ListyRef>;
+    location?: { id: string; query: string };
+    prompts: number[];
+    turns: number[];
+    children: ReactNode;
 }) {
     const { styles, cx } = useStyles();
     const messages = useChatMessages();
+    const query = location?.query;
+    const mark = useCallback(
+        (row: HTMLDivElement | null) => (row && query ? mountHighlight(row, query) : undefined),
+        [query]
+    );
     const { loading: isStreaming, error, pendingInteractionCount } = useChatRun();
 
     if (messages.length === 0 && !error) {
@@ -153,27 +106,71 @@ export function MessageList({
         );
     }
 
+    if (!messages.length)
+        return (
+            <MessageRow
+                message={{ id: 'reply-error', role: 'assistant', parts: [] }}
+                isLast
+                error={error ?? undefined}
+                busy={false}
+            />
+        );
+    if (!height) return null;
     return (
-        <div className={cx('message-list', styles.toString())}>
-            {rowGroups(messages, start, end).map(({ key, rows }) => (
-                <MessageGroup
-                    key={key}
-                    rows={rows}
-                    location={location}
-                    isStreaming={isStreaming}
-                    error={error}
-                    pendingInteractionCount={pendingInteractionCount}
-                />
-            ))}
-            {/* 首输出前失败时 SDK 可能还没有创建 assistant 消息，仍在原用户消息下提供重试入口。 */}
-            {end === undefined && error && !isStreaming && messages.at(-1)?.role !== 'assistant' && (
-                <MessageRow
-                    message={{ id: 'reply-error', role: 'assistant', parts: [] }}
-                    isLast
-                    error={error}
-                    busy={pendingInteractionCount > 0}
-                />
-            )}
-        </div>
+        <Listy
+            ref={listRef}
+            virtual
+            height={height}
+            items={messages}
+            rowKey="id"
+            className={cx('message-list', styles.toString())}
+            rowHoverable={false}
+            styles={{ item: { padding: 0, border: 0 } }}
+            itemRender={(message, i) => {
+                const { turnId, endsTurn, isLast, request, lastReply } = messageRow(messages, i, prompts[turns[i]]);
+                const streaming = isStreaming && isLast && message.role === 'assistant';
+                // 本轮若触发过上下文压缩，metadata.compaction 存在：在该消息前渲染「上下文已压缩」分隔条
+                const meta = message.metadata as CompactionMetadata | undefined;
+                const compaction = meta?.compaction;
+                // /compact 手动压缩：标记挂在压缩时最后一条回复上，分隔条渲染在其之后
+                const manualCompaction = meta?.manualCompaction;
+                return (
+                    <div
+                        ref={location?.id === message.id ? mark : undefined}
+                        className={
+                            location?.id === message.id ? 'chat-transcript-inner search-hit' : 'chat-transcript-inner'
+                        }
+                        data-row-id={message.id}
+                        data-turn={turns[i]}
+                        data-first={i === 0}
+                    >
+                        {compaction && <CompactionDivider marker={compaction} />}
+                        <MessageRow
+                            message={message}
+                            endsTurn={endsTurn}
+                            searchTerm={location?.id === message.id ? location.query : undefined}
+                            turnId={turnId}
+                            request={request}
+                            lastReply={lastReply}
+                            streaming={streaming}
+                            isLast={isLast}
+                            error={isLast && !isStreaming ? (error ?? undefined) : undefined}
+                            // 停止提示的按钮只在最后一条上出现，其余行固定 false，避免 status 变化让历史行重渲染
+                            busy={isLast && (isStreaming || pendingInteractionCount > 0)}
+                        />
+                        {manualCompaction && <CompactionDivider marker={manualCompaction} manual />}
+                        {isLast && error && !isStreaming && message.role !== 'assistant' && (
+                            <MessageRow
+                                message={{ id: 'reply-error', role: 'assistant', parts: [] }}
+                                isLast
+                                error={error}
+                                busy={pendingInteractionCount > 0}
+                            />
+                        )}
+                        {isLast && children}
+                    </div>
+                );
+            }}
+        />
     );
 }

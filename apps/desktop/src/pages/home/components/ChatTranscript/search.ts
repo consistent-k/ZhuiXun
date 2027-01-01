@@ -23,5 +23,3 @@ export function searchMessages(messages: UIMessage[], query: string) {
     });
     return hits;
 }
-
-export { around } from './window';

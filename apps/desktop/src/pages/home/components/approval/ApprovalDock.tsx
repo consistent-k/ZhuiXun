@@ -12,7 +12,7 @@ import { ToolLabelContext } from '../tool-label-context';
 
 import { ApprovalCardBody, type ApproveRemember } from './ApprovalCardBody';
 import useStyles from './ApprovalDock/styles';
-import { REVEAL_PENDING_EVENT, LOCATE_APPROVAL_EVENT, LOCATE_QUESTION_EVENT, locateQuestion } from './locate';
+import { revealPending, LOCATE_APPROVAL_EVENT, LOCATE_QUESTION_EVENT, locateQuestion } from './locate';
 import { approvalFileTarget } from './risk';
 import { usePendingInteractions } from './usePendingInteractions';
 
@@ -70,16 +70,8 @@ export function ApprovalDock() {
             }
             if (detail?.toolCallId) {
                 const keyboard = document.activeElement?.matches(':focus-visible');
-                const selector = `[data-question-anchor="${CSS.escape(detail.toolCallId)}"]`;
-                flushSync(() => {
-                    window.dispatchEvent(new Event(REVEAL_PENDING_EVENT));
-                });
-                const card = document.querySelector<HTMLElement>(selector);
-                card?.scrollIntoView({ block: 'center' });
-                if (keyboard)
-                    card?.querySelector<HTMLElement>(
-                        'input:enabled:not([type="hidden"]),textarea:enabled,button:enabled'
-                    )?.focus({ preventScroll: true });
+                const item = itemsRef.current.find((item) => item.toolCallId === detail.toolCallId);
+                if (item) revealPending({ id: item.messageId, toolCallId: item.toolCallId, keyboard });
             }
         };
         window.addEventListener(LOCATE_APPROVAL_EVENT, onLocate);
@@ -144,7 +136,6 @@ export function ApprovalDock() {
     if (!active) return null;
 
     const request = messages.findLast((message) => message.role === 'user');
-    const requestAnchor = request ? `chat-request-${request.id}` : undefined;
 
     return (
         <section
@@ -220,18 +211,12 @@ export function ApprovalDock() {
                     onApprove={handleApprove}
                     onDeny={handleDeny}
                     requestLink={
-                        requestAnchor && (
+                        request && (
                             <Button
                                 className="approval-card-request-link"
                                 type="link"
                                 size="small"
-                                onClick={() => {
-                                    flushSync(() => {
-                                        window.dispatchEvent(new Event(REVEAL_PENDING_EVENT));
-                                    });
-                                    const target = document.getElementById(requestAnchor);
-                                    target?.scrollIntoView({ block: 'nearest' });
-                                }}
+                                onClick={() => revealPending({ id: request.id })}
                             >
                                 查看原始请求
                             </Button>

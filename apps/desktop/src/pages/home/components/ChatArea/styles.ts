@@ -14,10 +14,6 @@ const useStyles = createStyles(({ css }) => {
             '--chat-column-width': '760px',
             '--chat-gutter': 'clamp(16px, 2vw, 24px)',
 
-            '&:has(.message-list-placeholder) .chat-transcript-inner': {
-                justifyContent: 'safe center'
-            },
-
             '& .chat-area-workspace': {
                 display: 'flex',
                 flexDirection: 'column',

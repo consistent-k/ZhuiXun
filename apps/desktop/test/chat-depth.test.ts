@@ -3,7 +3,7 @@ import { expect, it } from 'vitest';
 
 import { replyErrorHint } from '@/chat/replyError';
 import { prepareRevision, versions } from '@/chat/revisions';
-import { around, searchMessages } from '@/pages/home/components/ChatTranscript/search';
+import { searchMessages } from '@/pages/home/components/ChatTranscript/search';
 
 const q: UIMessage = { id: 'q', role: 'user', parts: [{ type: 'text', text: '问题 ABC' }] };
 const a: UIMessage = {
@@ -21,17 +21,6 @@ it('搜索正文和附件名，忽略推理、地址和历史版本', () => {
     expect(searchMessages(rows, '文档.pdf')).toEqual([2]);
     expect(searchMessages(rows, ' ')).toEqual([0, 2]);
     for (const s of ['内部', 'private', '旧版']) expect(searchMessages(rows, s)).toEqual([]);
-});
-it('定位时完整挂载命中轮次，窗口边界不切断回答', () => {
-    const rows = Array.from({ length: 500 }, (_, i) => (i % 3 ? a : q));
-    for (const index of [0, 12, 120, 499]) {
-        const { start, end } = around(rows, index);
-        expect(start).toBeLessThanOrEqual(index);
-        expect(end).toBeGreaterThan(index);
-        expect(rows[start].role).toBe('user');
-        if (end < rows.length) expect(rows[end].role).toBe('user');
-        expect(end - start).toBeLessThan(48);
-    }
 });
 it('编辑保留可见问答，去重并跳过损坏版本，不修改原文', () => {
     const edited = prepareRevision(
