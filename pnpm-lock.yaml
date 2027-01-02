@@ -189,7 +189,7 @@ overrides:
   semver@>=7.0.0 <7.8.6: ^7.8.6
   tar@7: ^8.0.2
   minimatch@>=7 <11: ^11.0.33
-  katex@0.16: ^0.18.2
+  katex@0.16: ^0.19.8
   dompurify@>=3.4.4 <3.4.17: 3.5.2
   body-parser@>=2 <2.4.0: 2.4.0
   undici@6: ^8.14.1
@@ -5112,8 +5112,8 @@ packages:
   just-bash@file:apps/backend/scripts/just-bash-stub:
     resolution: {directory: apps/backend/scripts/just-bash-stub, type: directory}
 
-  katex@0.18.10:
-    resolution: {integrity: sha512-/B6p9eY9DX7aHBfpkHdpirDTZ5QH9xTwL9y837PWuzuv41O5jFdqNQwVQEQsimY0/iVNkwBY4+4hMfhQ7d4Dbw==}
+  katex@0.19.8:
+    resolution: {integrity: sha512-LxT5l41WxAVoEok9I95H12lVeGjuij85b074nPZBCSM4oHrRjPI/XELAq6PcjaAIIYPcl1skt9IvHSHxsUuh8A==}
     hasBin: true
 
   keyv@4.5.4:
@@ -7142,7 +7142,7 @@ snapshots:
       clsx: 2.1.1
       dompurify: 3.5.2
       html-react-parser: 5.2.17(@types/react@19.3.4)(react@19.3.1)
-      katex: 0.18.10
+      katex: 0.19.8
       marked: 16.4.2
       react: 19.3.1
       react-dom: 19.3.1(react@19.3.1)
@@ -11617,7 +11617,7 @@ snapshots:
 
   just-bash@file:apps/backend/scripts/just-bash-stub: {}
 
-  katex@0.18.10:
+  katex@0.19.8:
     dependencies:
       commander: 15.1.0
 
@@ -11866,7 +11866,7 @@ snapshots:
       dompurify: 3.5.2
       es-toolkit: 1.54.0
       fastdom: 1.0.12
-      katex: 0.18.10
+      katex: 0.19.8
       khroma: 2.1.0
       marked: 16.4.2
       roughjs: 4.6.6
