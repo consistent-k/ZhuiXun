@@ -41,7 +41,7 @@
         "fflate": "^0.8.4",
         "gray-matter": "^4.0.3",
         "hono": "^4.13.28",
-        "iconv-lite": "0.7.3",
+        "iconv-lite": "0.7.4",
         "just-bash": "file:./scripts/just-bash-stub",
         "mammoth": "^1.13.1",
         "node-html-markdown": "^2.0.0",
